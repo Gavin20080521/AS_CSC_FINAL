@@ -18,3 +18,7 @@ __pycache__/
 .venv/
 venv/
 node_modules/
+
+# Outputs of the old single-file VS Code build task
+/main
+*.dSYM/

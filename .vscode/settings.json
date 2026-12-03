@@ -1,7 +1,7 @@
 {
-  "gitdoc.enabled": true,
+  "gitdoc.enabled": false,
   "gitdoc.autoCommitDelay": 30000,
-  "gitdoc.autoPush": "onCommit",
+  "gitdoc.autoPush": "off",
   "gitdoc.pushMode": "push",
   "gitdoc.autoPull": "off",
   "gitdoc.pullOnOpen": false
