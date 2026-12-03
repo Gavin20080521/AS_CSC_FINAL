@@ -22,3 +22,7 @@ node_modules/
 # Outputs of the old single-file VS Code build task
 /main
 *.dSYM/
+
+# Claude Code: personal permission settings and desktop session worktrees
+.claude/settings.local.json
+.claude/worktrees/

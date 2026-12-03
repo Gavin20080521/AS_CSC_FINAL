@@ -1,0 +1,86 @@
+# CLAUDE.md
+
+Claude Code 在本仓库工作时遵守的项目规则。
+
+## Git 自动同步
+
+远程仓库：https://github.com/Gavin20080521/AS_CSC_FINAL（公开，默认分支 `main`）。
+
+每完成一个独立的功能或 Bug 修复，按顺序自动执行「验证 → 提交 → 推送」。不用等用户提醒，也不用再征求同意。
+
+**什么算完成**
+
+- 一个任务达到 `docs/03-roadmap.md` 里的完成标准，或者一项独立的修复、文档或配置改动做完，或者用户明确说这一项完成了；并且下面的验证全部通过。
+- 用户还在写、没写完的代码不提交。拿不准算不算完成时，先问用户。
+- 一个提交只做一件事。不提交半成品，也不把一件事拆成琐碎的小提交。
+
+### 1. 验证（全部通过才能提交）
+
+在仓库根目录运行。
+
+1. 编译和测试
+   - 有 `CMakePresets.json` 之后（T0.2 起）：
+
+     ```bash
+     cmake --preset debug
+     cmake --build --preset debug
+     ctest --preset debug
+     ```
+
+   - 在那之前：对本次改动的每个 `.cpp` 文件做编译检查，要求零错误、零警告：
+
+     ```bash
+     clang++ -std=c++23 -Wall -Wextra -Wpedantic -fsyntax-only <文件>
+     ```
+
+2. 代码检查
+   - 暂存之后运行 `git diff --cached --check`，不能有空白错误或冲突标记。
+   - 有 `.clang-format` 之后（T0.3 起）：对改动的 C++ 文件运行 `clang-format --dry-run --Werror <文件>`。本机的 clang-format 在 `/opt/homebrew/opt/llvm@21/bin/`，不在 PATH 上。
+3. 敏感信息检查（暂存之后）
+   - 用 `git diff --cached --stat` 看文件清单：不能有 `.env*`、`*.pem`、`*.key`、证书、凭据文件，或其他不该公开的文件。
+   - 下面的命令必须没有输出：
+
+     ```bash
+     git diff --cached | grep -nE 'PRIVATE[ ]KEY|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}'
+     ```
+
+     （`PRIVATE[ ]KEY` 这样写，是为了让这一行本身不被自己匹配。）
+   - 再读一遍暂存的 diff，确认没有密码、令牌或不应公开的个人信息。
+
+任何一步失败：不提交、不推送。先修复；修不好就停下来，把失败的命令和输出告诉用户。
+
+### 2. 提交
+
+- 按路径暂存本次改动的文件：`git add <路径>…`。不用 `git add -A` 或 `git add .`，不用 `-f` 强行加入被忽略的文件。
+- 与本次改动无关的修改和未跟踪文件保持原样，在汇报里说明。
+- 提交信息用英文，准确描述这次改动：
+  - 标题用祈使句，首字母大写，结尾不加句号，不超过 72 个字符。例如 `Add number literal lexer with table-driven tests`、`Fix right associativity of ^ in the Pratt parser`。
+  - 空一行后写正文：为什么改、改了什么、跑了哪些验证。
+  - 末尾保留 Claude Code 的 `Co-Authored-By` 署名行。
+  - 不写 `update`、`fix bug`、`wip`、时间戳这类含糊的信息。
+- 总是新建提交。已经推送的提交不 amend、不 rebase、不 squash。
+
+### 3. 推送
+
+- 先运行 `git fetch origin`，再用 `git status -sb` 确认当前分支和远程的关系。
+- 只把当前分支推送到 `origin` 上的同名分支：已有上游时用 `git push`，新分支用 `git push -u origin <当前分支>`。
+- 推送被拒（远程有新提交）时：用 `git pull --rebase` 把本地还没推送的提交接到远程之后，重新验证，再推送。有冲突就停下来报告，不替用户决定保留哪边的代码。
+- 推送成功后，在汇报里写出提交的短哈希和链接 `https://github.com/Gavin20080521/AS_CSC_FINAL/commit/<哈希>`。
+
+### Worktree
+
+- 判断方法：`git rev-parse --git-dir` 的输出里有 `/worktrees/`，就是在 worktree 里。按桌面端目前的设置，新会话的 worktree 建在 `.claude/worktrees/` 下，分支名形如 `claude/<名字>`。
+- 在 worktree 里：只提交、推送这个 worktree 自己的开发分支（`git push -u origin <分支>`）。不切换到 `main`，不合并到 `main`，不推送到 `main`。
+- 要合并到 `main` 时先问用户。用户同意后，按用户选的方式合并，例如开 Pull Request，由用户在 GitHub 上合并。
+- 不在 worktree 里、当前分支是 `main` 时：直接推送到 `origin/main`。
+
+### 禁止
+
+- 强制推送（`--force`、`-f`、`--force-with-lease`、以 `+` 开头的 refspec）、删除远程分支、`git push --mirror` 和 `git push --prune`。
+- 提交密钥、令牌、密码、`.env` 文件、私钥和证书，以及不应公开的个人信息。
+- 未经用户同意：合并到 `main`；推送到当前分支以外的远程分支；删除、重置或强制移动其他分支；运行 `git reset --hard`、`git clean`、`git checkout -- .` 等会丢掉未提交改动的命令。
+- 认证失败时，不在命令或文件里写入令牌。先用 `gh auth status` 检查；需要重新登录时，请用户自己运行 `gh auth login`。
+
+### 权限配置
+
+`.claude/settings.local.json`（只在本机，不提交）配好了对应的权限：上面流程里的常规 Git 命令不再弹确认；强制推送、删除远程分支、`git add -f` 被 deny 规则直接拦下；合并、rebase、`reset --hard`、删除分支、`commit --amend` 每次都要用户确认。`.worktreeinclude` 让新建的 worktree 自动复制这个文件。
