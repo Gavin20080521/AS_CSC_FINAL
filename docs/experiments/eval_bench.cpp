@@ -1,5 +1,7 @@
 // Rough measurement, NOT the project's design: how fast is the most naive
 // tree-walking interpreter compared with native C++, and is it fast enough for graphing?
+// It measures single evaluations of two simple expressions. The per-redraw figure it prints
+// is an extrapolation from those numbers, not a measured frame.
 // Results are recorded in docs/01-requirements.md, section 4.
 //
 // Build and run from the repository root:
@@ -55,6 +57,9 @@ int main() {
     bench("native C++ sin(x)^2+cos(x)^2", [](double x) { return std::pow(std::sin(x), 2) + std::pow(std::cos(x), 2); }, N);
     double t2 = bench("tree-walk  3x^3-2x+1", [&](double x) { return eval(*e2, x); }, N);
     bench("native C++ 3x^3-2x+1", [](double x) { return 3 * std::pow(x, 3) - 2 * x + 1; }, N);
+    // Extrapolation: the slower per-evaluation time above times 10 functions x 2000 samples.
+    // Sampling logic, drawing and display are not included, so a whole frame is NOT measured.
     double frame_ms = 10 * 2000 * (t1 > t2 ? t1 : t2) / 1e6;
-    std::printf("=> 10 functions x 2000 samples per redraw ~ %.2f ms (60 fps budget: 16.7 ms)\n", frame_ms);
+    std::printf("=> extrapolated evaluation time for 10 functions x 2000 samples ~ %.2f ms\n"
+                "   (whole frame not measured; 60 fps budget: 16.7 ms)\n", frame_ms);
 }
