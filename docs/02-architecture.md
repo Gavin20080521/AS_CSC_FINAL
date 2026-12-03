@@ -142,7 +142,8 @@ history and save file: unchanged; the next line is read normally
 
 ### D7 构建系统（已采纳）
 
-- CMake ≥ 3.25 + `CMakePresets.json`（`dev`、`release`、`ubsan`、`asan` 四个预设），使用 CMake 的默认生成器，不要求安装 Ninja。
+- CMake ≥ 3.25 + `CMakePresets.json`（`debug`、`release`、`ubsan`、`asan` 四个预设），使用 CMake 的默认生成器，不要求安装 Ninja。
+- `.clang-format`（基于 Google 风格，缩进 4 格，每行最多 100 个字符）统一代码格式。
 - 每个模块是一个库 target，公开头文件放在 `include/calc/<模块名>/` 下，include 写成 `#include "calc/expr/parser.hpp"`，一眼就能看出依赖了哪个模块。
 - 警告选项：`-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion`。有一个开关 `CALC_WARNINGS_AS_ERRORS` 可以把警告变成错误，默认关闭；等 CI 真正运行过、看清 GCC 会报哪些警告之后，再决定 CI 是否打开它。
 - **禁止使用 `-ffast-math`**（01 文档实验 [9]）。
@@ -200,7 +201,8 @@ history and save file: unchanged; the next line is read normally
 ```
 AS_CSC_FINAL/
 ├── CMakeLists.txt             top level: options, warnings, subdirectories
-├── CMakePresets.json          dev / release / ubsan / asan
+├── CMakePresets.json          debug / release / ubsan / asan
+├── .clang-format              code style
 ├── libs/
 │   ├── expr/                  calc_expr
 │   │   ├── CMakeLists.txt

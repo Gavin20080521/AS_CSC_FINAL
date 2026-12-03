@@ -1,0 +1,32 @@
+include(FetchContent)
+
+# Catch2 is downloaded on the first configure, pinned to one release and checked against
+# its SHA-256. SYSTEM keeps Catch2's own headers out of our warning checks.
+FetchContent_Declare(
+    Catch2
+    URL https://github.com/catchorg/Catch2/archive/refs/tags/v3.16.1.tar.gz
+    URL_HASH SHA256=d16bd1b8b2364918bd472cb216394acb93bde6784890df0d91bccfb3f28d777d
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    SYSTEM
+)
+FetchContent_MakeAvailable(Catch2)
+
+add_executable(calc_tests
+    expr_tests.cpp
+    repl_tests.cpp
+)
+target_link_libraries(calc_tests PRIVATE calc_repl calc_expr Catch2::Catch2WithMain)
+calc_enable_warnings(calc_tests)
+
+# The whole Catch2 program is one CTest test; on failure CTest shows Catch2's report of
+# each failed check. (Catch2's catch_discover_tests would run the program during the build
+# to list its test cases, with no time limit; on this Mac an AddressSanitizer build of the
+# program did not finish, which would hang the build. See docs/04-first-loop.md.)
+add_test(NAME unit_tests COMMAND calc_tests)
+
+# Runs the real calc program with piped input and checks what it prints.
+add_test(NAME cli_smoke
+    COMMAND ${CMAKE_COMMAND}
+        -DCALC=$<TARGET_FILE:calc>
+        -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/cli_smoke
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cli_smoke.cmake)

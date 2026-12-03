@@ -34,8 +34,8 @@
 | ID | 任务 | 完成标准 | 学到 |
 |---|---|---|---|
 | T0.1 | 关闭 GitDoc；停止跟踪 `main` 和 `main.dSYM`，保留本地文件 | 已完成（提交 2c30f70）| `.gitignore`、`git rm --cached` |
-| T0.2 | CMake + 预设 + Catch2 + CTest | `cmake --preset dev`、`cmake --build --preset dev`、`ctest --preset dev` 全部成功 | target、PUBLIC/PRIVATE、FetchContent、presets |
-| T0.3 | 警告选项；UBSan 和 ASan 预设 | 本机 `ubsan` 预设下测试全部通过 | 编译选项、sanitizer |
+| T0.2 | CMake + 预设 + Catch2 + CTest | `cmake --preset debug`、`cmake --build --preset debug`、`ctest --preset debug` 全部成功 | target、PUBLIC/PRIVATE、FetchContent、presets |
+| T0.3 | 警告选项；`.clang-format`；UBSan 和 ASan 预设 | 本机 `ubsan` 预设下测试全部通过 | 编译选项、sanitizer |
 | T0.4 | GitHub Actions CI | 推送后在 GitHub 上看到运行成功才算完成；在此之前只能说“已配置” | 持续集成 |
 
 ### M1 从输入到保存再到恢复

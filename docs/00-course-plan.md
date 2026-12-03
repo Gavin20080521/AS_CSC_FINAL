@@ -126,10 +126,10 @@
 | `docs/proposal.md` | p5 | 未创建 |
 | `docs/design.md` + 两张流程图 + `docs/diagrams/` | p6 | 未创建 |
 | `docs/progress.md` | p8 | 未创建 |
-| `docs/tests.md` + `docs/evidence/` | p9 | 未创建 |
-| README（工具、安装与启动、限制、AI 声明、`final-submission` 链接） | p11、p15 | 只有一行标题 |
+| `docs/tests.md` + `docs/evidence/` | p9 | `tests.md` 已创建：首个闭环的手动检查步骤，结果栏等你亲自填写；`docs/evidence/` 未创建 |
+| README（工具、安装与启动、限制、AI 声明、`final-submission` 链接） | p11、p15 | 已写构建、运行、限制和 AI 声明；`final-submission` 链接到最终提交时再加 |
 | W1–W5 | p5、p11 | 文档提议（草案，未经认可）；均未实现 |
-| 首个运行闭环 | — | 文档提议（本轮实现） |
+| 首个运行闭环 | — | 计算部分：代码已实现，本机自动测试已通过（2026-12-03）；保存与恢复：未实现；你尚未实测 |
 | 两轮用户测试与改进 | p9、p11 | 未开始 |
 | 公开仓库 | p1、p11 | 是公开仓库（2026-12-03 用 `gh` 查询） |
 | 有意义的提交 | p10 | `main` 上共 13 个提交，其中 11-02 的 8 个提交消息只是时间戳（看起来是 GitDoc 自动提交），按 p10 很可能不计为“有意义”（由老师判断） |

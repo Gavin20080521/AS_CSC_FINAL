@@ -1,0 +1,35 @@
+#pragma once
+
+#include <cstddef>
+#include <iosfwd>
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "calc/expr/error.hpp"
+
+namespace calc::cli {
+
+struct InputLine {
+    std::string text;        // the line without its line break; at most `limit` bytes are kept
+    std::size_t length = 0;  // the full length of the line, which can exceed text.size()
+};
+
+// Reads the next line from `in`. Keeps at most `limit` bytes, so one huge line cannot use
+// unbounded memory; the rest of the line is only counted. Removes a trailing '\r' (from
+// Windows line endings). Returns std::nullopt at the end of the input.
+std::optional<InputLine> read_line(std::istream& in, std::size_t limit);
+
+// The two lines printed under an error message: the input, and ^ marks under the part of
+// it that the error is about. Tabs are copied so that the marks line up in a terminal.
+std::string error_marker(std::string_view input, expr::Span span);
+
+struct Options {
+    bool show_prompt = false;  // print "> " before reading each line (useful in a terminal)
+};
+
+// Runs the read-evaluate-print loop until :quit or the end of the input.
+// Returns the process exit code.
+int run_repl(std::istream& in, std::ostream& out, const Options& options);
+
+}  // namespace calc::cli
