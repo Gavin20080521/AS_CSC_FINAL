@@ -1,23 +1,34 @@
 // Tests for the read-evaluate-print loop, driven through string streams.
 
 #include <catch2/catch_test_macros.hpp>
+#include <filesystem>
 #include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
 
 #include "repl.hpp"
+#include "test_files.hpp"
 
 using namespace calc;
+using calc::testing::TempDir;
 
 namespace {
 
-std::string run(const std::string& input) {
+// Runs the loop on `input`, with the session saved in `file`.
+std::string run(const std::string& input, const std::filesystem::path& file) {
     std::istringstream in(input);
     std::ostringstream out;
+    session::Session session = session::Session::open(file);
     const cli::Options options;  // no prompt, as when input comes from a file
-    CHECK(cli::run_repl(in, out, options) == 0);
+    CHECK(cli::run_repl(in, out, session, options) == 0);
     return out.str();
+}
+
+// Runs the loop on `input`, starting with no saved calculations.
+std::string run(const std::string& input) {
+    const TempDir dir;
+    return run(input, dir.path() / "session.txt");
 }
 
 bool contains(const std::string& text, std::string_view part) {
@@ -48,6 +59,7 @@ TEST_CASE("REPL: commands and blank lines") {
     CHECK_FALSE(contains(run("1+1\n:quit\n2+2\n"), "= 4"));
     CHECK_FALSE(contains(run(":q\n2+2\n"), "= 4"));
     CHECK(contains(run(":help\n"), ":quit"));
+    CHECK(contains(run(":history\n"), "No calculations yet.\n"));
 
     const std::string unknown = run(":bogus\n3*3\n");
     CHECK(contains(unknown, "Error: Unknown command ':bogus'. Type :help to see the commands.\n"));
@@ -99,4 +111,62 @@ TEST_CASE("error_marker points at the error") {
                             {1, 3}) ==
           "  2\xC3\x97"
           "3\n   ^\n");
+}
+
+TEST_CASE("REPL: the history is saved and restored after a restart") {
+    const TempDir dir;
+    const std::filesystem::path file = dir.path() / "session.txt";
+    const std::string first = run("1+2*3\n1+2 junk\n(1+2)*3\n:history\n", file);
+    CHECK(contains(first, "Calculations will be saved in '" + file.string() + "'.\n"));
+    CHECK(contains(first, "  1. 1+2*3 = 7\n  2. (1+2)*3 = 9\n"));
+
+    const std::string second = run(":history\n2*(3+4)\n", file);
+    CHECK(contains(
+        second, "Restored 2 calculations from '" + file.string() + "' (:history lists them).\n"));
+    CHECK(contains(second, "  1. 1+2*3 = 7\n  2. (1+2)*3 = 9\n"));
+
+    const std::string third = run(":history\n", file);
+    CHECK(contains(third, "Restored 3 calculations"));
+    CHECK(contains(third, "  3. 2*(3+4) = 14\n"));
+}
+
+TEST_CASE("REPL: a damaged session file is kept until :recover") {
+    const TempDir dir;
+    const std::filesystem::path file = dir.path() / "session.txt";
+    const std::string damaged = "calc-session 1\n7\t1+2*3\n8\t(1+2)*3\nend 2\n";
+    calc::testing::write_file(file, damaged);
+
+    const std::string warned = run("4*4\n", file);
+    CHECK(contains(warned, "Warning: the session file '" + file.string() +
+                               "' cannot be used (line 3: the result does not match the "
+                               "expression).\n"));
+    CHECK(contains(warned, "  :recover  to keep the 1 calculation from the file"));
+    CHECK(contains(warned, "= 16\n"));
+    CHECK(contains(warned, "Not saved: 1 calculation from this run"));
+    CHECK(calc::testing::read_file(file) == damaged);
+
+    const std::string recovered = run("5*5\n:recover\n:history\n", file);
+    CHECK(contains(recovered, "The damaged file is now '" + file.string() + ".damaged-1'.\n"));
+    CHECK(contains(recovered,
+                   "Saved 2 calculations in '" + file.string() + "'; saving is on again.\n"));
+    CHECK(contains(recovered, "  1. 1+2*3 = 7\n  2. 5*5 = 25\n"));
+    CHECK_FALSE(contains(recovered, "Not saved"));
+    CHECK(contains(run(":history\n", file), "Restored 2 calculations"));
+}
+
+TEST_CASE("REPL: :recover and :reset when the file is fine") {
+    const std::string out = run(":recover\n:reset\n1+1\n");
+    CHECK(contains(out,
+                   "Error: The session file is fine. :recover is only for a file that "
+                   "cannot be used.\n"));
+    CHECK(contains(out,
+                   "Error: The session file is fine. :reset is only for a file that "
+                   "cannot be used.\n"));
+    CHECK(contains(out, "= 2\n"));
+}
+
+TEST_CASE("REPL: a failed save is reported after the result") {
+    const TempDir dir;
+    const std::string out = run("1+1\n", dir.path() / "missing-folder" / "session.txt");
+    CHECK(contains(out, "= 2\nWarning: not saved: cannot create '"));
 }

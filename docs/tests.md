@@ -26,6 +26,10 @@ Start the program from the repository root with `build/debug/apps/cli/calc`. Typ
 and press Enter. For commands that pipe text into the program, run them in Terminal from the
 repository root.
 
+Successful calculations are saved in `calc-session.txt` in the current folder (Git ignores this
+file in the repository root). Checks L9 to L12 use their own files inside `build/`, so that they
+start from a known state; delete those files before running a check again.
+
 | ID | Purpose | Starting condition | Steps | Expected result |
 |---|---|---|---|---|
 | L1 | Precedence and parentheses | Program just started | Type `1+2*3`, then `(1+2)*3` | `= 7`, then `= 9` |
@@ -36,6 +40,10 @@ repository root.
 | L6 | Continue after an error | Program running | Type `1/0`, then `2*(3+4)` | The error, then `= 14` |
 | L7 | Input length limit | Terminal at the repository root | Run `python3 -c "print('1'*1001); print('7*6')" \| build/debug/apps/cli/calc` | `Error: Input is too long: 1001 characters (the limit is 1000)`, then `= 42` |
 | L8 | Nesting and operator limits | Terminal at the repository root | Run `python3 -c "print('('*65+'1'+')'*65); print('1'+'+1'*257); print('('*64+'1'+')'*64)" \| build/debug/apps/cli/calc` | `Too deeply nested...`, then `Too many operators...`, then `= 1` |
+| L9 | History restored after a restart | No file `build/l9.txt` | Run `build/debug/apps/cli/calc --session build/l9.txt`. Type `1+2*3`, `(1+2)*3`, `1+2 junk`, then `:quit`. Run the same command again and type `:history` | First run: `Calculations will be saved in 'build/l9.txt'.` Second run: `Restored 2 calculations from 'build/l9.txt' (:history lists them).`, then `  1. 1+2*3 = 7` and `  2. (1+2)*3 = 9` (the line with `junk` is not saved) |
+| L10 | A damaged session file is not changed | No files `build/l10*` | Run `printf 'calc-session 1\n7\t1+2*3\n8\t(1+2)*3\nend 2\n' > build/l10.txt` and `cp build/l10.txt build/l10-copy.txt` (line 3 has a wrong result: 8 instead of 9). Run `build/debug/apps/cli/calc --session build/l10.txt`, type `4*4`, then `:quit`. Then run `cmp build/l10.txt build/l10-copy.txt` | A warning that the file `cannot be used (line 3: the result does not match the expression)`, with `:recover` and `:reset` explained; `= 16`; on exit `Not saved: 1 calculation from this run...`; `cmp` prints nothing (the file is unchanged) |
+| L11 | `:recover` keeps the good part and a copy of the damaged file | L10 done | Run `build/debug/apps/cli/calc --session build/l10.txt`, type `5*5`, `:recover`, `:history`, `:quit`. Then run `cmp build/l10.txt.damaged-1 build/l10-copy.txt`. Start the program again with the same command and type `:history` | `The damaged file is now 'build/l10.txt.damaged-1'.` and `Saved 2 calculations in 'build/l10.txt'; saving is on again.`; history `1+2*3 = 7`, `5*5 = 25`; `cmp` prints nothing; the next start restores 2 calculations |
+| L12 | `:reset` keeps only this run | No files `build/l12*` | Run `printf 'hello\n' > build/l12.txt`. Run `build/debug/apps/cli/calc --session build/l12.txt`, type `3*3`, `:reset`, `:quit`. Then run `cat build/l12.txt.damaged-1` | A warning that the file cannot be used (`line 1 is not 'calc-session 1'`); `The damaged file is now 'build/l12.txt.damaged-1'.` and `Saved 1 calculation in 'build/l12.txt'...`; `cat` prints `hello` |
 
 ## Results
 

@@ -6,8 +6,9 @@ calculator; the course version will be a smaller product (see `docs/00-course-pl
 
 **Current state (2026-12-03): the first runnable loop.** The program reads arithmetic
 expressions, evaluates them or explains what is wrong, and keeps going after an error.
-The course checks W1–W5 are not implemented yet; their wording still needs the teacher's
-approval.
+Successful calculations are saved and restored the next time the program starts, and a
+damaged save file is never overwritten. The course checks W1–W5 are not implemented yet;
+their wording still needs the teacher's approval.
 
 ## Requirements
 
@@ -30,13 +31,15 @@ ctest --preset debug
 build/debug/apps/cli/calc
 ```
 
-Type an expression and press Enter. `:help` lists the commands; `:quit` (or Ctrl-D) exits.
+Type an expression and press Enter. `:history` lists the saved calculations, `:help` lists
+the commands, and `:quit` (or Ctrl-D) exits.
 
 Example, with the input piped in from a file instead of typed:
 
 ```text
 $ printf '1+2*3\n1+2 junk\n1/0\n(1+2)*3\n' | build/debug/apps/cli/calc
 Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in 'calc-session.txt'.
 = 7
 Error: Unexpected text 'junk'
   1+2 junk
@@ -46,6 +49,29 @@ Error: Division by zero
     ^
 = 9
 ```
+
+The second line is different when `calc-session.txt` already exists: then the program says how
+many calculations it restored.
+
+## Saving and restoring
+
+- After every successful calculation, the history is saved in `calc-session.txt` in the
+  current folder. `--session FILE` chooses another file. Errors are not saved.
+- When the program starts, it restores the history from that file; `:history` lists it.
+- The file is plain text, with a tab between each result and its expression:
+
+  ```text
+  calc-session 1
+  7	1+2*3
+  9	(1+2)*3
+  end 2
+  ```
+
+- The file is checked when it is read, which includes calculating every expression again. If
+  anything is wrong, the program says what, leaves the file unchanged, and saves nothing until
+  you type `:recover` (keep the calculations that passed the checks, plus the new ones) or
+  `:reset` (keep only the new ones). Both first rename the damaged file to
+  `calc-session.txt.damaged-1` (or the next unused number), so it is never overwritten.
 
 ## What the calculator accepts
 
@@ -61,6 +87,8 @@ Error: Division by zero
 - At most 1000 characters in one line.
 - At most 64 levels of parentheses and minus signs.
 - At most 256 operators in one expression.
+- At most 100 calculations in the history; the oldest is dropped. A session file larger than
+  1 MiB is treated as damaged.
 - Results are IEEE 754 doubles shown with up to 10 significant digits. Division by zero,
   overflow and numbers outside the range of a double are reported as errors.
 
@@ -75,6 +103,7 @@ Error: Division by zero
 
 ```
 libs/expr/     lexer, parser, syntax tree, evaluator, number formatting (library calc_expr)
+libs/session/  history, session file, recovery from a damaged file (library calc_session)
 apps/cli/      the read-evaluate-print loop (library calc_repl) and the calc program
 tests/         Catch2 unit tests and a script that runs the real program
 docs/          planning notes, test record, small experiments

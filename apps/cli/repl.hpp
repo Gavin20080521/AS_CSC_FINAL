@@ -7,6 +7,7 @@
 #include <string_view>
 
 #include "calc/expr/error.hpp"
+#include "calc/session/session.hpp"
 
 namespace calc::cli {
 
@@ -28,8 +29,9 @@ struct Options {
     bool show_prompt = false;  // print "> " before reading each line (useful in a terminal)
 };
 
-// Runs the read-evaluate-print loop until :quit or the end of the input.
-// Returns the process exit code.
-int run_repl(std::istream& in, std::ostream& out, const Options& options);
+// Runs the read-evaluate-print loop until :quit or the end of the input. Calculations go
+// through `session`, which keeps the history and saves it. Returns the process exit code.
+int run_repl(std::istream& in, std::ostream& out, session::Session& session,
+             const Options& options);
 
 }  // namespace calc::cli

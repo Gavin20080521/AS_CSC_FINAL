@@ -31,6 +31,7 @@ function(calc_enable_warnings target)
 endfunction()
 
 add_subdirectory(libs/expr)
+add_subdirectory(libs/session)
 add_subdirectory(apps/cli)
 
 # The tests download Catch2 on the first configure. Configure with -DBUILD_TESTING=OFF to

@@ -1,5 +1,6 @@
-# Runs the real calc program with piped input and checks what it prints.
+# Runs the real calc program with piped input and checks what it prints and what it saves.
 # CTest calls it as: cmake -DCALC=<program> -DWORK_DIR=<scratch directory> -P cli_smoke.cmake
+# The program runs inside WORK_DIR, so its default session file is WORK_DIR/calc-session.txt.
 
 foreach(variable CALC WORK_DIR)
     if(NOT DEFINED ${variable})
@@ -17,6 +18,7 @@ function(run_calc input expected_exit_code output_variable)
     execute_process(
         COMMAND "${CALC}" ${ARGN}
         INPUT_FILE "${WORK_DIR}/input.txt"
+        WORKING_DIRECTORY "${WORK_DIR}"
         OUTPUT_VARIABLE output
         ERROR_VARIABLE errors
         RESULT_VARIABLE exit_code
@@ -37,6 +39,14 @@ function(expect_contains text part)
     endif()
 endfunction()
 
+# Fails unless the file at `path` contains exactly `expected`.
+function(expect_file path expected)
+    file(READ "${path}" actual)
+    if(NOT actual STREQUAL expected)
+        message(FATAL_ERROR "${path} contains:\n${actual}\nexpected:\n${expected}")
+    endif()
+endfunction()
+
 # 1. Results, errors, and results after errors.
 run_calc("1+2*3\n(1+2)*3\n1+2 junk\n1/0\n2*(3+4)\n:quit\n" 0 out)
 expect_contains("${out}" "= 7\n")
@@ -45,10 +55,35 @@ expect_contains("${out}" "Error: Unexpected text 'junk'")
 expect_contains("${out}" "Error: Division by zero")
 expect_contains("${out}" "= 14\n")
 
-# 2. Command-line options.
+# 2. Only the successful calculations were saved, and a restart restores them.
+expect_file("${WORK_DIR}/calc-session.txt"
+    "calc-session 1\n7\t1+2*3\n9\t(1+2)*3\n14\t2*(3+4)\nend 3\n")
+run_calc(":history\n" 0 out)
+expect_contains("${out}" "Restored 3 calculations from 'calc-session.txt'")
+expect_contains("${out}" "  1. 1+2*3 = 7\n  2. (1+2)*3 = 9\n  3. 2*(3+4) = 14\n")
+
+# 3. A damaged session file is left unchanged; :recover keeps a copy and its good part.
+set(damaged "calc-session 1\n7\t1+2*3\n8\t(1+2)*3\nend 2\n")
+file(WRITE "${WORK_DIR}/damaged.txt" "${damaged}")
+run_calc("4*4\n" 0 out --session damaged.txt)
+expect_contains("${out}" "cannot be used (line 3: the result does not match the expression)")
+expect_contains("${out}" "= 16\n")
+expect_contains("${out}" "Not saved: 1 calculation from this run")
+expect_file("${WORK_DIR}/damaged.txt" "${damaged}")
+
+run_calc("5*5\n:recover\n" 0 out --session damaged.txt)
+expect_contains("${out}" "The damaged file is now 'damaged.txt.damaged-1'")
+expect_file("${WORK_DIR}/damaged.txt.damaged-1" "${damaged}")
+run_calc(":history\n" 0 out --session damaged.txt)
+expect_contains("${out}" "Restored 2 calculations from 'damaged.txt'")
+expect_contains("${out}" "  1. 1+2*3 = 7\n  2. 5*5 = 25\n")
+
+# 4. Command-line options.
 run_calc("" 0 out --help)
 expect_contains("${out}" "Usage: calc")
 run_calc("" 2 out --no-such-option)
 expect_contains("${out}" "unknown option '--no-such-option'")
+run_calc("" 2 out --session)
+expect_contains("${out}" "--session needs a file name")
 
 message(STATUS "cli_smoke passed")

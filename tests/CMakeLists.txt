@@ -14,8 +14,9 @@ FetchContent_MakeAvailable(Catch2)
 add_executable(calc_tests
     expr_tests.cpp
     repl_tests.cpp
+    session_tests.cpp
 )
-target_link_libraries(calc_tests PRIVATE calc_repl calc_expr Catch2::Catch2WithMain)
+target_link_libraries(calc_tests PRIVATE calc_repl calc_session calc_expr Catch2::Catch2WithMain)
 calc_enable_warnings(calc_tests)
 
 # The whole Catch2 program is one CTest test; on failure CTest shows Catch2's report of

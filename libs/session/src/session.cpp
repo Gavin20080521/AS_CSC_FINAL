@@ -1,0 +1,174 @@
+#include "calc/session/session.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <fstream>
+#include <ios>
+#include <system_error>
+#include <utility>
+
+#include "calc/expr/evaluator.hpp"
+
+namespace calc::session {
+namespace {
+
+namespace fs = std::filesystem;
+
+constexpr int kMaxBackups = 1000;  // "<file>.damaged-1" to "<file>.damaged-1000"
+
+// Keeps only the newest kMaxHistory entries.
+void drop_oldest(std::vector<Entry>& entries) {
+    if (entries.size() > kMaxHistory) {
+        const auto excess = static_cast<std::ptrdiff_t>(entries.size() - kMaxHistory);
+        entries.erase(entries.begin(), entries.begin() + excess);
+    }
+}
+
+// Reads the whole file, or says why it cannot be used.
+std::expected<std::string, std::string> read_file(const fs::path& path) {
+    std::error_code error;
+    if (!fs::is_regular_file(path, error)) {
+        if (error) return std::unexpected("the file cannot be checked: " + error.message());
+        return std::unexpected("the path is not a regular file");
+    }
+    const std::uintmax_t size = fs::file_size(path, error);
+    if (error) return std::unexpected("the file cannot be checked: " + error.message());
+    if (size > kMaxFileSize) return std::unexpected("the file is larger than 1 MiB");
+
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return std::unexpected("the file cannot be opened for reading");
+    std::string text(static_cast<std::size_t>(size), '\0');
+    in.read(text.data(), static_cast<std::streamsize>(size));
+    if (in.gcount() != static_cast<std::streamsize>(size)) {
+        return std::unexpected("the file could not be read completely");
+    }
+    return text;
+}
+
+// Writes `text` to "<path>.tmp", then renames that file to `path`. Renaming replaces the
+// old file in one step, so after a crash there is either the old file or the new one,
+// never a mix of the two. (There is no fsync, so a power cut can still lose the last save.)
+std::expected<void, std::string> write_whole_file(const fs::path& path, std::string_view text) {
+    fs::path temporary = path;
+    temporary += ".tmp";
+    std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+    if (!out) return std::unexpected(std::format("cannot create '{}'", temporary.string()));
+    out.write(text.data(), static_cast<std::streamsize>(text.size()));
+    out.close();
+
+    std::error_code error;
+    if (!out) {
+        fs::remove(temporary, error);
+        return std::unexpected(std::format("cannot write '{}'", temporary.string()));
+    }
+    fs::rename(temporary, path, error);
+    if (error) {
+        const std::string reason = error.message();
+        fs::remove(temporary, error);
+        return std::unexpected(std::format("cannot replace '{}': {}", path.string(), reason));
+    }
+    return {};
+}
+
+// The first "<path>.damaged-N" (N = 1, 2, ...) that does not exist yet.
+std::expected<fs::path, std::string> unused_backup_name(const fs::path& path) {
+    for (int n = 1; n <= kMaxBackups; ++n) {
+        fs::path candidate = path;
+        candidate += std::format(".damaged-{}", n);
+        std::error_code error;
+        const bool exists = fs::exists(candidate, error);
+        if (error) {
+            return std::unexpected(
+                std::format("cannot check '{}': {}", candidate.string(), error.message()));
+        }
+        if (!exists) return candidate;
+    }
+    return std::unexpected(
+        std::format("there are already {} backups of '{}'", kMaxBackups, path.string()));
+}
+
+}  // namespace
+
+Session Session::open(std::filesystem::path path) {
+    Session session;
+    session.path_ = std::move(path);
+
+    std::error_code error;
+    if (fs::status(session.path_, error).type() == fs::file_type::not_found) {
+        return session;  // nothing saved yet: a new, empty session
+    }
+    // Everything else, including an error while checking the path, goes through read_file.
+    Parsed parsed;
+    if (std::expected<std::string, std::string> text = read_file(session.path_)) {
+        parsed = parse_text(*text);
+    } else {
+        parsed.problem = text.error();
+    }
+
+    if (parsed.problem) {
+        session.paused_ = true;  // never write over a file that failed the checks
+        session.problem_ = std::move(*parsed.problem);
+        session.recoverable_ = std::move(parsed.entries);
+    } else {
+        session.history_ = std::move(parsed.entries);
+        session.restored_count_ = session.history_.size();
+    }
+    return session;
+}
+
+Calculation Session::calculate(std::string_view input) {
+    Calculation calculation{expr::evaluate_text(input), std::nullopt};
+    if (!calculation.value) return calculation;  // errors are not added to the history
+
+    history_.push_back(Entry{std::string(input), *calculation.value});
+    drop_oldest(history_);
+    if (!paused_) {
+        if (std::expected<void, std::string> saved = save(); !saved) {
+            calculation.save_error = saved.error();
+        }
+    }
+    return calculation;
+}
+
+std::expected<std::filesystem::path, std::string> Session::recover() {
+    std::vector<Entry> entries = recoverable_;
+    entries.insert(entries.end(), history_.begin(), history_.end());
+    return move_damaged_file_and_save(std::move(entries));
+}
+
+std::expected<std::filesystem::path, std::string> Session::reset() {
+    return move_damaged_file_and_save(history_);
+}
+
+std::expected<void, std::string> Session::save() const {
+    return write_whole_file(path_, to_text(history_));
+}
+
+std::expected<std::filesystem::path, std::string> Session::move_damaged_file_and_save(
+    std::vector<Entry> entries) {
+    if (!paused_) return std::unexpected("the session file is not damaged");
+
+    const std::expected<fs::path, std::string> backup = unused_backup_name(path_);
+    if (!backup) return std::unexpected(backup.error());
+    std::error_code error;
+    fs::rename(path_, *backup, error);
+    if (error) {
+        return std::unexpected(std::format("cannot rename '{}' to '{}': {}", path_.string(),
+                                           backup->string(), error.message()));
+    }
+
+    // The damaged file is kept under its new name, so from now on saving is safe again.
+    paused_ = false;
+    problem_.clear();
+    recoverable_.clear();
+    history_ = std::move(entries);
+    drop_oldest(history_);
+    if (std::expected<void, std::string> saved = save(); !saved) {
+        return std::unexpected(std::format("the damaged file is now '{}', but saving failed: {}",
+                                           backup->string(), saved.error()));
+    }
+    return *backup;
+}
+
+}  // namespace calc::session

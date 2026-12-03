@@ -1,10 +1,11 @@
 # 04 · 首个闭环：设计与关键代码
 
-> 状态：v0.1 · 2026-12-03
+> 状态：v0.2 · 2026-12-03
 > 规则编号（R1–R9、S1–S5、N1–N6）见 [01 文档 §3](01-requirements.md#3-需求里没写但必须先定下来的事)；模块划分见 [02 文档 §2](02-architecture.md#2-首个闭环的模块)。
 >
 > **修订记录**
-> - 2026-12-03 v0.1：计算部分（输入 → 求值或报错 → 继续）。保存与恢复在下一个提交加入。
+> - 2026-12-03 v0.1：计算部分（输入 → 求值或报错 → 继续）。
+> - 2026-12-03 v0.2：加入保存与恢复（§3.4、§4.8、§4.9），更新 REPL 的行号、测试和已知限制。
 
 ## 1. 这一部分做了什么
 
@@ -15,7 +16,9 @@
 3. 必须消费完整个输入；
 4. 求值成功就显示结果，失败就给出明确的错误，并标出位置；
 5. 出错之后继续接受下一条输入；
-6. 超长输入、过深的嵌套、过长的运算链都受到限制。
+6. 每次计算成功后保存历史记录，下次启动时恢复；
+7. 存档损坏时不改动它，并给出两种恢复办法；
+8. 超长输入、过深的嵌套、过长的运算链都受到限制。
 
 它只是课程产品的基础，**不等于完成了 W1–W5 中的任何一条**。
 
@@ -42,6 +45,8 @@ build/debug/apps/cli/calc
 - 第一次配置时，CMake 会从 GitHub 下载测试框架 Catch2 v3.16.1（按 SHA-256 校验）。没有网络时，可以加 `-DBUILD_TESTING=OFF` 只构建程序。
 - 在终端里运行时，每行前面有提示符 `> `；输入来自文件或管道时不显示提示符。
 - 退出：`:quit`、`:q`，或者按 Ctrl-D。
+- 历史记录默认保存在**当前目录**的 `calc-session.txt`。`--session 文件名` 可以换一个文件，例如 `build/debug/apps/cli/calc --session build/my-session.txt`。仓库根目录下的 `calc-session.txt*` 已写进 `.gitignore`，不会被提交。
+- 命令：`:history` 列出历史记录，`:help`，`:quit`。`:recover` 和 `:reset` 只在存档损坏时有用（§3.4）。
 
 ## 3. 设计
 
@@ -83,6 +88,47 @@ Number(2) Star LParen Number(3) Plus Number(4) RParen Minus Number(5) Slash Numb
 | 运算符个数 | 256 个 | `1+1+…+1` 不需要括号，却会生成很深的左偏树，同样让递归变深 |
 
 测试里专门检查了“刚好在上限”和“超过上限一点”两种情况，还检查了 10 万层括号只报错、不崩溃。
+
+### 3.4 保存与恢复
+
+**存档格式**（02 文档 D14）。例如计算过 `1+2*3` 和 `(1+2)*3` 之后，文件内容是（中间两行的空白是一个制表符）：
+
+```
+calc-session 1
+7	1+2*3
+9	(1+2)*3
+end 2
+```
+
+- 第一行是格式名和版本号；中间每行一条记录：精确的结果、一个制表符、输入的算式；最后一行是记录的条数。每一行都以换行符结尾。
+- 为什么用纯文本：可以直接用文本编辑器打开检查，也方便故意改坏它来测试恢复办法。
+- 结果用 `format_exact()` 写出，读回来是完全相同的 `double`（§4.6）。
+- 算式里可能有制表符（规则 R2），结果里不会有，所以只按**第一个**制表符切开。
+- 最后一行的条数用来发现被截断的文件：文件只剩前一部分时，`end` 行要么没有，要么条数对不上；如果只少了最后的换行符，换行符的检查会发现。
+
+**读取时的检查**：格式、条数、换行符、每个结果是不是合法的数字，并且把每条算式**重新计算一遍**，结果必须和保存的完全相同。任何一项不符合，整个文件就算作损坏。重新计算能发现被改过的结果；代价是以后如果计算规则变了（例如修正了某个错误），旧存档里受影响的记录也会被判为损坏，到那时要提升格式的版本号，并写转换旧存档的代码。
+
+**保存**：每次计算成功后，把整个历史写进 `<存档>.tmp`，再把它改名为 `<存档>`。在 macOS 和 Linux 上，改名会一步替换掉旧文件（POSIX `rename` 的规定 [公认]），所以程序在保存中途崩溃时，留下的要么是旧文件，要么是新文件，不会是写了一半的文件。没有调用 fsync，断电时最后一次保存可能丢失（01 文档 §3.7）。
+
+**启动时的三种情况**：
+
+```
+Session::open(file)
+  |- the file does not exist --> empty history; saving on (the file appears after the first calculation)
+  |- every check passes -------> history restored; saving on
+  '- any problem --------------> the file is not touched; saving paused; a warning names the problem
+                                   | the user types :recover or :reset
+                                   v
+                        rename the file to <file>.damaged-N (the smallest unused N)
+                        (if renaming fails: still paused, nothing has changed)
+                                   v
+                        write the new file; saving on again
+```
+
+- `:recover` 保留损坏文件里**单独通过检查**的记录，后面接上本次运行的记录；`:reset` 只保留本次运行的记录。
+- 两种办法都先改名备份。`N` 从 1 开始找第一个没被占用的编号，所以已有的备份也不会被覆盖。
+- 如果不选，本次运行照常计算，只是不保存；退出时会提示有几条没有保存。
+- 历史最多 100 条，超出时删除最旧的一条；超过 1 MiB 的文件直接算作损坏（01 文档 §3.6）。
 
 ## 4. 关键代码导读
 
@@ -136,26 +182,54 @@ Number(2) Star LParen Number(3) Plus Number(4) RParen Minus Number(5) Slash Numb
 
 ### 4.7 REPL
 
-- [repl.cpp:53](../apps/cli/repl.cpp#L53) `read_line()`：一个字符一个字符地读，最多保存 1000 字节，超出的部分只计数。这样即使有人粘贴一行几百万字符的文本，内存占用也有上限。行尾的 `\r` 会被去掉。
-- [repl.cpp:97](../apps/cli/repl.cpp#L97)：先检查长度。超长的行没有被完整保存，所以只报告长度，不回显内容。
-- [repl.cpp:113](../apps/cli/repl.cpp#L113)：出错时打印错误和标记，然后循环继续读下一行。这就是“出错后继续接受输入”。
-- [repl.cpp:73](../apps/cli/repl.cpp#L73) `error_marker()`：在错误位置下方画 `^`。前面的制表符原样复制，这样在终端里能对齐。
+- [repl.cpp:116](../apps/cli/repl.cpp#L116) `read_line()`：一个字符一个字符地读，最多保存 1000 字节，超出的部分只计数。这样即使有人粘贴一行几百万字符的文本，内存占用也有上限。行尾的 `\r` 会被去掉。
+- [repl.cpp:163](../apps/cli/repl.cpp#L163)：先检查长度。超长的行没有被完整保存，所以只报告长度，不回显内容。
+- [repl.cpp:175](../apps/cli/repl.cpp#L175)：算式交给 `session.calculate()`，求值、记入历史、保存都在里面完成。REPL 只负责打印：出错时（[repl.cpp:177](../apps/cli/repl.cpp#L177)）打印错误和标记，然后循环继续读下一行，这就是“出错后继续接受输入”；保存失败时（[repl.cpp:181](../apps/cli/repl.cpp#L181)）在结果后面加一行警告。
+- [repl.cpp:136](../apps/cli/repl.cpp#L136) `error_marker()`：在错误位置下方画 `^`。前面的制表符原样复制，这样在终端里能对齐。
+- [repl.cpp:49](../apps/cli/repl.cpp#L49) `print_session_status()`：启动时说明存档的情况：新建、恢复了几条，或者损坏的原因和两种恢复办法。
+- [repl.cpp:81](../apps/cli/repl.cpp#L81) `recover_or_reset()`：`:recover` 和 `:reset`；存档没有损坏时只报错，什么也不做。
+- [repl.cpp:187](../apps/cli/repl.cpp#L187)：退出时如果还在暂停保存，提示有几条计算没有保存。
+
+### 4.8 存档格式：[session_file.cpp](../libs/session/src/session_file.cpp)
+
+这里只有纯函数：文字进，文字或检查结果出，不读写文件，所以测试它不需要真的文件。
+
+- [session_file.cpp:36](../libs/session/src/session_file.cpp#L36) `to_text()`：历史 → 存档的文字。
+- [session_file.cpp:49](../libs/session/src/session_file.cpp#L49) `parse_text()`：存档的文字 → 记录和“第一个问题”。它**发现问题后继续检查**：只记下第一个问题（报告给用户），但把每条单独通过检查的记录都留下来，`:recover` 用的就是这些记录。
+- [session_file.cpp:77](../libs/session/src/session_file.cpp#L77)：最后一行以 `end` 开头，才把它当作条数行；第一行和最后一行之间的都是记录。
+- [session_file.cpp:17](../libs/session/src/session_file.cpp#L17) `parse_entry()`：检查一条记录。[session_file.cpp:30](../libs/session/src/session_file.cpp#L30) 是重新计算后的**精确比较**：存档保存的是精确值，差一位也说明这一行被改过。
+
+### 4.9 Session：保存、恢复和损坏处理：[session.cpp](../libs/session/src/session.cpp)
+
+- [session.cpp:93](../libs/session/src/session.cpp#L93) `Session::open()`：文件不存在就是新的空会话（[session.cpp:98](../libs/session/src/session.cpp#L98)）；否则读入并检查，有任何问题就把 `paused_` 设为真（[session.cpp:110](../libs/session/src/session.cpp#L110)），从此不再写这个文件。
+- [session.cpp:120](../libs/session/src/session.cpp#L120) `calculate()`：求值失败就直接返回，什么也不记；成功就记入历史，删去超出 100 条的最旧记录，然后**只在没有暂停时**保存（[session.cpp:126](../libs/session/src/session.cpp#L126)）。
+- [session.cpp:52](../libs/session/src/session.cpp#L52) `write_whole_file()`：先写 `.tmp`，再改名（[session.cpp:65](../libs/session/src/session.cpp#L65)）。
+- [session.cpp:148](../libs/session/src/session.cpp#L148) `move_damaged_file_and_save()`：`:recover` 和 `:reset` 共用的部分。先找一个没被占用的备份名（[session.cpp:75](../libs/session/src/session.cpp#L75)），改名（[session.cpp:155](../libs/session/src/session.cpp#L155)）成功之后才恢复保存；改名失败就返回错误，状态不变。
+- 文件操作的错误没有“输入中的位置”，所以不用 `expr::Error`，而是 `std::expected<..., std::string>`：错误就是一句给用户看的英文说明。
 
 ## 5. 测试
 
 | 测试 | 内容 |
 |---|---|
 | [tests/expr_tests.cpp](../tests/expr_tests.cpp) | R1–R5、R9、S1–S5、N2–N6 的每一条规则；三个上限的边界值；显示格式；精确格式的往返 |
-| [tests/repl_tests.cpp](../tests/repl_tests.cpp) | 出错后继续、命令、空行、超长行、`read_line` 的边界、错误标记的对齐 |
-| [tests/cli_smoke.cmake](../tests/cli_smoke.cmake) | 启动真实的 `calc` 程序，用管道输入一组算式，检查输出和退出码 |
+| [tests/repl_tests.cpp](../tests/repl_tests.cpp) | 出错后继续、命令、空行、超长行、`read_line` 的边界、错误标记的对齐；重启后的 `:history`、损坏存档的提示和 `:recover`、保存失败的警告 |
+| [tests/session_tests.cpp](../tests/session_tests.cpp) | 存档格式；结果的精确往返；13 种损坏各自报出的问题和留下的记录数；保存和重启恢复；100 条上限；损坏的文件不被改动；`:recover`、`:reset` 和备份编号；读不了的文件；保存失败；残留的 `.tmp` |
+| [tests/cli_smoke.cmake](../tests/cli_smoke.cmake) | 启动真实的 `calc` 程序：用管道输入一组算式，检查输出和退出码；检查存档的内容，再启动一次检查 `:history`；损坏的存档在运行后一字不差，`:recover` 后备份和原文件相同，再启动时恢复 |
+
+用到真实文件的测试，都在系统临时目录里建一个新文件夹（[tests/test_files.hpp](../tests/test_files.hpp) 的 `TempDir`），测试结束时删掉；`cli_smoke` 在 `build/<预设>/tests/cli_smoke/` 里运行。
 
 CTest 里一共两个测试：`unit_tests`（整个 Catch2 测试程序）和 `cli_smoke`。没有用 Catch2 的 `catch_discover_tests` 把每个测试用例单独登记，原因见 §6。
 
-为了确认测试真的会失败，2026-12-03 临时把 `* /` 的绑定力改成和 `+ -` 一样，重新构建后有 4 个测试失败，改回后全部通过。
+为了确认测试真的会失败，2026-12-03 临时把 `* /` 的绑定力改成和 `+ -` 一样，重新构建后有 4 个测试失败，改回后全部通过。同一天对存档做了三次同样的检查：保存时不管是否暂停；去掉重新计算后的比较；`:recover` 不先改名备份。每一次 `unit_tests` 和 `cli_smoke` 都失败，改回后全部通过。
 
 ## 6. 已知限制和未验证事项
 
 - **Linux 和 GCC 没有在本机验证**：CI 配置了 Ubuntu 上的构建和测试，但要在 GitHub 上看到它运行成功才算数。
-- **本机 ASan**：用本项目的 `asan` 预设（Apple clang 17）构建成功；直接运行 `build/asan/tests/calc_tests`，限时 30 秒，被强制结束，没有任何输出。这和 01 文档 §1 的观察一致，原因未确定。最初用 `catch_discover_tests` 时，构建过程会运行这个 ASan 测试程序来列出测试用例，它同样不结束，导致构建卡住（240 秒后被强制停止）；所以改成把整个测试程序登记为一个 CTest 测试，这样构建不再运行它，`ctest` 也有 120 秒的时间限制。
+- **本机 ASan**：用本项目的 `asan` 预设（Apple clang 17）构建成功；直接运行 `build/asan/tests/calc_tests`，限时 30 秒，被强制结束，没有任何输出。这和 01 文档 §1 的观察一致，原因未确定。加入存档功能后，又运行了 ASan 版的 `calc` 程序本身（输入 `1+2*3`，限时 20 秒），同样没有任何输出，被强制结束（退出码 142），所以问题不只出在 Catch2 测试程序上。最初用 `catch_discover_tests` 时，构建过程会运行这个 ASan 测试程序来列出测试用例，它同样不结束，导致构建卡住（240 秒后被强制停止）；所以改成把整个测试程序登记为一个 CTest 测试，这样构建不再运行它，`ctest` 也有 120 秒的时间限制。
 - 计算结果下溢时可能得到次正规数，显示的 10 位数字可能超过它实际的精度（01 文档 N5）。
 - 错误信息是英文的。
+- 存档没有文件锁：同时运行两个使用同一个存档的 `calc`，后保存的会覆盖先保存的。
+- 没有调用 fsync：断电时最后一次保存可能丢失。
+- 计算规则以后改变时，旧存档里受影响的记录会被判为损坏（§3.4）。
+- 暂停保存期间，如果损坏的文件被删除或改名，`:recover` 和 `:reset` 会因为改名失败而报错，要重启程序才能重新开始保存。
+- 保存与恢复只在 macOS 上测过；Linux 由 CI 测试，还没看到运行结果。
