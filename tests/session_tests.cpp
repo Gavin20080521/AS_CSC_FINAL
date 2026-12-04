@@ -1,11 +1,14 @@
 // Tests for the session file format, and for saving, restoring and recovering a session.
 
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
 #include <filesystem>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "calc/session/file_lock.hpp"
 #include "calc/session/session.hpp"
 #include "calc/session/session_file.hpp"
 #include "test_files.hpp"
@@ -96,7 +99,7 @@ TEST_CASE("Session: saved after each calculation and restored after a restart") 
     const fs::path file = dir.path() / "session.txt";
     {
         Session session = Session::open(file);
-        CHECK_FALSE(session.saving_paused());
+        CHECK(session.saving());
         CHECK(session.history().empty());
         CHECK_FALSE(fs::exists(file));  // opening never creates the file
 
@@ -109,7 +112,7 @@ TEST_CASE("Session: saved after each calculation and restored after a restart") 
         CHECK_FALSE(fs::exists(dir.path() / "session.txt.tmp"));
     }
     const Session restarted = Session::open(file);
-    CHECK_FALSE(restarted.saving_paused());
+    CHECK(restarted.saving());
     CHECK(restarted.restored_count() == 2);
     const std::vector<Entry> expected = {{"1+2*3", 7}, {"(1+2)*3", 9}};
     CHECK(restarted.history() == expected);
@@ -132,7 +135,7 @@ TEST_CASE("Session: a damaged file is not changed until :recover or :reset") {
     write_file(file, kDamaged);
 
     Session session = Session::open(file);
-    REQUIRE(session.saving_paused());
+    REQUIRE(session.damaged());
     CHECK(session.problem() == "line 3: the result does not match the expression");
     CHECK(session.recoverable_count() == 1);
     CHECK(session.history().empty());
@@ -142,7 +145,7 @@ TEST_CASE("Session: a damaged file is not changed until :recover or :reset") {
     CHECK_FALSE(calculation.save_error.has_value());  // saving is not even tried
     CHECK(session.history().size() == 1);
     CHECK(read_file(file) == kDamaged);
-    CHECK(Session::open(file).saving_paused());  // the next start finds the same problem
+    CHECK(Session::open(file).damaged());  // the next start finds the same problem
 }
 
 TEST_CASE("Session: :recover keeps the good old entries, then this run's") {
@@ -156,7 +159,7 @@ TEST_CASE("Session: :recover keeps the good old entries, then this run's") {
     REQUIRE(backup.has_value());
     CHECK(*backup == dir.path() / "session.txt.damaged-1");
     CHECK(read_file(*backup) == kDamaged);  // the damaged file is kept, byte for byte
-    CHECK_FALSE(session.saving_paused());
+    CHECK(session.saving());
     const std::vector<Entry> expected = {{"1+2*3", 7}, {"4*4", 16}};
     CHECK(session.history() == expected);
     CHECK(Session::open(file).history() == expected);
@@ -172,7 +175,7 @@ TEST_CASE("Session: :reset keeps only this run's, and never overwrites a backup"
     write_file(dir.path() / "session.txt.damaged-1", "an older backup\n");
     write_file(file, "not a session file\n");
     Session session = Session::open(file);
-    REQUIRE(session.saving_paused());
+    REQUIRE(session.damaged());
     CHECK(session.problem() == "line 1 is not 'calc-session 1'");
     REQUIRE(session.calculate("3*3").value == 9);
 
@@ -210,17 +213,20 @@ TEST_CASE("Session: a file that cannot be read counts as damaged") {
         write_file(file, "");
         CHECK(Session::open(file).problem() == "the file is empty");
     }
-    CHECK(Session::open(file).saving_paused());
+    CHECK(Session::open(file).damaged());
 }
 
 TEST_CASE("Session: a failed save is reported, and the calculation still counts") {
     TempDir dir;
-    Session session = Session::open(dir.path() / "no-such-folder" / "session.txt");
+    fs::create_directory(dir.path() / "session.txt.tmp");  // so the temporary file cannot be made
+    Session session = Session::open(dir.path() / "session.txt");
+    REQUIRE(session.saving());
     const Calculation calculation = session.calculate("1+1");
     CHECK(calculation.value == 2);
     REQUIRE(calculation.save_error.has_value());
     CHECK(calculation.save_error->starts_with("cannot create '"));
     CHECK(session.history().size() == 1);
+    CHECK(session.unsaved_count() == 1);
 }
 
 TEST_CASE("Session: a temporary file left over from a crash does not matter") {
@@ -231,4 +237,113 @@ TEST_CASE("Session: a temporary file left over from a crash does not matter") {
     REQUIRE(session.calculate("2+2").value == 4);
     CHECK(read_file(file) == "calc-session 1\n4\t2+2\nend 1\n");
     CHECK_FALSE(fs::exists(dir.path() / "session.txt.tmp"));
+}
+
+TEST_CASE("FileLock: only one lock on a file at a time") {
+    TempDir dir;
+    const fs::path path = dir.path() / "x.lock";
+    const fs::path other_path = dir.path() / "y.lock";
+    {
+        auto first = FileLock::acquire(path);
+        REQUIRE(first.has_value());
+        CHECK(fs::exists(path));
+        const auto second = FileLock::acquire(path);
+        REQUIRE_FALSE(second.has_value());
+        CHECK(second.error().failure == FileLock::Failure::InUse);
+
+        FileLock moved = std::move(*first);  // moving keeps the lock
+        CHECK_FALSE(FileLock::acquire(path).has_value());
+
+        auto other = FileLock::acquire(other_path);
+        REQUIRE(other.has_value());
+        moved = std::move(*other);  // releases x.lock, takes over y.lock
+        CHECK(FileLock::acquire(path).has_value());
+        CHECK_FALSE(FileLock::acquire(other_path).has_value());
+    }
+    CHECK(FileLock::acquire(other_path).has_value());  // released when destroyed
+    CHECK(fs::exists(path));                           // the lock file itself stays
+}
+
+TEST_CASE("Session: a second session on the same file is read-only") {
+    TempDir dir;
+    const fs::path file = dir.path() / "session.txt";
+    Session first = Session::open(file);
+    REQUIRE(first.calculate("1+1").value == 2);
+
+    Session second = Session::open(file);
+    CHECK(second.read_only());
+    CHECK_FALSE(second.saving());
+    REQUIRE(second.lock_problem().has_value());
+    CHECK(second.lock_problem()->failure == FileLock::Failure::InUse);
+    CHECK(second.restored_count() == 1);  // it still reads the file
+
+    const Calculation calculation = second.calculate("2+2");
+    CHECK(calculation.value == 4);
+    CHECK_FALSE(calculation.save_error.has_value());  // saving is not even tried
+    CHECK(second.unsaved_count() == 1);
+    CHECK(read_file(file) == "calc-session 1\n2\t1+1\nend 1\n");
+}
+
+TEST_CASE("Session: two sessions on one file never lose a saved calculation silently") {
+    // The two-window problem: A and B open the same file; B saves 2+2 and ends; then A saves
+    // its own, older history, and 2+2 would disappear without a warning.
+    TempDir dir;
+    const fs::path file = dir.path() / "session.txt";
+    Session a = Session::open(file);
+    REQUIRE(a.calculate("1+1").value == 2);
+    bool b_said_saved = false;
+    {
+        Session b = Session::open(file);
+        const Calculation calculation = b.calculate("2+2");
+        REQUIRE(calculation.value == 4);
+        b_said_saved = b.saving() && !calculation.save_error;
+    }
+    REQUIRE(a.calculate("3+3").value == 6);
+    const std::vector<Entry> history = Session::open(file).history();
+    const bool kept = std::ranges::find(history, Entry{"2+2", 4}) != history.end();
+    CHECK((kept || !b_said_saved));
+    const std::vector<Entry> expected = {{"1+1", 2}, {"3+3", 6}};
+    CHECK(history == expected);
+}
+
+TEST_CASE("Session: :recover and :reset need the lock") {
+    TempDir dir;
+    const fs::path file = dir.path() / "session.txt";
+    write_file(file, kDamaged);
+    Session writer = Session::open(file);
+    Session reader = Session::open(file);
+    REQUIRE(reader.read_only());
+    CHECK(reader.damaged());
+    CHECK_FALSE(reader.recover().has_value());
+    CHECK_FALSE(reader.reset().has_value());
+    CHECK(read_file(file) == kDamaged);
+    CHECK_FALSE(fs::exists(dir.path() / "session.txt.damaged-1"));
+    CHECK(writer.recover().has_value());  // the session with the lock can
+}
+
+TEST_CASE("Session: after the first session ends, the next one can save") {
+    TempDir dir;
+    const fs::path file = dir.path() / "session.txt";
+    {
+        Session first = Session::open(file);
+        REQUIRE(first.calculate("1+1").value == 2);
+        const Session second = Session::open(file);
+        REQUIRE(second.read_only());
+    }  // both end here, and the lock is released
+    Session again = Session::open(file);
+    CHECK_FALSE(again.read_only());
+    REQUIRE(again.calculate("4+4").value == 8);
+    CHECK(read_file(file) == "calc-session 1\n2\t1+1\n8\t4+4\nend 2\n");
+}
+
+TEST_CASE("Session: a lock file that cannot be created makes the session read-only") {
+    TempDir dir;
+    Session session = Session::open(dir.path() / "no-such-folder" / "session.txt");
+    CHECK(session.read_only());
+    REQUIRE(session.lock_problem().has_value());
+    CHECK(session.lock_problem()->failure == FileLock::Failure::Error);
+    CHECK(session.lock_problem()->message.starts_with("cannot open '"));
+    CHECK(session.calculate("1+1").value == 2);
+    CHECK(session.unsaved_count() == 1);
+    CHECK_FALSE(fs::exists(dir.path() / "no-such-folder"));
 }

@@ -1,11 +1,12 @@
 # 04 · 首个闭环：设计与关键代码
 
-> 状态：v0.2 · 2026-12-03
+> 状态：v0.3 · 2026-12-03
 > 规则编号（R1–R9、S1–S5、N1–N6）见 [01 文档 §3](01-requirements.md#3-需求里没写但必须先定下来的事)；模块划分见 [02 文档 §2](02-architecture.md#2-首个闭环的模块)。
 >
 > **修订记录**
 > - 2026-12-03 v0.1：计算部分（输入 → 求值或报错 → 继续）。
 > - 2026-12-03 v0.2：加入保存与恢复（§3.4、§4.8、§4.9），更新 REPL 的行号、测试和已知限制。
+> - 2026-12-03 v0.3：加入“一份存档只允许一个程序写入”（§3.5、§4.10），更新 REPL 和 Session 的说明与行号、测试和已知限制；§4.6 删去一句过时的话。
 
 ## 1. 这一部分做了什么
 
@@ -18,7 +19,8 @@
 5. 出错之后继续接受下一条输入；
 6. 每次计算成功后保存历史记录，下次启动时恢复；
 7. 存档损坏时不改动它，并给出两种恢复办法；
-8. 超长输入、过深的嵌套、过长的运算链都受到限制。
+8. 同一份存档同时只允许一个程序写入，其他程序只计算、不保存，并且会得到提示；
+9. 超长输入、过深的嵌套、过长的运算链都受到限制。
 
 它只是课程产品的基础，**不等于完成了 W1–W5 中的任何一条**。
 
@@ -45,7 +47,7 @@ build/debug/apps/cli/calc
 - 第一次配置时，CMake 会从 GitHub 下载测试框架 Catch2 v3.16.1（按 SHA-256 校验）。没有网络时，可以加 `-DBUILD_TESTING=OFF` 只构建程序。
 - 在终端里运行时，每行前面有提示符 `> `；输入来自文件或管道时不显示提示符。
 - 退出：`:quit`、`:q`，或者按 Ctrl-D。
-- 历史记录默认保存在**当前目录**的 `calc-session.txt`。`--session 文件名` 可以换一个文件，例如 `build/debug/apps/cli/calc --session build/my-session.txt`。仓库根目录下的 `calc-session.txt*` 已写进 `.gitignore`，不会被提交。
+- 历史记录默认保存在**当前目录**的 `calc-session.txt`。`--session 文件名` 可以换一个文件，例如 `build/debug/apps/cli/calc --session build/my-session.txt`。仓库根目录下的 `calc-session.txt*` 已写进 `.gitignore`，不会被提交。程序运行时，存档旁边还会出现一个锁文件，例如 `calc-session.txt.lock`（§3.5）。
 - 命令：`:history` 列出历史记录，`:help`，`:quit`。`:recover` 和 `:reset` 只在存档损坏时有用（§3.4）。
 
 ## 3. 设计
@@ -130,6 +132,48 @@ Session::open(file)
 - 如果不选，本次运行照常计算，只是不保存；退出时会提示有几条没有保存。
 - 历史最多 100 条，超出时删除最旧的一条；超过 1 MiB 的文件直接算作损坏（01 文档 §3.6）。
 
+### 3.5 一份存档只允许一个程序写入
+
+**问题**（2026-12-03 你用两个终端窗口发现）：
+
+```
+                                   the file afterwards    history in memory
+A: opens the file, 1+1             1+1                    A: 1+1
+B: opens the file, 2+2, quits      1+1, 2+2               B: 1+1, 2+2
+A: 3+3, quits                      1+1, 3+3               A: 1+1, 3+3   (2+2 is gone)
+```
+
+每个程序都把完整的历史放在内存里，每次保存都把它整个写出去。A 不知道 B 保存过，所以 A 的下一次保存把 `2+2` 覆盖掉了，两个程序都没有任何提示。
+
+**做法**（02 文档 D15）：
+
+```
+Session::open(file)
+  |- lock <file>.lock: flock, exclusive, do not wait  -- before the file is read
+  |    |- taken ------> this program may write: the three cases in §3.4
+  |    '- not taken --> read-only for the whole run:
+  |                       the file is still read and checked; :history shows it
+  |                       calculations work, but nothing is ever written
+  |                       :recover and :reset are refused
+  |                       a warning at the start, and "Not saved: ..." at the end
+  '- the lock is released when the program ends, even when it crashes
+```
+
+用户看到的提示：
+
+| 情况 | 启动时 | 退出时（本次运行有计算时） |
+|---|---|---|
+| 另一个 calc 程序正在用这份存档 | `Warning: another calc program is using the session file '…'.`，并说明可以计算、不会保存，要保存就先退出另一个，再重新启动 | `Not saved: N calculation(s) from this run, because another calc program is using '…'.` |
+| 锁文件建不了（例如文件夹不存在、没有写权限） | `Warning: cannot get write access to the session file '…' (…).`，括号里是原因 | `Not saved: …, because this program has no write access to '…'.` |
+
+几个设计上的选择：
+
+- **为什么另建一个锁文件，而不锁存档本身**：保存是“写 `.tmp` 再改名”，每次保存之后，存档名都指向一个新文件，加在旧文件上的锁就保护不了它。`<存档>.lock` 从来不被替换，也不被删除。
+- **为什么用 `flock`**：锁属于“打开的文件”，程序结束时（包括崩溃和被强制结束）由操作系统释放 [公认]，所以崩溃不会留下一份永远锁着的存档。本机用 SIGKILL 结束持有锁的程序后，另一个程序马上可以写入 [已验证，macOS]。
+- **为什么先加锁再读文件**：持有锁期间，没有别的 calc 程序会写这个文件，所以读到的历史一直和文件一致。
+- **为什么只读到底**：只读程序的历史是启动时读到的。如果前一个程序退出后它接着保存，就会覆盖前一个程序后来保存的记录，也就是原来的问题。所以要保存，必须重新启动，重新读一遍存档。
+- **两道防线**：`calculate()` 在只读时根本不保存；就算以后有代码直接调用保存，保存和改名备份的函数自己也会先检查锁（§4.9）。
+
 ## 4. 关键代码导读
 
 建议按这个顺序读代码。
@@ -178,17 +222,17 @@ Session::open(file)
 ### 4.6 数字的两种文本形式
 
 - [number.cpp:13](../libs/expr/src/number.cpp#L13) `format_for_display()`：给人看的，最多 10 位有效数字，`{:.10g}` 再把指数整理成 `1e20`、`1e-5` 的写法。
-- [number.cpp:31](../libs/expr/src/number.cpp#L31) `format_exact()` 和 [number.cpp:41](../libs/expr/src/number.cpp#L41) `parse_exact()`：给程序存档用的。`std::to_chars` 写出能精确还原的最短文本，读回来得到完全相同的 `double`。测试覆盖了 `0.1+0.2`、`1/3`、最大值、最小值和次正规数。下一个提交的存档功能会用到它们。
+- [number.cpp:31](../libs/expr/src/number.cpp#L31) `format_exact()` 和 [number.cpp:41](../libs/expr/src/number.cpp#L41) `parse_exact()`：给程序存档用的。`std::to_chars` 写出能精确还原的最短文本，读回来得到完全相同的 `double`。测试覆盖了 `0.1+0.2`、`1/3`、最大值、最小值和次正规数。存档（§3.4）用的就是它们。
 
 ### 4.7 REPL
 
-- [repl.cpp:116](../apps/cli/repl.cpp#L116) `read_line()`：一个字符一个字符地读，最多保存 1000 字节，超出的部分只计数。这样即使有人粘贴一行几百万字符的文本，内存占用也有上限。行尾的 `\r` 会被去掉。
-- [repl.cpp:163](../apps/cli/repl.cpp#L163)：先检查长度。超长的行没有被完整保存，所以只报告长度，不回显内容。
-- [repl.cpp:175](../apps/cli/repl.cpp#L175)：算式交给 `session.calculate()`，求值、记入历史、保存都在里面完成。REPL 只负责打印：出错时（[repl.cpp:177](../apps/cli/repl.cpp#L177)）打印错误和标记，然后循环继续读下一行，这就是“出错后继续接受输入”；保存失败时（[repl.cpp:181](../apps/cli/repl.cpp#L181)）在结果后面加一行警告。
-- [repl.cpp:136](../apps/cli/repl.cpp#L136) `error_marker()`：在错误位置下方画 `^`。前面的制表符原样复制，这样在终端里能对齐。
-- [repl.cpp:49](../apps/cli/repl.cpp#L49) `print_session_status()`：启动时说明存档的情况：新建、恢复了几条，或者损坏的原因和两种恢复办法。
-- [repl.cpp:81](../apps/cli/repl.cpp#L81) `recover_or_reset()`：`:recover` 和 `:reset`；存档没有损坏时只报错，什么也不做。
-- [repl.cpp:187](../apps/cli/repl.cpp#L187)：退出时如果还在暂停保存，提示有几条计算没有保存。
+- [repl.cpp:162](../apps/cli/repl.cpp#L162) `read_line()`：一个字符一个字符地读，最多保存 1000 字节，超出的部分只计数。这样即使有人粘贴一行几百万字符的文本，内存占用也有上限。行尾的 `\r` 会被去掉。
+- [repl.cpp:209](../apps/cli/repl.cpp#L209)：先检查长度。超长的行没有被完整保存，所以只报告长度，不回显内容。
+- [repl.cpp:221](../apps/cli/repl.cpp#L221)：算式交给 `session.calculate()`，求值、记入历史、保存都在里面完成。REPL 只负责打印：出错时（[repl.cpp:223](../apps/cli/repl.cpp#L223)）打印错误和标记，然后循环继续读下一行，这就是“出错后继续接受输入”；保存失败时（[repl.cpp:227](../apps/cli/repl.cpp#L227)）在结果后面加一行警告。
+- [repl.cpp:182](../apps/cli/repl.cpp#L182) `error_marker()`：在错误位置下方画 `^`。前面的制表符原样复制，这样在终端里能对齐。
+- [repl.cpp:50](../apps/cli/repl.cpp#L50) `print_session_status()`：启动时说明存档的情况：先说明能不能写入（不能写入时说明原因，§3.5），再说新建、恢复了几条，或者损坏的原因和两种恢复办法。
+- [repl.cpp:120](../apps/cli/repl.cpp#L120) `recover_or_reset()`：`:recover` 和 `:reset`。没有写权限时（[repl.cpp:121](../apps/cli/repl.cpp#L121)）和存档没有损坏时只报错，什么也不做。
+- [repl.cpp:87](../apps/cli/repl.cpp#L87) `print_unsaved()`：退出时（[repl.cpp:233](../apps/cli/repl.cpp#L233)）如果本次运行有计算没有写进文件，说明有几条，以及原因：另一个程序在用、没有写权限、存档损坏，或者保存失败。
 
 ### 4.8 存档格式：[session_file.cpp](../libs/session/src/session_file.cpp)
 
@@ -201,26 +245,37 @@ Session::open(file)
 
 ### 4.9 Session：保存、恢复和损坏处理：[session.cpp](../libs/session/src/session.cpp)
 
-- [session.cpp:93](../libs/session/src/session.cpp#L93) `Session::open()`：文件不存在就是新的空会话（[session.cpp:98](../libs/session/src/session.cpp#L98)）；否则读入并检查，有任何问题就把 `paused_` 设为真（[session.cpp:110](../libs/session/src/session.cpp#L110)），从此不再写这个文件。
-- [session.cpp:120](../libs/session/src/session.cpp#L120) `calculate()`：求值失败就直接返回，什么也不记；成功就记入历史，删去超出 100 条的最旧记录，然后**只在没有暂停时**保存（[session.cpp:126](../libs/session/src/session.cpp#L126)）。
-- [session.cpp:52](../libs/session/src/session.cpp#L52) `write_whole_file()`：先写 `.tmp`，再改名（[session.cpp:65](../libs/session/src/session.cpp#L65)）。
-- [session.cpp:148](../libs/session/src/session.cpp#L148) `move_damaged_file_and_save()`：`:recover` 和 `:reset` 共用的部分。先找一个没被占用的备份名（[session.cpp:75](../libs/session/src/session.cpp#L75)），改名（[session.cpp:155](../libs/session/src/session.cpp#L155)）成功之后才恢复保存；改名失败就返回错误，状态不变。
+- [session.cpp:96](../libs/session/src/session.cpp#L96) `Session::open()`：先对 `<存档>.lock` 加锁（[session.cpp:104](../libs/session/src/session.cpp#L104)），拿到就放进 `lock_`，拿不到就记下原因，这个会话从此只读。然后才看文件：文件不存在就是新的空会话（[session.cpp:111](../libs/session/src/session.cpp#L111)）；否则读入并检查，有任何问题就把 `damaged_` 设为真（[session.cpp:123](../libs/session/src/session.cpp#L123)），从此不再写这个文件。
+- 两个状态：`read_only()`（没有锁，[session.hpp:57](../libs/session/include/calc/session/session.hpp#L57)）和 `damaged()`。`saving()` 只在两者都不成立时为真（[session.hpp:51](../libs/session/include/calc/session/session.hpp#L51)）。
+- [session.cpp:133](../libs/session/src/session.cpp#L133) `calculate()`：求值失败就直接返回，什么也不记；成功就记入历史，删去超出 100 条的最旧记录，把“未保存”的条数加一，然后**只在 `saving()` 为真时**保存（[session.cpp:140](../libs/session/src/session.cpp#L140)），保存成功后条数归零。REPL 退出时用这个条数说明有几条没有保存。
+- [session.cpp:160](../libs/session/src/session.cpp#L160) `save()`：没有锁就直接返回错误（[session.cpp:162](../libs/session/src/session.cpp#L162)），这是 §3.5 说的第二道防线；有锁才调用 [session.cpp:55](../libs/session/src/session.cpp#L55) `write_whole_file()`：先写 `.tmp`，再改名（[session.cpp:68](../libs/session/src/session.cpp#L68)）。
+- [session.cpp:166](../libs/session/src/session.cpp#L166) `move_damaged_file_and_save()`：`:recover` 和 `:reset` 共用的部分。没有锁、或者存档没有损坏，就直接返回错误（[session.cpp:168](../libs/session/src/session.cpp#L168)）。然后先找一个没被占用的备份名（[session.cpp:78](../libs/session/src/session.cpp#L78)），改名（[session.cpp:174](../libs/session/src/session.cpp#L174)）成功之后才恢复保存；改名失败就返回错误，状态不变。
 - 文件操作的错误没有“输入中的位置”，所以不用 `expr::Error`，而是 `std::expected<..., std::string>`：错误就是一句给用户看的英文说明。
+
+### 4.10 存档锁：[file_lock.cpp](../libs/session/src/file_lock.cpp)
+
+- [file_lock.cpp:18](../libs/session/src/file_lock.cpp#L18) `FileLock::acquire()`：用 `open()` 打开锁文件，没有就新建（[file_lock.cpp:20](../libs/session/src/file_lock.cpp#L20)）；再用 `flock(LOCK_EX | LOCK_NB)` 加锁（[file_lock.cpp:28](../libs/session/src/file_lock.cpp#L28)）：`LOCK_EX` 表示同时只能有一个持有者，`LOCK_NB` 表示拿不到就立即失败，不等待。失败的原因分两种（[file_lock.cpp:31](../libs/session/src/file_lock.cpp#L31)）：`EWOULDBLOCK` 说明别的程序拿着锁（`InUse`），其他都是 `Error`（例如文件夹不存在）。REPL 按这两种情况给出不同的提示。
+- 持有锁，就是持有这个打开的文件。`FileLock` 只能移动、不能复制（[file_lock.hpp:14](../libs/session/include/calc/session/file_lock.hpp#L14)），所以同一把锁不会被关闭两次；析构时关闭文件，锁随之释放（[file_lock.cpp:53](../libs/session/src/file_lock.cpp#L53)）。`Session` 把它放在 `lock_` 里，整个会话期间都持有（[session.hpp:85](../libs/session/include/calc/session/session.hpp#L85)）。
+- `O_CLOEXEC`：calc 以后如果启动别的程序，那个程序不会继承这把锁。
+- 同一个程序里对同一个锁文件 `open()` 两次，得到的是两个独立的“打开的文件”，`flock` 同样会让第二次失败 [公认；本机单元测试已验证]。所以单元测试可以在一个进程里模拟两个程序；同时运行两个真实程序的测试是 `two_programs`（§5）。
 
 ## 5. 测试
 
 | 测试 | 内容 |
 |---|---|
 | [tests/expr_tests.cpp](../tests/expr_tests.cpp) | R1–R5、R9、S1–S5、N2–N6 的每一条规则；三个上限的边界值；显示格式；精确格式的往返 |
-| [tests/repl_tests.cpp](../tests/repl_tests.cpp) | 出错后继续、命令、空行、超长行、`read_line` 的边界、错误标记的对齐；重启后的 `:history`、损坏存档的提示和 `:recover`、保存失败的警告 |
-| [tests/session_tests.cpp](../tests/session_tests.cpp) | 存档格式；结果的精确往返；13 种损坏各自报出的问题和留下的记录数；保存和重启恢复；100 条上限；损坏的文件不被改动；`:recover`、`:reset` 和备份编号；读不了的文件；保存失败；残留的 `.tmp` |
+| [tests/repl_tests.cpp](../tests/repl_tests.cpp) | 出错后继续、命令、空行、超长行、`read_line` 的边界、错误标记的对齐；重启后的 `:history`、损坏存档的提示和 `:recover`、保存失败时结果后面和退出时的提示；另一个程序在用存档时的警告、被拒绝的 `:recover` 和 `:reset`、退出时的提示；拿不到写权限时的提示 |
+| [tests/session_tests.cpp](../tests/session_tests.cpp) | 存档格式；结果的精确往返；13 种损坏各自报出的问题和留下的记录数；保存和重启恢复；100 条上限；损坏的文件不被改动；`:recover`、`:reset` 和备份编号；读不了的文件；保存失败；残留的 `.tmp`；锁（同时只能有一个持有者、移动后仍然持有、析构时释放、锁文件保留）；第二个会话只读，但照样读入历史；两个会话不会静默丢失记录（双窗口问题在一个进程里的版本）；只读时不能 `:recover`、`:reset`；第一个会话结束后，下一个可以保存；建不了锁文件时只读 |
+| [tests/two_programs.cpp](../tests/two_programs.cpp) | 同时运行两个真实的 `calc`，模拟两个终端窗口：A 计算 `1+1` 后保持打开；B 打开同一份存档，计算 `2+2`，试 `:recover` 和 `:reset`，然后退出；A 计算 `3+3` 后退出。检查 `2+2` 要么还在文件里，要么 B 说了它没有保存；再检查 B 的警告和文件的内容；最后再启动一次 B，确认它恢复了 A 的记录，并且能正常保存。它用 `popen()` 让 A 一直运行，所以只能在 POSIX 系统上运行 |
 | [tests/cli_smoke.cmake](../tests/cli_smoke.cmake) | 启动真实的 `calc` 程序：用管道输入一组算式，检查输出和退出码；检查存档的内容，再启动一次检查 `:history`；损坏的存档在运行后一字不差，`:recover` 后备份和原文件相同，再启动时恢复 |
 
-用到真实文件的测试，都在系统临时目录里建一个新文件夹（[tests/test_files.hpp](../tests/test_files.hpp) 的 `TempDir`），测试结束时删掉；`cli_smoke` 在 `build/<预设>/tests/cli_smoke/` 里运行。
+用到真实文件的测试，都在系统临时目录里建一个新文件夹（[tests/test_files.hpp](../tests/test_files.hpp) 的 `TempDir`），测试结束时删掉；`cli_smoke` 和 `two_programs` 分别在 `build/<预设>/tests/cli_smoke/` 和 `build/<预设>/tests/two_programs/` 里运行。
 
-CTest 里一共两个测试：`unit_tests`（整个 Catch2 测试程序）和 `cli_smoke`。没有用 Catch2 的 `catch_discover_tests` 把每个测试用例单独登记，原因见 §6。
+CTest 里一共三个测试：`unit_tests`（整个 Catch2 测试程序）、`two_programs` 和 `cli_smoke`。没有用 Catch2 的 `catch_discover_tests` 把每个测试用例单独登记，原因见 §6。
 
 为了确认测试真的会失败，2026-12-03 临时把 `* /` 的绑定力改成和 `+ -` 一样，重新构建后有 4 个测试失败，改回后全部通过。同一天对存档做了三次同样的检查：保存时不管是否暂停；去掉重新计算后的比较；`:recover` 不先改名备份。每一次 `unit_tests` 和 `cli_smoke` 都失败，改回后全部通过。
+
+修复双窗口问题时先写测试，再改代码。在修复前的代码（提交 268893f）上运行 `two_programs`，它失败了：B 显示恢复了 1 条记录、算出 `= 4`，没有任何警告；A 退出后，文件里只剩 `1+1` 和 `3+3`，和你报告的现象相同。修复后又做了三次故意改坏的检查：(1) 让 `read_only()` 永远为假，等于没有锁：7 个单元测试用例和 `two_programs` 失败；(2) 保存时只看存档是否损坏、不看锁：1 个单元测试用例失败，`two_programs` 仍然通过，因为 `save()` 自己还会检查锁（第二道防线）；(3) `:recover`、`:reset` 不检查锁：1 个单元测试用例失败。每次改回后全部通过。
 
 ## 6. 已知限制和未验证事项
 
@@ -228,8 +283,14 @@ CTest 里一共两个测试：`unit_tests`（整个 Catch2 测试程序）和 `c
 - **本机 ASan**：用本项目的 `asan` 预设（Apple clang 17）构建成功；直接运行 `build/asan/tests/calc_tests`，限时 30 秒，被强制结束，没有任何输出。这和 01 文档 §1 的观察一致，原因未确定。加入存档功能后，又运行了 ASan 版的 `calc` 程序本身（输入 `1+2*3`，限时 20 秒），同样没有任何输出，被强制结束（退出码 142），所以问题不只出在 Catch2 测试程序上。最初用 `catch_discover_tests` 时，构建过程会运行这个 ASan 测试程序来列出测试用例，它同样不结束，导致构建卡住（240 秒后被强制停止）；所以改成把整个测试程序登记为一个 CTest 测试，这样构建不再运行它，`ctest` 也有 120 秒的时间限制。
 - 计算结果下溢时可能得到次正规数，显示的 10 位数字可能超过它实际的精度（01 文档 N5）。
 - 错误信息是英文的。
-- 存档没有文件锁：同时运行两个使用同一个存档的 `calc`，后保存的会覆盖先保存的。
+- “一份存档只允许一个程序写入”（§3.5）有这些限制：
+  - 只支持 macOS 和 Linux：锁用的是 POSIX `flock`，在 Windows 上编译会直接报错。
+  - 只能挡住其他 calc 程序：`flock` 是“建议性”的锁，文本编辑器等别的程序照样可以修改存档 [公认]。
+  - 在网络文件系统（如 NFS、SMB）或某些 FUSE 文件系统上，`flock` 可能不起作用，或者只在同一台电脑上有效 [待核实，没有测试]。
+  - 用符号链接或硬链接，以另一个名字打开同一份存档时，锁文件不同，两个程序都能写入。第一次保存会把这个名字换成一个独立的新文件（因为保存是改名替换），之后两个名字下的历史各自独立：不会互相覆盖，但也没有任何提示 [已验证，macOS，2026-12-03]。
+  - 只读的程序在另一个程序退出后也不会开始保存，要重新启动它。
+  - 锁文件 `<存档>.lock` 留在存档旁边，不会自动删除。没有 calc 程序运行时可以删除它；在有程序运行时删除，之后启动的程序会新建一个锁文件，锁就不起作用了 [公认，没有测试]。
 - 没有调用 fsync：断电时最后一次保存可能丢失。
 - 计算规则以后改变时，旧存档里受影响的记录会被判为损坏（§3.4）。
 - 暂停保存期间，如果损坏的文件被删除或改名，`:recover` 和 `:reset` 会因为改名失败而报错，要重启程序才能重新开始保存。
-- 保存与恢复只在 macOS 上测过；Linux 由 CI 测试，还没看到运行结果。
+- 保存与恢复、存档锁都只在 macOS 上测过；Linux 由 CI 测试，还没看到运行结果。

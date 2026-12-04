@@ -25,6 +25,14 @@ calc_enable_warnings(calc_tests)
 # program did not finish, which would hang the build. See docs/04-first-loop.md.)
 add_test(NAME unit_tests COMMAND calc_tests)
 
+# Two calc programs on one session file at the same time, as in two terminal windows.
+# POSIX only: it keeps one program running with popen() while the other one runs.
+add_executable(two_programs_test two_programs.cpp)
+calc_enable_warnings(two_programs_test)
+add_dependencies(two_programs_test calc)
+add_test(NAME two_programs
+    COMMAND two_programs_test $<TARGET_FILE:calc> ${CMAKE_CURRENT_BINARY_DIR}/two_programs)
+
 # Runs the real calc program with piped input and checks what it prints.
 add_test(NAME cli_smoke
     COMMAND ${CMAKE_COMMAND}

@@ -27,8 +27,10 @@ and press Enter. For commands that pipe text into the program, run them in Termi
 repository root.
 
 Successful calculations are saved in `calc-session.txt` in the current folder (Git ignores this
-file in the repository root). Checks L9 to L12 use their own files inside `build/`, so that they
-start from a known state; delete those files before running a check again.
+file in the repository root). Checks L9 to L13 use their own files inside `build/`, so that they
+start from a known state; delete those files before running a check again. While the program
+runs, it also has a lock file next to the session file (for example `build/l13.txt.lock`). The
+lock file stays after the program ends; delete it together with the other files.
 
 | ID | Purpose | Starting condition | Steps | Expected result |
 |---|---|---|---|---|
@@ -44,6 +46,7 @@ start from a known state; delete those files before running a check again.
 | L10 | A damaged session file is not changed | No files `build/l10*` | Run `printf 'calc-session 1\n7\t1+2*3\n8\t(1+2)*3\nend 2\n' > build/l10.txt` and `cp build/l10.txt build/l10-copy.txt` (line 3 has a wrong result: 8 instead of 9). Run `build/debug/apps/cli/calc --session build/l10.txt`, type `4*4`, then `:quit`. Then run `cmp build/l10.txt build/l10-copy.txt` | A warning that the file `cannot be used (line 3: the result does not match the expression)`, with `:recover` and `:reset` explained; `= 16`; on exit `Not saved: 1 calculation from this run...`; `cmp` prints nothing (the file is unchanged) |
 | L11 | `:recover` keeps the good part and a copy of the damaged file | L10 done | Run `build/debug/apps/cli/calc --session build/l10.txt`, type `5*5`, `:recover`, `:history`, `:quit`. Then run `cmp build/l10.txt.damaged-1 build/l10-copy.txt`. Start the program again with the same command and type `:history` | `The damaged file is now 'build/l10.txt.damaged-1'.` and `Saved 2 calculations in 'build/l10.txt'; saving is on again.`; history `1+2*3 = 7`, `5*5 = 25`; `cmp` prints nothing; the next start restores 2 calculations |
 | L12 | `:reset` keeps only this run | No files `build/l12*` | Run `printf 'hello\n' > build/l12.txt`. Run `build/debug/apps/cli/calc --session build/l12.txt`, type `3*3`, `:reset`, `:quit`. Then run `cat build/l12.txt.damaged-1` | A warning that the file cannot be used (`line 1 is not 'calc-session 1'`); `The damaged file is now 'build/l12.txt.damaged-1'.` and `Saved 1 calculation in 'build/l12.txt'...`; `cat` prints `hello` |
+| L13 | Only one program at a time saves to a session file | No files `build/l13*`. Two Terminal windows, A and B, both at the repository root | 1. In A, run `build/debug/apps/cli/calc --session build/l13.txt` and type `1+1`; leave A open. 2. In B, run the same command and type `2+2`, `:recover`, `:quit`. 3. In A, type `3+3`, then `:quit`. 4. In B, run the same command again and type `:history`, `4+4`, `:quit`. 5. Run `cat build/l13.txt` | 1. `Calculations will be saved in 'build/l13.txt'.`, then `= 2`. 2. `Warning: another calc program is using the session file 'build/l13.txt'.` and `This one can calculate, but it will not save anything...`; `Restored 1 calculation...`; `= 4`; `Error: :recover cannot be used: this program cannot write the session file...`; on exit `Not saved: 1 calculation from this run, because another calc program is using 'build/l13.txt'.` 3. `= 6`, with no warning. 4. No warning; `Restored 2 calculations...`; `  1. 1+1 = 2` and `  2. 3+3 = 6`; `= 8`. 5. `calc-session 1`, then the lines for `1+1`, `3+3` and `4+4`, then `end 3` (`2+2` is not in the file, and B said so in step 2) |
 
 ## Results
 

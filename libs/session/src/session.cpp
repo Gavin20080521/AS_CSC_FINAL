@@ -17,6 +17,9 @@ namespace fs = std::filesystem;
 
 constexpr int kMaxBackups = 1000;  // "<file>.damaged-1" to "<file>.damaged-1000"
 
+constexpr std::string_view kNoWriteAccess =
+    "this program has no write access to the session file (it does not hold the lock)";
+
 // Keeps only the newest kMaxHistory entries.
 void drop_oldest(std::vector<Entry>& entries) {
     if (entries.size() > kMaxHistory) {
@@ -94,6 +97,16 @@ Session Session::open(std::filesystem::path path) {
     Session session;
     session.path_ = std::move(path);
 
+    // Take the lock before reading the file. While this program holds it, no other calc
+    // program writes the file, so the history read below stays the same as the file.
+    fs::path lock_file = session.path_;
+    lock_file += ".lock";
+    if (std::expected<FileLock, FileLock::Problem> lock = FileLock::acquire(lock_file)) {
+        session.lock_ = std::move(*lock);
+    } else {
+        session.lock_problem_ = lock.error();  // read-only: this session never writes
+    }
+
     std::error_code error;
     if (fs::status(session.path_, error).type() == fs::file_type::not_found) {
         return session;  // nothing saved yet: a new, empty session
@@ -107,7 +120,7 @@ Session Session::open(std::filesystem::path path) {
     }
 
     if (parsed.problem) {
-        session.paused_ = true;  // never write over a file that failed the checks
+        session.damaged_ = true;  // never write over a file that failed the checks
         session.problem_ = std::move(*parsed.problem);
         session.recoverable_ = std::move(parsed.entries);
     } else {
@@ -123,8 +136,11 @@ Calculation Session::calculate(std::string_view input) {
 
     history_.push_back(Entry{std::string(input), *calculation.value});
     drop_oldest(history_);
-    if (!paused_) {
-        if (std::expected<void, std::string> saved = save(); !saved) {
+    ++unsaved_count_;
+    if (saving()) {
+        if (std::expected<void, std::string> saved = save(); saved) {
+            unsaved_count_ = 0;  // the whole history is in the file now
+        } else {
             calculation.save_error = saved.error();
         }
     }
@@ -142,12 +158,15 @@ std::expected<std::filesystem::path, std::string> Session::reset() {
 }
 
 std::expected<void, std::string> Session::save() const {
+    // Every write goes through save() or move_damaged_file_and_save(); both need the lock.
+    if (read_only()) return std::unexpected(std::string(kNoWriteAccess));
     return write_whole_file(path_, to_text(history_));
 }
 
 std::expected<std::filesystem::path, std::string> Session::move_damaged_file_and_save(
     std::vector<Entry> entries) {
-    if (!paused_) return std::unexpected("the session file is not damaged");
+    if (read_only()) return std::unexpected(std::string(kNoWriteAccess));
+    if (!damaged_) return std::unexpected("the session file is not damaged");
 
     const std::expected<fs::path, std::string> backup = unused_backup_name(path_);
     if (!backup) return std::unexpected(backup.error());
@@ -159,7 +178,7 @@ std::expected<std::filesystem::path, std::string> Session::move_damaged_file_and
     }
 
     // The damaged file is kept under its new name, so from now on saving is safe again.
-    paused_ = false;
+    damaged_ = false;
     problem_.clear();
     recoverable_.clear();
     history_ = std::move(entries);
@@ -168,6 +187,7 @@ std::expected<std::filesystem::path, std::string> Session::move_damaged_file_and
         return std::unexpected(std::format("the damaged file is now '{}', but saving failed: {}",
                                            backup->string(), saved.error()));
     }
+    unsaved_count_ = 0;
     return *backup;
 }
 

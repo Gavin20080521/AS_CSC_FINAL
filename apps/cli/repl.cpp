@@ -21,6 +21,7 @@ constexpr std::string_view kHelp =
     "  Operators:  + - * / and parentheses; * and / are done before + and -\n"
     "  Write every multiplication with *, for example 2*(3+4).\n"
     "Successful calculations are saved, and restored when the program starts again.\n"
+    "Only one calc program at a time can save to a session file; others only calculate.\n"
     "Commands:\n"
     "  :history  list the calculations, oldest first\n"
     "  :help     show this help\n"
@@ -45,10 +46,27 @@ void print_error(std::ostream& out, std::string_view input, const expr::Error& e
     out << "Error: " << error.message << '\n' << error_marker(input, error.span);
 }
 
-// Printed once at the start: what happened to the session file.
+// Printed once at the start: whether this program can save, and what was in the file.
 void print_session_status(std::ostream& out, const session::Session& session) {
     const std::string file = session.path().string();
-    if (session.saving_paused()) {
+    if (session.read_only()) {
+        const session::FileLock::Problem& problem = *session.lock_problem();
+        if (problem.failure == session::FileLock::Failure::InUse) {
+            out << std::format(
+                "Warning: another calc program is using the session file '{}'.\n"
+                "This one can calculate, but it will not save anything. To save, quit the "
+                "other one, then start calc again.\n",
+                file);
+        } else {
+            out << std::format(
+                "Warning: cannot get write access to the session file '{}' ({}).\n"
+                "This program can calculate, but it will not save anything.\n",
+                file, problem.message);
+        }
+    }
+    if (session.damaged() && session.read_only()) {
+        out << std::format("The session file '{}' cannot be used ({}).\n", file, session.problem());
+    } else if (session.damaged()) {
         out << std::format(
             "Warning: the session file '{}' cannot be used ({}).\n"
             "It has not been changed, and this run's calculations will not be saved until you "
@@ -60,8 +78,29 @@ void print_session_status(std::ostream& out, const session::Session& session) {
     } else if (session.restored_count() > 0) {
         out << std::format("Restored {} from '{}' (:history lists them).\n",
                            calculations(session.restored_count()), file);
-    } else {
+    } else if (!session.read_only()) {
         out << std::format("Calculations will be saved in '{}'.\n", file);
+    }
+}
+
+// Printed at the end if some of this run's calculations are not in the file.
+void print_unsaved(std::ostream& out, const session::Session& session) {
+    if (session.unsaved_count() == 0) return;
+    const std::string count = calculations(session.unsaved_count());
+    const std::string file = session.path().string();
+    if (session.read_only()) {
+        const bool in_use = session.lock_problem()->failure == session::FileLock::Failure::InUse;
+        out << std::format(
+            "Not saved: {} from this run, because {} '{}'.\n", count,
+            in_use ? "another calc program is using" : "this program has no write access to", file);
+    } else if (session.damaged()) {
+        out << std::format(
+            "Not saved: {} from this run, because '{}' cannot be used. That file was not "
+            "changed.\n",
+            count, file);
+    } else {
+        out << std::format("Not saved: {} from this run, because saving to '{}' failed.\n", count,
+                           file);
     }
 }
 
@@ -79,7 +118,14 @@ void print_history(std::ostream& out, const session::Session& session) {
 
 // :recover and :reset
 void recover_or_reset(std::ostream& out, session::Session& session, std::string_view command) {
-    if (!session.saving_paused()) {
+    if (session.read_only()) {
+        out << std::format(
+            "Error: {} cannot be used: this program cannot write the session file (see the "
+            "warning at the start).\n",
+            command);
+        return;
+    }
+    if (!session.damaged()) {
         out << std::format(
             "Error: The session file is fine. {} is only for a file that cannot be used.\n",
             command);
@@ -184,12 +230,7 @@ int run_repl(std::istream& in, std::ostream& out, session::Session& session,
     }
     // After Ctrl-D in a terminal, end the prompt line so the shell starts on a new line.
     if (at_end_of_input && options.show_prompt) out << '\n';
-    if (session.saving_paused() && !session.history().empty()) {
-        out << std::format(
-            "Not saved: {} from this run, because '{}' cannot be used. That file was not "
-            "changed.\n",
-            calculations(session.history().size()), session.path().string());
-    }
+    print_unsaved(out, session);
     return 0;
 }
 

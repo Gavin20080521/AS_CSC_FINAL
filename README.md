@@ -6,9 +6,9 @@ calculator; the course version will be a smaller product (see `docs/00-course-pl
 
 **Current state (2026-12-03): the first runnable loop.** The program reads arithmetic
 expressions, evaluates them or explains what is wrong, and keeps going after an error.
-Successful calculations are saved and restored the next time the program starts, and a
-damaged save file is never overwritten. The course checks W1–W5 are not implemented yet;
-their wording still needs the teacher's approval.
+Successful calculations are saved and restored the next time the program starts, a damaged
+save file is never overwritten, and only one program at a time can save to a file. The course
+checks W1–W5 are not implemented yet; their wording still needs the teacher's approval.
 
 ## Requirements
 
@@ -72,6 +72,12 @@ many calculations it restored.
   you type `:recover` (keep the calculations that passed the checks, plus the new ones) or
   `:reset` (keep only the new ones). Both first rename the damaged file to
   `calc-session.txt.damaged-1` (or the next unused number), so it is never overwritten.
+- Only one calc program at a time can save to a session file. The first program to open the
+  file locks `calc-session.txt.lock` next to it. A second program on the same file is warned at
+  the start: it can still calculate, but it saves nothing and cannot use `:recover` or
+  `:reset`, and on exit it says how many calculations were not saved. To save in it, quit the
+  first program, then start the second one again. The lock is released when a program ends,
+  even if it crashes. The `.lock` file stays; delete it only when no calc program is running.
 
 ## What the calculator accepts
 
@@ -91,6 +97,9 @@ many calculations it restored.
   1 MiB is treated as damaged.
 - Results are IEEE 754 doubles shown with up to 10 significant digits. Division by zero,
   overflow and numbers outside the range of a double are reported as errors.
+- The save-file lock only stops other calc programs, not other programs such as text
+  editors. It has not been tested on network drives. Opening the same file under another name
+  (a symbolic or hard link) gets around it: the two names then become two separate files.
 
 ## Documentation
 
@@ -103,9 +112,9 @@ many calculations it restored.
 
 ```
 libs/expr/     lexer, parser, syntax tree, evaluator, number formatting (library calc_expr)
-libs/session/  history, session file, recovery from a damaged file (library calc_session)
+libs/session/  history, session file, file lock, damaged-file recovery (library calc_session)
 apps/cli/      the read-evaluate-print loop (library calc_repl) and the calc program
-tests/         Catch2 unit tests and a script that runs the real program
+tests/         Catch2 unit tests, and a script and a program that run the real calc
 docs/          planning notes, test record, small experiments
 main.cpp       the original one-step calculator, kept for reference; not part of the build
 ```

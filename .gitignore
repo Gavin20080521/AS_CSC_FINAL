@@ -19,7 +19,7 @@ __pycache__/
 venv/
 node_modules/
 
-# The calculator's session file, its temporary file and backups (when run in the repository root)
+# The calculator's session file, its temporary file, lock file and backups (when run in the repository root)
 calc-session.txt*
 
 # Outputs of the old single-file VS Code build task

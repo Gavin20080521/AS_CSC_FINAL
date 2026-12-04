@@ -165,8 +165,43 @@ TEST_CASE("REPL: :recover and :reset when the file is fine") {
     CHECK(contains(out, "= 2\n"));
 }
 
-TEST_CASE("REPL: a failed save is reported after the result") {
+TEST_CASE("REPL: a failed save is reported after the result and at the end") {
+    const TempDir dir;
+    std::filesystem::create_directory(dir.path() / "session.txt.tmp");  // blocks the save
+    const std::string out = run("1+1\n", dir.path() / "session.txt");
+    CHECK(contains(out, "= 2\nWarning: not saved: cannot create '"));
+    CHECK(contains(out, "Not saved: 1 calculation from this run, because saving to '"));
+}
+
+TEST_CASE("REPL: a second program on the same file is told that it cannot save") {
+    const TempDir dir;
+    const std::filesystem::path file = dir.path() / "session.txt";
+    session::Session first = session::Session::open(file);  // like a calc that stays open
+    REQUIRE(first.calculate("1+1").value == 2);
+
+    const std::string out = run("2+2\n:recover\n:reset\n", file);
+    CHECK(contains(
+        out, "Warning: another calc program is using the session file '" + file.string() + "'.\n"));
+    CHECK(contains(out, "Restored 1 calculation from '"));
+    CHECK(contains(out, "= 4\n"));
+    CHECK(contains(out,
+                   "Error: :recover cannot be used: this program cannot write the "
+                   "session file"));
+    CHECK(contains(out, "Error: :reset cannot be used"));
+    CHECK(contains(out,
+                   "Not saved: 1 calculation from this run, because another calc program "
+                   "is using '" +
+                       file.string() + "'.\n"));
+    CHECK(calc::testing::read_file(file) == "calc-session 1\n2\t1+1\nend 1\n");
+}
+
+TEST_CASE("REPL: no write access is reported at the start and at the end") {
     const TempDir dir;
     const std::string out = run("1+1\n", dir.path() / "missing-folder" / "session.txt");
-    CHECK(contains(out, "= 2\nWarning: not saved: cannot create '"));
+    CHECK(contains(out, "Warning: cannot get write access to the session file '"));
+    CHECK_FALSE(contains(out, "Calculations will be saved"));
+    CHECK(contains(out, "= 2\n"));
+    CHECK(contains(out,
+                   "Not saved: 1 calculation from this run, because this program has no "
+                   "write access to '"));
 }

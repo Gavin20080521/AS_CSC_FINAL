@@ -1,6 +1,8 @@
-# calc_session: the history of one session, its save file, and recovery from a damaged
-# save file. Depends on calc_expr, which it uses to check the saved calculations.
+# calc_session: the history of one session, its save file, the lock that lets only one
+# program write that file, and recovery from a damaged save file. Depends on calc_expr,
+# which it uses to check the saved calculations. The lock needs POSIX (macOS, Linux).
 add_library(calc_session STATIC
+    src/file_lock.cpp
     src/session.cpp
     src/session_file.cpp
 )
