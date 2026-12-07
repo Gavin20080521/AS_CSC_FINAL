@@ -56,6 +56,16 @@ Error: Division by zero
 The second line is different when `calc-session.txt` already exists: then the program says how
 many calculations it restored.
 
+In VS Code, with the C/C++ extension (ms-vscode.cpptools):
+
+- F5 builds with the debug preset and starts `calc` under the debugger. On macOS, `calc`
+  opens in a separate Terminal window, because the extension's debugger cannot pass keyboard
+  input to a program inside VS Code.
+- Terminal > Run Task > Run calc builds and runs `calc` in VS Code's terminal panel, without
+  the debugger.
+- Terminal > Run Build Task (Shift-Cmd-B) only builds. Terminal > Run Task > CMake: test
+  (debug) builds and runs the tests.
+
 ## Saving and restoring
 
 - After every successful calculation, the history is saved in `calc-session.txt` in the

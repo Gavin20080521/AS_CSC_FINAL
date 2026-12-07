@@ -1,9 +1,10 @@
 # 01 · 需求分析与可行性评估
 
-> 状态：v0.6 · 2026-12-07
+> 状态：v0.7 · 2026-12-07
 > 相关文档：[02 架构与技术选型](02-architecture.md) · [03 路线图与任务拆分](03-roadmap.md) · [00 课程要求（只作记录）](00-course-plan.md)
 >
 > **修订记录**
+> - 2026-12-07 v0.7：§1 加入调试器的现状：本机 Command Line Tools 26.2 的 LLDB 在 macOS 27.0 上崩溃，VS Code 里按 F5 调试暂时用不了（05 文档第 1 步）。
 > - 2026-12-07 v0.6：§3.7 加入“存档的位置不是普通文件时不碰它”。原因是 2026-12-07 审查时发现：`--session` 指向文件夹时，`:reset` 会把整个文件夹改名挪走（05 文档第 1 步）。
 > - 2026-12-07 v0.5：记录 CI 的实际结果：提交 a856d67 在 2026-12-04 的三个 CI 任务都通过（§1 的编译器和 ASan、§4 的 Portability）。
 > - 2026-12-07 v0.4：你决定不再以课程作业为目标，最终目标是做一个好的计算器（03 文档 v0.3）。§0 的阶段改为首个闭环加阶段 1–8，删去“课程版”；§2 的功能按内容重新分到各阶段，删去为课程检查 W3 设计的“基线与参数变体的比较”；§3、§4 中“课程版”和“长期”的说法改成对应的阶段；§5 的总体判断不再引用课程评分；§6 删去课程版的范围和“不做”清单，改为阶段 1 的范围；§7 删去课程相关的问题，加入命令行行编辑和阶段顺序两个问题。
@@ -42,6 +43,7 @@
 | 编译器 | Apple clang 17.0.0，libc++ 20.1；`-std=c++23` 下 `std::expected`、`std::format`、`std::print`、`std::from_chars(double)` 都能用 [已验证] | 采用 C++23。但代码**不使用** `std::print` 和 `std::from_chars(double)`：据我所知 GCC 13 的标准库没有 `<print>`，较旧的 libc++ 没有浮点数版本的 `from_chars` [待核实]。2026-12-04 的 CI 用的是 GCC 15.2.0（Ubuntu）和 Apple clang 21.0.0（macOS）[已验证，CI 日志]；GitHub 的 runner 会更新，版本以后会变 |
 | 构建 | CMake 4.4.3 [已验证]；没有安装 Ninja [已验证] | 不要求 Ninja，CMake 预设使用默认生成器 |
 | 其他工具 | Homebrew LLVM 21.1.8（带 clangd、clang-format、clang-tidy 和 libFuzzer 运行库）、gh 2.89、Python 3.13（没有 mpmath 和 numpy）[已验证] | 够用 |
+| 调试器 | Command Line Tools 26.2 的 LLDB（lldb-1703.0.236.21），系统是 macOS 27.0。2026-12-07：`lldb` 连一个空程序也在 `target create` 时崩溃（SIGBUS，崩溃在 `ObjectFileMachO::ParseSymtab`）；VS Code C/C++ 扩展的调试器 lldb-mi 用的是同一个 LLDB，启动 `calc` 时同样崩溃 [已验证] | VS Code 里按 F5 调试暂时用不了；`Run calc` 任务不用调试器，可以运行。系统的软件更新里已有 Command Line Tools for Xcode 27.2，更新后应该能解决 [待核实] |
 | 内存检查 | 见下文 | 本地先用 UBSan；ASan 原因未确定 |
 
 **ASan 的观察记录**（2026-12-03）[已验证]：

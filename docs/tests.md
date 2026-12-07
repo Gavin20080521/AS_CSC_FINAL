@@ -55,7 +55,15 @@ after building with the commands above.
 | ID | Purpose | Starting condition | Steps | Expected result |
 |---|---|---|---|---|
 | U1.1 | A folder given as the session file is left alone | Nothing named `build/u1dir*` | Run `mkdir build/u1dir`, then `build/debug/apps/cli/calc --session build/u1dir`. Type `1+1`, `:reset`, `:quit`. Then run `ls build` | At the start: `Warning: 'build/u1dir' is a folder, not a regular file, so it cannot be the session file.` and `This program can calculate, but it will not save anything...`; `= 2`; `Error: :reset cannot be used: 'build/u1dir' is a folder, not a regular file. Nothing was renamed or saved.`; on exit `Not saved: 1 calculation from this run, because 'build/u1dir' is a folder, not a regular file.`; `ls` lists `u1dir`, and there is no `u1dir.damaged-1` and no `u1dir.lock` |
+| U1.2 | F5 in VS Code builds and starts calc | VS Code with the C/C++ extension (ms-vscode.cpptools), and a debugger that works on this Mac (see the note below the table) | Open the repository folder in VS Code and press F5. In the Terminal window that opens, type `1+2*3`, then `:quit` | VS Code's terminal panel shows the build finishing without errors; a separate Terminal window shows the calc banner, then `= 7` |
 | U1.4 | The first loop's checks have recorded results | L1–L13 run at least once | Fill in the Results table below with what you actually saw when you ran L1–L13. Run again, on the current version, any check whose result you do not remember | Every one of L1–L13 has a row in Results with a date, a commit and the actual result |
+
+**Before U1.2:** on 2026-12-07 the debugger did not work on this Mac. With macOS 27.0 and
+Command Line Tools 26.2, LLDB crashed as soon as it loaded any program, and so did the C/C++
+extension's debugger, which uses the same LLDB ([01 document §1](01-requirements.md#1-现状)).
+Install the Command Line Tools update first (Software Update offers Command Line Tools for
+Xcode 27.2), then run U1.2. Until then, Terminal > Run Task > Run calc builds and runs calc
+without the debugger.
 
 ## Results
 

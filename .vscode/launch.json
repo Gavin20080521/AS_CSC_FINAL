@@ -1,21 +1,22 @@
 {
-    // Use IntelliSense to learn about possible attributes.
-    // Hover to view descriptions of existing attributes.
-    // For more information, visit: https://go.microsoft.com/fwlink/?linkid=830387
+    // F5 runs the "CMake: build (debug)" task (tasks.json), then starts calc under the debugger
+    // of the C/C++ extension (ms-vscode.cpptools). On macOS that debugger cannot pass keyboard
+    // input to a program inside VS Code, so calc opens in a separate Terminal window
+    // ("externalConsole"). Terminal > Run Task > Run calc runs it without the debugger.
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "Run calculator",
+            "name": "Debug calc",
             "type": "cppdbg",
             "request": "launch",
-            "program": "${fileDirname}/${fileBasenameNoExtension}",
+            "program": "${workspaceFolder}/build/debug/apps/cli/calc",
             "args": [],
+            "cwd": "${workspaceFolder}",
             "stopAtEntry": false,
-            "cwd": "${fileDirname}",
             "environment": [],
-            "externalConsole": false,
+            "externalConsole": true,
             "MIMode": "lldb",
-            "preLaunchTask": "C/C++: clang++ build active file"
+            "preLaunchTask": "CMake: build (debug)"
         }
     ]
 }
