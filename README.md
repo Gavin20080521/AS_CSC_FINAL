@@ -13,8 +13,9 @@ stage 1, a scientific home screen: powers, built-in functions, angle modes, `Ans
 ## Requirements
 
 - macOS or Linux.
-- A C++23 compiler. Tested on macOS (arm64) with Apple clang 17. A Linux build with GCC is
-  configured in GitHub Actions but has not been observed to pass yet.
+- A C++23 compiler. Tested on macOS (arm64) with Apple clang 17. GitHub Actions also builds and
+  tests the project on Ubuntu (GCC 15.2) and macOS (Apple clang 21), and runs AddressSanitizer
+  and UBSan on Ubuntu; all three jobs passed for commit a856d67 on 2026-12-04.
 - CMake 3.25 or newer.
 - Network access the first time you configure: CMake downloads the Catch2 test framework
   (v3.16.1). To build only the program without network access, add `-DBUILD_TESTING=OFF` to

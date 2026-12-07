@@ -1,9 +1,10 @@
 # 02 · 软件架构与技术选型
 
-> 状态：v0.4 · 2026-12-07
+> 状态：v0.5 · 2026-12-07
 > 标签（[已验证] / [公认] / [待核实] / [估计]）和阶段名（首个闭环、阶段 1–8）的含义见 [01 文档 §0](01-requirements.md#0-信息可信度标注)。
 >
 > **修订记录**
+> - 2026-12-07 v0.5：记录 CI 的实际结果：提交 a856d67 在 2026-12-04 的三个 CI 任务都通过（D7、D8、§8）。
 > - 2026-12-07 v0.4：不再以课程作业为目标（03 文档 v0.3）。“课程版”和“长期”的说法改成对应的阶段；D10 删去课程规定的引用，推送流程改为引用 `CLAUDE.md`；§6 删去课程要求的文档目录。
 > - 2026-12-03 v0.3：新增 D15“一份存档只允许一个程序写入”；§2 的 `calc_session`、§6 的 `tests/` 和 §8 的风险表相应更新。
 > - 2026-12-03 v0.2：§2 改为首个闭环真正要建的模块，不再预先建立以后才用到的模块（原来的分层设想移到 §3，标为长期）；§4 的数据流例子改成首个闭环能处理的 ASCII 算式（原例子用了隐式乘法和 Unicode，与 01 文档 §3.1 冲突）；D1 说明不用 `std::print` 和 `std::from_chars(double)`；D7 不再要求 Ninja，CI 暂不加 `-Werror`；D8 去掉“本机 ASan 不可用”的结论，只引用观察记录；D10 改为课程要求的提交方式；D13 把 0.6 ms 改为推算值；新增 D14 存档格式。
@@ -147,7 +148,7 @@ history and save file: unchanged; the next line is read normally
 - CMake ≥ 3.25 + `CMakePresets.json`（`debug`、`release`、`ubsan`、`asan` 四个预设），使用 CMake 的默认生成器，不要求安装 Ninja。
 - `.clang-format`（基于 Google 风格，缩进 4 格，每行最多 100 个字符）统一代码格式。
 - 每个模块是一个库 target，公开头文件放在 `include/calc/<模块名>/` 下，include 写成 `#include "calc/expr/parser.hpp"`，一眼就能看出依赖了哪个模块。
-- 警告选项：`-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion`。有一个开关 `CALC_WARNINGS_AS_ERRORS` 可以把警告变成错误，默认关闭；等 CI 真正运行过、看清 GCC 会报哪些警告之后，再决定 CI 是否打开它。
+- 警告选项：`-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion`。有一个开关 `CALC_WARNINGS_AS_ERRORS` 可以把警告变成错误，默认关闭。2026-12-04 的 CI 构建中，GCC 15.2 和 Apple clang 21 都没有报警告 [已验证，CI 日志]；CI 要不要打开这个开关，还没有决定。
 - **禁止使用 `-ffast-math`**（01 文档实验 [9]）。
 
 ### D8 测试策略（已采纳）
@@ -161,7 +162,7 @@ history and save file: unchanged; the next line is read normally
 
 - 测试数量由要覆盖的情况决定，不设凑数的目标。
 - 测试中不用 `==` 比较计算出来的浮点数，除非精确相等是设计上的保证（例如 `1+2*3` 必须恰好得 7）。
-- sanitizer：本机 UBSan 可用 [已验证]；本机 ASan 在记录的命令下观察到超时，原因未确定（01 文档 §1）；CI 上配置了 Linux 的 ASan + UBSan 任务，要等它真正运行并通过才算数。
+- sanitizer：本机 UBSan 可用 [已验证]；本机 ASan 在记录的命令下观察到超时，原因未确定（01 文档 §1）；CI 上 Linux 的 ASan + UBSan 任务已经运行并通过（提交 a856d67，2026-12-04）。
 
 ### D9 开发工具（建议）
 
@@ -244,4 +245,4 @@ AS_CSC_FINAL/
 | 存档损坏导致数据丢失 | 原子保存；损坏的文件不覆盖，先改名备份（D14）|
 | 两个程序同时写一份存档，互相覆盖 | 一份存档只允许一个程序写入，其他程序只读并给出提示（D15）；有同时运行两个真实程序的回归测试 |
 | 全局状态渗进数学函数 | 表达式库没有全局状态；以后的设置（如角度模式）通过参数显式传递 |
-| Linux 上的编译器行为和本机不同 | 只用广泛支持的 C++23 功能（D1）；CI 在 Linux 上构建，但要真正运行过才算验证 |
+| Linux 上的编译器行为和本机不同 | 只用广泛支持的 C++23 功能（D1）；CI 在 Linux 上构建和测试（2026-12-04 起通过），每次推送后看结果 |
