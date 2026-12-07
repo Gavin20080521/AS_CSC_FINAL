@@ -71,4 +71,4 @@ Fill in one row each time a check is run. Do not write a result that was not obs
 
 | ID | Date | Commit | Actual result | Pass/Fail | Evidence |
 |---|---|---|---|---|---|
-| | | | | | |
+| U1.1 | 2026-12-07 | 39b7311 | At the start: `Warning: 'build/u1dir' is a folder, not a regular file, so it cannot be the session file.` and `This program can calculate, but it will not save anything...`; `= 2`; `Error: :reset cannot be used: 'build/u1dir' is a folder, not a regular file. Nothing was renamed or saved.`; on exit `Not saved: 1 calculation from this run, because 'build/u1dir' is a folder, not a regular file.`; `ls build` printed `asan debug u1dir ubsan`, so there was no `u1dir.damaged-1` and no `u1dir.lock`. Differences from Steps: a first line `1+1、:reset、:quit` was typed by mistake and rejected; the three inputs were then pasted at once; a second calc with the same `--session` was open in another tab and calculated nothing | Pass | [Terminal output](evidence/u1.1-2026-12-07.txt) |

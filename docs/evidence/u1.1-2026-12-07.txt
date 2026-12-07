@@ -1,0 +1,29 @@
+U1.1 on 2026-12-07, commit 39b7311 (build/debug/apps/cli/calc was built from it).
+Run by the user from the repository root in the Terminal panel of the Claude desktop app
+(tab "Terminal 1"); copied from there by Claude Code. The shell prompt is shortened to "%".
+
+Differences from the steps in docs/tests.md:
+- The first input line, 1+1、:reset、:quit, was typed by mistake and rejected.
+- The three inputs were then pasted at once, so the terminal shows all three before
+  calc's answers (":quit= 2" is the echoed ":quit" followed by the answer "= 2").
+- A second calc with the same --session, started in another tab while retrying, was open
+  during this run. It calculated nothing and was closed with :quit afterwards.
+
+% rmdir build/u1dir
+% mkdir build/u1dir
+% build/debug/apps/cli/calc --session build/u1dir
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Warning: 'build/u1dir' is a folder, not a regular file, so it cannot be the session file.
+This program can calculate, but it will not save anything. To save, start calc again with --session and a file name.
+> 1+1、:reset、:quit
+Error: Only ASCII characters are accepted (use * to multiply and / to divide)
+  1+1、:reset、:quit
+     ^
+> 1+1
+:reset
+:quit= 2
+> Error: :reset cannot be used: 'build/u1dir' is a folder, not a regular file. Nothing was renamed or saved.
+>
+Not saved: 1 calculation from this run, because 'build/u1dir' is a folder, not a regular file.
+% ls build
+asan    debug   u1dir   ubsan
