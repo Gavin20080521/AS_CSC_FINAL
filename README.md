@@ -7,8 +7,10 @@ TI-84-style graphing calculator (see `docs/03-roadmap.md`).
 **Current state (2026-12-03): the first runnable loop.** The program reads arithmetic
 expressions, evaluates them or explains what is wrong, and keeps going after an error.
 Successful calculations are saved and restored the next time the program starts, a damaged
-save file is never overwritten, and only one program at a time can save to a file. Next is
-stage 1, a scientific home screen: powers, built-in functions, angle modes, `Ans` and variables.
+save file is never overwritten, and only one program at a time can save to a file. The next
+steps are planned in `docs/05-development-plan.md`: a few fixes, a new save file format, a
+fixed save location and line editing, then stage 1, a scientific home screen (powers, built-in
+functions, angle modes, `Ans` and variables).
 
 ## Requirements
 
@@ -106,7 +108,9 @@ many calculations it restored.
 
 - `docs/tests.md`: manual test steps and the test record.
 - `docs/01-requirements.md` to `docs/04-first-loop.md`: planning and design notes, in Chinese.
-  The plan is in `docs/03-roadmap.md`.
+  The stages are in `docs/03-roadmap.md`.
+- `docs/05-development-plan.md`: the next 20 steps, each with concrete goals and a user test,
+  in Chinese.
 - `docs/00-course-plan.md`: the original course requirements, kept as a record. They no longer
   shape the plan.
 
