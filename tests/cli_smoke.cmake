@@ -78,7 +78,21 @@ run_calc(":history\n" 0 out --session damaged.txt)
 expect_contains("${out}" "Restored 2 calculations from 'damaged.txt'")
 expect_contains("${out}" "  1. 1+2*3 = 7\n  2. 5*5 = 25\n")
 
-# 4. Command-line options.
+# 4. A folder given as the session file is never renamed, written to or locked.
+file(MAKE_DIRECTORY "${WORK_DIR}/a-folder")
+file(WRITE "${WORK_DIR}/a-folder/inside.txt" "keep me\n")
+run_calc("1+1\n:reset\n" 0 out --session a-folder)
+expect_contains("${out}" "Warning: 'a-folder' is a folder, not a regular file")
+expect_contains("${out}" "= 2\n")
+expect_contains("${out}" "Error: :reset cannot be used")
+expect_file("${WORK_DIR}/a-folder/inside.txt" "keep me\n")
+foreach(unexpected a-folder.damaged-1 a-folder.lock)
+    if(EXISTS "${WORK_DIR}/${unexpected}")
+        message(FATAL_ERROR "calc made '${unexpected}' next to the folder a-folder")
+    endif()
+endforeach()
+
+# 5. Command-line options.
 run_calc("" 0 out --help)
 expect_contains("${out}" "Usage: calc")
 run_calc("" 2 out --no-such-option)

@@ -1,5 +1,7 @@
 // Tests for the session file format, and for saving, restoring and recovering a session.
 
+#include <sys/stat.h>  // mkfifo
+
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
@@ -201,10 +203,6 @@ TEST_CASE("Session: :recover and :reset do nothing when the file is fine") {
 TEST_CASE("Session: a file that cannot be read counts as damaged") {
     TempDir dir;
     const fs::path file = dir.path() / "session.txt";
-    SECTION("a folder") {
-        fs::create_directory(file);
-        CHECK(Session::open(file).problem() == "the path is not a regular file");
-    }
     SECTION("a file over 1 MiB") {
         write_file(file, std::string(static_cast<std::size_t>(kMaxFileSize) + 1, '\n'));
         CHECK(Session::open(file).problem() == "the file is larger than 1 MiB");
@@ -214,6 +212,71 @@ TEST_CASE("Session: a file that cannot be read counts as damaged") {
         CHECK(Session::open(file).problem() == "the file is empty");
     }
     CHECK(Session::open(file).damaged());
+}
+
+TEST_CASE("Session: a folder is not a session file and is never changed") {
+    TempDir dir;
+    const fs::path folder = dir.path() / "session.txt";
+    fs::create_directory(folder);
+    write_file(folder / "inside.txt", "keep me\n");
+
+    Session session = Session::open(folder);
+    REQUIRE(session.not_a_file().has_value());
+    CHECK(*session.not_a_file() == "a folder");
+    CHECK_FALSE(session.saving());
+    CHECK_FALSE(session.read_only());  // the lock was not even tried
+    CHECK_FALSE(session.damaged());
+    CHECK(session.history().empty());
+
+    const Calculation calculation = session.calculate("1+1");
+    CHECK(calculation.value == 2);
+    CHECK_FALSE(calculation.save_error.has_value());  // saving is not even tried
+    CHECK(session.unsaved_count() == 1);
+
+    const auto reset = session.reset();
+    REQUIRE_FALSE(reset.has_value());
+    CHECK(reset.error() == "'" + folder.string() + "' is a folder, not a regular file");
+    CHECK_FALSE(session.recover().has_value());
+
+    CHECK(fs::is_directory(folder));
+    CHECK(read_file(folder / "inside.txt") == "keep me\n");
+    for (const char* name : {"session.txt.damaged-1", "session.txt.lock", "session.txt.tmp"}) {
+        CHECK_FALSE(fs::exists(dir.path() / name));
+    }
+}
+
+TEST_CASE("Session: other paths that are not regular files are left alone too") {
+    TempDir dir;
+    const fs::path path = dir.path() / "session.txt";
+    SECTION("a symbolic link to a folder") {
+        fs::create_directory(dir.path() / "real-folder");
+        fs::create_directory_symlink(dir.path() / "real-folder", path);
+        CHECK(Session::open(path).not_a_file() == "a folder");
+    }
+    SECTION("a named pipe") {
+        // Reading a named pipe would wait for a writer forever; the session must not try.
+        REQUIRE(mkfifo(path.c_str(), 0600) == 0);
+        CHECK(Session::open(path).not_a_file() == "a named pipe");
+    }
+    CHECK_FALSE(fs::exists(dir.path() / "session.txt.lock"));
+}
+
+TEST_CASE("Session: :reset does not rename a damaged file that has become a folder") {
+    TempDir dir;
+    const fs::path file = dir.path() / "session.txt";
+    write_file(file, kDamaged);
+    Session session = Session::open(file);
+    REQUIRE(session.damaged());
+    fs::remove(file);  // replaced while the program runs
+    fs::create_directory(file);
+
+    const auto reset = session.reset();
+    REQUIRE_FALSE(reset.has_value());
+    CHECK(reset.error() ==
+          "'" + file.string() + "' is now a folder, not a regular file; nothing was renamed");
+    CHECK(fs::is_directory(file));
+    CHECK_FALSE(fs::exists(dir.path() / "session.txt.damaged-1"));
+    CHECK(session.damaged());  // still paused, as before
 }
 
 TEST_CASE("Session: a failed save is reported, and the calculation still counts") {

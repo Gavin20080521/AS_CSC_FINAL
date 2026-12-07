@@ -75,6 +75,10 @@ many calculations it restored.
   you type `:recover` (keep the calculations that passed the checks, plus the new ones) or
   `:reset` (keep only the new ones). Both first rename the damaged file to
   `calc-session.txt.damaged-1` (or the next unused number), so it is never overwritten.
+- If the session path is a folder, or anything else that is not a regular file, the program
+  says so at the start and leaves it alone: it calculates but saves nothing, `:recover` and
+  `:reset` are refused, and nothing is renamed or created next to it. To save, start the
+  program again with `--session` and a file name.
 - Only one calc program at a time can save to a session file. The first program to open the
   file locks `calc-session.txt.lock` next to it. A second program on the same file is warned at
   the start: it can still calculate, but it saves nothing and cannot use `:recover` or

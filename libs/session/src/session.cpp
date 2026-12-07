@@ -5,6 +5,8 @@
 #include <format>
 #include <fstream>
 #include <ios>
+#include <optional>
+#include <string>
 #include <system_error>
 #include <utility>
 
@@ -25,6 +27,31 @@ void drop_oldest(std::vector<Entry>& entries) {
     if (entries.size() > kMaxHistory) {
         const auto excess = static_cast<std::ptrdiff_t>(entries.size() - kMaxHistory);
         entries.erase(entries.begin(), entries.begin() + excess);
+    }
+}
+
+// What `path` is, if it exists but is not a regular file: "a folder", "a device", ...
+// std::nullopt for a regular file, for a path that does not exist, and for one that cannot
+// be checked (those are handled by reading or renaming, which report the error).
+std::optional<std::string> not_a_regular_file(const fs::path& path) {
+    std::error_code error;
+    switch (fs::status(path, error).type()) {  // follows symbolic links
+        case fs::file_type::regular:
+        case fs::file_type::not_found:
+        case fs::file_type::none:
+        case fs::file_type::unknown:
+            return std::nullopt;
+        case fs::file_type::directory:
+            return "a folder";
+        case fs::file_type::fifo:
+            return "a named pipe";
+        case fs::file_type::socket:
+            return "a socket";
+        case fs::file_type::block:
+        case fs::file_type::character:
+            return "a device";
+        default:
+            return "a special file";
     }
 }
 
@@ -97,6 +124,13 @@ Session Session::open(std::filesystem::path path) {
     Session session;
     session.path_ = std::move(path);
 
+    // A folder (or a device, a named pipe, ...) is not a session file. Leave it completely
+    // alone: renaming it as a "damaged file" would move the user's folder away.
+    if (std::optional<std::string> kind = not_a_regular_file(session.path_)) {
+        session.not_a_file_ = std::move(kind);
+        return session;  // no lock, no reading; it only calculates
+    }
+
     // Take the lock before reading the file. While this program holds it, no other calc
     // program writes the file, so the history read below stays the same as the file.
     fs::path lock_file = session.path_;
@@ -159,14 +193,23 @@ std::expected<std::filesystem::path, std::string> Session::reset() {
 
 std::expected<void, std::string> Session::save() const {
     // Every write goes through save() or move_damaged_file_and_save(); both need the lock.
-    if (read_only()) return std::unexpected(std::string(kNoWriteAccess));
+    if (!lock_) return std::unexpected(std::string(kNoWriteAccess));
     return write_whole_file(path_, to_text(history_));
 }
 
 std::expected<std::filesystem::path, std::string> Session::move_damaged_file_and_save(
     std::vector<Entry> entries) {
-    if (read_only()) return std::unexpected(std::string(kNoWriteAccess));
+    if (not_a_file_) {
+        return std::unexpected(
+            std::format("'{}' is {}, not a regular file", path_.string(), *not_a_file_));
+    }
+    if (!lock_) return std::unexpected(std::string(kNoWriteAccess));
     if (!damaged_) return std::unexpected("the session file is not damaged");
+    // The path may have changed since the session opened. Only a regular file is renamed.
+    if (std::optional<std::string> kind = not_a_regular_file(path_)) {
+        return std::unexpected(std::format(
+            "'{}' is now {}, not a regular file; nothing was renamed", path_.string(), *kind));
+    }
 
     const std::expected<fs::path, std::string> backup = unused_backup_name(path_);
     if (!backup) return std::unexpected(backup.error());

@@ -195,6 +195,27 @@ TEST_CASE("REPL: a second program on the same file is told that it cannot save")
     CHECK(calc::testing::read_file(file) == "calc-session 1\n2\t1+1\nend 1\n");
 }
 
+TEST_CASE("REPL: a folder given as the session file is reported and never changed") {
+    const TempDir dir;
+    const std::filesystem::path folder = dir.path() / "u1dir";
+    std::filesystem::create_directory(folder);
+    const std::string name = "'" + folder.string() + "'";
+
+    const std::string out = run("1+1\n:reset\n:recover\n", folder);
+    CHECK(contains(out, "Warning: " + name +
+                            " is a folder, not a regular file, so it cannot be the session "
+                            "file.\nThis program can calculate, but it will not save anything."));
+    CHECK_FALSE(contains(out, "Calculations will be saved"));
+    CHECK(contains(out, "= 2\n"));
+    CHECK(contains(out, "Error: :reset cannot be used: " + name +
+                            " is a folder, not a regular file. Nothing was renamed or saved.\n"));
+    CHECK(contains(out, "Error: :recover cannot be used: " + name));
+    CHECK(contains(out, "Not saved: 1 calculation from this run, because " + name +
+                            " is a folder, not a regular file.\n"));
+    CHECK(std::filesystem::is_directory(folder));
+    CHECK_FALSE(std::filesystem::exists(dir.path() / "u1dir.damaged-1"));
+}
+
 TEST_CASE("REPL: no write access is reported at the start and at the end") {
     const TempDir dir;
     const std::string out = run("1+1\n", dir.path() / "missing-folder" / "session.txt");

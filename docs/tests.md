@@ -47,6 +47,16 @@ lock file stays after the program ends; delete it together with the other files.
 | L12 | `:reset` keeps only this run | No files `build/l12*` | Run `printf 'hello\n' > build/l12.txt`. Run `build/debug/apps/cli/calc --session build/l12.txt`, type `3*3`, `:reset`, `:quit`. Then run `cat build/l12.txt.damaged-1` | A warning that the file cannot be used (`line 1 is not 'calc-session 1'`); `The damaged file is now 'build/l12.txt.damaged-1'.` and `Saved 1 calculation in 'build/l12.txt'...`; `cat` prints `hello` |
 | L13 | Only one program at a time saves to a session file | No files `build/l13*`. Two Terminal windows, A and B, both at the repository root | 1. In A, run `build/debug/apps/cli/calc --session build/l13.txt` and type `1+1`; leave A open. 2. In B, run the same command and type `2+2`, `:recover`, `:quit`. 3. In A, type `3+3`, then `:quit`. 4. In B, run the same command again and type `:history`, `4+4`, `:quit`. 5. Run `cat build/l13.txt` | 1. `Calculations will be saved in 'build/l13.txt'.`, then `= 2`. 2. `Warning: another calc program is using the session file 'build/l13.txt'.` and `This one can calculate, but it will not save anything...`; `Restored 1 calculation...`; `= 4`; `Error: :recover cannot be used: this program cannot write the session file...`; on exit `Not saved: 1 calculation from this run, because another calc program is using 'build/l13.txt'.` 3. `= 6`, with no warning. 4. No warning; `Restored 2 calculations...`; `  1. 1+1 = 2` and `  2. 3+3 = 6`; `= 8`. 5. `calc-session 1`, then the lines for `1+1`, `3+3` and `4+4`, then `end 3` (`2+2` is not in the file, and B said so in step 2) |
 
+## Manual checks: step 1
+
+Step 1 of the [development plan](05-development-plan.md). Run these from the repository root
+after building with the commands above.
+
+| ID | Purpose | Starting condition | Steps | Expected result |
+|---|---|---|---|---|
+| U1.1 | A folder given as the session file is left alone | Nothing named `build/u1dir*` | Run `mkdir build/u1dir`, then `build/debug/apps/cli/calc --session build/u1dir`. Type `1+1`, `:reset`, `:quit`. Then run `ls build` | At the start: `Warning: 'build/u1dir' is a folder, not a regular file, so it cannot be the session file.` and `This program can calculate, but it will not save anything...`; `= 2`; `Error: :reset cannot be used: 'build/u1dir' is a folder, not a regular file. Nothing was renamed or saved.`; on exit `Not saved: 1 calculation from this run, because 'build/u1dir' is a folder, not a regular file.`; `ls` lists `u1dir`, and there is no `u1dir.damaged-1` and no `u1dir.lock` |
+| U1.4 | The first loop's checks have recorded results | L1–L13 run at least once | Fill in the Results table below with what you actually saw when you ran L1–L13. Run again, on the current version, any check whose result you do not remember | Every one of L1–L13 has a row in Results with a date, a commit and the actual result |
+
 ## Results
 
 Fill in one row each time a check is run. Do not write a result that was not observed.

@@ -49,6 +49,14 @@ void print_error(std::ostream& out, std::string_view input, const expr::Error& e
 // Printed once at the start: whether this program can save, and what was in the file.
 void print_session_status(std::ostream& out, const session::Session& session) {
     const std::string file = session.path().string();
+    if (session.not_a_file()) {
+        out << std::format(
+            "Warning: '{}' is {}, not a regular file, so it cannot be the session file.\n"
+            "This program can calculate, but it will not save anything. To save, start calc "
+            "again with --session and a file name.\n",
+            file, *session.not_a_file());
+        return;  // nothing was read from it, and it will not be changed
+    }
     if (session.read_only()) {
         const session::FileLock::Problem& problem = *session.lock_problem();
         if (problem.failure == session::FileLock::Failure::InUse) {
@@ -88,7 +96,10 @@ void print_unsaved(std::ostream& out, const session::Session& session) {
     if (session.unsaved_count() == 0) return;
     const std::string count = calculations(session.unsaved_count());
     const std::string file = session.path().string();
-    if (session.read_only()) {
+    if (session.not_a_file()) {
+        out << std::format("Not saved: {} from this run, because '{}' is {}, not a regular file.\n",
+                           count, file, *session.not_a_file());
+    } else if (session.read_only()) {
         const bool in_use = session.lock_problem()->failure == session::FileLock::Failure::InUse;
         out << std::format(
             "Not saved: {} from this run, because {} '{}'.\n", count,
@@ -118,6 +129,13 @@ void print_history(std::ostream& out, const session::Session& session) {
 
 // :recover and :reset
 void recover_or_reset(std::ostream& out, session::Session& session, std::string_view command) {
+    if (session.not_a_file()) {
+        out << std::format(
+            "Error: {} cannot be used: '{}' is {}, not a regular file. Nothing was renamed or "
+            "saved.\n",
+            command, session.path().string(), *session.not_a_file());
+        return;
+    }
     if (session.read_only()) {
         out << std::format(
             "Error: {} cannot be used: this program cannot write the session file (see the "

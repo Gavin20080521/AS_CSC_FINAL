@@ -30,10 +30,14 @@ struct Calculation {
 // The file is always replaced as a whole: the new text goes to "<file>.tmp", which is then
 // renamed to "<file>". A file that fails the checks when the session opens is never
 // written to: saving pauses until the user chooses recover() or reset().
+//
+// A path that exists but is not a regular file, such as a folder, is left completely alone:
+// no lock, no reading, no writing, no renaming. The session only calculates.
 class Session {
   public:
     // Takes the lock if it can, then reads the session file, if there is one. Never
-    // changes or creates the session file.
+    // changes or creates the session file. If the path is not a regular file, does neither
+    // (see not_a_file()).
     static Session open(std::filesystem::path path);
 
     // Evaluates `input`. If that succeeds, adds it to the history (dropping the oldest entry
@@ -48,13 +52,18 @@ class Session {
 
     // True if successful calculations are saved: this program holds the lock and the file
     // is not damaged.
-    bool saving() const { return !read_only() && !damaged_; }
+    bool saving() const { return lock_.has_value() && !damaged_; }
     // How many of this run's successful calculations are not in the file yet.
     std::size_t unsaved_count() const { return unsaved_count_; }
 
-    // True if this program could not get the lock. Then it never writes; only starting it
-    // again can change that.
-    bool read_only() const { return !lock_.has_value(); }
+    // Set if the path exists but is not a regular file: what it is instead, for example
+    // "a folder". Then the session never takes the lock and never reads, writes or renames
+    // anything; it only calculates, and recover() and reset() refuse.
+    const std::optional<std::string>& not_a_file() const { return not_a_file_; }
+
+    // True if this program tried to get the lock and could not. Then it never writes; only
+    // starting it again can change that.
+    bool read_only() const { return lock_problem_.has_value(); }
     // Why it is read-only: another program holds the lock, or the lock file cannot be used.
     const std::optional<FileLock::Problem>& lock_problem() const { return lock_problem_; }
 
@@ -70,7 +79,8 @@ class Session {
     // damaged file to "<file>.damaged-N", with the smallest N that is not used yet, then
     // save and resume saving. recover() keeps the good entries from the damaged file,
     // followed by this run's; reset() keeps only this run's. Return the new name of the
-    // damaged file, or why it did not work.
+    // damaged file, or why it did not work. Neither renames anything that is not a regular
+    // file at that moment.
     std::expected<std::filesystem::path, std::string> recover();
     std::expected<std::filesystem::path, std::string> reset();
 
@@ -82,7 +92,8 @@ class Session {
         std::vector<Entry> entries);
 
     std::filesystem::path path_;
-    std::optional<FileLock> lock_;  // held for the whole session, if it could be taken
+    std::optional<std::string> not_a_file_;  // what the path is, if not a regular file
+    std::optional<FileLock> lock_;           // held for the whole session, if it could be taken
     std::optional<FileLock::Problem> lock_problem_;
     std::vector<Entry> history_;
     std::size_t restored_count_ = 0;
