@@ -1,14 +1,14 @@
 # AS_CSC_FINAL: Calculator
 
-A command-line calculator written in C++23, built for the AS Computer Science final
-project (November 2026 to January 2027). The long-term goal is a TI-84-style graphing
-calculator; the course version will be a smaller product (see `docs/00-course-plan.md`).
+A command-line calculator written in C++23. It started as an AS Computer Science final
+project in November 2026; the goal now is simply a good calculator, built in stages toward a
+TI-84-style graphing calculator (see `docs/03-roadmap.md`).
 
 **Current state (2026-12-03): the first runnable loop.** The program reads arithmetic
 expressions, evaluates them or explains what is wrong, and keeps going after an error.
 Successful calculations are saved and restored the next time the program starts, a damaged
-save file is never overwritten, and only one program at a time can save to a file. The course
-checks W1–W5 are not implemented yet; their wording still needs the teacher's approval.
+save file is never overwritten, and only one program at a time can save to a file. Next is
+stage 1, a scientific home screen: powers, built-in functions, angle modes, `Ans` and variables.
 
 ## Requirements
 
@@ -104,9 +104,10 @@ many calculations it restored.
 ## Documentation
 
 - `docs/tests.md`: manual test steps and the test record.
-- `docs/00-course-plan.md` to `docs/04-first-loop.md`: planning and design notes, in Chinese.
-- The English course documents (`docs/proposal.md`, `docs/design.md`, flowcharts in
-  `docs/diagrams/`, `docs/progress.md`) are not written yet.
+- `docs/01-requirements.md` to `docs/04-first-loop.md`: planning and design notes, in Chinese.
+  The plan is in `docs/03-roadmap.md`.
+- `docs/00-course-plan.md`: the original course requirements, kept as a record. They no longer
+  shape the plan.
 
 ## Repository layout
 

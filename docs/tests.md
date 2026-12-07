@@ -1,14 +1,13 @@
 # Test Record
 
-This file records the tests for the calculator, using the fields required by the course
-(test ID, date, version or commit, starting data, exact steps, expected result, actual result,
-pass or fail, evidence). Screenshots or recordings go in `docs/evidence/`.
+This file records the manual tests of the calculator, with these fields: test ID, date,
+version or commit, starting data, exact steps, expected result, actual result, pass or fail,
+evidence. Screenshots or recordings go in `docs/evidence/`.
 
-**Only results that the student observed by running the program are recorded here.**
+**Only results observed by actually running the program are recorded here.**
 Automated test results are evidence for the developer, not a substitute for these checks.
 
-W1–W5 are not defined yet: the draft in `docs/00-course-plan.md` still needs the teacher's
-approval. The checks below cover the first runnable loop, which is the foundation for them.
+The checks below cover the first runnable loop.
 
 ## How to run the automated tests
 
