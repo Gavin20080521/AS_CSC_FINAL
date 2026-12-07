@@ -15,9 +15,11 @@ functions, angle modes, `Ans` and variables).
 ## Requirements
 
 - macOS or Linux.
-- A C++23 compiler. Tested on macOS (arm64) with Apple clang 17. GitHub Actions also builds and
-  tests the project on Ubuntu (GCC 15.2) and macOS (Apple clang 21), and runs AddressSanitizer
-  and UBSan on Ubuntu; all three jobs passed for commit a856d67 on 2026-12-04.
+- A C++23 compiler. Tested on macOS 27 (arm64) with Apple clang 21 from Command Line Tools
+  27.2, including the `asan` preset. With the older Command Line Tools 26.2 on macOS 27, the
+  debugger crashed and AddressSanitizer programs hung. GitHub Actions also builds and tests
+  the project on Ubuntu (GCC 15.2) and macOS (Apple clang 21), and runs AddressSanitizer and
+  UBSan on Ubuntu; all three jobs passed for commit a856d67 on 2026-12-04.
 - CMake 3.25 or newer.
 - Network access the first time you configure: CMake downloads the Catch2 test framework
   (v3.16.1). To build only the program without network access, add `-DBUILD_TESTING=OFF` to

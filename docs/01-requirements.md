@@ -1,9 +1,10 @@
 # 01 · 需求分析与可行性评估
 
-> 状态：v0.8 · 2026-12-07
+> 状态：v0.9 · 2026-12-07
 > 相关文档：[02 架构与技术选型](02-architecture.md) · [03 路线图与任务拆分](03-roadmap.md) · [00 课程要求（只作记录）](00-course-plan.md)
 >
 > **修订记录**
+> - 2026-12-07 v0.9：本机安装了 Command Line Tools 27.2：编译器变成 Apple clang 21.0.0，调试器和 ASan 都恢复正常（§0 的 [已验证]，§1 的编译器、调试器、内存检查和 ASan 观察记录，§4 的 Reliability）。
 > - 2026-12-07 v0.8：§7 写上已经回答的两个问题的结论：支持行编辑（05 文档第 4 步）；你有 TI-84 Plus CE 真机。
 > - 2026-12-07 v0.7：§1 加入调试器的现状：本机 Command Line Tools 26.2 的 LLDB 在 macOS 27.0 上崩溃，VS Code 里按 F5 调试暂时用不了（05 文档第 1 步）。
 > - 2026-12-07 v0.6：§3.7 加入“存档的位置不是普通文件时不碰它”。原因是 2026-12-07 审查时发现：`--session` 指向文件夹时，`:reset` 会把整个文件夹改名挪走（05 文档第 1 步）。
@@ -19,7 +20,7 @@
 
 | 标签 | 含义 |
 |---|---|
-| **[已验证]** | 2026-12-03 在本机实际运行得到（macOS 27.0 arm64，Apple clang 17.0.0 / libc++ 20.1，CMake 4.4.3）。只说明在记录的命令下观察到了什么，不代表原因已经查明。实验代码在 [`docs/experiments/`](experiments/)，可以自己复现。 |
+| **[已验证]** | 2026-12-03 在本机实际运行得到（macOS 27.0 arm64，Apple clang 17.0.0 / libc++ 20.1，CMake 4.4.3；2026-12-07 安装 Command Line Tools 27.2 之后是 Apple clang 21.0.0 / libc++ 22.1）。只说明在记录的命令下观察到了什么，不代表原因已经查明。实验代码在 [`docs/experiments/`](experiments/)，可以自己复现。 |
 | **[公认]** | 来自教科书、语言标准或被广泛引用的文献，可信度高，但没有在本项目里实测。 |
 | **[待核实]** | 来自我对外部产品或工具的记忆（TI-84 的具体行为、硬件参数、许可证、某个编译器版本支持什么等）。**拿它做决定之前必须先核实**。 |
 | **[估计]** | 假设、粗略估算，或由少量实测数据推算出来的数字，以后要用实测数据替换。 |
@@ -41,11 +42,11 @@
 | 代码 | 根目录的 `main.cpp`：用 `istringstream` 读入“数字 运算符 数字”的单步计算器 | 由新的工程结构取代，不在它的基础上扩展；旧文件暂时保留，不参与新构建 |
 | 构建产物 | 可执行文件 `main` 和调试符号 `main.dSYM/` 曾被提交进 git | 已停止跟踪，本地文件保留，并写进 `.gitignore`（提交 2c30f70） |
 | VS Code GitDoc | 原来每 30 秒自动提交、提交后立即推送 [已验证] | 已在本仓库关闭（提交 2c30f70）。原因：自动提交会把写了一半的代码推送出去，提交历史只剩时间戳 |
-| 编译器 | Apple clang 17.0.0，libc++ 20.1；`-std=c++23` 下 `std::expected`、`std::format`、`std::print`、`std::from_chars(double)` 都能用 [已验证] | 采用 C++23。但代码**不使用** `std::print` 和 `std::from_chars(double)`：据我所知 GCC 13 的标准库没有 `<print>`，较旧的 libc++ 没有浮点数版本的 `from_chars` [待核实]。2026-12-04 的 CI 用的是 GCC 15.2.0（Ubuntu）和 Apple clang 21.0.0（macOS）[已验证，CI 日志]；GitHub 的 runner 会更新，版本以后会变 |
+| 编译器 | 2026-12-03：Apple clang 17.0.0，libc++ 20.1；`-std=c++23` 下 `std::expected`、`std::format`、`std::print`、`std::from_chars(double)` 都能用 [已验证]。2026-12-07 安装 Command Line Tools 27.2 之后：Apple clang 21.0.0，libc++ 22.1；本项目从零构建没有警告，ctest 3/3 通过 [已验证] | 采用 C++23。但代码**不使用** `std::print` 和 `std::from_chars(double)`：据我所知 GCC 13 的标准库没有 `<print>`，较旧的 libc++ 没有浮点数版本的 `from_chars` [待核实]。2026-12-04 的 CI 用的是 GCC 15.2.0（Ubuntu）和 Apple clang 21.0.0（macOS）[已验证，CI 日志]；GitHub 的 runner 会更新，版本以后会变 |
 | 构建 | CMake 4.4.3 [已验证]；没有安装 Ninja [已验证] | 不要求 Ninja，CMake 预设使用默认生成器 |
 | 其他工具 | Homebrew LLVM 21.1.8（带 clangd、clang-format、clang-tidy 和 libFuzzer 运行库）、gh 2.89、Python 3.13（没有 mpmath 和 numpy）[已验证] | 够用 |
-| 调试器 | Command Line Tools 26.2 的 LLDB（lldb-1703.0.236.21），系统是 macOS 27.0。2026-12-07：`lldb` 连一个空程序也在 `target create` 时崩溃（SIGBUS，崩溃在 `ObjectFileMachO::ParseSymtab`）；VS Code C/C++ 扩展的调试器 lldb-mi 用的是同一个 LLDB，启动 `calc` 时同样崩溃 [已验证] | VS Code 里按 F5 调试暂时用不了；`Run calc` 任务不用调试器，可以运行。系统的软件更新里已有 Command Line Tools for Xcode 27.2，更新后应该能解决 [待核实] |
-| 内存检查 | 见下文 | 本地先用 UBSan；ASan 原因未确定 |
+| 调试器 | 2026-12-07，系统是 macOS 27.0。Command Line Tools 26.2 的 LLDB（lldb-1703.0.236.21）连一个空程序也在 `target create` 时崩溃（SIGBUS，崩溃在 `ObjectFileMachO::ParseSymtab`）；VS Code C/C++ 扩展的调试器 lldb-mi 用的是同一个 LLDB，启动 `calc` 时同样崩溃 [已验证]。同一天安装 Command Line Tools 27.2（lldb-2103.0.34.407）之后，空程序在 `lldb` 里正常运行到结束；lldb-mi 能在 `calc` 的 `main` 停下，再继续运行到结束 [已验证] | VS Code 里按 F5 可以调试了（F5 本身由你在 05 文档的 U1.2 里检查）。以后升级 macOS 的大版本，要同时更新 Command Line Tools |
+| 内存检查 | 见下文 | 2026-12-07 起本地 UBSan 和 ASan 都能用 |
 
 **ASan 的观察记录**（2026-12-03）[已验证]：
 
@@ -60,6 +61,8 @@
 - 本项目的 `asan` 预设（Apple clang 17）能构建成功，但运行它的测试程序同样不结束，见 [04 文档 §6](04-first-loop.md#6-已知限制和未验证事项)。
 
 结论只有一条：**在上述命令下观察到超时，原因未确定。** 可能是本机环境的问题，也可能与命令有关，没有进一步排查。GitHub Actions 上 Linux 的 ASan + UBSan 任务已经运行并通过（提交 a856d67，2026-12-04，GCC 15.2.0）[已验证，CI 日志]；本机 ASan 超时的原因仍未查明。
+
+**2026-12-07 更新** [已验证]：安装 Command Line Tools 27.2（Apple clang 21.0.0）之后，同样的越界程序 0.4 秒就报出 `heap-buffer-overflow`；本项目的 `asan` 预设从零配置、构建（没有警告），3 个测试全部通过。之前的超时很可能是旧的 Command Line Tools 26.2 和 macOS 27.0 不配套 [估计]：LLDB 的崩溃出现在同一个组合上（上表的“调试器”一行），换成 27.2 之后两个问题都没有了。
 
 ## 2. 功能需求分级
 
@@ -244,7 +247,7 @@
 | 原则 | 目标 | 做法 |
 |---|---|---|
 | Accuracy | 四则运算正确舍入（IEEE 754 保证 [公认]）；显示的 10 位有效数字对条件良好的输入全部正确 | 首个闭环用自动测试检查；阶段 6 再做与 mpmath 对比的精度测试 |
-| Reliability | 任何输入都不崩溃；出错之后能继续使用；存档损坏时不丢原文件 | 自动测试 + 本地 UBSan；ASan 见 §1 |
+| Reliability | 任何输入都不崩溃；出错之后能继续使用；存档损坏时不丢原文件 | 自动测试 + 本地 UBSan 和 ASan（ASan 从 2026-12-07 起，见 §1） |
 | Performance | 主屏幕求值 < 1 ms；桌面端重绘 10 个函数 < 16 ms | 只是目标，**未测** |
 | User-Friendly | 语法错误指出位置并说明原因 | 错误信息带位置；好不好用要靠用户测试检验 |
 | Modularity | 计算库不依赖 UI 和操作系统 | 由 CMake target 的依赖关系强制保证 |
