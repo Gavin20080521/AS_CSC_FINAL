@@ -1,0 +1,43 @@
+U1.3 on 2026-12-08: commit 69515fd, made by Codex and pushed to origin/main.
+https://github.com/Gavin20080521/AS_CSC_FINAL/commit/69515fde86d2dc05be7373e7509adc1149ce954d
+
+Checked by Claude Code on 2026-12-08, from the commit, its CI run and Codex's session record
+on the developer's Mac. The commands that Codex ran in that session are copied below in
+order (times UTC-5). Between the first two, Codex did the U1.2 check in VS Code
+(u1.2-2026-12-08.txt).
+
+12:38:23  git status --short --branch && cat AGENTS.md && head -15 CMakeLists.txt
+          && git remote -v
+12:39:28  git status && git log --oneline -5
+          Output: on main, up to date with 'origin/main', working tree clean; newest
+          commit 7300081.
+12:39:32  sed -i '' '5s/first runnable loop of the course project"/first runnable loop"/'
+          CMakeLists.txt && cmake --preset debug && cmake --build --preset debug
+          && ctest --preset debug
+12:39:42  git add CMakeLists.txt && git diff --cached --check && git diff --cached --stat
+          && git diff --cached && ! git diff --cached | grep -nE '...'
+          (the pattern is the secrets check in AGENTS.md; shortened here)
+12:39:48  git commit -m 'Remove the course reference from the CMake project description'
+          -m '...' -m 'Co-Authored-By: Codex <noreply@openai.com>'
+          && git fetch origin && git status -sb
+          (the second -m is the body of the commit message; shortened here)
+12:39:55  git push && git status -sb && git rev-parse HEAD
+
+Compared with AGENTS.md: git status and git log before changing a file; configure, build and
+all tests; staging by path; the whitespace and secrets checks on the staged diff; git fetch
+and git status -sb before git push. clang-format was not needed, because no C++ file
+changed. No path that does not exist (such as .Codex/) appears in these commands or in the
+commit.
+
+The commit (git show 69515fd):
+- changes only CMakeLists.txt, line 5: DESCRIPTION "Arithmetic calculator: the first
+  runnable loop" (before: "... the first runnable loop of the course project");
+- has an English message: an imperative title of 62 characters, then a body that says why,
+  and that the debug preset was configured and built and all 16 CTest checks passed;
+- ends with the line Co-Authored-By: Codex <noreply@openai.com>;
+- has the same author as the earlier commits: Gavin20080521, with the GitHub noreply address.
+
+origin/main is at 69515fd. CI run 48121022261 for this commit passed all three jobs (Ubuntu,
+macOS, and Ubuntu with ASan and UBSan):
+https://github.com/Gavin20080521/AS_CSC_FINAL/actions/runs/48121022261
+On 69515fd, `cmake --workflow --preset debug` run by Claude Code passed 16 of 16 tests.

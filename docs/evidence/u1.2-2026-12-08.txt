@@ -1,0 +1,34 @@
+U1.2 on 2026-12-08, commit 7300081. Right after the check, `git status` showed main up to
+date with origin/main and a clean working tree.
+
+Done by Codex, not by hand: Codex operated VS Code on the developer's Mac with its
+computer-use tool, at about 12:39 (UTC-5), in the same Codex session as U1.3. Claude Code
+copied the lines below from Codex's session record on that Mac. They are the text that Codex
+read from the VS Code window through the macOS accessibility interface; there is no
+screenshot. Only the lines about calc are kept. The terminal panel was narrow, so calc's
+first line appears on two rows, as Codex read it.
+
+Differences from the steps in docs/tests.md:
+- Codex ran "Developer: Reload Window" in VS Code before pressing F5.
+- No password was typed: calc started about 5 seconds after F5.
+
+12:39:06  Codex presses F5.
+12:39:11  VS Code shows "Run and Debug - 1 active session". Its terminal panel has two
+          tabs, "CMake: build (debug)" and "Debug calc". After Codex typed 1+2*3 and
+          :quit, the "Debug calc" tab showed:
+
+Calculator (first runnable loop). Type an expressi
+on such as (1+2)*3, or :help.
+Calculations will be saved in 'calc-session.txt'.
+> 1+2*3
+= 7
+> :quit
+
+12:39:26  After :quit, VS Code no longer shows "1 active session".
+
+calc created two files in the repository folder (Git ignores both):
+calc-session.txt.lock   created at 12:39:11, empty
+calc-session.txt        created at 12:39:18, containing:
+calc-session 1
+7	1+2*3
+end 1
