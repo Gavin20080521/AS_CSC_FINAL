@@ -1,0 +1,31 @@
+# U2.4: one digit of a result is changed by hand. u2.txt is made as in U2.1; sed copies
+# it to u2-changed.txt and changes the first 9 on line 3, the result of (1+2)*3, to 8.
+# The checksum at the end of line 3 is still the one for 9, so it does not match, and
+# :recover keeps every line except line 3.
+$ printf 'calc-session 1\n7\t1+2*3\n9\t(1+2)*3\nend 2\n' > u2.txt
+$ calc --session u2.txt
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Restored 2 calculations from 'u2.txt' (:history lists them).
+> 4*4
+= 16
+> :quit
+$ sed '3s/9/8/' u2.txt > u2-changed.txt
+$ cat u2-changed.txt
+calc-session 2
+entry	7	1+2*3	742e6575
+entry	8	(1+2)*3	8fd75cdc
+entry	16	4*4	3f04c2e5
+end 3
+$ calc --session u2-changed.txt
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Warning: the session file 'u2-changed.txt' cannot be used (line 3: the checksum does not match).
+It has not been changed, and this run's calculations will not be saved until you type:
+  :recover  to keep the 2 calculations from the file that passed the checks, plus this run's
+  :reset    to keep only this run's calculations
+Both first rename the file to 'u2-changed.txt.damaged-N' (the first unused N), so it is kept.
+> :recover
+The damaged file is now 'u2-changed.txt.damaged-1'.
+Saved 2 calculations in 'u2-changed.txt'; saving is on again.
+> :history
+  1. 1+2*3 = 7
+  2. 4*4 = 16

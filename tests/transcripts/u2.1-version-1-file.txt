@@ -1,0 +1,23 @@
+# U2.1: a session file in the old format, version 1, is still read; its calculations are
+# checked by calculating them again. The next save writes the new format, version 2, so
+# afterwards head shows its first line, calc-session 2. In version 2, each line between
+# the first and the last starts with its type, entry, and ends with a tab and a checksum,
+# the CRC-32 of the text before that tab. cat shows the whole file.
+$ printf 'calc-session 1\n7\t1+2*3\n9\t(1+2)*3\nend 2\n' > u2.txt
+$ calc --session u2.txt
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Restored 2 calculations from 'u2.txt' (:history lists them).
+> :history
+  1. 1+2*3 = 7
+  2. (1+2)*3 = 9
+> 4*4
+= 16
+> :quit
+$ head -n 1 u2.txt
+calc-session 2
+$ cat u2.txt
+calc-session 2
+entry	7	1+2*3	742e6575
+entry	9	(1+2)*3	8fd75cdc
+entry	16	4*4	3f04c2e5
+end 3

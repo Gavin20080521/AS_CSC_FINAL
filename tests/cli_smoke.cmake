@@ -39,8 +39,12 @@ function(expect_contains text part)
     endif()
 endfunction()
 
-# Fails unless the file at `path` contains exactly `expected`.
+# Fails unless the file at `path` contains exactly `expected`. CMake does not join two
+# quoted strings into one, so a third argument is a mistake in this script.
 function(expect_file path expected)
+    if(ARGC GREATER 2)
+        message(FATAL_ERROR "expect_file takes 2 arguments, got ${ARGC}")
+    endif()
     file(READ "${path}" actual)
     if(NOT actual STREQUAL expected)
         message(FATAL_ERROR "${path} contains:\n${actual}\nexpected:\n${expected}")
@@ -55,14 +59,22 @@ expect_contains("${out}" "Error: Unexpected text 'junk'")
 expect_contains("${out}" "Error: Division by zero")
 expect_contains("${out}" "= 14\n")
 
-# 2. Only the successful calculations were saved, and a restart restores them.
-expect_file("${WORK_DIR}/calc-session.txt"
-    "calc-session 1\n7\t1+2*3\n9\t(1+2)*3\n14\t2*(3+4)\nend 3\n")
+# 2. Only the successful calculations were saved, and a restart restores them. Each entry
+# line ends with a tab and its checksum.
+string(CONCAT saved
+    "calc-session 2\n"
+    "entry\t7\t1+2*3\t742e6575\n"
+    "entry\t9\t(1+2)*3\t8fd75cdc\n"
+    "entry\t14\t2*(3+4)\t47ec36eb\n"
+    "end 3\n")
+expect_file("${WORK_DIR}/calc-session.txt" "${saved}")
 run_calc(":history\n" 0 out)
 expect_contains("${out}" "Restored 3 calculations from 'calc-session.txt'")
 expect_contains("${out}" "  1. 1+2*3 = 7\n  2. (1+2)*3 = 9\n  3. 2*(3+4) = 14\n")
 
 # 3. A damaged session file is left unchanged; :recover keeps a copy and its good part.
+# This one is in the old format, version 1, which is checked by calculating again; after
+# :recover, the file is saved in version 2.
 set(damaged "calc-session 1\n7\t1+2*3\n8\t(1+2)*3\nend 2\n")
 file(WRITE "${WORK_DIR}/damaged.txt" "${damaged}")
 run_calc("4*4\n" 0 out --session damaged.txt)
@@ -74,6 +86,8 @@ expect_file("${WORK_DIR}/damaged.txt" "${damaged}")
 run_calc("5*5\n:recover\n" 0 out --session damaged.txt)
 expect_contains("${out}" "The damaged file is now 'damaged.txt.damaged-1'")
 expect_file("${WORK_DIR}/damaged.txt.damaged-1" "${damaged}")
+expect_file("${WORK_DIR}/damaged.txt"
+    "calc-session 2\nentry\t7\t1+2*3\t742e6575\nentry\t25\t5*5\t88f5903a\nend 2\n")
 run_calc(":history\n" 0 out --session damaged.txt)
 expect_contains("${out}" "Restored 2 calculations from 'damaged.txt'")
 expect_contains("${out}" "  1. 1+2*3 = 7\n  2. 5*5 = 25\n")

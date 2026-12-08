@@ -23,30 +23,41 @@ struct Entry {
 inline constexpr std::size_t kMaxHistory = 100;          // beyond this, the oldest is dropped
 inline constexpr std::uintmax_t kMaxFileSize = 1 << 20;  // 1 MiB; a larger file is damaged
 
-// The text of a session file (decision D14 in docs/02-architecture.md), for example:
+// The text of a session file, version 2 (decision D14 in docs/02-architecture.md). For
+// example, with <TAB> for a tab:
 //
-//   calc-session 1      format name and version
-//   7<TAB>1+2*3         one line per entry: the exact result, a tab, the expression
-//   9<TAB>(1+2)*3
-//   end 2               the number of entries, so that a file that was cut short is noticed
+//   calc-session 2                         format name and version
+//   entry<TAB>7<TAB>1+2*3<TAB>742e6575     one line per entry: its type, the exact result,
+//   entry<TAB>9<TAB>(1+2)*3<TAB>8fd75cdc   the expression, and a checksum
+//   end 2                                  the number of lines between the first and this
+//                                          one, so that a file that was cut short is noticed
 //
-// Every line ends with '\n'. Results are written by expr::format_exact, so reading them
-// back gives exactly the same double.
+// Each line between the first and the last starts with its type ("entry" is the only one
+// so far) and ends with a tab and its checksum: the CRC-32 of everything before that tab,
+// as 8 lowercase hexadecimal digits. Every line ends with '\n'. Results are written by
+// expr::format_exact, so reading them back gives exactly the same double.
 std::string to_text(std::span<const Entry> entries);
 
 // The result of checking the text of a session file.
 struct Parsed {
-    // If the text is valid: all its entries. If not: only the entry lines that passed
+    // If the text is valid: all its entries. If not: only the entries on lines that passed
     // their own checks, in file order (":recover" keeps these).
     std::vector<Entry> entries;
-    // The first problem found, such as "line 3: the result does not match the expression".
-    // Nothing if the whole text is valid.
+    // The first problem found, such as "line 3: the checksum does not match". Nothing if
+    // the whole text is valid.
     std::optional<std::string> problem;
 };
 
-// Checks the text strictly: the first and the last line, the count, the line breaks, the
-// number of entries, and that each expression, evaluated again, gives exactly the saved
-// result. Any problem makes the whole text invalid.
+// Checks the text strictly: the first and the last line, the line breaks, the number of
+// lines, and each line on its own. Any problem makes the whole text invalid.
+//
+// Version 2: a line passes if its checksum matches, its type is known, and its fields are
+// valid. The expressions are not evaluated, so the check does not depend on how calc
+// calculates (which angle mode, which values of variables).
+//
+// Version 1 ("calc-session 1", from before 2026-12-08) is still read: its lines are
+// "<result><TAB><expression>" with no type and no checksum, and each expression is
+// evaluated again and must give exactly the saved result. to_text always writes version 2.
 Parsed parse_text(std::string_view text);
 
 }  // namespace calc::session

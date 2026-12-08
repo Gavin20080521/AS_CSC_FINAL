@@ -67,10 +67,11 @@ CALC_UPDATE_TRANSCRIPTS=1 ctest --preset debug -R transcript
 
 and read the change with `git diff` before committing it.
 
-### The first loop's checks
+### Checks with an ID
 
 Checks L1–L13 of the first loop were done by hand until 2026-12-07; their steps are in this
-file at commit 2bc522d. Now they are automated:
+file at commit 2bc522d. Now they are automated, like the checks of the development plan that
+are marked 自动 (UN.1, UN.2, ... for step N):
 
 | ID | Purpose | Checked by |
 |---|---|---|
@@ -88,6 +89,10 @@ file at commit 2bc522d. Now they are automated:
 | L12 | `:reset` keeps only this run | [l12-reset.txt](../tests/transcripts/l12-reset.txt) |
 | L13 | Only one program at a time saves to a session file | The `two_programs` test ([two_programs.cpp](../tests/two_programs.cpp)): two calc programs use one session file at the same time, as in two Terminal windows. A transcript cannot show this, because its commands run one after another |
 | U1.1 | A folder given as the session file is left alone | [u1.1-folder-session.txt](../tests/transcripts/u1.1-folder-session.txt) |
+| U2.1 | A session file in the old format, version 1, is still read; the next save writes version 2 | [u2.1-version-1-file.txt](../tests/transcripts/u2.1-version-1-file.txt) |
+| U2.2 | A session file that was cut short is noticed and not changed | [u2.2-cut-file-unchanged.txt](../tests/transcripts/u2.2-cut-file-unchanged.txt) |
+| U2.3 | `:recover` keeps the whole lines of a file that was cut short | [u2.3-recover-cut-file.txt](../tests/transcripts/u2.3-recover-cut-file.txt) |
+| U2.4 | A changed digit is found by its line's checksum; `:recover` keeps the other lines | [u2.4-changed-result.txt](../tests/transcripts/u2.4-changed-result.txt) |
 
 ## Checks done by hand
 

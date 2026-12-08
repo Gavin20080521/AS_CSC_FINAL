@@ -106,7 +106,7 @@ int main(int argc, char* argv[]) {
         return 1;
     }
     check(std::fputs("1+1\n", a) >= 0 && std::fflush(a) == 0, "A gets 1+1");
-    check(wait_for(file, "calc-session 1\n2\t1+1\nend 1\n"), "A saved 1+1");
+    check(wait_for(file, "calc-session 2\nentry\t2\t1+1\t3c01a9c9\nend 1\n"), "A saved 1+1");
 
     // 2. B runs from start to end while A is still open.
     const std::string b = run_to_end(calc, file, folder, "b", "2+2\n:recover\n:reset\n:quit\n");
@@ -120,7 +120,7 @@ int main(int argc, char* argv[]) {
     // 4. Either 2+2 is in the file, or B said that it was not saved.
     const std::string saved = read_file(file);
     std::cout << "--- the file:\n" << saved << "---\n";
-    check(contains(saved, "\t2+2\n") || contains(b, "Not saved: 1 calculation"),
+    check(contains(saved, "\t2+2\t") || contains(b, "Not saved: 1 calculation"),
           "2+2 is still in the file, or B said that it was not saved");
 
     // How it is done: only A, which opened the file first, writes it.
@@ -133,7 +133,8 @@ int main(int argc, char* argv[]) {
                    "Not saved: 1 calculation from this run, because another calc program "
                    "is using"),
           "B says at the end that 2+2 was not saved");
-    check(saved == "calc-session 1\n2\t1+1\n6\t3+3\nend 2\n", "both of A's results are saved");
+    check(saved == "calc-session 2\nentry\t2\t1+1\t3c01a9c9\nentry\t6\t3+3\t240bba4b\nend 2\n",
+          "both of A's results are saved");
     check(!fs::exists(folder / "session.txt.damaged-1"), "nothing was renamed");
 
     // 5. After A has quit, B can be started again and saves normally.
@@ -141,7 +142,9 @@ int main(int argc, char* argv[]) {
     std::cout << "--- B, started again, printed:\n" << b_again << "---\n";
     check(!contains(b_again, "Warning") && contains(b_again, "Restored 2 calculations"),
           "B, started again, can save and restores A's results");
-    check(read_file(file) == "calc-session 1\n2\t1+1\n6\t3+3\n8\t4+4\nend 3\n",
+    check(read_file(file) ==
+              "calc-session 2\nentry\t2\t1+1\t3c01a9c9\nentry\t6\t3+3\t240bba4b\n"
+              "entry\t8\t4+4\t0010870c\nend 3\n",
           "B, started again, saved 4+4");
 
     if (failures > 0) {

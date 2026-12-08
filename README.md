@@ -97,20 +97,28 @@ In VS Code, with the CodeLLDB extension (vadimcn.vscode-lldb) and the C/C++ exte
 - After every successful calculation, the history is saved in `calc-session.txt` in the
   current folder. `--session FILE` chooses another file. Errors are not saved.
 - When the program starts, it restores the history from that file; `:history` lists it.
-- The file is plain text, with a tab between each result and its expression:
+- The file is plain text. Each line between the first and the last holds one calculation:
+  the type of the line (`entry`), the result, the expression and a checksum, with a tab
+  between them. The last line says how many lines there are between it and the first:
 
   ```text
-  calc-session 1
-  7	1+2*3
-  9	(1+2)*3
+  calc-session 2
+  entry	7	1+2*3	742e6575
+  entry	9	(1+2)*3	8fd75cdc
   end 2
   ```
 
-- The file is checked when it is read, which includes calculating every expression again. If
-  anything is wrong, the program says what, leaves the file unchanged, and saves nothing until
-  you type `:recover` (keep the calculations that passed the checks, plus the new ones) or
-  `:reset` (keep only the new ones). Both first rename the damaged file to
-  `calc-session.txt.damaged-1` (or the next unused number), so it is never overwritten.
+- The checksum is the CRC-32 of the rest of its line. When the file is read, the checksum of
+  every line and the number of lines are checked, so a damaged line and a file that was cut
+  short are noticed; the expressions are not calculated again. The checksums find accidental
+  damage, not deliberate edits. If anything is wrong, the program says what, leaves the file
+  unchanged, and saves nothing until you type `:recover` (keep the calculations on the lines
+  that passed the checks, plus the new ones) or `:reset` (keep only the new ones). Both first
+  rename the damaged file to `calc-session.txt.damaged-1` (or the next unused number), so it
+  is never overwritten.
+- A file in the format used before 2026-12-08 (first line `calc-session 1`, without types and
+  checksums) is still read; its expressions are checked by calculating them again. The next
+  save writes the new format.
 - If the session path is a folder, or anything else that is not a regular file, the program
   says so at the start and leaves it alone: it calculates but saves nothing, `:recover` and
   `:reset` are refused, and nothing is renamed or created next to it. To save, start the

@@ -69,8 +69,8 @@ class Session {
 
     // True if the file failed the checks when the session opened, until recover() or reset().
     bool damaged() const { return damaged_; }
-    // Why the file cannot be used, for example "line 3: the result does not match the
-    // expression". Empty when the file is not damaged.
+    // Why the file cannot be used, for example "line 3: the checksum does not match".
+    // Empty when the file is not damaged.
     const std::string& problem() const { return problem_; }
     // How many entries in that file passed their own checks.
     std::size_t recoverable_count() const { return recoverable_.size(); }

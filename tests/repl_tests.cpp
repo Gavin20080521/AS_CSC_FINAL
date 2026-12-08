@@ -159,13 +159,14 @@ TEST_CASE("REPL: the history is saved and restored after a restart") {
 TEST_CASE("REPL: a damaged session file is kept until :recover") {
     const TempDir dir;
     const std::filesystem::path file = dir.path() / "session.txt";
-    const std::string damaged = "calc-session 1\n7\t1+2*3\n8\t(1+2)*3\nend 2\n";
+    // Line 3 says that (1+2)*3 is 8, under the checksum of the line that says 9.
+    const std::string damaged =
+        "calc-session 2\nentry\t7\t1+2*3\t742e6575\nentry\t8\t(1+2)*3\t8fd75cdc\nend 2\n";
     calc::testing::write_file(file, damaged);
 
     const std::string warned = run("4*4\n", file);
     CHECK(contains(warned, "Warning: the session file '" + file.string() +
-                               "' cannot be used (line 3: the result does not match the "
-                               "expression).\n"));
+                               "' cannot be used (line 3: the checksum does not match).\n"));
     CHECK(contains(warned, "  :recover  to keep the 1 calculation from the file"));
     CHECK(contains(warned, "= 16\n"));
     CHECK(contains(warned, "Not saved: 1 calculation from this run"));
@@ -218,7 +219,7 @@ TEST_CASE("REPL: a second program on the same file is told that it cannot save")
                    "Not saved: 1 calculation from this run, because another calc program "
                    "is using '" +
                        file.string() + "'.\n"));
-    CHECK(calc::testing::read_file(file) == "calc-session 1\n2\t1+1\nend 1\n");
+    CHECK(calc::testing::read_file(file) == "calc-session 2\nentry\t2\t1+1\t3c01a9c9\nend 1\n");
 }
 
 TEST_CASE("REPL: a folder given as the session file is reported and never changed") {

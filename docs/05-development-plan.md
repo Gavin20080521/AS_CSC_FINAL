@@ -1,10 +1,11 @@
 # 05 · 二十步开发计划
 
-> 状态：v0.3 · 2026-12-08
+> 状态：v0.4 · 2026-12-08
 > 依据：你 2026-12-07 对审查后 10 个问题的答复（§2）。阶段和原则见 [03 文档](03-roadmap.md)，规则编号（R、S、N）见 [01 文档 §3](01-requirements.md#3-需求里没写但必须先定下来的事)。
 > 标签 [已验证] / [公认] / [待核实] / [估计] 的含义见 [01 文档 §0](01-requirements.md#0-信息可信度标注)；规模 S / M / L 的含义见 [01 文档 §2](01-requirements.md#2-功能需求分级)，都是 [估计]。
 >
 > **修订记录**
+> - 2026-12-08 v0.4：第 2 步的验收表写上自动检查每一项的 transcript 测试。
 > - 2026-12-08 v0.3：F5 调试改用 CodeLLDB 扩展：`calc` 在 VS Code 自己的终端面板里运行，不再需要另开 Terminal 窗口。U1.2 恢复为第 1 步要做的检查（第 1 步的目标和验收）。
 > - 2026-12-08 v0.2：你要求减少手动调试。只看 `calc` 的输出和文件就能判断的检查，改由 AI 写成自动的 transcript 测试；你只做需要人的检查（TI-84 真机、VS Code 和 Codex 里的操作、看图、试用的手感、同学试用）；出了问题由 AI 先复现、查原因、修好。§1 改写；每一步的“用户测试”改为“验收”，加了“谁做”一栏；第 1 步加入首个闭环检查的自动化，U1.2（F5）改为可选，U1.4 由自动测试代替；第 4 步加入 U4.7。
 > - 2026-12-07 v0.1：初稿。
@@ -129,10 +130,10 @@
 
 | 编号 | 操作 | 预期 | 谁做 |
 |---|---|---|---|
-| U2.1 | `printf 'calc-session 1\n7\t1+2*3\n9\t(1+2)*3\nend 2\n' > build/u2.txt`；运行 `calc --session build/u2.txt`，输入 `:history`、`4*4`、`:quit`；再运行 `head -1 build/u2.txt` | 恢复 2 条，历史正确；`= 16`；第一行变成 `calc-session 2` | 自动 |
-| U2.2 | `head -c 40 build/u2.txt > build/u2-cut.txt` 和 `cp build/u2-cut.txt build/u2-cut-copy.txt`；运行 `calc --session build/u2-cut.txt`，马上 `:quit`；再运行 `cmp build/u2-cut.txt build/u2-cut-copy.txt` | 提示文件不完整；`cmp` 没有输出（文件没被改动） | 自动 |
-| U2.3 | 再用 `build/u2-cut.txt` 启动，输入 `:recover`、`:history` | 完整的那几行都留下了；坏文件改名为 `build/u2-cut.txt.damaged-1` | 自动 |
-| U2.4 | 复制一份 `build/u2.txt`，改掉其中一行结果里的一个数字，再用这个副本启动 | 指出第几行的校验和不对；`:recover` 之后这一行不在历史里，其他行都在 | 自动 |
+| U2.1 | `printf 'calc-session 1\n7\t1+2*3\n9\t(1+2)*3\nend 2\n' > build/u2.txt`；运行 `calc --session build/u2.txt`，输入 `:history`、`4*4`、`:quit`；再运行 `head -1 build/u2.txt` | 恢复 2 条，历史正确；`= 16`；第一行变成 `calc-session 2` | 自动：`tests/transcripts/u2.1-version-1-file.txt` |
+| U2.2 | `head -c 40 build/u2.txt > build/u2-cut.txt` 和 `cp build/u2-cut.txt build/u2-cut-copy.txt`；运行 `calc --session build/u2-cut.txt`，马上 `:quit`；再运行 `cmp build/u2-cut.txt build/u2-cut-copy.txt` | 提示文件不完整；`cmp` 没有输出（文件没被改动） | 自动：`tests/transcripts/u2.2-cut-file-unchanged.txt` |
+| U2.3 | 再用 `build/u2-cut.txt` 启动，输入 `:recover`、`:history` | 完整的那几行都留下了；坏文件改名为 `build/u2-cut.txt.damaged-1` | 自动：`tests/transcripts/u2.3-recover-cut-file.txt` |
+| U2.4 | 复制一份 `build/u2.txt`，改掉其中一行结果里的一个数字，再用这个副本启动 | 指出第几行的校验和不对；`:recover` 之后这一行不在历史里，其他行都在 | 自动：`tests/transcripts/u2.4-changed-result.txt` |
 
 ### 第 3 步：固定的存档位置；安装 `calc`（S）
 

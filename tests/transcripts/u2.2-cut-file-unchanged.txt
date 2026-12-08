@@ -1,0 +1,21 @@
+# U2.2: a session file that was cut short is noticed and left unchanged. u2.txt is made
+# as in U2.1; head -c 40 keeps its first 40 bytes: line 1, line 2 and the "en" of line 3,
+# with no line break at the end. cmp prints nothing when the two files are the same.
+$ printf 'calc-session 1\n7\t1+2*3\n9\t(1+2)*3\nend 2\n' > u2.txt
+$ calc --session u2.txt
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Restored 2 calculations from 'u2.txt' (:history lists them).
+> 4*4
+= 16
+> :quit
+$ head -c 40 u2.txt > u2-cut.txt
+$ cp u2-cut.txt u2-cut-copy.txt
+$ calc --session u2-cut.txt
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Warning: the session file 'u2-cut.txt' cannot be used (the last line has no line break, so the file may have been cut short).
+It has not been changed, and this run's calculations will not be saved until you type:
+  :recover  to keep the 1 calculation from the file that passed the checks, plus this run's
+  :reset    to keep only this run's calculations
+Both first rename the file to 'u2-cut.txt.damaged-N' (the first unused N), so it is kept.
+> :quit
+$ cmp u2-cut.txt u2-cut-copy.txt

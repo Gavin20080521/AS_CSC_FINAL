@@ -6,10 +6,13 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
 #include <filesystem>
+#include <format>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
+#include "calc/session/crc32.hpp"
 #include "calc/session/file_lock.hpp"
 #include "calc/session/session.hpp"
 #include "calc/session/session_file.hpp"
@@ -23,17 +26,61 @@ namespace fs = std::filesystem;
 
 namespace {
 
-const std::string kTwoEntries = "calc-session 1\n7\t1+2*3\n9\t(1+2)*3\nend 2\n";
+// 1+2*3 = 7 and (1+2)*3 = 9 in the format that calc writes, version 2. The last field of
+// each entry line is its checksum: the CRC-32 of the text before it (Python's zlib.crc32
+// gives the same values).
+const std::string kTwoEntries =
+    "calc-session 2\n"
+    "entry\t7\t1+2*3\t742e6575\n"
+    "entry\t9\t(1+2)*3\t8fd75cdc\n"
+    "end 2\n";
 
-// The same file with a wrong result on line 3 (8 instead of 9).
-const std::string kDamaged = "calc-session 1\n7\t1+2*3\n8\t(1+2)*3\nend 2\n";
+// The same file with a wrong result on line 3 (8 instead of 9) under the old checksum.
+const std::string kDamaged =
+    "calc-session 2\n"
+    "entry\t7\t1+2*3\t742e6575\n"
+    "entry\t8\t(1+2)*3\t8fd75cdc\n"
+    "end 2\n";
+
+// The same in version 1, the format before 2026-12-08: no types and no checksums.
+const std::string kVersion1 = "calc-session 1\n7\t1+2*3\n9\t(1+2)*3\nend 2\n";
+const std::string kVersion1Damaged = "calc-session 1\n7\t1+2*3\n8\t(1+2)*3\nend 2\n";
+
+// One line of version 2 with the right checksum: `body`, a tab, the checksum, a line break.
+std::string line(std::string_view body) { return std::format("{}\t{:08x}\n", body, crc32(body)); }
+
+struct DamageCase {
+    std::string text;
+    std::string problem;
+    std::size_t good_entries;  // entries on lines that still pass their own checks
+};
+
+void check_damage(const std::vector<DamageCase>& cases) {
+    for (const DamageCase& c : cases) {
+        INFO("text: " << c.text);
+        const Parsed parsed = parse_text(c.text);
+        CHECK(parsed.problem.value_or("(no problem)") == c.problem);
+        CHECK(parsed.entries.size() == c.good_entries);
+    }
+}
 
 }  // namespace
+
+TEST_CASE("CRC-32: the published check values") {
+    CHECK(crc32("") == 0U);
+    CHECK(crc32("123456789") == 0xCBF43926U);  // the standard check value of this CRC
+    CHECK(crc32("The quick brown fox jumps over the lazy dog") == 0x414FA339U);
+    CHECK(crc32("\xFF") == 0xFF000000U);  // a byte over 127 counts as 255, not as -1
+    CHECK(crc32("entry\t7\t1+2*3") != crc32("entry\t8\t1+2*3"));  // one digit changed
+}
 
 TEST_CASE("Session file: the format") {
     const std::vector<Entry> two = {{"1+2*3", 7}, {"(1+2)*3", 9}};
     CHECK(to_text(two) == kTwoEntries);
-    CHECK(to_text({}) == "calc-session 1\nend 0\n");
+    CHECK(to_text({}) == "calc-session 2\nend 0\n");
+    // A checksum always has 8 digits, with zeros in front when needed.
+    const std::vector<Entry> one = {{"4+4", 8}};
+    CHECK(to_text(one) == "calc-session 2\nentry\t8\t4+4\t0010870c\nend 1\n");
 
     const Parsed parsed = parse_text(kTwoEntries);
     CHECK_FALSE(parsed.problem.has_value());
@@ -50,50 +97,92 @@ TEST_CASE("Session file: results are read back exactly") {
         {"2 *\t3", 6},                   // a tab inside the expression
     };
     const std::string text = to_text(entries);
-    CHECK(text.starts_with("calc-session 1\n0.30000000000000004\t0.1+0.2\n"));
+    CHECK(text.starts_with("calc-session 2\nentry\t0.30000000000000004\t0.1+0.2\t"));
     const Parsed parsed = parse_text(text);
     CHECK_FALSE(parsed.problem.has_value());
     CHECK(parsed.entries == entries);
 }
 
+TEST_CASE("Session file: version 2 does not calculate again") {
+    // (1+2)*3 is not 8, and this program cannot calculate 2^3 yet (step 5 adds ^). Both
+    // lines are read anyway, because their checksums match: the check does not depend on
+    // how calc calculates, which later depends on the angle mode and on variables.
+    const std::string text =
+        "calc-session 2\n" + line("entry\t8\t(1+2)*3") + line("entry\t8\t2^3") + "end 2\n";
+    const Parsed parsed = parse_text(text);
+    CHECK_FALSE(parsed.problem.has_value());
+    const std::vector<Entry> expected = {{"(1+2)*3", 8}, {"2^3", 8}};
+    CHECK(parsed.entries == expected);
+}
+
 TEST_CASE("Session file: every kind of damage is found") {
-    struct Case {
-        std::string text;
-        std::string problem;
-        std::size_t good_entries;  // entry lines that still pass their own checks
-    };
-    std::string too_many = "calc-session 1\n";
-    for (int i = 0; i < 101; ++i) too_many += "1\t1\n";
+    const std::string seven = line("entry\t7\t1+2*3");  // 1+2*3 = 7, with its checksum
+    const std::string nine = line("entry\t9\t(1+2)*3");
+    std::string too_many = "calc-session 2\n";
+    for (int i = 0; i < 101; ++i) too_many += line("entry\t1\t1");
     too_many += "end 101\n";
 
-    const std::vector<Case> cases = {
+    check_damage({
         {"", "the file is empty", 0},
-        {"calc-session 2\n7\t1+2*3\nend 1\n", "line 1 is not 'calc-session 1'", 1},
-        {"calc-session 1\n7\t1+2*3\n9\t(1+2)*3\nend 2",
-         "the last line has no line break (the file may have been cut short)", 2},
-        {"calc-session 1\n7\t1+2*3\n9\t(1+2",
-         "the last line has no line break (the file may have been cut short)", 1},
-        {"calc-session 1\n7\t1+2*3\n9\t(1+2)*3\n",
-         "the 'end' line is missing (the file may have been cut short)", 2},
-        {"calc-session 1\n7\t1+2*3\nend 2\n",
-         "line 3: should be 'end 1', the number of calculations above it", 1},
-        {"calc-session 1\n7\t1+2*3\nend 1\n9\t(1+2)*3\nend 2\n",
+        {"hello\n", "line 1 is not 'calc-session 2'", 0},
+        {"calc-session 3\n" + seven + "end 1\n", "line 1 is not 'calc-session 2'", 1},
+        // Windows line breaks: every line ends with '\r', so no line is as calc wrote it.
+        {"calc-session 2\r\nentry\t7\t1+2*3\t742e6575\r\nend 1\r\n",
+         "line 1 is not 'calc-session 2'", 0},
+        // Cut short. The first 40 bytes of kTwoEntries end with the "en" of line 3.
+        {kTwoEntries.substr(0, 40),
+         "the last line has no line break, so the file may have been cut short", 1},
+        {"calc-session 2\n" + seven + nine + "end 2",
+         "the last line has no line break, so the file may have been cut short", 2},
+        {"calc-session 2\n" + seven + nine,
+         "the 'end' line is missing, so the file may have been cut short", 2},
+        // A line missing, or in the wrong place.
+        {"calc-session 2\n" + seven + "end 2\n",
+         "line 3: should be 'end 1', the number of lines between it and line 1", 1},
+        {"calc-session 2\n" + seven + "end 1\n" + nine + "end 2\n",
          "line 3: 'end' must be the last line", 2},
+        // A changed line: the result, the checksum, or how the checksum is written.
+        {kDamaged, "line 3: the checksum does not match", 1},
+        {"calc-session 2\nentry\t7\t1+2*3\t742e6576\nend 1\n",
+         "line 2: the checksum does not match", 0},
+        {"calc-session 2\nentry\t7\t1+2*3\t742E6575\nend 1\n",
+         "line 2: the checksum does not match", 0},
+        {"calc-session 2\nentry\t7\t1+2*3\nend 1\n", "line 2: the checksum does not match", 0},
+        {"calc-session 2\nentry 7 1+2*3 742e6575\nend 1\n", "line 2: there is no checksum", 0},
+        // The checksum matches, but calc never writes such a line.
+        {"calc-session 2\n" + line("var\tA\t5") + "end 1\n", "line 2: unknown line type 'var'", 0},
+        {"calc-session 2\n" + line("entry") + "end 1\n",
+         "line 2: there is no tab between the result and the expression", 0},
+        {"calc-session 2\n" + line("entry\t7 1+2*3") + "end 1\n",
+         "line 2: there is no tab between the result and the expression", 0},
+        {"calc-session 2\n" + line("entry\tseven\t1+2*3") + "end 1\n",
+         "line 2: the result is not a valid number", 0},
+        {"calc-session 2\n" + line("entry\t7\t") + "end 1\n", "line 2: the expression is empty", 0},
+        {too_many, "more than 100 calculations", 101},
+    });
+}
+
+TEST_CASE("Session file: version 1 is still read, and checked by calculating again") {
+    const Parsed parsed = parse_text(kVersion1);
+    CHECK_FALSE(parsed.problem.has_value());
+    const std::vector<Entry> two = {{"1+2*3", 7}, {"(1+2)*3", 9}};
+    CHECK(parsed.entries == two);
+
+    check_damage({
+        {"calc-session 1\n7\t1+2*3\n9\t(1+2)*3\nend 2",
+         "the last line has no line break, so the file may have been cut short", 2},
+        {"calc-session 1\n7\t1+2*3\nend 2\n",
+         "line 3: should be 'end 1', the number of lines between it and line 1", 1},
         {"calc-session 1\n7 1+2*3\nend 1\n",
          "line 2: there is no tab between the result and the expression", 0},
         {"calc-session 1\nseven\t1+2*3\nend 1\n", "line 2: the result is not a valid number", 0},
         {"calc-session 1\n7\t1+2 junk\nend 1\n",
          "line 2: the expression is not valid: Unexpected text 'junk'", 0},
-        {kDamaged, "line 3: the result does not match the expression", 1},
-        {"calc-session 1\r\n7\t1+2*3\r\nend 1\r\n", "line 1 is not 'calc-session 1'", 0},
-        {too_many, "more than 100 calculations", 101},
-    };
-    for (const Case& c : cases) {
-        INFO("text: " << c.text);
-        const Parsed parsed = parse_text(c.text);
-        CHECK(parsed.problem.value_or("(no problem)") == c.problem);
-        CHECK(parsed.entries.size() == c.good_entries);
-    }
+        {kVersion1Damaged, "line 3: the result does not match the expression", 1},
+        // After "calc-session 1", every line is checked by the rules of version 1.
+        {"calc-session 1\n" + line("entry\t7\t1+2*3") + "end 1\n",
+         "line 2: the result is not a valid number", 0},
+    });
 }
 
 TEST_CASE("Session: saved after each calculation and restored after a restart") {
@@ -106,7 +195,7 @@ TEST_CASE("Session: saved after each calculation and restored after a restart") 
         CHECK_FALSE(fs::exists(file));  // opening never creates the file
 
         CHECK(session.calculate("1+2*3").value == 7);
-        CHECK(read_file(file) == "calc-session 1\n7\t1+2*3\nend 1\n");
+        CHECK(read_file(file) == "calc-session 2\nentry\t7\t1+2*3\t742e6575\nend 1\n");
         CHECK_FALSE(session.calculate("1+2 junk").value.has_value());  // errors are not saved
         CHECK_FALSE(session.calculate("1/0").value.has_value());
         CHECK(session.calculate("(1+2)*3").value == 9);
@@ -118,6 +207,36 @@ TEST_CASE("Session: saved after each calculation and restored after a restart") 
     CHECK(restarted.restored_count() == 2);
     const std::vector<Entry> expected = {{"1+2*3", 7}, {"(1+2)*3", 9}};
     CHECK(restarted.history() == expected);
+}
+
+TEST_CASE("Session: a version 1 file is restored, and the next save writes version 2") {
+    TempDir dir;
+    const fs::path file = dir.path() / "session.txt";
+    write_file(file, kVersion1);
+    Session session = Session::open(file);
+    CHECK(session.saving());
+    CHECK(session.restored_count() == 2);
+    CHECK(read_file(file) == kVersion1);  // opening never changes the file
+
+    REQUIRE(session.calculate("4*4").value == 16);
+    CHECK(read_file(file) ==
+          "calc-session 2\n"
+          "entry\t7\t1+2*3\t742e6575\n"
+          "entry\t9\t(1+2)*3\t8fd75cdc\n"
+          "entry\t16\t4*4\t3f04c2e5\n"
+          "end 3\n");
+}
+
+TEST_CASE("Session: :recover of a damaged version 1 file saves version 2") {
+    TempDir dir;
+    const fs::path file = dir.path() / "session.txt";
+    write_file(file, kVersion1Damaged);
+    Session session = Session::open(file);
+    REQUIRE(session.damaged());
+    CHECK(session.problem() == "line 3: the result does not match the expression");
+    REQUIRE(session.recover().has_value());
+    CHECK(read_file(file) == "calc-session 2\nentry\t7\t1+2*3\t742e6575\nend 1\n");
+    CHECK(read_file(dir.path() / "session.txt.damaged-1") == kVersion1Damaged);
 }
 
 TEST_CASE("Session: only the newest 100 calculations are kept") {
@@ -138,7 +257,7 @@ TEST_CASE("Session: a damaged file is not changed until :recover or :reset") {
 
     Session session = Session::open(file);
     REQUIRE(session.damaged());
-    CHECK(session.problem() == "line 3: the result does not match the expression");
+    CHECK(session.problem() == "line 3: the checksum does not match");
     CHECK(session.recoverable_count() == 1);
     CHECK(session.history().empty());
 
@@ -178,7 +297,7 @@ TEST_CASE("Session: :reset keeps only this run's, and never overwrites a backup"
     write_file(file, "not a session file\n");
     Session session = Session::open(file);
     REQUIRE(session.damaged());
-    CHECK(session.problem() == "line 1 is not 'calc-session 1'");
+    CHECK(session.problem() == "line 1 is not 'calc-session 2'");
     REQUIRE(session.calculate("3*3").value == 9);
 
     const auto backup = session.reset();
@@ -298,7 +417,7 @@ TEST_CASE("Session: a temporary file left over from a crash does not matter") {
     write_file(dir.path() / "session.txt.tmp", "left over");
     Session session = Session::open(file);
     REQUIRE(session.calculate("2+2").value == 4);
-    CHECK(read_file(file) == "calc-session 1\n4\t2+2\nend 1\n");
+    CHECK(read_file(file) == "calc-session 2\nentry\t4\t2+2\t280eb38a\nend 1\n");
     CHECK_FALSE(fs::exists(dir.path() / "session.txt.tmp"));
 }
 
@@ -344,7 +463,7 @@ TEST_CASE("Session: a second session on the same file is read-only") {
     CHECK(calculation.value == 4);
     CHECK_FALSE(calculation.save_error.has_value());  // saving is not even tried
     CHECK(second.unsaved_count() == 1);
-    CHECK(read_file(file) == "calc-session 1\n2\t1+1\nend 1\n");
+    CHECK(read_file(file) == "calc-session 2\nentry\t2\t1+1\t3c01a9c9\nend 1\n");
 }
 
 TEST_CASE("Session: two sessions on one file never lose a saved calculation silently") {
@@ -396,7 +515,8 @@ TEST_CASE("Session: after the first session ends, the next one can save") {
     Session again = Session::open(file);
     CHECK_FALSE(again.read_only());
     REQUIRE(again.calculate("4+4").value == 8);
-    CHECK(read_file(file) == "calc-session 1\n2\t1+1\n8\t4+4\nend 2\n");
+    CHECK(read_file(file) ==
+          "calc-session 2\nentry\t2\t1+1\t3c01a9c9\nentry\t8\t4+4\t0010870c\nend 2\n");
 }
 
 TEST_CASE("Session: a lock file that cannot be created makes the session read-only") {
