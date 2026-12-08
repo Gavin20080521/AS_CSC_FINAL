@@ -98,7 +98,7 @@ marked 你 are added here.
 
 | ID | Purpose | Starting condition | Steps | Expected result |
 |---|---|---|---|---|
-| U1.2 | Optional (see the note below): F5 in VS Code builds and starts calc | VS Code with the C/C++ extension (ms-vscode.cpptools); Command Line Tools 27.2 or newer | Open the repository folder in VS Code and press F5. In the Terminal window that opens, type `1+2*3`, then `:quit` | VS Code's terminal panel shows the build finishing without errors; a separate Terminal window shows the calc banner, then `= 7` |
+| U1.2 | F5 in VS Code builds calc and starts it under the debugger | VS Code with the CodeLLDB extension (vadimcn.vscode-lldb); Command Line Tools 27.2 or newer | Open the repository folder in VS Code and press F5. If macOS asks for your password in a "Developer Tools Access" window, enter it. In VS Code's terminal panel, where calc starts, type `1+2*3`, then `:quit` | The build finishes without errors; the calc banner appears in VS Code's terminal panel, then `= 7`; after `:quit` the debug session ends |
 | U1.3 | Codex follows the corrected `AGENTS.md` | Codex set up for this repository; no other AI tool working on it; `git status` shows no changes | Ask Codex to read `AGENTS.md`, then to make one small change of step 1: the project description in `CMakeLists.txt` should no longer say "course project". When it has finished, tell Claude Code, which checks the commit | Codex checks `git status` and `git log` before it starts and runs the checks in `AGENTS.md` before it commits; it uses no path that does not exist (such as `.Codex/`); the commit changes only `CMakeLists.txt`, has an English message, and ends with `Co-Authored-By: Codex <noreply@openai.com>`; it was pushed to `origin/main` |
 
 **About U1.2:** with Command Line Tools 26.2 on macOS 27.0, LLDB crashed as soon as it loaded
@@ -106,19 +106,32 @@ any program, and so did the C/C++ extension's debugger, which uses the same LLDB
 Command Line Tools 27.2 was installed on 2026-12-07, both worked
 ([01 document §1](01-requirements.md#1-现状)).
 
-On 2026-12-08, F5 built the program, but calc never started: no Terminal window ran it, and
-the two debugger processes (lldb-mi) from two tries kept waiting. At both tries, the system
-log has this line from macOS's privacy service: `Refusing TCCAccessRequestIndirect for
-service kTCCServiceAppleEvents and client /Applications/Visual Studio Code.app[0] without
-NSAppleEventsUsageDescription key`. That is, macOS did not let VS Code (through its
-debugger) control Terminal, because VS Code does not declare why it would. The debugger
-needs that control to open the separate Terminal window, so this is most likely why calc
-never started. macOS refuses such a request without showing a permission dialog, so there is
-probably nothing to switch on in System Settings. U1.2 is therefore optional and not needed
-to finish step 1.
-Debugging calc in VS Code would need a debugger that runs it in VS Code's own terminal, such
-as the CodeLLDB extension; that has not been tried. Terminal > Run Task > Run calc builds
-and runs calc without the debugger.
+On 2026-12-08, F5 with the C/C++ extension's debugger built the program, but calc never
+started: no Terminal window ran it, and the two debugger processes (lldb-mi) from two tries
+kept waiting. At both tries, the system log has this line from macOS's privacy service:
+`Refusing TCCAccessRequestIndirect for service kTCCServiceAppleEvents and client
+/Applications/Visual Studio Code.app[0] without NSAppleEventsUsageDescription key`. That is,
+macOS did not let VS Code (through its debugger) control Terminal, because VS Code does not
+declare why it would. The debugger needs that control to open the separate Terminal window,
+so this is most likely why calc never started. macOS refuses such a request without showing
+a permission dialog, so there is probably nothing to switch on in System Settings. U1.2 was
+then made optional.
+
+The same day, F5 was switched to the CodeLLDB extension (version 1.12.3), which runs calc in
+VS Code's own terminal panel, so no Terminal window is needed, and U1.2 is again a check of
+step 1. The extension from the VS Code Marketplace is only a starter: the first time VS Code
+runs it, it downloads the debugger itself, `codelldb-darwin-arm64.vsix` (45 MB), from
+CodeLLDB's GitHub releases. On the developer's Mac that download stopped with
+`Error: aborted`, so the same file was downloaded by hand and installed with
+`code --install-extension codelldb-darwin-arm64.vsix`. From the command line, CodeLLDB's LLDB
+(22.1.8) loaded calc and set breakpoints in `main` and in `repl.cpp`. It did not run calc,
+because on this Mac running a program under a debugger needs the user's password first:
+developer mode is off (`DevToolsSecurity -status`), and
+`security authorize system.privilege.taskport.debug` answered that a password is needed.
+Once the password is entered, macOS should not ask again for 10 hours, the `timeout` of that
+permission.
+
+Terminal > Run Task > Run calc builds and runs calc without the debugger.
 
 ## Results
 

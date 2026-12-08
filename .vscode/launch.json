@@ -1,21 +1,21 @@
 {
-    // F5 runs the "CMake: build (debug)" task (tasks.json), then starts calc under the debugger
-    // of the C/C++ extension (ms-vscode.cpptools). On macOS that debugger cannot pass keyboard
-    // input to a program inside VS Code, so calc opens in a separate Terminal window
-    // ("externalConsole"). Terminal > Run Task > Run calc runs it without the debugger.
+    // F5 runs the "CMake: build (debug)" task (tasks.json), then starts calc under the CodeLLDB
+    // debugger (extension vadimcn.vscode-lldb; extensions.json recommends it). calc runs in
+    // VS Code's terminal panel ("terminal": "integrated"), so type into it there. On macOS the
+    // first debug run may ask for your Mac password ("Developer Tools Access").
+    // The C/C++ extension's debugger is not used: on macOS it can only run calc in a separate
+    // Terminal window, and macOS 27 did not let VS Code open one (docs/tests.md, U1.2).
+    // Terminal > Run Task > Run calc runs calc without the debugger.
     "version": "0.2.0",
     "configurations": [
         {
             "name": "Debug calc",
-            "type": "cppdbg",
+            "type": "lldb",
             "request": "launch",
             "program": "${workspaceFolder}/build/debug/apps/cli/calc",
             "args": [],
             "cwd": "${workspaceFolder}",
-            "stopAtEntry": false,
-            "environment": [],
-            "externalConsole": true,
-            "MIMode": "lldb",
+            "terminal": "integrated",
             "preLaunchTask": "CMake: build (debug)"
         }
     ]

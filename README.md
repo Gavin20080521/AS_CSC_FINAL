@@ -80,13 +80,13 @@ Error: Division by zero
 show commands and what a terminal shows for them, checked by running them (see
 `docs/tests.md`).
 
-In VS Code, with the C/C++ extension (ms-vscode.cpptools):
+In VS Code, with the CodeLLDB extension (vadimcn.vscode-lldb) and the C/C++ extension
+(ms-vscode.cpptools), which VS Code offers to install when it opens the folder:
 
-- F5 builds with the debug preset and starts `calc` under the debugger. On macOS, `calc`
-  opens in a separate Terminal window, because the extension's debugger cannot pass keyboard
-  input to a program inside VS Code. On the developer's Mac (macOS 27, December 2026) that
-  window did not open, because macOS did not let VS Code control Terminal; see U1.2 in
-  `docs/tests.md`.
+- F5 builds with the debug preset and starts `calc` under CodeLLDB's debugger, in VS Code's
+  terminal panel. On macOS, a "Developer Tools Access" window may first ask for your
+  password: macOS asks before it lets a debugger control a program. F5 is checked by hand,
+  as U1.2 in `docs/tests.md`.
 - Terminal > Run Task > Run calc builds and runs `calc` in VS Code's terminal panel, without
   the debugger.
 - Terminal > Run Build Task (Shift-Cmd-B) only builds. Terminal > Run Task > CMake: test

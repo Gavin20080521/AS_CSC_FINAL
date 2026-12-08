@@ -1,10 +1,11 @@
 # 05 · 二十步开发计划
 
-> 状态：v0.2 · 2026-12-08
+> 状态：v0.3 · 2026-12-08
 > 依据：你 2026-12-07 对审查后 10 个问题的答复（§2）。阶段和原则见 [03 文档](03-roadmap.md)，规则编号（R、S、N）见 [01 文档 §3](01-requirements.md#3-需求里没写但必须先定下来的事)。
 > 标签 [已验证] / [公认] / [待核实] / [估计] 的含义见 [01 文档 §0](01-requirements.md#0-信息可信度标注)；规模 S / M / L 的含义见 [01 文档 §2](01-requirements.md#2-功能需求分级)，都是 [估计]。
 >
 > **修订记录**
+> - 2026-12-08 v0.3：F5 调试改用 CodeLLDB 扩展：`calc` 在 VS Code 自己的终端面板里运行，不再需要另开 Terminal 窗口。U1.2 恢复为第 1 步要做的检查（第 1 步的目标和验收）。
 > - 2026-12-08 v0.2：你要求减少手动调试。只看 `calc` 的输出和文件就能判断的检查，改由 AI 写成自动的 transcript 测试；你只做需要人的检查（TI-84 真机、VS Code 和 Codex 里的操作、看图、试用的手感、同学试用）；出了问题由 AI 先复现、查原因、修好。§1 改写；每一步的“用户测试”改为“验收”，加了“谁做”一栏；第 1 步加入首个闭环检查的自动化，U1.2（F5）改为可选，U1.4 由自动测试代替；第 4 步加入 U4.7。
 > - 2026-12-07 v0.1：初稿。
 
@@ -98,7 +99,8 @@
 - `CLAUDE.md` 和 `AGENTS.md` 都写上：同一时间只让一个 AI 工具改这个仓库。两份规则都让 AI 直接推送到 `main`，两个工具同时改，和“两个程序写同一份存档”是同一个问题。
 - README 的 “AI tools” 一节写明 Claude Code 和 Codex 都参与了开发（课程也要求注明，见 §4）。
 - `.vscode/tasks.json` 和 `launch.json` 改用 CMake，按 F5 就能构建并调试 `calc`。现在的配置只用 clang++ 编译当前这一个文件，对新代码直接失败 [已验证]。
-  - 2026-12-08：F5 能构建，但调试器没能打开单独的 Terminal 窗口，`calc` 没有启动。系统日志里，两次按 F5 时 macOS 都拒绝了 VS Code 控制 Terminal 的请求，理由是 VS Code 没有声明这项用途（`NSAppleEventsUsageDescription`）[已验证]；这种情况下 macOS 不弹出询问窗口，系统设置里也没有能打开的开关 [估计]。F5 调试改为可选，不再是第 1 步完成的条件（`docs/tests.md` 的 U1.2）。
+  - 2026-12-08：F5 能构建，但调试器没能打开单独的 Terminal 窗口，`calc` 没有启动。系统日志里，两次按 F5 时 macOS 都拒绝了 VS Code 控制 Terminal 的请求，理由是 VS Code 没有声明这项用途（`NSAppleEventsUsageDescription`）[已验证]；这种情况下 macOS 不弹出询问窗口，系统设置里也没有能打开的开关 [估计]。F5 调试一度改为可选。
+  - 同一天改用 CodeLLDB 扩展（`.vscode/launch.json`）：它让 `calc` 在 VS Code 自己的终端面板里运行，不需要 Terminal 窗口，也就不需要控制 Terminal 的权限。U1.2 恢复为第 1 步要做的检查。这台 Mac 没有打开开发者模式，所以启动调试之前 macOS 会先要你输入密码 [已验证]（`docs/tests.md` 里 U1.2 后面的说明）。
 - `CMakeLists.txt` 的项目说明不再写 “course project”；01 文档 §7 里已经回答的问题（行编辑、TI-84 真机）写上结论。
 - 首个闭环的手动检查改成自动测试（2026-12-08 加入）：L1–L12 和 U1.1 写成 transcript 测试，L13 由已有的 `two_programs` 测试检查。为此 `calc` 加了 `--echo` 选项：输入来自文件或管道时，在 `> ` 后面印出读到的每一行，输出读起来就和在终端里输入一样。
 
@@ -107,7 +109,7 @@
 | 编号 | 操作 | 预期 | 谁做 |
 |---|---|---|---|
 | U1.1 | `mkdir build/u1dir`，运行 `calc --session build/u1dir`，输入 `1+1`、`:reset`、`:quit`；再运行 `ls build` | 启动时说明 `build/u1dir` 不是文件、不会保存；`= 2`；`:reset` 被拒绝并说明原因；`build/u1dir` 还在，没有 `u1dir.damaged-1` | 自动：`tests/transcripts/u1.1-folder-session.txt`（2026-12-07 你也手动做过，通过） |
-| U1.2 | 在 VS Code 里打开仓库，按 F5 | 构建并启动 `calc`；输入 `1+2*3` 得 `= 7` | 你，可选 |
+| U1.2 | 在 VS Code 里打开仓库，按 F5；macOS 要密码时输入 | 构建，并在 VS Code 的终端面板里启动 `calc`；输入 `1+2*3` 得 `= 7` | 你 |
 | U1.3 | 让 Codex 读修正后的 `AGENTS.md`，再让它完成本步的一项小改动（例如 `CMakeLists.txt` 的项目说明） | 它先验证再提交、推送；署名行是你定的写法；没有用到不存在的路径 | 你让 Codex 做；做完告诉 AI，由 AI 检查提交 |
 | U1.4 | 首个闭环的检查 L1–L13 | L1–L12 的 transcript 测试和 L13 的 `two_programs` 测试都通过；不再补记手动的结果 | 自动 |
 

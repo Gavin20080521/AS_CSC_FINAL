@@ -1,0 +1,7 @@
+{
+    // VS Code offers to install these extensions when the folder is opened.
+    // - CodeLLDB (vadimcn.vscode-lldb): the debugger F5 uses (launch.json).
+    // - C/C++ (ms-vscode.cpptools): code completion, and the $gcc problem matcher that the
+    //   build task uses to list compiler errors (tasks.json).
+    "recommendations": ["vadimcn.vscode-lldb", "ms-vscode.cpptools"]
+}

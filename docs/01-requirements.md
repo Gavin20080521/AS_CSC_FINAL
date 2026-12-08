@@ -1,9 +1,10 @@
 # 01 · 需求分析与可行性评估
 
-> 状态：v0.9 · 2026-12-07
+> 状态：v0.10 · 2026-12-08
 > 相关文档：[02 架构与技术选型](02-architecture.md) · [03 路线图与任务拆分](03-roadmap.md) · [00 课程要求（只作记录）](00-course-plan.md)
 >
 > **修订记录**
+> - 2026-12-08 v0.10：§1 的调试器：VS Code 的 F5 改用 CodeLLDB 扩展。C/C++ 扩展的调试器要另开 Terminal 窗口运行 `calc`，macOS 不让 VS Code 控制 Terminal，`calc` 没有启动（05 文档第 1 步）。
 > - 2026-12-07 v0.9：本机安装了 Command Line Tools 27.2：编译器变成 Apple clang 21.0.0，调试器和 ASan 都恢复正常（§0 的 [已验证]，§1 的编译器、调试器、内存检查和 ASan 观察记录，§4 的 Reliability）。
 > - 2026-12-07 v0.8：§7 写上已经回答的两个问题的结论：支持行编辑（05 文档第 4 步）；你有 TI-84 Plus CE 真机。
 > - 2026-12-07 v0.7：§1 加入调试器的现状：本机 Command Line Tools 26.2 的 LLDB 在 macOS 27.0 上崩溃，VS Code 里按 F5 调试暂时用不了（05 文档第 1 步）。
@@ -45,7 +46,7 @@
 | 编译器 | 2026-12-03：Apple clang 17.0.0，libc++ 20.1；`-std=c++23` 下 `std::expected`、`std::format`、`std::print`、`std::from_chars(double)` 都能用 [已验证]。2026-12-07 安装 Command Line Tools 27.2 之后：Apple clang 21.0.0，libc++ 22.1；本项目从零构建没有警告，ctest 3/3 通过 [已验证] | 采用 C++23。但代码**不使用** `std::print` 和 `std::from_chars(double)`：据我所知 GCC 13 的标准库没有 `<print>`，较旧的 libc++ 没有浮点数版本的 `from_chars` [待核实]。2026-12-04 的 CI 用的是 GCC 15.2.0（Ubuntu）和 Apple clang 21.0.0（macOS）[已验证，CI 日志]；GitHub 的 runner 会更新，版本以后会变 |
 | 构建 | CMake 4.4.3 [已验证]；没有安装 Ninja [已验证] | 不要求 Ninja，CMake 预设使用默认生成器 |
 | 其他工具 | Homebrew LLVM 21.1.8（带 clangd、clang-format、clang-tidy 和 libFuzzer 运行库）、gh 2.89、Python 3.13（没有 mpmath 和 numpy）[已验证] | 够用 |
-| 调试器 | 2026-12-07，系统是 macOS 27.0。Command Line Tools 26.2 的 LLDB（lldb-1703.0.236.21）连一个空程序也在 `target create` 时崩溃（SIGBUS，崩溃在 `ObjectFileMachO::ParseSymtab`）；VS Code C/C++ 扩展的调试器 lldb-mi 用的是同一个 LLDB，启动 `calc` 时同样崩溃 [已验证]。同一天安装 Command Line Tools 27.2（lldb-2103.0.34.407）之后，空程序在 `lldb` 里正常运行到结束；lldb-mi 能在 `calc` 的 `main` 停下，再继续运行到结束 [已验证] | VS Code 里按 F5 可以调试了（F5 本身由你在 05 文档的 U1.2 里检查）。以后升级 macOS 的大版本，要同时更新 Command Line Tools |
+| 调试器 | 2026-12-07，系统是 macOS 27.0。Command Line Tools 26.2 的 LLDB（lldb-1703.0.236.21）连一个空程序也在 `target create` 时崩溃（SIGBUS，崩溃在 `ObjectFileMachO::ParseSymtab`）；VS Code C/C++ 扩展的调试器 lldb-mi 用的是同一个 LLDB，启动 `calc` 时同样崩溃 [已验证]。同一天安装 Command Line Tools 27.2（lldb-2103.0.34.407）之后，空程序在 `lldb` 里正常运行到结束；lldb-mi 能在 `calc` 的 `main` 停下，再继续运行到结束 [已验证]。2026-12-08：C/C++ 扩展的 F5 要另开一个 Terminal 窗口运行 `calc`，macOS 拒绝了 VS Code 控制 Terminal 的请求，`calc` 没有启动 [已验证，系统日志]。改用 CodeLLDB 扩展 1.12.3：它自带 LLDB 22.1.8，让 `calc` 在 VS Code 的终端面板里运行，在 macOS 上借用 Command Line Tools 里的 debugserver [估计]。它的 LLDB 能载入 `calc`，在 `main` 和 `repl.cpp` 里设断点 [已验证]。这台 Mac 没有打开开发者模式，启动调试前 macOS 要你输入密码 [已验证]；输入一次后 10 小时内不再问 [估计，依据是这项授权的有效期 36000 秒] | F5 用 CodeLLDB 调试（`.vscode/launch.json`），F5 本身由你在 05 文档的 U1.2 里检查。以后升级 macOS 的大版本，要同时更新 Command Line Tools |
 | 内存检查 | 见下文 | 2026-12-07 起本地 UBSan 和 ASan 都能用 |
 
 **ASan 的观察记录**（2026-12-03）[已验证]：
