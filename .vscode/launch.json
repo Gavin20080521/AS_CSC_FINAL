@@ -6,6 +6,9 @@
     // The C/C++ extension's debugger is not used: on macOS it can only run calc in a separate
     // Terminal window, and macOS 27 did not let VS Code open one (docs/tests.md, U1.2).
     // Terminal > Run Task > Run calc runs calc without the debugger.
+    // Both use calc-session.txt in the repository folder (Git ignores it), not your own
+    // session file in ~/.local/share/calc: a build in progress may save in a format that the
+    // calc you installed cannot read yet.
     "version": "0.2.0",
     "configurations": [
         {
@@ -13,7 +16,7 @@
             "type": "lldb",
             "request": "launch",
             "program": "${workspaceFolder}/build/debug/apps/cli/calc",
-            "args": [],
+            "args": ["--session", "calc-session.txt"],
             "cwd": "${workspaceFolder}",
             "terminal": "integrated",
             "preLaunchTask": "CMake: build (debug)"

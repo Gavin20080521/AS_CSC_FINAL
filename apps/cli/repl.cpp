@@ -7,6 +7,7 @@
 
 #include "calc/expr/limits.hpp"
 #include "calc/expr/number.hpp"
+#include "session_path.hpp"
 
 namespace calc::cli {
 namespace {
@@ -47,8 +48,10 @@ void print_error(std::ostream& out, std::string_view input, const expr::Error& e
 }
 
 // Printed once at the start: whether this program can save, and what was in the file.
-void print_session_status(std::ostream& out, const session::Session& session) {
-    const std::string file = session.path().string();
+// `home` is the user's home folder, which the messages write as ~ (Options::home).
+void print_session_status(std::ostream& out, const session::Session& session,
+                          std::string_view home) {
+    const std::string file = display_path(session.path(), home);
     if (session.not_a_file()) {
         out << std::format(
             "Warning: '{}' is {}, not a regular file, so it cannot be the session file.\n"
@@ -92,10 +95,10 @@ void print_session_status(std::ostream& out, const session::Session& session) {
 }
 
 // Printed at the end if some of this run's calculations are not in the file.
-void print_unsaved(std::ostream& out, const session::Session& session) {
+void print_unsaved(std::ostream& out, const session::Session& session, std::string_view home) {
     if (session.unsaved_count() == 0) return;
     const std::string count = calculations(session.unsaved_count());
-    const std::string file = session.path().string();
+    const std::string file = display_path(session.path(), home);
     if (session.not_a_file()) {
         out << std::format("Not saved: {} from this run, because '{}' is {}, not a regular file.\n",
                            count, file, *session.not_a_file());
@@ -128,12 +131,13 @@ void print_history(std::ostream& out, const session::Session& session) {
 }
 
 // :recover and :reset
-void recover_or_reset(std::ostream& out, session::Session& session, std::string_view command) {
+void recover_or_reset(std::ostream& out, session::Session& session, std::string_view command,
+                      std::string_view home) {
     if (session.not_a_file()) {
         out << std::format(
             "Error: {} cannot be used: '{}' is {}, not a regular file. Nothing was renamed or "
             "saved.\n",
-            command, session.path().string(), *session.not_a_file());
+            command, display_path(session.path(), home), *session.not_a_file());
         return;
     }
     if (session.read_only()) {
@@ -155,19 +159,20 @@ void recover_or_reset(std::ostream& out, session::Session& session, std::string_
         return;
     }
     out << std::format("The damaged file is now '{}'.\nSaved {} in '{}'; saving is on again.\n",
-                       backup->string(), calculations(session.history().size()),
-                       session.path().string());
+                       display_path(*backup, home), calculations(session.history().size()),
+                       display_path(session.path(), home));
 }
 
 // Returns false when the loop should stop.
-bool run_command(std::ostream& out, session::Session& session, std::string_view command) {
+bool run_command(std::ostream& out, session::Session& session, std::string_view command,
+                 std::string_view home) {
     if (command == ":quit" || command == ":q") return false;
     if (command == ":help") {
         out << kHelp;
     } else if (command == ":history") {
         print_history(out, session);
     } else if (command == ":recover" || command == ":reset") {
-        recover_or_reset(out, session, command);
+        recover_or_reset(out, session, command, home);
     } else {
         out << std::format("Error: Unknown command '{}'. Type :help to see the commands.\n",
                            command);
@@ -214,7 +219,7 @@ std::string error_marker(std::string_view input, expr::Span span) {
 int run_repl(std::istream& in, std::ostream& out, session::Session& session,
              const Options& options) {
     out << kBanner;
-    print_session_status(out, session);
+    print_session_status(out, session, options.home);
     bool at_end_of_input = false;
     while (true) {
         if (options.show_prompt) out << "> " << std::flush;
@@ -233,7 +238,7 @@ int run_repl(std::istream& in, std::ostream& out, session::Session& session,
         const std::string_view text = trim(line->text);
         if (text.empty()) continue;
         if (text.front() == ':') {
-            if (!run_command(out, session, text)) break;
+            if (!run_command(out, session, text, options.home)) break;
             continue;
         }
         // Evaluates, adds a success to the history and saves it; errors change nothing.
@@ -249,7 +254,7 @@ int run_repl(std::istream& in, std::ostream& out, session::Session& session,
     }
     // After Ctrl-D in a terminal, end the prompt line so the shell starts on a new line.
     if (at_end_of_input && options.show_prompt) out << '\n';
-    print_unsaved(out, session);
+    print_unsaved(out, session, options.home);
     return 0;
 }
 

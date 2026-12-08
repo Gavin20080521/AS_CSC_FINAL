@@ -1,0 +1,22 @@
+# U3.4: an old calc-session.txt, from before step 3, is not moved: calc --session still uses
+# it. This one is in the old format, version 1 (before step 2). Then the two commands from
+# the README move it to the new place, where calc finds it without --session.
+$ printf 'calc-session 1\n7\t1+2*3\n9\t(1+2)*3\nend 2\n' > calc-session.txt
+$ calc --session calc-session.txt
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Restored 2 calculations from 'calc-session.txt' (:history lists them).
+> :history
+  1. 1+2*3 = 7
+  2. (1+2)*3 = 9
+> :quit
+$ mkdir -p ~/.local/share/calc && mv -n calc-session.txt ~/.local/share/calc/session.txt
+$ rm -f calc-session.txt.lock
+$ calc
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Restored 2 calculations from '~/.local/share/calc/session.txt' (:history lists them).
+> :history
+  1. 1+2*3 = 7
+  2. (1+2)*3 = 9
+> :quit
+$ ls -A
+.local

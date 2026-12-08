@@ -71,9 +71,22 @@ std::string join_lines(const std::vector<std::string>& lines) {
     return text;
 }
 
-// "$ calc ..." runs calc, and the "> " lines after it are typed into it.
+// "$ calc ..." runs calc, and the "> " lines after it are typed into it. So does
+// "$ cd FOLDER && calc ...", which runs calc in another folder. Returns where "calc" starts
+// in the command, or std::string_view::npos for a command that does not run calc this way.
+std::size_t calc_position(std::string_view command) {
+    std::size_t start = 0;
+    if (command.starts_with("cd ")) {
+        const std::size_t and_and = command.find(" && ");
+        if (and_and == std::string_view::npos) return std::string_view::npos;
+        start = and_and + 4;
+    }
+    const std::string_view rest = command.substr(start);
+    return rest == "calc" || rest.starts_with("calc ") ? start : std::string_view::npos;
+}
+
 bool runs_calc(std::string_view command) {
-    return command == "calc" || command.starts_with("calc ");
+    return calc_position(command) != std::string_view::npos;
 }
 
 // Quotes text for /bin/sh.
@@ -118,7 +131,9 @@ std::vector<std::string> run(const Command& command, const Paths& paths) {
     write_file(paths.input, join_lines(command.input));
     std::string text = command.text;
     // calc prints each typed line itself, at the moment it reads it (--echo).
-    if (runs_calc(text)) text = quote(paths.calc.string()) + " --echo" + text.substr(4);
+    if (const std::size_t at = calc_position(text); at != std::string_view::npos) {
+        text = text.substr(0, at) + quote(paths.calc.string()) + " --echo" + text.substr(at + 4);
+    }
     const std::string script = std::format(
         "export PATH={}:\"$PATH\" HOME={} LC_ALL=C\n"
         "unset XDG_DATA_HOME\n"

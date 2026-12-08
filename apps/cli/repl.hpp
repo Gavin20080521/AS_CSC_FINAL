@@ -30,6 +30,10 @@ struct Options {
     // Print "> " and each line after reading it, so that output from a file reads like a
     // terminal session. A line over the length limit is printed only up to the limit.
     bool echo_input = false;
+    // The user's home folder (the HOME environment variable). Messages show a path inside it
+    // with "~" in its place, for example ~/.local/share/calc/session.txt. Empty: paths are
+    // shown as they are.
+    std::string home;
 };
 
 // Runs the read-evaluate-print loop until :quit or the end of the input. Calculations go

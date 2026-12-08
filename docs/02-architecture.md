@@ -1,9 +1,10 @@
 # 02 · 软件架构与技术选型
 
-> 状态：v0.9 · 2026-12-08
+> 状态：v0.10 · 2026-12-08
 > 标签（[已验证] / [公认] / [待核实] / [估计]）和阶段名（首个闭环、阶段 1–8）的含义见 [01 文档 §0](01-requirements.md#0-信息可信度标注)。
 >
 > **修订记录**
+> - 2026-12-08 v0.10：新增 D16“默认存档的位置：每个用户一份”；D7 加入安装规则；§2 的 `calc_repl` 和 `calc` 相应更新（05 文档第 3 步）。
 > - 2026-12-08 v0.9：D14 改为存档格式版本 2：每一行先写类型，末尾是这一行的 CRC-32 校验和；读取时不再重新计算；仍能读版本 1（05 文档第 2 步）。
 > - 2026-12-08 v0.8：D8 的程序级测试加入 transcript 测试，能自动检查的验收都写成这种测试；人工验收改为只做需要人的检查（05 文档 v0.2）。§6 的 `tests/` 相应更新。
 > - 2026-12-07 v0.7：本机安装 Command Line Tools 27.2 之后，编译器是 Apple clang 21，本机 ASan 也能用了（D1、D8）。
@@ -25,7 +26,7 @@
 ## 2. 首个闭环的模块
 
 ```
- apps/cli       calc (executable)   <- main.cpp: command-line options only
+ apps/cli       calc (executable)   <- main.cpp: command-line options, default session file
                 calc_repl (library) <- read a line, run a command or evaluate, print
                      |
  libs/session   calc_session        <- history in memory, save file, recovery
@@ -37,8 +38,8 @@
 |---|---|---|---|
 | `calc_expr` | `libs/expr` | 词法分析、Pratt 解析、AST、求值；数字与文本的互相转换（显示格式、存档格式）；各项限制的常量 | 只有标准库 |
 | `calc_session` | `libs/session` | `Session`：提交一行输入 → 求值 → 记入历史 → 自动保存；读取存档并严格检查；存档损坏时的 `:recover` / `:reset`；`FileLock`：保证一份存档同时只有一个程序写入（D15） | `calc_expr` |
-| `calc_repl` | `apps/cli` | 读取一行（长度受限）、分派 `:` 命令、打印结果或错误（带位置标记） | `calc_session` |
-| `calc` | `apps/cli` | 可执行文件：解析 `--session` 等命令行参数，然后运行 REPL | `calc_repl` |
+| `calc_repl` | `apps/cli` | 读取一行（长度受限）、分派 `:` 命令、打印结果或错误（带位置标记）；默认存档的位置，提示里把主目录写成 `~`（D16） | `calc_session` |
+| `calc` | `apps/cli` | 可执行文件：解析 `--session` 等命令行参数；没有 `--session` 时找出默认存档、创建它的文件夹（D16）；然后运行 REPL | `calc_repl` |
 
 为什么把 REPL 做成库：测试可以把字符串流交给它，像用户一样输入、检查输出，而不必启动真实的程序。真实的程序另由一个 CTest 脚本启动和检查。
 
@@ -154,6 +155,7 @@ history and save file: unchanged; the next line is read normally
 - 每个模块是一个库 target，公开头文件放在 `include/calc/<模块名>/` 下，include 写成 `#include "calc/expr/parser.hpp"`，一眼就能看出依赖了哪个模块。
 - 警告选项：`-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion`。有一个开关 `CALC_WARNINGS_AS_ERRORS` 可以把警告变成错误，默认关闭。2026-12-04 的 CI 构建中，GCC 15.2 和 Apple clang 21 都没有报警告 [已验证，CI 日志]；CI 要不要打开这个开关，还没有决定。
 - **禁止使用 `-ffast-math`**（01 文档实验 [9]）。
+- 安装规则只装 `calc` 一个文件：`cmake --install build/release --prefix ~/.local` 把它装进 `~/.local/bin`（05 文档第 3 步）。构建时下载的 Catch2 不安装任何东西（本机用临时的安装目录试过，只装了 `bin/calc` [已验证]）。
 
 ### D8 测试策略（已采纳）
 
@@ -225,6 +227,18 @@ history and save file: unchanged; the next line is read normally
 - 为什么锁文件用完不删除：删除之后，可能出现两个程序分别锁住两个同名的不同文件（一个打开了被删除的旧文件，一个新建了文件），锁就失效了。
 - 没有采用的办法：保存前重新读文件并合并两个程序的记录（顺序、100 条上限和 `:recover` 混在一起时规则复杂，容易出错）；保存前检查文件是否被别人改过，发现后停止保存（能避免覆盖，但两个程序都可能在中途才发现不能保存）。“同一份存档只允许一个程序写入”是你选定的首选方案。
 - 只支持 POSIX（macOS、Linux）；在 Windows 上编译时直接报错（`#error`）。其他限制见 [04 文档 §6](04-first-loop.md#6-已知限制和未验证事项)。
+
+### D16 默认存档的位置：每个用户一份（已采纳，2026-12-08）
+
+- 不给 `--session` 时，存档是 `$XDG_DATA_HOME/calc/session.txt`；`XDG_DATA_HOME` 没设置、是空的或者不是绝对路径时，是 `$HOME/.local/share/calc/session.txt`。这是 XDG Base Directory 规范的规则：这类变量里的相对路径无效，应当忽略 [公认]。在哪个文件夹运行 `calc` 都用同一份（05 文档 §2 决定 8、第 3 步）。以前的默认存档是当前文件夹里的 `calc-session.txt`，换个文件夹运行就看不到原来的历史。
+- macOS 也用这个位置，不用 `~/Library/Application Support`：两个系统用同一条规则，CI 在 Linux 上测的就是你在 Mac 上用的代码；macOS 上的命令行工具也常用 `~/.local/share`。
+- 文件夹不存在时，`main.cpp` 用 `std::filesystem::create_directories` 创建它。创建不了时打印一行原因，然后照常打开存档：锁文件建不成，程序就和 D15 里拿不到锁的程序一样，只计算、不保存，并说明原因。不另写一套处理。
+- `XDG_DATA_HOME` 和 `HOME` 都不是绝对路径时没有默认存档：程序说明原因，以状态 2 退出；`--session` 仍然能用。不退回到当前文件夹：那样存档又会随文件夹变化，正是这一步要去掉的行为。
+- `--session FILE` 不创建文件夹：路径是你自己给的，文件夹不存在多半是写错了。这时和以前一样，锁文件建不成，程序只计算，并说明不能保存。
+- 提示里的路径把主目录写成 `~`：更短，也不会把用户名写进终端记录和测试文件。只有在主目录里面的路径才这样写：`/Users/meg/x` 不在 `/Users/me` 里面。
+- 旧的 `calc-session.txt` 不自动搬家：程序不知道你在哪些文件夹里有旧存档，自动搬还可能和新位置已有的存档冲突。README 写了怎样继续用它（`--session calc-session.txt`），以及新位置还没有存档时怎样把它移过去。
+- VS Code 的 F5 和 Run calc 用仓库里的 `calc-session.txt`（Git 忽略它），不用默认存档：正在开发的版本可能写出已安装的 `calc` 还不认识的行类型，而不认识的类型算作损坏（D14）。
+- 代码：`apps/cli/session_path.cpp` 里的 `default_session_path`（算出路径）和 `display_path`（写成 `~`）只做字符串和路径的计算，不读环境变量，单元测试直接调用；读环境变量和创建文件夹在 `main.cpp`。
 
 ## 6. 目录结构（首个闭环完成后）
 

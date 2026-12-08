@@ -1,7 +1,7 @@
 # L6: the next calculation after an error works as usual.
 $ calc
 Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
-Calculations will be saved in 'calc-session.txt'.
+Calculations will be saved in '~/.local/share/calc/session.txt'.
 > 1/0
 Error: Division by zero
   1/0

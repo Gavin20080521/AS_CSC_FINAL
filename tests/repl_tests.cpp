@@ -156,6 +156,36 @@ TEST_CASE("REPL: the history is saved and restored after a restart") {
     CHECK(contains(third, "  3. 2*(3+4) = 14\n"));
 }
 
+TEST_CASE("REPL: messages write the home folder as ~") {
+    const TempDir home;
+    const std::filesystem::path file = home.path() / ".local" / "share" / "calc" / "session.txt";
+    std::filesystem::create_directories(file.parent_path());
+    cli::Options options;
+    options.home = home.path().string();
+    const auto run_at_home = [&](const std::string& input) {
+        std::istringstream in(input);
+        std::ostringstream out;
+        session::Session session = session::Session::open(file);
+        CHECK(cli::run_repl(in, out, session, options) == 0);
+        return out.str();
+    };
+
+    CHECK(contains(run_at_home("6*7\n"),
+                   "Calculations will be saved in '~/.local/share/calc/session.txt'.\n"));
+    CHECK(
+        contains(run_at_home(""), "Restored 1 calculation from '~/.local/share/calc/session.txt'"));
+
+    // A damaged file there, and the backup that :recover makes of it.
+    calc::testing::write_file(file, "hello\n");
+    const std::string recovered = run_at_home(":recover\n");
+    CHECK(
+        contains(recovered, "Warning: the session file '~/.local/share/calc/session.txt' cannot"));
+    CHECK(contains(recovered,
+                   "The damaged file is now '~/.local/share/calc/session.txt.damaged-1'.\n"
+                   "Saved 0 calculations in '~/.local/share/calc/session.txt'; saving is on "
+                   "again.\n"));
+}
+
 TEST_CASE("REPL: a damaged session file is kept until :recover") {
     const TempDir dir;
     const std::filesystem::path file = dir.path() / "session.txt";

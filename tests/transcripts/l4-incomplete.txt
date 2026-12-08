@@ -1,7 +1,7 @@
 # L4: incomplete expressions are errors that say what is missing.
 $ calc
 Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
-Calculations will be saved in 'calc-session.txt'.
+Calculations will be saved in '~/.local/share/calc/session.txt'.
 > 1+
 Error: The expression is incomplete
   1+

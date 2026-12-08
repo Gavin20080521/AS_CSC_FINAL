@@ -4,13 +4,13 @@ A command-line calculator written in C++23. It started as an AS Computer Science
 project in November 2026; the goal now is simply a good calculator, built in stages toward a
 TI-84-style graphing calculator (see `docs/03-roadmap.md`).
 
-**Current state (2026-12-03): the first runnable loop.** The program reads arithmetic
+**Current state (2026-12-08): the first runnable loop.** The program reads arithmetic
 expressions, evaluates them or explains what is wrong, and keeps going after an error.
-Successful calculations are saved and restored the next time the program starts, a damaged
-save file is never overwritten, and only one program at a time can save to a file. The next
-steps are planned in `docs/05-development-plan.md`: a few fixes, a new save file format, a
-fixed save location and line editing, then stage 1, a scientific home screen (powers, built-in
-functions, angle modes, `Ans` and variables).
+Successful calculations are saved in one session file for each user and restored the next
+time the program starts, a damaged save file is never overwritten, and only one program at a
+time can save to a file. `calc` can be installed so that it runs in any folder. The next steps
+are planned in `docs/05-development-plan.md`: line editing, then stage 1, a scientific home
+screen (powers, built-in functions, angle modes, `Ans` and variables).
 
 ## Requirements
 
@@ -47,7 +47,7 @@ Example, with the input piped in from a file instead of typed:
 ```text
 $ printf '1+2*3\n1+2 junk\n1/0\n(1+2)*3\n' | build/debug/apps/cli/calc
 Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
-Calculations will be saved in 'calc-session.txt'.
+Calculations will be saved in '~/.local/share/calc/session.txt'.
 = 7
 Error: Unexpected text 'junk'
   1+2 junk
@@ -58,7 +58,7 @@ Error: Division by zero
 = 9
 ```
 
-The second line is different when `calc-session.txt` already exists: then the program says how
+The second line is different when the session file already exists: then the program says how
 many calculations it restored.
 
 With `--echo`, calc also prints each input line after a `> ` prompt, so that the output reads
@@ -67,7 +67,7 @@ like the same input typed in a terminal:
 ```text
 $ printf '1+2*3\n1/0\n' | build/debug/apps/cli/calc --echo
 Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
-Calculations will be saved in 'calc-session.txt'.
+Calculations will be saved in '~/.local/share/calc/session.txt'.
 > 1+2*3
 = 7
 > 1/0
@@ -91,11 +91,48 @@ In VS Code, with the CodeLLDB extension (vadimcn.vscode-lldb) and the C/C++ exte
   the debugger.
 - Terminal > Run Build Task (Shift-Cmd-B) only builds. Terminal > Run Task > CMake: test
   (debug) builds and runs the tests.
+- F5 and Run calc save in `calc-session.txt` in the repository folder (Git ignores it), not in
+  your own session file: the program you are changing may save lines that the `calc` you
+  installed cannot read yet.
+
+## Install
+
+To run `calc` in any folder, build the release version and install it in `~/.local/bin`:
+
+```bash
+cmake --preset release
+cmake --build --preset release
+cmake --install build/release --prefix ~/.local
+```
+
+Only the program is installed, as `~/.local/bin/calc`. After the code changes, run the three
+commands again; until then `calc` is the version you installed last. To uninstall, delete
+`~/.local/bin/calc`; your session file stays in `~/.local/share/calc/`.
+
+Then open a new terminal window and run `command -v calc`. If it prints nothing, the shell
+does not look in `~/.local/bin` yet. With zsh, the default shell on macOS, add this line at
+the end of `~/.zshrc` (with bash, `~/.bashrc`) and open a new terminal window:
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+The installed `calc` and the one in `build/` use the same session file unless you give
+`--session`. A build of unfinished work may save lines that the installed `calc` cannot read
+yet; the installed `calc` would then treat your session file as damaged. To try such a build
+in the terminal, add `--session calc-session.txt`, as F5 does.
 
 ## Saving and restoring
 
-- After every successful calculation, the history is saved in `calc-session.txt` in the
-  current folder. `--session FILE` chooses another file. Errors are not saved.
+- After every successful calculation, the history is saved in your session file,
+  `~/.local/share/calc/session.txt`. There is one for each user, the same whichever folder
+  calc runs in, and calc creates its folder the first time. When the environment variable
+  `XDG_DATA_HOME` is set to an absolute path, the file is `$XDG_DATA_HOME/calc/session.txt`
+  instead. `--session FILE` chooses another file. Errors are not saved. Messages write your
+  home folder as `~`.
+- When neither `XDG_DATA_HOME` nor `HOME` is an absolute path, there is no default session
+  file: calc stops and asks for `--session`. If the folder cannot be created, calc says why,
+  then calculates without saving.
 - When the program starts, it restores the history from that file; `:history` lists it.
 - The file is plain text. Each line between the first and the last holds one calculation:
   the type of the line (`entry`), the result, the expression and a checksum, with a tab
@@ -114,20 +151,34 @@ In VS Code, with the CodeLLDB extension (vadimcn.vscode-lldb) and the C/C++ exte
   damage, not deliberate edits. If anything is wrong, the program says what, leaves the file
   unchanged, and saves nothing until you type `:recover` (keep the calculations on the lines
   that passed the checks, plus the new ones) or `:reset` (keep only the new ones). Both first
-  rename the damaged file to `calc-session.txt.damaged-1` (or the next unused number), so it
-  is never overwritten.
+  rename the damaged file to `session.txt.damaged-1` (or the next unused number), so it is
+  never overwritten.
 - A file in the format used before 2026-12-08 (first line `calc-session 1`, without types and
   checksums) is still read; its expressions are checked by calculating them again. The next
   save writes the new format.
+- Earlier versions of calc saved in `calc-session.txt` in the folder where they ran. calc does
+  not move that file. To keep using it, run calc in that folder with
+  `--session calc-session.txt`. To make it your session file instead, if
+  `~/.local/share/calc/session.txt` does not exist yet, quit every calc program and run these
+  two commands in that folder:
+
+  ```bash
+  mkdir -p ~/.local/share/calc && mv -n calc-session.txt ~/.local/share/calc/session.txt
+  rm -f calc-session.txt.lock
+  ```
+
+  `mv -n` never replaces a file: if `calc-session.txt` is still there afterwards, the new
+  place already had a session file, and nothing was moved.
 - If the session path is a folder, or anything else that is not a regular file, the program
   says so at the start and leaves it alone: it calculates but saves nothing, `:recover` and
   `:reset` are refused, and nothing is renamed or created next to it. To save, start the
   program again with `--session` and a file name.
-- Only one calc program at a time can save to a session file. The first program to open the
-  file locks `calc-session.txt.lock` next to it. A second program on the same file is warned at
-  the start: it can still calculate, but it saves nothing and cannot use `:recover` or
-  `:reset`, and on exit it says how many calculations were not saved. To save in it, quit the
-  first program, then start the second one again. The lock is released when a program ends,
+- Only one calc program at a time can save to a session file. Every calc started without
+  `--session` uses the same file, so this includes two terminal windows that run calc at the
+  same time. The first program to open the file locks `session.txt.lock` next to it. A second
+  program on the same file is warned at the start: it can still calculate, but it saves
+  nothing and cannot use `:recover` or `:reset`, and on exit it says how many calculations
+  were not saved. To save in it, quit the first program, then start the second one again. The lock is released when a program ends,
   even if it crashes. The `.lock` file stays; delete it only when no calc program is running.
 
 ## What the calculator accepts
@@ -168,7 +219,8 @@ In VS Code, with the CodeLLDB extension (vadimcn.vscode-lldb) and the C/C++ exte
 ```
 libs/expr/     lexer, parser, syntax tree, evaluator, number formatting (library calc_expr)
 libs/session/  history, session file, file lock, damaged-file recovery (library calc_session)
-apps/cli/      the read-evaluate-print loop (library calc_repl) and the calc program
+apps/cli/      the read-evaluate-print loop and the default session file's location (library
+               calc_repl), and the calc program
 tests/         Catch2 unit tests; transcript tests (tests/transcripts/) and programs that
                run the real calc
 docs/          planning notes, test record, small experiments

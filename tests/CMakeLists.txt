@@ -14,6 +14,7 @@ FetchContent_MakeAvailable(Catch2)
 add_executable(calc_tests
     expr_tests.cpp
     repl_tests.cpp
+    session_path_tests.cpp
     session_tests.cpp
 )
 target_link_libraries(calc_tests PRIVATE calc_repl calc_session calc_expr Catch2::Catch2WithMain)

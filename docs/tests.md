@@ -35,7 +35,7 @@ exactly what the file shows. To see how the program behaves in a check, read the
 # L1: precedence and parentheses. * and / are done before + and -.
 $ calc
 Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
-Calculations will be saved in 'calc-session.txt'.
+Calculations will be saved in '~/.local/share/calc/session.txt'.
 > 1+2*3
 = 7
 > (1+2)*3
@@ -45,15 +45,18 @@ Calculations will be saved in 'calc-session.txt'.
 - Lines that start with `#` before the first command describe the test.
 - A line that starts with `$ ` is a command for `/bin/sh`. In it, `calc` is the program that
   was just built, `build/debug/apps/cli/calc`.
-- The lines that start with `> ` after a `$ calc` command are typed into calc. They appear
-  where calc reads them, because the test runs calc with `--echo`.
+- The lines that start with `> ` after a command that starts with `calc` (or with
+  `cd FOLDER && calc`, to run calc in another folder) are typed into calc. They appear where
+  calc reads them, because the test runs calc with `--echo`.
 - Every other line is what the commands print, standard output and standard error together,
   as a terminal shows them. When a command exits with a status other than 0, the line
   `[exit status N]` follows its output.
 - Spaces at the end of a line do not count.
 - Each file runs in a new, empty folder, which is also `HOME`, so the commands never touch
-  your own files. Paths are relative to that folder. `LC_ALL=C` makes commands such as `ls`
-  behave the same on macOS and Linux.
+  your own files. Paths are relative to that folder. `XDG_DATA_HOME` is unset, so calc's
+  default session file is `.local/share/calc/session.txt` in that folder, which calc writes
+  as `~/.local/share/calc/session.txt`. `LC_ALL=C` makes commands such as `ls` behave the
+  same on macOS and Linux.
 
 When a transcript test fails, it prints the transcript with `-` before each line that was
 expected but not printed and `+` before each line that was printed instead, and keeps all
@@ -93,6 +96,14 @@ are marked 自动 (UN.1, UN.2, ... for step N):
 | U2.2 | A session file that was cut short is noticed and not changed | [u2.2-cut-file-unchanged.txt](../tests/transcripts/u2.2-cut-file-unchanged.txt) |
 | U2.3 | `:recover` keeps the whole lines of a file that was cut short | [u2.3-recover-cut-file.txt](../tests/transcripts/u2.3-recover-cut-file.txt) |
 | U2.4 | A changed digit is found by its line's checksum; `:recover` keeps the other lines | [u2.4-changed-result.txt](../tests/transcripts/u2.4-changed-result.txt) |
+| U3.2 | One session file for each user, in `~/.local/share/calc`, whichever folder calc runs in | [u3.2-same-file-in-every-folder.txt](../tests/transcripts/u3.2-same-file-in-every-folder.txt) |
+| U3.3 | `--session` still chooses another file | [u3.3-session-option.txt](../tests/transcripts/u3.3-session-option.txt) |
+| U3.4 | An old `calc-session.txt` is not moved and can still be used; the README's two commands move it | [u3.4-old-session-file.txt](../tests/transcripts/u3.4-old-session-file.txt) |
+
+How the default session file is found is also checked without transcripts: `XDG_DATA_HOME`,
+a missing `HOME`, and a folder that cannot be created are in the `cli_smoke` test
+([cli_smoke.cmake](../tests/cli_smoke.cmake)); the rules for the path and for writing the home
+folder as `~` are in the unit tests ([session_path_tests.cpp](../tests/session_path_tests.cpp)).
 
 ## Checks done by hand
 
@@ -137,6 +148,15 @@ Once the password is entered, macOS should not ask again for 10 hours, the `time
 permission.
 
 Terminal > Run Task > Run calc builds and runs calc without the debugger.
+
+### Step 3
+
+| ID | Purpose | Starting condition | Steps | Expected result |
+|---|---|---|---|---|
+| U3.1 | The installed calc runs in any folder and uses one session file for each user | macOS with zsh; the repository at the commit to check; no calc program running | In the repository folder, build and install as the README says (Install): `cmake --preset release`, `cmake --build --preset release`, `cmake --install build/release --prefix ~/.local`. Open a new terminal window and run `command -v calc`; if it prints nothing, add the PATH line from the README to `~/.zshrc` and open another new window. Then run `cd ~` and `calc`, type `6*7`, then `:quit` | The install prints a line for `.local/bin/calc` (`Installing` or `Up-to-date`); `command -v calc` prints the path of `.local/bin/calc` in your home folder; calc's second line is `Calculations will be saved in '~/.local/share/calc/session.txt'.` (if that file already exists: `Restored N calculations from '~/.local/share/calc/session.txt' (:history lists them).`); `6*7` gives `= 42` |
+
+U3.1 is done by hand because the automated tests never use your own home folder: U3.2–U3.4
+check the same things with a temporary one.
 
 ## Results
 

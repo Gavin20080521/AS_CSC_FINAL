@@ -1,6 +1,6 @@
 # 04 · 首个闭环：设计与关键代码
 
-> 状态：v0.9 · 2026-12-08
+> 状态：v0.10 · 2026-12-08
 > 规则编号（R1–R9、S1–S5、N1–N6）见 [01 文档 §3](01-requirements.md#3-需求里没写但必须先定下来的事)；模块划分见 [02 文档 §2](02-architecture.md#2-首个闭环的模块)。
 >
 > **修订记录**
@@ -13,6 +13,7 @@
 > - 2026-12-07 v0.7：§6 的“本机 ASan”改为已解决：安装 Command Line Tools 27.2 之后，`asan` 预设的 3 个测试都通过。
 > - 2026-12-08 v0.8：加入 `--echo` 选项和 transcript 测试（05 文档 v0.2）：§4.7 加一条，其后的行号按新代码重新标注；§5 加入 transcript 测试。
 > - 2026-12-08 v0.9：存档格式版本 2（05 文档第 2 步）：每一行先写类型，末尾带 CRC-32 校验和，读取时不再重新计算，仍能读版本 1。§3.4 改写；§4.8 改写，加入 `crc32.cpp`，行号按新代码标注；§5、§6 相应更新。
+> - 2026-12-08 v0.10：默认存档改为每个用户一份，`~/.local/share/calc/session.txt`（05 文档第 3 步）。新增 §3.7 和 §4.11；§1、§2、§5、§6 相应更新；§4.7 的行号按新代码重新标注。
 
 ## 1. 这一部分做了什么
 
@@ -23,7 +24,7 @@
 3. 必须消费完整个输入；
 4. 求值成功就显示结果，失败就给出明确的错误，并标出位置；
 5. 出错之后继续接受下一条输入；
-6. 每次计算成功后保存历史记录，下次启动时恢复；
+6. 每次计算成功后保存历史记录，下次启动时恢复；存档每个用户一份，在哪个文件夹运行都一样（2026-12-08 起）；
 7. 存档损坏时不改动它，并给出两种恢复办法；
 8. 同一份存档同时只允许一个程序写入，其他程序只计算、不保存，并且会得到提示；
 9. 存档的位置是文件夹等不是普通文件的东西时，完全不碰它，只计算、不保存，并且会得到提示；
@@ -54,7 +55,8 @@ build/debug/apps/cli/calc
 - 第一次配置时，CMake 会从 GitHub 下载测试框架 Catch2 v3.16.1（按 SHA-256 校验）。没有网络时，可以加 `-DBUILD_TESTING=OFF` 只构建程序。
 - 在终端里运行时，每行前面有提示符 `> `；输入来自文件或管道时不显示提示符。
 - 退出：`:quit`、`:q`，或者按 Ctrl-D。
-- 历史记录默认保存在**当前目录**的 `calc-session.txt`。`--session 文件名` 可以换一个文件，例如 `build/debug/apps/cli/calc --session build/my-session.txt`。仓库根目录下的 `calc-session.txt*` 已写进 `.gitignore`，不会被提交。程序运行时，存档旁边还会出现一个锁文件，例如 `calc-session.txt.lock`（§3.5）。
+- 历史记录默认保存在 `~/.local/share/calc/session.txt`，每个用户一份，在哪个文件夹运行都一样（§3.7）。`--session 文件名` 可以换一个文件，例如 `build/debug/apps/cli/calc --session build/my-session.txt`。VS Code 的 F5 和 Run calc 用仓库根目录下的 `calc-session.txt`；`calc-session.txt*` 已写进 `.gitignore`，不会被提交。程序运行时，存档旁边还会出现一个锁文件，例如 `session.txt.lock`（§3.5）。
+- 安装到 `~/.local/bin`，之后在任何文件夹都能直接运行 `calc`：见 README 的 Install 一节（`cmake --install build/release --prefix ~/.local`）。
 - 命令：`:history` 列出历史记录，`:help`，`:quit`。`:recover` 和 `:reset` 只在存档损坏时有用（§3.4）。
 
 ## 3. 设计
@@ -229,6 +231,34 @@ Session::open(file)
 - **查不出类型的时候**：例如没有权限查看它所在的文件夹。这时不算“不是普通文件”，照旧往下走，由读取报告原因，它算作损坏的存档，和以前一样。
 - **第二道防线**：`:recover` 和 `:reset` 改名之前再查一次路径。启动时是损坏的普通文件、后来被换成文件夹的，也不会被改名（§4.9）。
 
+### 3.7 默认存档的位置
+
+**问题**：2026-12-08 以前，不给 `--session` 时，存档是**当前文件夹**里的 `calc-session.txt`。在桌面运行一次、在仓库里运行一次，就是两份互不相干的历史；在哪里运行过，哪里就多一个存档。
+
+**做法**（05 文档第 3 步）：存档每个用户一份，在哪个文件夹运行都一样。
+
+```
+calc without --session
+  |- XDG_DATA_HOME is an absolute path --> $XDG_DATA_HOME/calc/session.txt
+  |- else HOME is an absolute path     --> $HOME/.local/share/calc/session.txt
+  |- else --> "calc: HOME is not set to an absolute path, ...", exit status 2
+  |- create the folder if it is missing
+  |     (if that fails: "calc: cannot create the folder '...': <reason>", then go on)
+  '- Session::open(file), as before (§3.4-§3.6)
+```
+
+第一次运行时的提示：`Calculations will be saved in '~/.local/share/calc/session.txt'.`。提示里的路径都把主目录写成 `~`。
+
+几个设计上的选择（理由详见 02 文档 D16）：
+
+- **XDG 的规则**：`XDG_DATA_HOME` 是相对路径时当作没有设置，这是 XDG Base Directory 规范的要求 [公认]。macOS 也用同一条规则，CI 在 Linux 上测的就是 Mac 上用的代码。
+- **文件夹建不成时为什么还往下走**：锁文件也建不成，`Session::open()` 就像拿不到锁一样，只计算、不保存，并说明原因（§3.5）。`main.cpp` 只多打印一行文件夹建不成的原因，不另写一套处理。
+- **没有 `HOME` 时不退回当前文件夹**：那样存档又会随文件夹变化。程序说明原因后退出，`--session` 仍然能用。
+- **`--session` 不创建文件夹**：路径是你给的，文件夹不存在多半是写错了；锁文件建不成，程序只计算并说明原因，和以前一样。
+- **什么时候写成 `~`**：只有真正在主目录里面的路径。`HOME` 是 `/Users/me` 时，`/Users/meg/x` 照原样写；`HOME` 是空的、相对路径或 `/` 时什么也不换。
+- **旧存档不搬家**：旧的 `calc-session.txt` 照旧可以用 `--session calc-session.txt` 打开；README 写了新位置还没有存档时怎样把它移过去。
+- **VS Code 用仓库里的 `calc-session.txt`**：正在开发的版本可能写出已安装的 `calc` 还不认识的行类型，而不认识的类型算作损坏（§3.4），所以开发时的计算不写进你自己的存档。
+
 ## 4. 关键代码导读
 
 建议按这个顺序读代码。
@@ -281,14 +311,14 @@ Session::open(file)
 
 ### 4.7 REPL
 
-- [repl.cpp:180](../apps/cli/repl.cpp#L180) `read_line()`：一个字符一个字符地读，最多保存 1000 字节，超出的部分只计数。这样即使有人粘贴一行几百万字符的文本，内存占用也有上限。行尾的 `\r` 会被去掉。
-- [repl.cpp:226](../apps/cli/repl.cpp#L226)：带 `--echo` 运行时（`Options::echo_input`），读到一行就先在 `> ` 后面印出来，这样输入来自文件或管道时，输出读起来就和在终端里输入一样；transcript 测试靠它把输入印在读到它的位置（§5）。超长的行只印出保存下来的前 1000 字节。在终端里，终端自己会显示输入，所以 `--echo` 不起作用。
-- [repl.cpp:228](../apps/cli/repl.cpp#L228)：先检查长度。超长的行没有被完整保存，所以只报告长度，不回显内容。
-- [repl.cpp:240](../apps/cli/repl.cpp#L240)：算式交给 `session.calculate()`，求值、记入历史、保存都在里面完成。REPL 只负责打印：出错时（[repl.cpp:242](../apps/cli/repl.cpp#L242)）打印错误和标记，然后循环继续读下一行，这就是“出错后继续接受输入”；保存失败时（[repl.cpp:246](../apps/cli/repl.cpp#L246)）在结果后面加一行警告。
-- [repl.cpp:200](../apps/cli/repl.cpp#L200) `error_marker()`：在错误位置下方画 `^`。前面的制表符原样复制，这样在终端里能对齐。
-- [repl.cpp:50](../apps/cli/repl.cpp#L50) `print_session_status()`：启动时说明存档的情况：存档的位置不是普通文件时，只说明这一点（[repl.cpp:52](../apps/cli/repl.cpp#L52)，§3.6）；否则先说明能不能写入（不能写入时说明原因，§3.5），再说新建、恢复了几条，或者损坏的原因和两种恢复办法。
-- [repl.cpp:131](../apps/cli/repl.cpp#L131) `recover_or_reset()`：`:recover` 和 `:reset`。存档的位置不是普通文件时（[repl.cpp:132](../apps/cli/repl.cpp#L132)）、没有写权限时（[repl.cpp:139](../apps/cli/repl.cpp#L139)）和存档没有损坏时只报错，什么也不做。
-- [repl.cpp:95](../apps/cli/repl.cpp#L95) `print_unsaved()`：退出时（[repl.cpp:252](../apps/cli/repl.cpp#L252)）如果本次运行有计算没有写进文件，说明有几条，以及原因：存档的位置不是普通文件、另一个程序在用、没有写权限、存档损坏，或者保存失败。
+- [repl.cpp:185](../apps/cli/repl.cpp#L185) `read_line()`：一个字符一个字符地读，最多保存 1000 字节，超出的部分只计数。这样即使有人粘贴一行几百万字符的文本，内存占用也有上限。行尾的 `\r` 会被去掉。
+- [repl.cpp:231](../apps/cli/repl.cpp#L231)：带 `--echo` 运行时（`Options::echo_input`），读到一行就先在 `> ` 后面印出来，这样输入来自文件或管道时，输出读起来就和在终端里输入一样；transcript 测试靠它把输入印在读到它的位置（§5）。超长的行只印出保存下来的前 1000 字节。在终端里，终端自己会显示输入，所以 `--echo` 不起作用。
+- [repl.cpp:233](../apps/cli/repl.cpp#L233)：先检查长度。超长的行没有被完整保存，所以只报告长度，不回显内容。
+- [repl.cpp:245](../apps/cli/repl.cpp#L245)：算式交给 `session.calculate()`，求值、记入历史、保存都在里面完成。REPL 只负责打印：出错时（[repl.cpp:247](../apps/cli/repl.cpp#L247)）打印错误和标记，然后循环继续读下一行，这就是“出错后继续接受输入”；保存失败时（[repl.cpp:251](../apps/cli/repl.cpp#L251)）在结果后面加一行警告。
+- [repl.cpp:205](../apps/cli/repl.cpp#L205) `error_marker()`：在错误位置下方画 `^`。前面的制表符原样复制，这样在终端里能对齐。
+- [repl.cpp:52](../apps/cli/repl.cpp#L52) `print_session_status()`：启动时说明存档的情况：存档的位置不是普通文件时，只说明这一点（[repl.cpp:55](../apps/cli/repl.cpp#L55)，§3.6）；否则先说明能不能写入（不能写入时说明原因，§3.5），再说新建、恢复了几条，或者损坏的原因和两种恢复办法。路径都经过 `display_path()`，主目录写成 `~`（§4.11）。
+- [repl.cpp:134](../apps/cli/repl.cpp#L134) `recover_or_reset()`：`:recover` 和 `:reset`。存档的位置不是普通文件时（[repl.cpp:136](../apps/cli/repl.cpp#L136)）、没有写权限时（[repl.cpp:143](../apps/cli/repl.cpp#L143)）和存档没有损坏时只报错，什么也不做。
+- [repl.cpp:98](../apps/cli/repl.cpp#L98) `print_unsaved()`：退出时（[repl.cpp:257](../apps/cli/repl.cpp#L257)）如果本次运行有计算没有写进文件，说明有几条，以及原因：存档的位置不是普通文件、另一个程序在用、没有写权限、存档损坏，或者保存失败。
 
 ### 4.8 存档格式：[session_file.cpp](../libs/session/src/session_file.cpp) 和 [crc32.cpp](../libs/session/src/crc32.cpp)
 
@@ -320,18 +350,28 @@ Session::open(file)
 - `O_CLOEXEC`：calc 以后如果启动别的程序，那个程序不会继承这把锁。
 - 同一个程序里对同一个锁文件 `open()` 两次，得到的是两个独立的“打开的文件”，`flock` 同样会让第二次失败 [公认；本机单元测试已验证]。所以单元测试可以在一个进程里模拟两个程序；同时运行两个真实程序的测试是 `two_programs`（§5）。
 
+### 4.11 默认存档的位置：[session_path.cpp](../apps/cli/session_path.cpp) 和 [main.cpp](../apps/cli/main.cpp)
+
+- [session_path.cpp:5](../apps/cli/session_path.cpp#L5) `default_session_path()`：只用传进来的两个字符串算出路径，自己不读环境变量，所以单元测试可以直接试各种 `HOME` 和 `XDG_DATA_HOME`。先看 `XDG_DATA_HOME` 是不是绝对路径（[session_path.cpp:8](../apps/cli/session_path.cpp#L8)），再看 `HOME`（[session_path.cpp:11](../apps/cli/session_path.cpp#L11)）；都不是就返回错误信息（`std::expected`，错误即值，02 文档 D3）。
+- [session_path.cpp:17](../apps/cli/session_path.cpp#L17) `display_path()`：先去掉 `HOME` 末尾的 `/`（[session_path.cpp:20](../apps/cli/session_path.cpp#L20)）；`HOME` 是空的、相对路径或 `/` 时什么也不换（[session_path.cpp:21](../apps/cli/session_path.cpp#L21)）；路径以 `HOME` 开头、而且紧接着是 `/` 时，才把这一段换成 `~`（[session_path.cpp:24](../apps/cli/session_path.cpp#L24)）。少了“紧接着是 `/`”这个条件，`HOME` 是 `/Users/me` 时，`/Users/meg/x` 会被写成 `~g/x`。
+- [main.cpp:41](../apps/cli/main.cpp#L41) `environment()`：读一个环境变量，没有设置时返回空字符串。
+- [main.cpp:75](../apps/cli/main.cpp#L75)：没有 `--session` 时才用默认存档；算不出来就说明原因，以状态 2 退出（[main.cpp:78](../apps/cli/main.cpp#L78)）。
+- [main.cpp:87](../apps/cli/main.cpp#L87)：`create_directories` 创建存档所在的文件夹（已经存在时什么也不做），错误放进 `std::error_code`，不抛异常；失败时打印一行原因（[main.cpp:88](../apps/cli/main.cpp#L88)），然后照常打开存档，由 `Session::open()` 说明不能保存（§3.7）。
+- [main.cpp:102](../apps/cli/main.cpp#L102)：把 `HOME` 交给 REPL（`Options::home`），REPL 的每条提示都用 `display_path()` 写路径。
+
 ## 5. 测试
 
 | 测试 | 内容 |
 |---|---|
 | [tests/expr_tests.cpp](../tests/expr_tests.cpp) | R1–R5、R9、S1–S5、N2–N6 的每一条规则；三个上限的边界值；显示格式；精确格式的往返 |
-| [tests/repl_tests.cpp](../tests/repl_tests.cpp) | 出错后继续、命令、空行、超长行、`read_line` 的边界、错误标记的对齐；重启后的 `:history`、损坏存档的提示和 `:recover`、保存失败时结果后面和退出时的提示；另一个程序在用存档时的警告、被拒绝的 `:recover` 和 `:reset`、退出时的提示；拿不到写权限时的提示；`--session` 指向文件夹时的警告、被拒绝的 `:reset` 和 `:recover`、退出时的提示，以及文件夹没有被改名 |
+| [tests/repl_tests.cpp](../tests/repl_tests.cpp) | 出错后继续、命令、空行、超长行、`read_line` 的边界、错误标记的对齐；重启后的 `:history`、损坏存档的提示和 `:recover`、保存失败时结果后面和退出时的提示；另一个程序在用存档时的警告、被拒绝的 `:recover` 和 `:reset`、退出时的提示；拿不到写权限时的提示；`--session` 指向文件夹时的警告、被拒绝的 `:reset` 和 `:recover`、退出时的提示，以及文件夹没有被改名；启动、恢复和 `:recover` 的提示里把主目录写成 `~` |
+| [tests/session_path_tests.cpp](../tests/session_path_tests.cpp) | 默认存档的位置：`HOME` 末尾有没有 `/`；`XDG_DATA_HOME` 是绝对路径（这时不需要 `HOME`）或相对路径（被忽略）；没有可用的 `HOME` 时的错误。`~` 的写法：主目录里面的路径、主目录本身、`HOME` 末尾带 `/`；不在主目录里面的 `/Users/meg`、主目录外的路径、相对路径，以及 `HOME` 为空、为 `/`、为相对路径时都照原样写 |
 | [tests/session_tests.cpp](../tests/session_tests.cpp) | CRC-32 的公认校验值；存档格式（版本 2）；结果的精确往返；版本 2 不重新计算算式；版本 2 的 20 种损坏和版本 1 的 7 种损坏各自报出的问题和留下的记录数；版本 1 的存档照常恢复，下一次保存（或 `:recover`）写成版本 2；保存和重启恢复；100 条上限；损坏的文件不被改动；`:recover`、`:reset` 和备份编号；读不了的文件；保存失败；残留的 `.tmp`；锁（同时只能有一个持有者、移动后仍然持有、析构时释放、锁文件保留）；第二个会话只读，但照样读入历史；两个会话不会静默丢失记录（双窗口问题在一个进程里的版本）；只读时不能 `:recover`、`:reset`；第一个会话结束后，下一个可以保存；建不了锁文件时只读；存档的位置不是普通文件（文件夹、指向文件夹的符号链接、命名管道）时不加锁、不读写、不改名，`:recover` 和 `:reset` 被拒绝；损坏的存档在启动后被换成文件夹时，`:reset` 不改名 |
 | [tests/two_programs.cpp](../tests/two_programs.cpp) | 同时运行两个真实的 `calc`，模拟两个终端窗口：A 计算 `1+1` 后保持打开；B 打开同一份存档，计算 `2+2`，试 `:recover` 和 `:reset`，然后退出；A 计算 `3+3` 后退出。检查 `2+2` 要么还在文件里，要么 B 说了它没有保存；再检查 B 的警告和文件的内容；最后再启动一次 B，确认它恢复了 A 的记录，并且能正常保存。它用 `popen()` 让 A 一直运行，所以只能在 POSIX 系统上运行 |
-| [tests/transcripts/](../tests/transcripts/) 和 [tests/transcript_test.cpp](../tests/transcript_test.cpp) | transcript 测试（2026-12-08 加入）：每个文件是一段终端记录，写着几条命令和终端会显示的全部内容；`transcript_test` 在一个空文件夹里运行这些命令（`calc` 带 `--echo`），逐字比对。首个闭环的手动检查 L1–L12、U1.1 和第 2 步的 U2.1–U2.4（读版本 1 的存档、截断的存档不被改动、`:recover` 留下完整的行、改了一个数字的行被校验和发现）都写成了这种测试，格式见 `docs/tests.md` |
-| [tests/cli_smoke.cmake](../tests/cli_smoke.cmake) | 启动真实的 `calc` 程序：用管道输入一组算式，检查输出和退出码；检查存档的内容（版本 2，带校验和），再启动一次检查 `:history`；损坏的存档（版本 1）在运行后一字不差，`:recover` 后备份和原文件相同、新存档是版本 2，再启动时恢复；`--session` 指向文件夹时，文件夹里的文件不变，旁边没有 `.damaged-1` 和 `.lock` |
+| [tests/transcripts/](../tests/transcripts/) 和 [tests/transcript_test.cpp](../tests/transcript_test.cpp) | transcript 测试（2026-12-08 加入）：每个文件是一段终端记录，写着几条命令和终端会显示的全部内容；`transcript_test` 在一个空文件夹里运行这些命令（`calc` 带 `--echo`），逐字比对。首个闭环的手动检查 L1–L12、U1.1、第 2 步的 U2.1–U2.4（读版本 1 的存档、截断的存档不被改动、`:recover` 留下完整的行、改了一个数字的行被校验和发现）和第 3 步的 U3.2–U3.4（在别的文件夹运行用的是同一份存档；`--session` 仍然能换文件；旧的 `calc-session.txt` 不被搬走，按 README 的两条命令能移过去）都写成了这种测试，格式见 `docs/tests.md` |
+| [tests/cli_smoke.cmake](../tests/cli_smoke.cmake) | 启动真实的 `calc` 程序：用管道输入一组算式，检查输出和退出码；检查存档的内容（版本 2，带校验和），再启动一次检查 `:history`；损坏的存档（版本 1）在运行后一字不差，`:recover` 后备份和原文件相同、新存档是版本 2，再启动时恢复；`--session` 指向文件夹时，文件夹里的文件不变，旁边没有 `.damaged-1` 和 `.lock`；默认存档在 `HOME` 下的 `.local/share/calc/session.txt`，当前文件夹里没有 `calc-session.txt`；设置了 `XDG_DATA_HOME` 时存档在它下面；没有 `HOME` 时以状态 2 退出，`--session` 照样能用；存档的文件夹建不成时说明原因，只计算、不保存 |
 
-用到真实文件的测试，都在系统临时目录里建一个新文件夹（[tests/test_files.hpp](../tests/test_files.hpp) 的 `TempDir`），测试结束时删掉；`cli_smoke` 和 `two_programs` 分别在 `build/<预设>/tests/cli_smoke/` 和 `build/<预设>/tests/two_programs/` 里运行，每个 transcript 测试在 `build/<预设>/tests/transcripts/<文件名>/` 里运行。
+用到真实文件的测试，都在系统临时目录里建一个新文件夹（[tests/test_files.hpp](../tests/test_files.hpp) 的 `TempDir`），测试结束时删掉；`cli_smoke` 和 `two_programs` 分别在 `build/<预设>/tests/cli_smoke/` 和 `build/<预设>/tests/two_programs/` 里运行，每个 transcript 测试在 `build/<预设>/tests/transcripts/<文件名>/` 里运行。transcript 测试和 `cli_smoke` 把 `HOME` 设成它们自己的文件夹，并清除 `XDG_DATA_HOME`；`two_programs` 和单元测试总是指定存档的路径。所以没有一个测试会读写你真正的存档。
 
 CTest 里的测试：`unit_tests`（整个 Catch2 测试程序）、`two_programs`、`cli_smoke`，以及每个 transcript 文件一个测试（`transcript:<文件名>`）。没有用 Catch2 的 `catch_discover_tests` 把每个测试用例单独登记，原因见 §6。
 
@@ -342,6 +382,8 @@ CTest 里的测试：`unit_tests`（整个 Catch2 测试程序）、`two_program
 2026-12-07 修复“存档的位置是文件夹”（§3.6）时同样先写测试。在修复前的代码上，新的 REPL 测试和 `cli_smoke` 都失败了：文件夹被改名为 `<名字>.damaged-1`，旁边还多了一个锁文件。修复后做了两次故意改坏的检查：(1) `open()` 不再识别文件夹：3 个单元测试用例和 `cli_smoke` 失败；(2) `:reset` 改名之前不再查路径：1 个单元测试用例失败。每次改回后全部通过。
 
 2026-12-08 改用校验和（存档格式版本 2）之后，做了四次故意改坏的检查：(1) 不检查校验和：`unit_tests` 和 U2.4 的 transcript 失败；(2) 不认识版本 1：`unit_tests`、`cli_smoke` 和 6 个 transcript（L10、L11、U2.1–U2.4）失败；(3) 把 CRC-32 的多项式改掉一位：`unit_tests`、`two_programs`、`cli_smoke` 和 3 个 transcript（U2.1、U2.3、U2.4）失败；(4) 不检查类型：`unit_tests` 失败。每次改回后全部通过。
+
+2026-12-08 改为固定的存档位置（§3.7）之后，做了三次故意改坏的检查（CTest 一共 23 个测试）：(1) 默认存档仍然放在当前文件夹：12 个失败；(2) 不创建存档的文件夹：11 个失败；(3) 提示里不把主目录写成 `~`：13 个失败，包括 `unit_tests`。每次改回后全部通过。
 
 ## 6. 已知限制和未验证事项
 
@@ -362,5 +404,7 @@ CTest 里的测试：`unit_tests`（整个 Catch2 测试程序）、`two_program
 - 以后的版本加入新的行类型之后，用旧版本的程序打开新的存档，会把它当作损坏（原文件不动）。这时在旧版本里 `:recover` 会丢掉它不认识的行，它们只留在 `.damaged-N` 备份里。
 - 暂停保存期间，如果损坏的文件被删除或改名，`:recover` 和 `:reset` 会因为改名失败而报错，要重启程序才能重新开始保存。
 - 存档的位置不是普通文件时（§3.6），这次运行不保存，程序也不会改用别的文件；要保存，必须用 `--session` 加一个文件名重新启动。
+- 默认存档只有一份（§3.7）：在两个终端窗口里同时运行不带 `--session` 的 calc，后启动的那个只计算、不保存（§3.5）。2026-12-08 以前，在两个不同的文件夹里运行，各用各的 `calc-session.txt`，不会这样。
+- `--session` 指向的文件夹不存在时，程序不创建它，这次运行只计算、不保存。
 - `:recover`、`:reset` 改名之前才查路径的类型，但查和改名之间仍有极短的时间差：如果恰好在这之间把存档换成文件夹，文件夹仍会被改名 [没有测试]。
 - 保存与恢复、存档锁的手动测试只在 macOS 上做过；Linux 上只有 CI 的自动测试（2026-12-04 通过）。

@@ -1,8 +1,13 @@
 #include <cstddef>
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <optional>
 #include <span>
+#include <string>
 #include <string_view>
+#include <system_error>
+#include <utility>
 
 #if defined(_WIN32)
 #include <io.h>
@@ -11,6 +16,7 @@
 #endif
 
 #include "repl.hpp"
+#include "session_path.hpp"
 
 namespace {
 
@@ -18,7 +24,8 @@ constexpr std::string_view kUsage =
     "Usage: calc [--session FILE] [--echo] [--help]\n"
     "Reads arithmetic expressions, one per line, and prints their values.\n"
     "Successful calculations are saved in FILE and restored the next time the program\n"
-    "starts. The default FILE is calc-session.txt in the current directory.\n"
+    "starts. The default FILE is ~/.local/share/calc/session.txt, the same file in every\n"
+    "folder ($XDG_DATA_HOME/calc/session.txt when XDG_DATA_HOME is set).\n"
     "With --echo, input from a file or a pipe is printed after a \"> \" prompt, line by\n"
     "line, so that the output reads like the same input typed in a terminal.\n";
 
@@ -30,11 +37,17 @@ bool input_is_terminal() {
 #endif
 }
 
+// The value of the environment variable `name`, or "" when it is not set.
+std::string_view environment(const char* name) {
+    const char* value = std::getenv(name);
+    return value == nullptr ? std::string_view() : std::string_view(value);
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
     const std::span<char*> args(argv, static_cast<std::size_t>(argc));
-    std::filesystem::path session_file = "calc-session.txt";
+    std::optional<std::filesystem::path> session_file;  // set by --session
     bool echo = false;
     for (std::size_t i = 1; i < args.size(); ++i) {
         const std::string_view arg = args[i];
@@ -58,12 +71,34 @@ int main(int argc, char* argv[]) {
         return 2;
     }
 
+    const std::string_view home = environment("HOME");
+    if (!session_file) {
+        // No --session: the user's own file, the same one whichever folder calc runs in.
+        auto path = calc::cli::default_session_path(home, environment("XDG_DATA_HOME"));
+        if (!path) {
+            std::cerr << "calc: " << path.error()
+                      << ", so there is no default session file; use --session FILE\n";
+            return 2;
+        }
+        session_file = std::move(*path);
+        // Create its folder the first time. If that fails, Session::open() cannot take the
+        // lock in that folder either, so calc only calculates and says so; this line says why.
+        std::error_code error;
+        std::filesystem::create_directories(session_file->parent_path(), error);
+        if (error) {
+            std::cerr << "calc: cannot create the folder '"
+                      << calc::cli::display_path(session_file->parent_path(), home)
+                      << "': " << error.message() << '\n';
+        }
+    }
+
     // Reads the session file, if there is one. Nothing is written until a calculation.
-    calc::session::Session session = calc::session::Session::open(session_file);
+    calc::session::Session session = calc::session::Session::open(*session_file);
     calc::cli::Options options;
     // Show the "> " prompt only when a person is typing, not when input comes from a file.
     options.show_prompt = input_is_terminal();
     // In a terminal, the terminal itself shows what is typed, so --echo has nothing to add.
     options.echo_input = echo && !options.show_prompt;
+    options.home = std::string(home);  // messages show this folder as ~
     return calc::cli::run_repl(std::cin, std::cout, session, options);
 }

@@ -1,10 +1,11 @@
 # 05 · 二十步开发计划
 
-> 状态：v0.4 · 2026-12-08
+> 状态：v0.5 · 2026-12-08
 > 依据：你 2026-12-07 对审查后 10 个问题的答复（§2）。阶段和原则见 [03 文档](03-roadmap.md)，规则编号（R、S、N）见 [01 文档 §3](01-requirements.md#3-需求里没写但必须先定下来的事)。
 > 标签 [已验证] / [公认] / [待核实] / [估计] 的含义见 [01 文档 §0](01-requirements.md#0-信息可信度标注)；规模 S / M / L 的含义见 [01 文档 §2](01-requirements.md#2-功能需求分级)，都是 [估计]。
 >
 > **修订记录**
+> - 2026-12-08 v0.5：第 3 步的验收表写上自动检查每一项的 transcript 测试；U3.2 改用 `find` 列出文件，代替 `ls`。
 > - 2026-12-08 v0.4：第 2 步的验收表写上自动检查每一项的 transcript 测试。
 > - 2026-12-08 v0.3：F5 调试改用 CodeLLDB 扩展：`calc` 在 VS Code 自己的终端面板里运行，不再需要另开 Terminal 窗口。U1.2 恢复为第 1 步要做的检查（第 1 步的目标和验收）。
 > - 2026-12-08 v0.2：你要求减少手动调试。只看 `calc` 的输出和文件就能判断的检查，改由 AI 写成自动的 transcript 测试；你只做需要人的检查（TI-84 真机、VS Code 和 Codex 里的操作、看图、试用的手感、同学试用）；出了问题由 AI 先复现、查原因、修好。§1 改写；每一步的“用户测试”改为“验收”，加了“谁做”一栏；第 1 步加入首个闭环检查的自动化，U1.2（F5）改为可选，U1.4 由自动测试代替；第 4 步加入 U4.7。
@@ -150,9 +151,9 @@
 | 编号 | 操作 | 预期 | 谁做 |
 |---|---|---|---|
 | U3.1 | 按 README 构建并安装，新开一个终端窗口，在 `~` 运行 `calc`，算 `6*7`，退出 | 启动时提示存档在 `~/.local/share/calc/session.txt`；`= 42` | 你：装在你自己的 Mac 上 |
-| U3.2 | `cd ~/Desktop`，运行 `calc`，输入 `:history`，退出；再运行 `ls ~/calc-session.txt ~/Desktop/calc-session.txt` | 看到 `6*7 = 42`；`ls` 说两个文件都不存在 | 自动 |
-| U3.3 | 运行 `calc --session ~/Desktop/u3.txt`，算 `1+1`，退出；再运行 `calc`，输入 `:history` | `1+1` 存进了 `~/Desktop/u3.txt`；默认存档里仍然只有 `6*7` | 自动 |
-| U3.4 | 如果仓库根目录有旧的 `calc-session.txt`：在仓库根目录运行 `calc --session calc-session.txt`，输入 `:history` | 看到旧的记录 | 自动 |
+| U3.2 | `cd ~/Desktop`，运行 `calc`，输入 `:history`，退出；再运行 `ls ~/calc-session.txt ~/Desktop/calc-session.txt` | 看到 `6*7 = 42`；`ls` 说两个文件都不存在 | 自动：`tests/transcripts/u3.2-same-file-in-every-folder.txt`。最后用 `find . -type f` 列出 `~` 里的所有文件，代替 `ls`：`ls` 找不到文件时的报错，macOS 和 Linux 写法不同 |
+| U3.3 | 运行 `calc --session ~/Desktop/u3.txt`，算 `1+1`，退出；再运行 `calc`，输入 `:history` | `1+1` 存进了 `~/Desktop/u3.txt`；默认存档里仍然只有 `6*7` | 自动：`tests/transcripts/u3.3-session-option.txt` |
+| U3.4 | 如果仓库根目录有旧的 `calc-session.txt`：在仓库根目录运行 `calc --session calc-session.txt`，输入 `:history` | 看到旧的记录 | 自动：`tests/transcripts/u3.4-old-session-file.txt`。另外用 README 的两条命令把它移到新位置，再不带 `--session` 运行，看到同样的记录 |
 
 ### 第 4 步：行编辑：方向键修改，调出以前的输入（M）
 

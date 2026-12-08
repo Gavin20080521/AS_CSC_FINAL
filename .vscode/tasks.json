@@ -36,10 +36,12 @@
             "group": { "kind": "test", "isDefault": true }
         },
         {
-            // Runs calc in VS Code's terminal panel, without the debugger.
+            // Runs calc in VS Code's terminal panel, without the debugger, with the session
+            // file calc-session.txt in the repository folder, as F5 does (launch.json).
             "label": "Run calc",
             "type": "process",
             "command": "${workspaceFolder}/build/debug/apps/cli/calc",
+            "args": ["--session", "calc-session.txt"],
             "options": { "cwd": "${workspaceFolder}" },
             "dependsOn": ["CMake: build (debug)"],
             "problemMatcher": [],

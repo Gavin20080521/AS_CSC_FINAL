@@ -1,0 +1,20 @@
+# U3.2: there is one session file for each user, in ~/.local/share/calc, whichever folder
+# calc runs in. In this test HOME is the test's own folder, so ~ is that folder, not your
+# home. calc first runs in ~ and saves 6*7 (as in U3.1), then runs in ~/Desktop and
+# restores it. find lists every file in ~: calc made no calc-session.txt in either folder.
+$ calc
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in '~/.local/share/calc/session.txt'.
+> 6*7
+= 42
+> :quit
+$ mkdir Desktop
+$ cd Desktop && calc
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Restored 1 calculation from '~/.local/share/calc/session.txt' (:history lists them).
+> :history
+  1. 6*7 = 42
+> :quit
+$ find . -type f | sort
+./.local/share/calc/session.txt
+./.local/share/calc/session.txt.lock
