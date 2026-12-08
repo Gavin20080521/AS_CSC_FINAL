@@ -1,0 +1,15 @@
+# U1.1: a folder given as the session file is left alone: nothing is renamed, saved or
+# locked. ls shows that there is no u1dir.damaged-1 and no u1dir.lock.
+$ mkdir u1dir
+$ calc --session u1dir
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Warning: 'u1dir' is a folder, not a regular file, so it cannot be the session file.
+This program can calculate, but it will not save anything. To save, start calc again with --session and a file name.
+> 1+1
+= 2
+> :reset
+Error: :reset cannot be used: 'u1dir' is a folder, not a regular file. Nothing was renamed or saved.
+> :quit
+Not saved: 1 calculation from this run, because 'u1dir' is a folder, not a regular file.
+$ ls
+u1dir

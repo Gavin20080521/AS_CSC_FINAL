@@ -1,0 +1,17 @@
+# L12: :reset keeps a copy of the damaged file and only this run's calculations.
+$ printf 'hello\n' > l12.txt
+$ calc --session l12.txt
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Warning: the session file 'l12.txt' cannot be used (line 1 is not 'calc-session 1').
+It has not been changed, and this run's calculations will not be saved until you type:
+  :recover  to keep the 0 calculations from the file that passed the checks, plus this run's
+  :reset    to keep only this run's calculations
+Both first rename the file to 'l12.txt.damaged-N' (the first unused N), so it is kept.
+> 3*3
+= 9
+> :reset
+The damaged file is now 'l12.txt.damaged-1'.
+Saved 1 calculation in 'l12.txt'; saving is on again.
+> :quit
+$ cat l12.txt.damaged-1
+hello

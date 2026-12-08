@@ -1,6 +1,6 @@
 # 04 · 首个闭环：设计与关键代码
 
-> 状态：v0.7 · 2026-12-07
+> 状态：v0.8 · 2026-12-08
 > 规则编号（R1–R9、S1–S5、N1–N6）见 [01 文档 §3](01-requirements.md#3-需求里没写但必须先定下来的事)；模块划分见 [02 文档 §2](02-architecture.md#2-首个闭环的模块)。
 >
 > **修订记录**
@@ -11,6 +11,7 @@
 > - 2026-12-07 v0.5：记录 CI 的实际结果：提交 a856d67 在 2026-12-04 的三个 CI 任务都通过（§6）。
 > - 2026-12-07 v0.6：修复 `--session` 指向文件夹时 `:reset` 会把文件夹改名挪走的问题（05 文档第 1 步）。新增 §3.6；§1、§3.4、§3.5、§4.7、§4.9、§4.10、§5、§6 相应更新；§4.7、§4.9、§4.10 的行号按新代码重新标注。
 > - 2026-12-07 v0.7：§6 的“本机 ASan”改为已解决：安装 Command Line Tools 27.2 之后，`asan` 预设的 3 个测试都通过。
+> - 2026-12-08 v0.8：加入 `--echo` 选项和 transcript 测试（05 文档 v0.2）：§4.7 加一条，其后的行号按新代码重新标注；§5 加入 transcript 测试。
 
 ## 1. 这一部分做了什么
 
@@ -267,12 +268,13 @@ Session::open(file)
 ### 4.7 REPL
 
 - [repl.cpp:180](../apps/cli/repl.cpp#L180) `read_line()`：一个字符一个字符地读，最多保存 1000 字节，超出的部分只计数。这样即使有人粘贴一行几百万字符的文本，内存占用也有上限。行尾的 `\r` 会被去掉。
-- [repl.cpp:227](../apps/cli/repl.cpp#L227)：先检查长度。超长的行没有被完整保存，所以只报告长度，不回显内容。
-- [repl.cpp:239](../apps/cli/repl.cpp#L239)：算式交给 `session.calculate()`，求值、记入历史、保存都在里面完成。REPL 只负责打印：出错时（[repl.cpp:241](../apps/cli/repl.cpp#L241)）打印错误和标记，然后循环继续读下一行，这就是“出错后继续接受输入”；保存失败时（[repl.cpp:245](../apps/cli/repl.cpp#L245)）在结果后面加一行警告。
+- [repl.cpp:226](../apps/cli/repl.cpp#L226)：带 `--echo` 运行时（`Options::echo_input`），读到一行就先在 `> ` 后面印出来，这样输入来自文件或管道时，输出读起来就和在终端里输入一样；transcript 测试靠它把输入印在读到它的位置（§5）。超长的行只印出保存下来的前 1000 字节。在终端里，终端自己会显示输入，所以 `--echo` 不起作用。
+- [repl.cpp:228](../apps/cli/repl.cpp#L228)：先检查长度。超长的行没有被完整保存，所以只报告长度，不回显内容。
+- [repl.cpp:240](../apps/cli/repl.cpp#L240)：算式交给 `session.calculate()`，求值、记入历史、保存都在里面完成。REPL 只负责打印：出错时（[repl.cpp:242](../apps/cli/repl.cpp#L242)）打印错误和标记，然后循环继续读下一行，这就是“出错后继续接受输入”；保存失败时（[repl.cpp:246](../apps/cli/repl.cpp#L246)）在结果后面加一行警告。
 - [repl.cpp:200](../apps/cli/repl.cpp#L200) `error_marker()`：在错误位置下方画 `^`。前面的制表符原样复制，这样在终端里能对齐。
 - [repl.cpp:50](../apps/cli/repl.cpp#L50) `print_session_status()`：启动时说明存档的情况：存档的位置不是普通文件时，只说明这一点（[repl.cpp:52](../apps/cli/repl.cpp#L52)，§3.6）；否则先说明能不能写入（不能写入时说明原因，§3.5），再说新建、恢复了几条，或者损坏的原因和两种恢复办法。
 - [repl.cpp:131](../apps/cli/repl.cpp#L131) `recover_or_reset()`：`:recover` 和 `:reset`。存档的位置不是普通文件时（[repl.cpp:132](../apps/cli/repl.cpp#L132)）、没有写权限时（[repl.cpp:139](../apps/cli/repl.cpp#L139)）和存档没有损坏时只报错，什么也不做。
-- [repl.cpp:95](../apps/cli/repl.cpp#L95) `print_unsaved()`：退出时（[repl.cpp:251](../apps/cli/repl.cpp#L251)）如果本次运行有计算没有写进文件，说明有几条，以及原因：存档的位置不是普通文件、另一个程序在用、没有写权限、存档损坏，或者保存失败。
+- [repl.cpp:95](../apps/cli/repl.cpp#L95) `print_unsaved()`：退出时（[repl.cpp:252](../apps/cli/repl.cpp#L252)）如果本次运行有计算没有写进文件，说明有几条，以及原因：存档的位置不是普通文件、另一个程序在用、没有写权限、存档损坏，或者保存失败。
 
 ### 4.8 存档格式：[session_file.cpp](../libs/session/src/session_file.cpp)
 
@@ -308,11 +310,12 @@ Session::open(file)
 | [tests/repl_tests.cpp](../tests/repl_tests.cpp) | 出错后继续、命令、空行、超长行、`read_line` 的边界、错误标记的对齐；重启后的 `:history`、损坏存档的提示和 `:recover`、保存失败时结果后面和退出时的提示；另一个程序在用存档时的警告、被拒绝的 `:recover` 和 `:reset`、退出时的提示；拿不到写权限时的提示；`--session` 指向文件夹时的警告、被拒绝的 `:reset` 和 `:recover`、退出时的提示，以及文件夹没有被改名 |
 | [tests/session_tests.cpp](../tests/session_tests.cpp) | 存档格式；结果的精确往返；13 种损坏各自报出的问题和留下的记录数；保存和重启恢复；100 条上限；损坏的文件不被改动；`:recover`、`:reset` 和备份编号；读不了的文件；保存失败；残留的 `.tmp`；锁（同时只能有一个持有者、移动后仍然持有、析构时释放、锁文件保留）；第二个会话只读，但照样读入历史；两个会话不会静默丢失记录（双窗口问题在一个进程里的版本）；只读时不能 `:recover`、`:reset`；第一个会话结束后，下一个可以保存；建不了锁文件时只读；存档的位置不是普通文件（文件夹、指向文件夹的符号链接、命名管道）时不加锁、不读写、不改名，`:recover` 和 `:reset` 被拒绝；损坏的存档在启动后被换成文件夹时，`:reset` 不改名 |
 | [tests/two_programs.cpp](../tests/two_programs.cpp) | 同时运行两个真实的 `calc`，模拟两个终端窗口：A 计算 `1+1` 后保持打开；B 打开同一份存档，计算 `2+2`，试 `:recover` 和 `:reset`，然后退出；A 计算 `3+3` 后退出。检查 `2+2` 要么还在文件里，要么 B 说了它没有保存；再检查 B 的警告和文件的内容；最后再启动一次 B，确认它恢复了 A 的记录，并且能正常保存。它用 `popen()` 让 A 一直运行，所以只能在 POSIX 系统上运行 |
+| [tests/transcripts/](../tests/transcripts/) 和 [tests/transcript_test.cpp](../tests/transcript_test.cpp) | transcript 测试（2026-12-08 加入）：每个文件是一段终端记录，写着几条命令和终端会显示的全部内容；`transcript_test` 在一个空文件夹里运行这些命令（`calc` 带 `--echo`），逐字比对。首个闭环的手动检查 L1–L12 和 U1.1 都写成了这种测试，格式见 `docs/tests.md` |
 | [tests/cli_smoke.cmake](../tests/cli_smoke.cmake) | 启动真实的 `calc` 程序：用管道输入一组算式，检查输出和退出码；检查存档的内容，再启动一次检查 `:history`；损坏的存档在运行后一字不差，`:recover` 后备份和原文件相同，再启动时恢复；`--session` 指向文件夹时，文件夹里的文件不变，旁边没有 `.damaged-1` 和 `.lock` |
 
-用到真实文件的测试，都在系统临时目录里建一个新文件夹（[tests/test_files.hpp](../tests/test_files.hpp) 的 `TempDir`），测试结束时删掉；`cli_smoke` 和 `two_programs` 分别在 `build/<预设>/tests/cli_smoke/` 和 `build/<预设>/tests/two_programs/` 里运行。
+用到真实文件的测试，都在系统临时目录里建一个新文件夹（[tests/test_files.hpp](../tests/test_files.hpp) 的 `TempDir`），测试结束时删掉；`cli_smoke` 和 `two_programs` 分别在 `build/<预设>/tests/cli_smoke/` 和 `build/<预设>/tests/two_programs/` 里运行，每个 transcript 测试在 `build/<预设>/tests/transcripts/<文件名>/` 里运行。
 
-CTest 里一共三个测试：`unit_tests`（整个 Catch2 测试程序）、`two_programs` 和 `cli_smoke`。没有用 Catch2 的 `catch_discover_tests` 把每个测试用例单独登记，原因见 §6。
+CTest 里的测试：`unit_tests`（整个 Catch2 测试程序）、`two_programs`、`cli_smoke`，以及每个 transcript 文件一个测试（`transcript:<文件名>`）。没有用 Catch2 的 `catch_discover_tests` 把每个测试用例单独登记，原因见 §6。
 
 为了确认测试真的会失败，2026-12-03 临时把 `* /` 的绑定力改成和 `+ -` 一样，重新构建后有 4 个测试失败，改回后全部通过。同一天对存档做了三次同样的检查：保存时不管是否暂停；去掉重新计算后的比较；`:recover` 不先改名备份。每一次 `unit_tests` 和 `cli_smoke` 都失败，改回后全部通过。
 

@@ -27,6 +27,9 @@ std::string error_marker(std::string_view input, expr::Span span);
 
 struct Options {
     bool show_prompt = false;  // print "> " before reading each line (useful in a terminal)
+    // Print "> " and each line after reading it, so that output from a file reads like a
+    // terminal session. A line over the length limit is printed only up to the limit.
+    bool echo_input = false;
 };
 
 // Runs the read-evaluate-print loop until :quit or the end of the input. Calculations go

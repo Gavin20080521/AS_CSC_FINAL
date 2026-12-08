@@ -39,3 +39,18 @@ add_test(NAME cli_smoke
         -DCALC=$<TARGET_FILE:calc>
         -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/cli_smoke
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cli_smoke.cmake)
+
+# Transcript tests (docs/tests.md): each file in transcripts/ shows commands and what a
+# terminal prints for them. transcript_test runs the commands in an empty folder and checks
+# that they print exactly that. A new file in transcripts/ is picked up by the next build.
+add_executable(transcript_test transcript_test.cpp)
+calc_enable_warnings(transcript_test)
+add_dependencies(transcript_test calc)
+file(GLOB transcripts CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/transcripts/*.txt)
+foreach(transcript IN LISTS transcripts)
+    cmake_path(GET transcript STEM LAST_ONLY name)
+    add_test(NAME transcript:${name}
+        COMMAND transcript_test $<TARGET_FILE:calc> ${transcript}
+            ${CMAKE_CURRENT_BINARY_DIR}/transcripts/${name})
+    set_tests_properties(transcript:${name} PROPERTIES TIMEOUT 60)
+endforeach()

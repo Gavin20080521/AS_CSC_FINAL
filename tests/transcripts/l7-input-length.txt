@@ -1,0 +1,7 @@
+# L7: a line may have at most 1000 characters. The first line here has 1001 (printf repeats
+# '1' once for each number that seq prints); the program says so and goes on.
+$ { printf '1%.0s' $(seq 1001); printf '\n7*6\n'; } | calc
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in 'calc-session.txt'.
+Error: Input is too long: 1001 characters (the limit is 1000)
+= 42

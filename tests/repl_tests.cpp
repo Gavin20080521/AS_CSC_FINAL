@@ -70,6 +70,32 @@ TEST_CASE("REPL: commands and blank lines") {
     CHECK_FALSE(contains(blank, "Error"));
 }
 
+TEST_CASE("REPL: echo_input prints each line after a prompt, as a terminal shows it") {
+    const TempDir dir;
+    cli::Options options;
+    options.echo_input = true;
+    const auto run_echo = [&](const std::string& input) {
+        std::istringstream in(input);
+        std::ostringstream out;
+        session::Session session = session::Session::open(dir.path() / "session.txt");
+        CHECK(cli::run_repl(in, out, session, options) == 0);
+        return out.str();
+    };
+
+    // Blank lines and spaces are shown as they were read; nothing after :quit is read.
+    CHECK(run_echo("1+1\n\n  2*3 \n1/0\n:quit\n4*4\n")
+              .ends_with("'.\n"
+                         "> 1+1\n= 2\n"
+                         "> \n"
+                         ">   2*3 \n= 6\n"
+                         "> 1/0\nError: Division by zero\n  1/0\n    ^\n"
+                         "> :quit\n"));
+    // A line over the length limit is shown up to the limit, then rejected.
+    CHECK(contains(run_echo(std::string(1001, '1') + "\n"),
+                   "> " + std::string(1000, '1') +
+                       "\nError: Input is too long: 1001 characters (the limit is 1000)\n"));
+}
+
 TEST_CASE("REPL: a line over the length limit is rejected") {
     const std::string out = run(std::string(1001, '1') + "\n5-1\n");
     CHECK(contains(out, "Error: Input is too long: 1001 characters (the limit is 1000)\n"));

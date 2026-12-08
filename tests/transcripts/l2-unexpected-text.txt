@@ -1,0 +1,8 @@
+# L2: the whole input must be one expression; ^ marks the part that is wrong.
+$ calc
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in 'calc-session.txt'.
+> 1+2 junk
+Error: Unexpected text 'junk'
+  1+2 junk
+      ^^^^

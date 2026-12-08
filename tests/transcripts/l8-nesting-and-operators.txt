@@ -1,0 +1,19 @@
+# L8: at most 64 levels of parentheses and minus signs, and at most 256 operators. The three
+# inputs have 65 levels (one too many), 257 operators (one too many) and 64 levels (fine).
+# printf repeats its text once for each number that seq prints.
+$ { printf '(%.0s' $(seq 65); printf 1; printf ')%.0s' $(seq 65); echo; } | calc
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in 'calc-session.txt'.
+Error: Too deeply nested: at most 64 levels of parentheses and minus signs
+  (((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((1)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+                                                                  ^
+$ { printf 1; printf '+1%.0s' $(seq 257); echo; } | calc
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in 'calc-session.txt'.
+Error: Too many operators: at most 256 in one expression
+  1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   ^
+$ { printf '(%.0s' $(seq 64); printf 1; printf ')%.0s' $(seq 64); echo; } | calc
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in 'calc-session.txt'.
+= 1

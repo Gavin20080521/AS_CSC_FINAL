@@ -1,0 +1,8 @@
+# L1: precedence and parentheses. * and / are done before + and -.
+$ calc
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in 'calc-session.txt'.
+> 1+2*3
+= 7
+> (1+2)*3
+= 9

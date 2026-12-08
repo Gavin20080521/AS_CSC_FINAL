@@ -223,6 +223,7 @@ int run_repl(std::istream& in, std::ostream& out, session::Session& session,
             at_end_of_input = true;
             break;
         }
+        if (options.echo_input) out << "> " << line->text << '\n';
         // Check the length first: a line over the limit was not stored completely.
         if (line->length > expr::kMaxInputLength) {
             out << std::format("Error: Input is too long: {} characters (the limit is {})\n",

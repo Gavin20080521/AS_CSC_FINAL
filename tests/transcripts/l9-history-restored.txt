@@ -1,0 +1,20 @@
+# L9: the successful calculations are saved, and the next start restores them. The line
+# with junk is an error, so it is not saved.
+$ calc --session l9.txt
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in 'l9.txt'.
+> 1+2*3
+= 7
+> (1+2)*3
+= 9
+> 1+2 junk
+Error: Unexpected text 'junk'
+  1+2 junk
+      ^^^^
+> :quit
+$ calc --session l9.txt
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Restored 2 calculations from 'l9.txt' (:history lists them).
+> :history
+  1. 1+2*3 = 7
+  2. (1+2)*3 = 9

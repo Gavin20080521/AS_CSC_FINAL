@@ -1,0 +1,17 @@
+# L5: overflow and numbers outside the range of a double are errors; so is a number that
+# ends in an e without an exponent.
+$ calc
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in 'calc-session.txt'.
+> 1e308*10
+Error: Overflow: the result is too large
+  1e308*10
+  ^^^^^^^^
+> 1e400
+Error: Number is too large: '1e400'
+  1e400
+  ^^^^^
+> 2e
+Error: Incomplete exponent in '2e': write digits after the e, as in 2e5
+  2e
+  ^^

@@ -1,15 +1,14 @@
 # Test Record
 
-This file records the manual tests of the calculator, with these fields: test ID, date,
-version or commit, starting data, exact steps, expected result, actual result, pass or fail,
-evidence. Screenshots or recordings go in `docs/evidence/`.
+How the calculator is checked, and the record of the checks that a person does by hand.
 
-**Only results observed by actually running the program are recorded here.**
-Automated test results are evidence for the developer, not a substitute for these checks.
+Since 2026-12-08, every check that can be judged from what `calc` prints and what it does to
+files is automated. A person does only the checks that need one: a real TI-84, VS Code or
+Codex, looking at a graph, how the program feels to use, a classmate's trial. Each step of
+the [development plan](05-development-plan.md) says which checks are which (the 谁做 column
+of its 验收 table).
 
-The checks below cover the first runnable loop.
-
-## How to run the automated tests
+## Automated checks
 
 From the repository root:
 
@@ -19,55 +18,109 @@ cmake --build --preset debug
 ctest --preset debug
 ```
 
-## Manual checks: first runnable loop
+GitHub Actions runs the same tests on every push: on Ubuntu and macOS, and on Ubuntu also
+with AddressSanitizer and UBSan.
 
-Start the program from the repository root with `build/debug/apps/cli/calc`. Type each line
-and press Enter. For commands that pipe text into the program, run them in Terminal from the
-repository root.
+### Transcript tests
 
-Successful calculations are saved in `calc-session.txt` in the current folder (Git ignores this
-file in the repository root). Checks L9 to L13 use their own files inside `build/`, so that they
-start from a known state; delete those files before running a check again. While the program
-runs, it also has a lock file next to the session file (for example `build/l13.txt.lock`). The
-lock file stays after the program ends; delete it together with the other files.
+A transcript test is a text file in `tests/transcripts/` that shows a few commands and
+everything a terminal shows for them, as if they had been typed by hand. CTest runs one test
+per file, named `transcript:<file name>`: it runs the commands and checks that they print
+exactly what the file shows. To see how the program behaves in a check, read the file.
+
+```text
+# L1: precedence and parentheses. * and / are done before + and -.
+$ calc
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in 'calc-session.txt'.
+> 1+2*3
+= 7
+> (1+2)*3
+= 9
+```
+
+- Lines that start with `#` before the first command describe the test.
+- A line that starts with `$ ` is a command for `/bin/sh`. In it, `calc` is the program that
+  was just built, `build/debug/apps/cli/calc`.
+- The lines that start with `> ` after a `$ calc` command are typed into calc. They appear
+  where calc reads them, because the test runs calc with `--echo`.
+- Every other line is what the commands print, standard output and standard error together,
+  as a terminal shows them. When a command exits with a status other than 0, the line
+  `[exit status N]` follows its output.
+- Spaces at the end of a line do not count.
+- Each file runs in a new, empty folder, which is also `HOME`, so the commands never touch
+  your own files. Paths are relative to that folder. `LC_ALL=C` makes commands such as `ls`
+  behave the same on macOS and Linux.
+
+When a transcript test fails, it prints the transcript with `-` before each line that was
+expected but not printed and `+` before each line that was printed instead, and keeps all
+that was printed in `build/debug/tests/transcripts/<file name>/actual.txt`. If the new output
+is what the program should print now (for example, a message was reworded on purpose),
+update the files with
+
+```bash
+CALC_UPDATE_TRANSCRIPTS=1 ctest --preset debug -R transcript
+```
+
+and read the change with `git diff` before committing it.
+
+### The first loop's checks
+
+Checks L1–L13 of the first loop were done by hand until 2026-12-07; their steps are in this
+file at commit 2bc522d. Now they are automated:
+
+| ID | Purpose | Checked by |
+|---|---|---|
+| L1 | Precedence and parentheses | [l1-precedence.txt](../tests/transcripts/l1-precedence.txt) |
+| L2 | Whole input must be one expression | [l2-unexpected-text.txt](../tests/transcripts/l2-unexpected-text.txt) |
+| L3 | Division by zero | [l3-division-by-zero.txt](../tests/transcripts/l3-division-by-zero.txt) |
+| L4 | Incomplete expressions | [l4-incomplete.txt](../tests/transcripts/l4-incomplete.txt) |
+| L5 | Overflow and out-of-range numbers | [l5-overflow.txt](../tests/transcripts/l5-overflow.txt) |
+| L6 | Continue after an error | [l6-continue-after-error.txt](../tests/transcripts/l6-continue-after-error.txt) |
+| L7 | Input length limit | [l7-input-length.txt](../tests/transcripts/l7-input-length.txt) |
+| L8 | Nesting and operator limits | [l8-nesting-and-operators.txt](../tests/transcripts/l8-nesting-and-operators.txt) |
+| L9 | History restored after a restart | [l9-history-restored.txt](../tests/transcripts/l9-history-restored.txt) |
+| L10 | A damaged session file is not changed | [l10-damaged-file-unchanged.txt](../tests/transcripts/l10-damaged-file-unchanged.txt) |
+| L11 | `:recover` keeps the good part and a copy of the damaged file | [l11-recover.txt](../tests/transcripts/l11-recover.txt) |
+| L12 | `:reset` keeps only this run | [l12-reset.txt](../tests/transcripts/l12-reset.txt) |
+| L13 | Only one program at a time saves to a session file | The `two_programs` test ([two_programs.cpp](../tests/two_programs.cpp)): two calc programs use one session file at the same time, as in two Terminal windows. A transcript cannot show this, because its commands run one after another |
+| U1.1 | A folder given as the session file is left alone | [u1.1-folder-session.txt](../tests/transcripts/u1.1-folder-session.txt) |
+
+## Checks done by hand
+
+Only the checks that need a person. When a step of the development plan starts, its checks
+marked 你 are added here.
+
+### Step 1
 
 | ID | Purpose | Starting condition | Steps | Expected result |
 |---|---|---|---|---|
-| L1 | Precedence and parentheses | Program just started | Type `1+2*3`, then `(1+2)*3` | `= 7`, then `= 9` |
-| L2 | Whole input must be one expression | Program running | Type `1+2 junk` | `Error: Unexpected text 'junk'`, with `^^^^` under `junk` |
-| L3 | Division by zero | Program running | Type `1/0`, then `0/0` | `Error: Division by zero` both times, `^` under the divisor |
-| L4 | Incomplete expressions | Program running | Type `1+`, then `(1+2`, then `*2` | `The expression is incomplete`; `Missing ')' to close this '('` with `^` under the `(`; `Missing a number before '*'` |
-| L5 | Overflow and out-of-range numbers | Program running | Type `1e308*10`, then `1e400`, then `2e` | `Overflow: the result is too large`; `Number is too large: '1e400'`; `Incomplete exponent in '2e'...` |
-| L6 | Continue after an error | Program running | Type `1/0`, then `2*(3+4)` | The error, then `= 14` |
-| L7 | Input length limit | Terminal at the repository root | Run `python3 -c "print('1'*1001); print('7*6')" \| build/debug/apps/cli/calc` | `Error: Input is too long: 1001 characters (the limit is 1000)`, then `= 42` |
-| L8 | Nesting and operator limits | Terminal at the repository root | Run `python3 -c "print('('*65+'1'+')'*65); print('1'+'+1'*257); print('('*64+'1'+')'*64)" \| build/debug/apps/cli/calc` | `Too deeply nested...`, then `Too many operators...`, then `= 1` |
-| L9 | History restored after a restart | No file `build/l9.txt` | Run `build/debug/apps/cli/calc --session build/l9.txt`. Type `1+2*3`, `(1+2)*3`, `1+2 junk`, then `:quit`. Run the same command again and type `:history` | First run: `Calculations will be saved in 'build/l9.txt'.` Second run: `Restored 2 calculations from 'build/l9.txt' (:history lists them).`, then `  1. 1+2*3 = 7` and `  2. (1+2)*3 = 9` (the line with `junk` is not saved) |
-| L10 | A damaged session file is not changed | No files `build/l10*` | Run `printf 'calc-session 1\n7\t1+2*3\n8\t(1+2)*3\nend 2\n' > build/l10.txt` and `cp build/l10.txt build/l10-copy.txt` (line 3 has a wrong result: 8 instead of 9). Run `build/debug/apps/cli/calc --session build/l10.txt`, type `4*4`, then `:quit`. Then run `cmp build/l10.txt build/l10-copy.txt` | A warning that the file `cannot be used (line 3: the result does not match the expression)`, with `:recover` and `:reset` explained; `= 16`; on exit `Not saved: 1 calculation from this run...`; `cmp` prints nothing (the file is unchanged) |
-| L11 | `:recover` keeps the good part and a copy of the damaged file | L10 done | Run `build/debug/apps/cli/calc --session build/l10.txt`, type `5*5`, `:recover`, `:history`, `:quit`. Then run `cmp build/l10.txt.damaged-1 build/l10-copy.txt`. Start the program again with the same command and type `:history` | `The damaged file is now 'build/l10.txt.damaged-1'.` and `Saved 2 calculations in 'build/l10.txt'; saving is on again.`; history `1+2*3 = 7`, `5*5 = 25`; `cmp` prints nothing; the next start restores 2 calculations |
-| L12 | `:reset` keeps only this run | No files `build/l12*` | Run `printf 'hello\n' > build/l12.txt`. Run `build/debug/apps/cli/calc --session build/l12.txt`, type `3*3`, `:reset`, `:quit`. Then run `cat build/l12.txt.damaged-1` | A warning that the file cannot be used (`line 1 is not 'calc-session 1'`); `The damaged file is now 'build/l12.txt.damaged-1'.` and `Saved 1 calculation in 'build/l12.txt'...`; `cat` prints `hello` |
-| L13 | Only one program at a time saves to a session file | No files `build/l13*`. Two Terminal windows, A and B, both at the repository root | 1. In A, run `build/debug/apps/cli/calc --session build/l13.txt` and type `1+1`; leave A open. 2. In B, run the same command and type `2+2`, `:recover`, `:quit`. 3. In A, type `3+3`, then `:quit`. 4. In B, run the same command again and type `:history`, `4+4`, `:quit`. 5. Run `cat build/l13.txt` | 1. `Calculations will be saved in 'build/l13.txt'.`, then `= 2`. 2. `Warning: another calc program is using the session file 'build/l13.txt'.` and `This one can calculate, but it will not save anything...`; `Restored 1 calculation...`; `= 4`; `Error: :recover cannot be used: this program cannot write the session file...`; on exit `Not saved: 1 calculation from this run, because another calc program is using 'build/l13.txt'.` 3. `= 6`, with no warning. 4. No warning; `Restored 2 calculations...`; `  1. 1+1 = 2` and `  2. 3+3 = 6`; `= 8`. 5. `calc-session 1`, then the lines for `1+1`, `3+3` and `4+4`, then `end 3` (`2+2` is not in the file, and B said so in step 2) |
-
-## Manual checks: step 1
-
-Step 1 of the [development plan](05-development-plan.md). Run these from the repository root
-after building with the commands above.
-
-| ID | Purpose | Starting condition | Steps | Expected result |
-|---|---|---|---|---|
-| U1.1 | A folder given as the session file is left alone | Nothing named `build/u1dir*` | Run `mkdir build/u1dir`, then `build/debug/apps/cli/calc --session build/u1dir`. Type `1+1`, `:reset`, `:quit`. Then run `ls build` | At the start: `Warning: 'build/u1dir' is a folder, not a regular file, so it cannot be the session file.` and `This program can calculate, but it will not save anything...`; `= 2`; `Error: :reset cannot be used: 'build/u1dir' is a folder, not a regular file. Nothing was renamed or saved.`; on exit `Not saved: 1 calculation from this run, because 'build/u1dir' is a folder, not a regular file.`; `ls` lists `u1dir`, and there is no `u1dir.damaged-1` and no `u1dir.lock` |
-| U1.2 | F5 in VS Code builds and starts calc | VS Code with the C/C++ extension (ms-vscode.cpptools); Command Line Tools 27.2 or newer (see the note below the table) | Open the repository folder in VS Code and press F5. In the Terminal window that opens, type `1+2*3`, then `:quit` | VS Code's terminal panel shows the build finishing without errors; a separate Terminal window shows the calc banner, then `= 7` |
-| U1.3 | Codex follows the corrected `AGENTS.md` | Codex set up for this repository; no other AI tool working on it; `git status` shows no changes | Ask Codex to read `AGENTS.md`, then to make one small change of step 1: the project description in `CMakeLists.txt` should no longer say "course project". When it has finished, run `git log -1` and `git status -sb` | Codex checks `git status` and `git log` before it starts and runs the checks in `AGENTS.md` before it commits; it uses no path that does not exist (such as `.Codex/`); the commit changes only `CMakeLists.txt`, has an English message, and ends with `Co-Authored-By: Codex <noreply@openai.com>`; `git status -sb` shows `## main...origin/main` with nothing ahead (it was pushed) |
-| U1.4 | The first loop's checks have recorded results | L1–L13 run at least once | Fill in the Results table below with what you actually saw when you ran L1–L13. Run again, on the current version, any check whose result you do not remember | Every one of L1–L13 has a row in Results with a date, a commit and the actual result |
+| U1.2 | Optional (see the note below): F5 in VS Code builds and starts calc | VS Code with the C/C++ extension (ms-vscode.cpptools); Command Line Tools 27.2 or newer | Open the repository folder in VS Code and press F5. In the Terminal window that opens, type `1+2*3`, then `:quit` | VS Code's terminal panel shows the build finishing without errors; a separate Terminal window shows the calc banner, then `= 7` |
+| U1.3 | Codex follows the corrected `AGENTS.md` | Codex set up for this repository; no other AI tool working on it; `git status` shows no changes | Ask Codex to read `AGENTS.md`, then to make one small change of step 1: the project description in `CMakeLists.txt` should no longer say "course project". When it has finished, tell Claude Code, which checks the commit | Codex checks `git status` and `git log` before it starts and runs the checks in `AGENTS.md` before it commits; it uses no path that does not exist (such as `.Codex/`); the commit changes only `CMakeLists.txt`, has an English message, and ends with `Co-Authored-By: Codex <noreply@openai.com>`; it was pushed to `origin/main` |
 
 **About U1.2:** with Command Line Tools 26.2 on macOS 27.0, LLDB crashed as soon as it loaded
 any program, and so did the C/C++ extension's debugger, which uses the same LLDB. After
 Command Line Tools 27.2 was installed on 2026-12-07, both worked
-([01 document §1](01-requirements.md#1-现状)). Terminal > Run Task > Run calc builds and runs
-calc without the debugger.
+([01 document §1](01-requirements.md#1-现状)).
+
+On 2026-12-08, F5 built the program, but calc never started: no Terminal window ran it, and
+the two debugger processes (lldb-mi) from two tries kept waiting. At both tries, the system
+log has this line from macOS's privacy service: `Refusing TCCAccessRequestIndirect for
+service kTCCServiceAppleEvents and client /Applications/Visual Studio Code.app[0] without
+NSAppleEventsUsageDescription key`. That is, macOS did not let VS Code (through its
+debugger) control Terminal, because VS Code does not declare why it would. The debugger
+needs that control to open the separate Terminal window, so this is most likely why calc
+never started. macOS refuses such a request without showing a permission dialog, so there is
+probably nothing to switch on in System Settings. U1.2 is therefore optional and not needed
+to finish step 1.
+Debugging calc in VS Code would need a debugger that runs it in VS Code's own terminal, such
+as the CodeLLDB extension; that has not been tried. Terminal > Run Task > Run calc builds
+and runs calc without the debugger.
 
 ## Results
 
-Fill in one row each time a check is run. Do not write a result that was not observed.
+Fill in one row each time a check is done by hand. Do not write a result that was not
+observed.
 
 | ID | Date | Commit | Actual result | Pass/Fail | Evidence |
 |---|---|---|---|---|---|

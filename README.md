@@ -58,11 +58,32 @@ Error: Division by zero
 The second line is different when `calc-session.txt` already exists: then the program says how
 many calculations it restored.
 
+With `--echo`, calc also prints each input line after a `> ` prompt, so that the output reads
+like the same input typed in a terminal:
+
+```text
+$ printf '1+2*3\n1/0\n' | build/debug/apps/cli/calc --echo
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in 'calc-session.txt'.
+> 1+2*3
+= 7
+> 1/0
+Error: Division by zero
+  1/0
+    ^
+```
+
+`ctest` runs the unit tests and the transcript tests: text files in `tests/transcripts/` that
+show commands and what a terminal shows for them, checked by running them (see
+`docs/tests.md`).
+
 In VS Code, with the C/C++ extension (ms-vscode.cpptools):
 
 - F5 builds with the debug preset and starts `calc` under the debugger. On macOS, `calc`
   opens in a separate Terminal window, because the extension's debugger cannot pass keyboard
-  input to a program inside VS Code.
+  input to a program inside VS Code. On the developer's Mac (macOS 27, December 2026) that
+  window did not open, because macOS did not let VS Code control Terminal; see U1.2 in
+  `docs/tests.md`.
 - Terminal > Run Task > Run calc builds and runs `calc` in VS Code's terminal panel, without
   the debugger.
 - Terminal > Run Build Task (Shift-Cmd-B) only builds. Terminal > Run Task > CMake: test
@@ -122,7 +143,8 @@ In VS Code, with the C/C++ extension (ms-vscode.cpptools):
 
 ## Documentation
 
-- `docs/tests.md`: manual test steps and the test record.
+- `docs/tests.md`: how the program is checked (automated tests, including transcript tests
+  that read like terminal sessions) and the record of the checks done by hand.
 - `docs/01-requirements.md` to `docs/04-first-loop.md`: planning and design notes, in Chinese.
   The stages are in `docs/03-roadmap.md`.
 - `docs/05-development-plan.md`: the next 20 steps, each with concrete goals and a user test,
@@ -136,7 +158,8 @@ In VS Code, with the C/C++ extension (ms-vscode.cpptools):
 libs/expr/     lexer, parser, syntax tree, evaluator, number formatting (library calc_expr)
 libs/session/  history, session file, file lock, damaged-file recovery (library calc_session)
 apps/cli/      the read-evaluate-print loop (library calc_repl) and the calc program
-tests/         Catch2 unit tests, and a script and a program that run the real calc
+tests/         Catch2 unit tests; transcript tests (tests/transcripts/) and programs that
+               run the real calc
 docs/          planning notes, test record, small experiments
 main.cpp       the original one-step calculator, kept for reference; not part of the build
 ```
