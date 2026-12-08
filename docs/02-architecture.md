@@ -1,9 +1,10 @@
 # 02 · 软件架构与技术选型
 
-> 状态：v0.7 · 2026-12-07
+> 状态：v0.8 · 2026-12-08
 > 标签（[已验证] / [公认] / [待核实] / [估计]）和阶段名（首个闭环、阶段 1–8）的含义见 [01 文档 §0](01-requirements.md#0-信息可信度标注)。
 >
 > **修订记录**
+> - 2026-12-08 v0.8：D8 的程序级测试加入 transcript 测试，能自动检查的验收都写成这种测试；人工验收改为只做需要人的检查（05 文档 v0.2）。§6 的 `tests/` 相应更新。
 > - 2026-12-07 v0.7：本机安装 Command Line Tools 27.2 之后，编译器是 Apple clang 21，本机 ASan 也能用了（D1、D8）。
 > - 2026-12-07 v0.6：D14 加入：存档的位置不是普通文件时，不当作损坏的存档，也不碰它（04 文档 §3.6）。
 > - 2026-12-07 v0.5：记录 CI 的实际结果：提交 a856d67 在 2026-12-04 的三个 CI 任务都通过（D7、D8、§8）。
@@ -158,9 +159,9 @@ history and save file: unchanged; the next line is read normally
 | 层次 | 内容 | 工具 |
 |---|---|---|
 | 单元测试 | 词法、解析（用全括号打印检查优先级）、求值、限制、数字格式、存档的读写与损坏处理、REPL 的输入输出 | Catch2，由 CTest 运行 |
-| 程序级测试 | 启动真实的 `calc` 程序，输入一组算式，退出后再启动，检查历史是否恢复 | CTest 运行的 CMake 脚本 |
-| 人工验收 | 你按 `docs/tests.md` 的步骤亲自操作并记录结果 | 你自己 |
-| 以后 | golden 测试、性质测试、精度测试、模糊测试、基准 | 届时再定 |
+| 程序级测试 | 启动真实的 `calc` 程序。transcript 测试（`tests/transcripts/`）：文件的内容就是在终端里输入那些命令时看到的全部内容，逐字比对；首个闭环的检查 L1–L12 和以后每一步能自动做的验收都写成这种测试。另外，`cli_smoke` 检查存档的内容和退出码，`two_programs` 同时运行两个程序 | CTest 运行的 `transcript_test`、CMake 脚本和 `two_programs_test` |
+| 人工检查 | 只做需要人的：TI-84 真机对照、图形界面里的操作、看图、试用的手感、同学试用，结果记进 `docs/tests.md`（2026-12-08 之前，每一步都由你按 `docs/tests.md` 手动验收） | 你自己 |
+| 以后 | 性质测试、精度测试、模糊测试、基准 | 届时再定 |
 
 - 测试数量由要覆盖的情况决定，不设凑数的目标。
 - 测试中不用 `==` 比较计算出来的浮点数，除非精确相等是设计上的保证（例如 `1+2*3` 必须恰好得 7）。
@@ -227,7 +228,7 @@ AS_CSC_FINAL/
 │   │   └── src/               implementation
 │   └── session/               calc_session (same layout)
 ├── apps/cli/                  calc_repl (library) + calc (executable)
-├── tests/                     Catch2 tests + a CTest script and a test program that run the real calc
+├── tests/                     Catch2 tests; transcript tests (transcripts/) and programs that run the real calc
 ├── docs/                      00–04 planning documents (Chinese), tests.md (English), experiments/
 ├── .github/workflows/ci.yml
 └── main.cpp                   the old one-step calculator, kept for reference only

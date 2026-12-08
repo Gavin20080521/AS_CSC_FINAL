@@ -10,6 +10,15 @@ Claude Code（规则在 `CLAUDE.md`）和 Codex（规则在 `AGENTS.md`）都会
 - 有不是在这次对话里做的未提交改动或未跟踪文件（可能是 Claude Code 做到一半的工作，也可能是用户自己的），先停下来问用户；不提交、不覆盖、不丢掉它们。
 - 用户说 Claude Code 正在工作时，不改文件。
 
+## 调试和验收由 AI 来做
+
+用户要求减少手动调试（2026-12-08，`docs/05-development-plan.md` §1）。
+
+- 出了问题（测试失败、程序或工具的行为不对、构建出错），先自己查：复现，读输出、日志和系统日志，缩小范围，修好，再告诉用户原因和结果。不把排查步骤交给用户去做。
+- 只有必须用户本人做的事才请用户做：系统的权限或密码弹窗、只能在图形界面里点的操作、TI-84 真机、同学试用。请用户做时，一次把要做的事说完，每件写清楚怎么做、要把什么贴回来。
+- 验收：只看 `calc` 的输出和文件就能判断的检查，写成 transcript 测试（`tests/transcripts/`，格式见 `docs/tests.md`）或其他自动测试，自己运行，不要求用户手动跑命令来验证。用户只做 05 文档验收表里标“你”的检查；结果按用户说的照实记进 `docs/tests.md`。
+- 改了 `calc` 的输出时，transcript 测试会失败并列出差别。确认新的输出是有意的，再用 `CALC_UPDATE_TRANSCRIPTS=1 ctest --preset debug -R transcript` 更新，并读一遍 `git diff`。
+
 ## Git 自动同步
 
 远程仓库：https://github.com/Gavin20080521/AS_CSC_FINAL（公开，默认分支 `main`）。
