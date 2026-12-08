@@ -36,6 +36,9 @@ ctest --preset debug
 build/debug/apps/cli/calc
 ```
 
+The first three commands can also run as one: `cmake --workflow --preset debug`.
+`cmake --workflow --preset asan` does the same with AddressSanitizer and UBSan.
+
 Type an expression and press Enter. `:history` lists the saved calculations, `:help` lists
 the commands, and `:quit` (or Ctrl-D) exits.
 

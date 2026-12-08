@@ -18,6 +18,9 @@ cmake --build --preset debug
 ctest --preset debug
 ```
 
+Or all three as one command: `cmake --workflow --preset debug`.
+`cmake --workflow --preset asan` does the same with AddressSanitizer and UBSan.
+
 GitHub Actions runs the same tests on every push: on Ubuntu and macOS, and on Ubuntu also
 with AddressSanitizer and UBSan.
 

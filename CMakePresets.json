@@ -57,5 +57,25 @@
     { "name": "release", "inherits": "base", "configurePreset": "release" },
     { "name": "ubsan", "inherits": "base", "configurePreset": "ubsan" },
     { "name": "asan", "inherits": "base", "configurePreset": "asan" }
+  ],
+  "workflowPresets": [
+    {
+      "name": "debug",
+      "displayName": "Configure, build and test (debug)",
+      "steps": [
+        { "type": "configure", "name": "debug" },
+        { "type": "build", "name": "debug" },
+        { "type": "test", "name": "debug" }
+      ]
+    },
+    {
+      "name": "asan",
+      "displayName": "Configure, build and test with AddressSanitizer and UBSan",
+      "steps": [
+        { "type": "configure", "name": "asan" },
+        { "type": "build", "name": "asan" },
+        { "type": "test", "name": "asan" }
+      ]
+    }
   ]
 }
