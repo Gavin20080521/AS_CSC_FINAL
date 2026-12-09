@@ -8,6 +8,7 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 #if defined(_WIN32)
 #include <io.h>
@@ -15,8 +16,10 @@
 #include <unistd.h>
 #endif
 
+#include "calc/session/session.hpp"
 #include "repl.hpp"
 #include "session_path.hpp"
+#include "terminal.hpp"
 
 namespace {
 
@@ -41,6 +44,17 @@ bool input_is_terminal() {
 std::string_view environment(const char* name) {
     const char* value = std::getenv(name);
     return value == nullptr ? std::string_view() : std::string_view(value);
+}
+
+// Line editing needs a person at a terminal: input from the keyboard, output on the screen,
+// and a terminal that understands escape sequences. TERM=dumb says it does not (as in the
+// Emacs shell, for example).
+bool use_line_editing() {
+#if defined(_WIN32)
+    return false;
+#else
+    return isatty(STDIN_FILENO) != 0 && isatty(STDOUT_FILENO) != 0 && environment("TERM") != "dumb";
+#endif
 }
 
 }  // namespace
@@ -95,10 +109,18 @@ int main(int argc, char* argv[]) {
     // Reads the session file, if there is one. Nothing is written until a calculation.
     calc::session::Session session = calc::session::Session::open(*session_file);
     calc::cli::Options options;
+    const bool editing = use_line_editing();
     // Show the "> " prompt only when a person is typing, not when input comes from a file.
-    options.show_prompt = input_is_terminal();
-    // In a terminal, the terminal itself shows what is typed, so --echo has nothing to add.
-    options.echo_input = echo && !options.show_prompt;
+    // With line editing, TerminalLines draws the prompt itself.
+    options.show_prompt = input_is_terminal() && !editing;
+    // In a terminal, what is typed is on the screen already, so --echo has nothing to add.
+    options.echo_input = echo && !input_is_terminal();
     options.home = std::string(home);  // messages show this folder as ~
-    return calc::cli::run_repl(std::cin, std::cout, session, options);
+    if (!editing) return calc::cli::run_repl(std::cin, std::cout, session, options);
+
+    // Up brings back the restored calculations, newest first.
+    std::vector<std::string> history;
+    for (const calc::session::Entry& entry : session.history()) history.push_back(entry.input);
+    calc::cli::TerminalLines lines(std::cout, std::move(history));
+    return calc::cli::run_repl(lines, std::cout, session, options);
 }

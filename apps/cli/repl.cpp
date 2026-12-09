@@ -29,7 +29,24 @@ constexpr std::string_view kHelp =
     "  :quit     exit (:q and the end of the input, Ctrl-D, also exit)\n"
     "Only when the session file cannot be used (a warning at the start says so):\n"
     "  :recover  keep its good calculations and this run's, and start saving again\n"
-    "  :reset    keep only this run's calculations, and start saving again\n";
+    "  :reset    keep only this run's calculations, and start saving again\n"
+    "Keys in a terminal:\n"
+    "  Left, Right          move the cursor\n"
+    "  Home, End            go to the start or the end of the line (also Ctrl-A, Ctrl-E)\n"
+    "  Backspace, Delete    delete the character before or under the cursor\n"
+    "  Up, Down             go through earlier lines: the restored calculations, then\n"
+    "                       every line typed in this run, errors too\n"
+    "  Ctrl-C               drop the line;  Ctrl-D on an empty line: exit\n";
+
+// The lines of a stream, such as a file or a pipe.
+class StreamLines : public LineSource {
+  public:
+    explicit StreamLines(std::istream& in) : in_(in) {}
+    std::optional<InputLine> next_line() override { return read_line(in_, expr::kMaxInputLength); }
+
+  private:
+    std::istream& in_;
+};
 
 std::string_view trim(std::string_view text) {
     const auto is_space = [](char c) { return c == ' ' || c == '\t'; };
@@ -218,12 +235,18 @@ std::string error_marker(std::string_view input, expr::Span span) {
 
 int run_repl(std::istream& in, std::ostream& out, session::Session& session,
              const Options& options) {
+    StreamLines lines(in);
+    return run_repl(lines, out, session, options);
+}
+
+int run_repl(LineSource& lines, std::ostream& out, session::Session& session,
+             const Options& options) {
     out << kBanner;
     print_session_status(out, session, options.home);
     bool at_end_of_input = false;
     while (true) {
         if (options.show_prompt) out << "> " << std::flush;
-        const std::optional<InputLine> line = read_line(in, expr::kMaxInputLength);
+        const std::optional<InputLine> line = lines.next_line();
         if (!line) {
             at_end_of_input = true;
             break;
@@ -253,6 +276,7 @@ int run_repl(std::istream& in, std::ostream& out, session::Session& session,
         }
     }
     // After Ctrl-D in a terminal, end the prompt line so the shell starts on a new line.
+    // (With line editing, TerminalLines has done that.)
     if (at_end_of_input && options.show_prompt) out << '\n';
     print_unsaved(out, session, options.home);
     return 0;

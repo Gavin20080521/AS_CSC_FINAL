@@ -13,6 +13,7 @@ FetchContent_MakeAvailable(Catch2)
 
 add_executable(calc_tests
     expr_tests.cpp
+    line_editor_tests.cpp
     repl_tests.cpp
     session_path_tests.cpp
     session_tests.cpp
@@ -33,6 +34,16 @@ calc_enable_warnings(two_programs_test)
 add_dependencies(two_programs_test calc)
 add_test(NAME two_programs
     COMMAND two_programs_test $<TARGET_FILE:calc> ${CMAKE_CURRENT_BINARY_DIR}/two_programs)
+
+# Line editing in the real calc program (U4.1 to U4.6): runs it in a pseudo-terminal,
+# presses keys and checks what the screen shows. POSIX only.
+add_executable(line_editing_test line_editing_test.cpp)
+target_link_libraries(line_editing_test PRIVATE calc_repl)
+calc_enable_warnings(line_editing_test)
+add_dependencies(line_editing_test calc)
+add_test(NAME line_editing
+    COMMAND line_editing_test $<TARGET_FILE:calc> ${CMAKE_CURRENT_BINARY_DIR}/line_editing)
+set_tests_properties(line_editing PROPERTIES TIMEOUT 60)
 
 # Runs the real calc program with piped input and checks what it prints.
 add_test(NAME cli_smoke

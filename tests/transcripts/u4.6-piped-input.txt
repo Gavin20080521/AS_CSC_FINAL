@@ -1,0 +1,6 @@
+# U4.6: input from a pipe works as before line editing: no prompt and no escape sequences.
+# (The line_editing test runs the same command with the output going to a terminal.)
+$ printf '1+1\n' | calc
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in '~/.local/share/calc/session.txt'.
+= 2

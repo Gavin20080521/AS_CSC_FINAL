@@ -1,6 +1,6 @@
 # 04 · 首个闭环：设计与关键代码
 
-> 状态：v0.10 · 2026-12-08
+> 状态：v0.11 · 2026-12-08
 > 规则编号（R1–R9、S1–S5、N1–N6）见 [01 文档 §3](01-requirements.md#3-需求里没写但必须先定下来的事)；模块划分见 [02 文档 §2](02-architecture.md#2-首个闭环的模块)。
 >
 > **修订记录**
@@ -14,6 +14,7 @@
 > - 2026-12-08 v0.8：加入 `--echo` 选项和 transcript 测试（05 文档 v0.2）：§4.7 加一条，其后的行号按新代码重新标注；§5 加入 transcript 测试。
 > - 2026-12-08 v0.9：存档格式版本 2（05 文档第 2 步）：每一行先写类型，末尾带 CRC-32 校验和，读取时不再重新计算，仍能读版本 1。§3.4 改写；§4.8 改写，加入 `crc32.cpp`，行号按新代码标注；§5、§6 相应更新。
 > - 2026-12-08 v0.10：默认存档改为每个用户一份，`~/.local/share/calc/session.txt`（05 文档第 3 步）。新增 §3.7 和 §4.11；§1、§2、§5、§6 相应更新；§4.7 的行号按新代码重新标注。
+> - 2026-12-08 v0.11：命令行的行编辑（05 文档第 4 步）。新增 §3.8 和 §4.12；§1、§2、§5、§6 相应更新；§4.7、§4.11 的行号按新代码重新标注。
 
 ## 1. 这一部分做了什么
 
@@ -28,7 +29,8 @@
 7. 存档损坏时不改动它，并给出两种恢复办法；
 8. 同一份存档同时只允许一个程序写入，其他程序只计算、不保存，并且会得到提示；
 9. 存档的位置是文件夹等不是普通文件的东西时，完全不碰它，只计算、不保存，并且会得到提示；
-10. 超长输入、过深的嵌套、过长的运算链都受到限制。
+10. 超长输入、过深的嵌套、过长的运算链都受到限制；
+11. 在终端里输入时可以修改这一行，按 ↑ 调出以前的输入（2026-12-08 起，§3.8）。
 
 它是后面各阶段的基础（路线见 [03 文档](03-roadmap.md) §3）。
 
@@ -53,8 +55,8 @@ build/debug/apps/cli/calc
 ```
 
 - 第一次配置时，CMake 会从 GitHub 下载测试框架 Catch2 v3.16.1（按 SHA-256 校验）。没有网络时，可以加 `-DBUILD_TESTING=OFF` 只构建程序。
-- 在终端里运行时，每行前面有提示符 `> `；输入来自文件或管道时不显示提示符。
-- 退出：`:quit`、`:q`，或者按 Ctrl-D。
+- 在终端里运行时，每行前面有提示符 `> `，可以用方向键修改这一行，按 ↑ 调出以前的输入（按键见 01 文档 §3.8 或 `:help`）；输入来自文件或管道时不显示提示符，也没有行编辑。
+- 退出：`:quit`、`:q`，或者在空行上按 Ctrl-D。Ctrl-C 只放弃正在输入的这一行，不退出。
 - 历史记录默认保存在 `~/.local/share/calc/session.txt`，每个用户一份，在哪个文件夹运行都一样（§3.7）。`--session 文件名` 可以换一个文件，例如 `build/debug/apps/cli/calc --session build/my-session.txt`。VS Code 的 F5 和 Run calc 用仓库根目录下的 `calc-session.txt`；`calc-session.txt*` 已写进 `.gitignore`，不会被提交。程序运行时，存档旁边还会出现一个锁文件，例如 `session.txt.lock`（§3.5）。
 - 安装到 `~/.local/bin`，之后在任何文件夹都能直接运行 `calc`：见 README 的 Install 一节（`cmake --install build/release --prefix ~/.local`）。
 - 命令：`:history` 列出历史记录，`:help`，`:quit`。`:recover` 和 `:reset` 只在存档损坏时有用（§3.4）。
@@ -259,6 +261,72 @@ calc without --session
 - **旧存档不搬家**：旧的 `calc-session.txt` 照旧可以用 `--session calc-session.txt` 打开；README 写了新位置还没有存档时怎样把它移过去。
 - **VS Code 用仓库里的 `calc-session.txt`**：正在开发的版本可能写出已安装的 `calc` 还不认识的行类型，而不认识的类型算作损坏（§3.4），所以开发时的计算不写进你自己的存档。
 
+### 3.8 命令行的行编辑
+
+**问题**：2026-12-08 以前，终端自己处理正在输入的一行（“规范模式”，canonical mode）：只能用 Backspace 删掉最后的字符；按 ← 只会打出 `^[[D`；也没法调出以前的输入。
+
+**做法**（05 文档第 4 步；规则见 01 文档 §3.8，为什么自己写见 02 文档 D17）：等待输入一行时，把终端切换到原始模式（raw mode），每个键的字节直接交给 calc，由 calc 自己维护这一行、自己把它画出来。
+
+```
+bytes from the terminal --> KeyDecoder --> keys --> LineEditor --> the line and the cursor
+                                                                            |
+bytes to the terminal   <------------------------------ LineDisplay <-------'
+
+line_editor.cpp: the three above, and LineReader, which joins them. No terminal in here.
+terminal.cpp:    raw mode, signals, waiting for input, the window's width; TerminalLines.
+```
+
+分成这几块，是为了让大部分代码不用终端也能测试（02 文档 §1 原则 2）：`line_editor.cpp` 只做“字节进、字节出”的计算，单元测试直接喂按键的字节，再用一个模拟的终端屏幕（`tests/screen.hpp`）看显示得对不对；真正读写终端的 `terminal.cpp` 只有 150 行，由 `line_editing` 测试在伪终端里检查（§5）。
+
+**按键送来的字节**：普通字符就是它的 UTF-8 字节；Enter 是 `\r`；Backspace 是 0x7F（有的终端发 0x08）；Ctrl 加字母是 1–26（Ctrl-A 是 1，Ctrl-C 是 3）。方向键这类键是以 ESC（0x1B）开头的一串字节：← 是 `ESC [ D`，Delete 是 `ESC [ 3 ~`，Home 在不同的终端里是 `ESC [ H`、`ESC [ 1 ~` 或 `ESC O H`。`KeyDecoder` 是一个状态机，一次收一个字节，凑齐一个键才交出去：
+
+- 认识的序列：`ESC [` 或 `ESC O` 后面跟 `A B C D`（方向键）、`H`（Home）、`F`（End）；`ESC [ 1 ~` 和 `ESC [ 7 ~`（Home）、`ESC [ 4 ~` 和 `ESC [ 8 ~`（End）、`ESC [ 3 ~`（Delete）。
+- 不认识的序列（Insert、F1、Ctrl 加方向键 `ESC [ 1 ; 5 D` 等）整个丢掉，不会把后半截当成文字打进这一行。超过 16 个字节的序列也整个丢掉。
+- 单独按 Esc 键时，ESC 后面没有别的字节。所以收到 ESC 之后 100 毫秒内没有字节来，就当作按了 Esc 键，什么也不做。
+- Alt 加一个字母，终端发 ESC 和这个字母：两个都丢掉。
+- 不合法的 UTF-8（过长的写法、UTF-16 代理项、超过 U+10FFFF）和 C1 控制字符（U+0080–U+009F）丢掉。
+
+**原始模式**（`terminal.cpp` 的 `RawMode`）：
+
+| 设置 | 作用 |
+|---|---|
+| 去掉 `ICANON` | 每个键立刻交给程序，不等 Enter |
+| 去掉 `ECHO` | 终端不自己显示打的字，由 calc 来画 |
+| 去掉 `ISIG` | Ctrl-C 是一个普通的键（字节 3），不再产生 SIGINT 信号；Ctrl-Z、Ctrl-\ 同样 |
+| 去掉 `IEXTEN` | Ctrl-V 不再表示“下一个字符原样输入” |
+| 去掉 `ICRNL` | Enter 保持为 `\r`，不被换成 `\n` |
+| 去掉 `IXON` | Ctrl-S、Ctrl-Q 不再暂停、继续输出 |
+| 去掉 `BRKINT`、`INPCK`、`ISTRIP`，加上 `CS8` | 每个字节的 8 位都保留，UTF-8 需要 |
+| `VMIN = 1`，`VTIME = 0` | `read()` 等到至少一个字节才返回 |
+
+输出的设置（`OPOST`）不动，所以 `\n` 照样换到下一行的开头。
+
+- **只在等待输入时是原始模式**。`TerminalLines::next_line()` 一开始创建一个 `RawMode` 对象，函数返回时它的析构函数恢复原来的设置（RAII）。计算和打印结果时，终端是正常模式。
+- **用 `TCSADRAIN` 切换，不用 `TCSAFLUSH`**：`TCSAFLUSH` 会扔掉终端已经收到、程序还没读的输入。一次粘贴好几行时，calc 算第一行的时候，后面几行已经到了，用 `TCSAFLUSH` 它们就丢了。实验 [terminal_typeahead.cpp](experiments/terminal_typeahead.cpp)（macOS 27.0，Apple clang 21，2026-12-08）：一次送进 `x\ny\n`，程序读完 `x\n` 后切换到正常模式、再切换回原始模式，用 `TCSADRAIN` 时 `y\n` 还在，用 `TCSAFLUSH` 时什么也没有了 [已验证]。
+- **信号**：calc 被信号结束时（关掉窗口是 SIGHUP，`kill` 是 SIGTERM，崩溃是 SIGSEGV、SIGABRT 等，一共 9 种），信号处理函数先恢复终端的设置，再恢复这个信号原来的处理方式，然后重新发出这个信号，让程序像没有这个处理函数一样结束，退出状态也一样。启动时已经被忽略的信号（例如 `nohup` 忽略 SIGHUP）保持忽略。SIGKILL（`kill -9`）没法捕获。
+- **用 `select()` 等待输入，不用 `poll()`**：macOS 的 `poll` 手册页在 BUGS 一节说它不支持设备 [公认，手册]。（实验里 `poll` 对伪终端其实能用 [已验证]，但手册这样说，就不依赖它。）`select()` 可以带 100 毫秒的超时，用来判断单独的 Esc 键。
+- **一次读到好几行**：粘贴时一次 `read()` 可能读到好几行。`LineReader::feed()` 处理到 Enter 就交出这一行，剩下的字节留给下一行，不丢掉。一批字节里的键全部处理完才画一次，粘贴时不会一个字一个字地闪。
+
+**画这一行**（`LineDisplay::draw()`）：每次有变化，就回到提示符所在行的开头，擦掉到屏幕末尾的内容，把提示符和整行重新写一遍，再把光标移到该在的位置。要记住的只有一件事：光标现在在提示符下面的第几行。例如窗口宽 10 列，这一行是 `123456789012`，光标在 `5` 和 `6` 之间，原来在第 1 行：
+
+```
+  > 12345678       row 0
+  9012             row 1
+
+  ESC[1A \r ESC[J     up 1 row to row 0, to column 0, erase to the end of the screen
+  > 123456789012      write it all: the terminal wraps it, the cursor ends after the 2 on row 1
+  ESC[1A \r ESC[7C    up 1 row to row 0, to column 0, then 7 columns right: onto the 6
+```
+
+几个容易出错的地方：
+
+- `ESC [ 0 A` 不是“不动”，而是上移 1 行：参数 0 和不写一样，都表示 1 [公认]。所以只在真要移动时才输出这样的序列。
+- 一个字符写在一行的最后一列之后，终端的光标先留在这一行，等下一个字符来了才换行 [公认]。所以这一行刚好写满、光标又应该在下一行的开头时，要再输出 `\r\n`。
+- 一行剩下 1 列、下一个字符是占 2 列的汉字时，终端把汉字整个放到下一行，这一行最后一列空着 [公认]。计算位置时用同样的规则：`column + width > columns` 就换行。
+- 超过 1000 字节时，多出的字符不插入，只计数，并输出 `\a`，终端响一声或闪一下。
+
+**字符的宽度**：`char_width()` 查两张表。组合用的符号（例如重音符号 U+0301）占 0 列，和它前面的字符算作一个字符，一起移动、一起删除；汉字、谚文、日文假名、全角符号和一部分 emoji 占 2 列；其他占 1 列。这是简化的表，不是完整的 Unicode 规则（§6）。
+
 ## 4. 关键代码导读
 
 建议按这个顺序读代码。
@@ -311,14 +379,15 @@ calc without --session
 
 ### 4.7 REPL
 
-- [repl.cpp:185](../apps/cli/repl.cpp#L185) `read_line()`：一个字符一个字符地读，最多保存 1000 字节，超出的部分只计数。这样即使有人粘贴一行几百万字符的文本，内存占用也有上限。行尾的 `\r` 会被去掉。
-- [repl.cpp:231](../apps/cli/repl.cpp#L231)：带 `--echo` 运行时（`Options::echo_input`），读到一行就先在 `> ` 后面印出来，这样输入来自文件或管道时，输出读起来就和在终端里输入一样；transcript 测试靠它把输入印在读到它的位置（§5）。超长的行只印出保存下来的前 1000 字节。在终端里，终端自己会显示输入，所以 `--echo` 不起作用。
-- [repl.cpp:233](../apps/cli/repl.cpp#L233)：先检查长度。超长的行没有被完整保存，所以只报告长度，不回显内容。
-- [repl.cpp:245](../apps/cli/repl.cpp#L245)：算式交给 `session.calculate()`，求值、记入历史、保存都在里面完成。REPL 只负责打印：出错时（[repl.cpp:247](../apps/cli/repl.cpp#L247)）打印错误和标记，然后循环继续读下一行，这就是“出错后继续接受输入”；保存失败时（[repl.cpp:251](../apps/cli/repl.cpp#L251)）在结果后面加一行警告。
-- [repl.cpp:205](../apps/cli/repl.cpp#L205) `error_marker()`：在错误位置下方画 `^`。前面的制表符原样复制，这样在终端里能对齐。
-- [repl.cpp:52](../apps/cli/repl.cpp#L52) `print_session_status()`：启动时说明存档的情况：存档的位置不是普通文件时，只说明这一点（[repl.cpp:55](../apps/cli/repl.cpp#L55)，§3.6）；否则先说明能不能写入（不能写入时说明原因，§3.5），再说新建、恢复了几条，或者损坏的原因和两种恢复办法。路径都经过 `display_path()`，主目录写成 `~`（§4.11）。
-- [repl.cpp:134](../apps/cli/repl.cpp#L134) `recover_or_reset()`：`:recover` 和 `:reset`。存档的位置不是普通文件时（[repl.cpp:136](../apps/cli/repl.cpp#L136)）、没有写权限时（[repl.cpp:143](../apps/cli/repl.cpp#L143)）和存档没有损坏时只报错，什么也不做。
-- [repl.cpp:98](../apps/cli/repl.cpp#L98) `print_unsaved()`：退出时（[repl.cpp:257](../apps/cli/repl.cpp#L257)）如果本次运行有计算没有写进文件，说明有几条，以及原因：存档的位置不是普通文件、另一个程序在用、没有写权限、存档损坏，或者保存失败。
+- [repl.cpp:42](../apps/cli/repl.cpp#L42) `StreamLines`：REPL 从 `LineSource` 取一行（[repl.cpp:249](../apps/cli/repl.cpp#L249)），不管这一行从哪里来。`StreamLines` 用 `read_line()` 从文件或管道读；另一个实现 `TerminalLines` 带行编辑（§4.12）。
+- [repl.cpp:202](../apps/cli/repl.cpp#L202) `read_line()`：一个字符一个字符地读，最多保存 1000 字节，超出的部分只计数。这样即使有人粘贴一行几百万字符的文本，内存占用也有上限。行尾的 `\r` 会被去掉。
+- [repl.cpp:254](../apps/cli/repl.cpp#L254)：带 `--echo` 运行时（`Options::echo_input`），读到一行就先在 `> ` 后面印出来，这样输入来自文件或管道时，输出读起来就和在终端里输入一样；transcript 测试靠它把输入印在读到它的位置（§5）。超长的行只印出保存下来的前 1000 字节。在终端里，终端自己会显示输入，所以 `--echo` 不起作用。
+- [repl.cpp:256](../apps/cli/repl.cpp#L256)：先检查长度。超长的行没有被完整保存，所以只报告长度，不回显内容。
+- [repl.cpp:268](../apps/cli/repl.cpp#L268)：算式交给 `session.calculate()`，求值、记入历史、保存都在里面完成。REPL 只负责打印：出错时（[repl.cpp:270](../apps/cli/repl.cpp#L270)）打印错误和标记，然后循环继续读下一行，这就是“出错后继续接受输入”；保存失败时（[repl.cpp:274](../apps/cli/repl.cpp#L274)）在结果后面加一行警告。
+- [repl.cpp:222](../apps/cli/repl.cpp#L222) `error_marker()`：在错误位置下方画 `^`。前面的制表符原样复制，这样在终端里能对齐。
+- [repl.cpp:69](../apps/cli/repl.cpp#L69) `print_session_status()`：启动时说明存档的情况：存档的位置不是普通文件时，只说明这一点（[repl.cpp:72](../apps/cli/repl.cpp#L72)，§3.6）；否则先说明能不能写入（不能写入时说明原因，§3.5），再说新建、恢复了几条，或者损坏的原因和两种恢复办法。路径都经过 `display_path()`，主目录写成 `~`（§4.11）。
+- [repl.cpp:151](../apps/cli/repl.cpp#L151) `recover_or_reset()`：`:recover` 和 `:reset`。存档的位置不是普通文件时（[repl.cpp:153](../apps/cli/repl.cpp#L153)）、没有写权限时（[repl.cpp:160](../apps/cli/repl.cpp#L160)）和存档没有损坏时只报错，什么也不做。
+- [repl.cpp:115](../apps/cli/repl.cpp#L115) `print_unsaved()`：退出时（[repl.cpp:281](../apps/cli/repl.cpp#L281)）如果本次运行有计算没有写进文件，说明有几条，以及原因：存档的位置不是普通文件、另一个程序在用、没有写权限、存档损坏，或者保存失败。
 
 ### 4.8 存档格式：[session_file.cpp](../libs/session/src/session_file.cpp) 和 [crc32.cpp](../libs/session/src/crc32.cpp)
 
@@ -354,10 +423,29 @@ calc without --session
 
 - [session_path.cpp:5](../apps/cli/session_path.cpp#L5) `default_session_path()`：只用传进来的两个字符串算出路径，自己不读环境变量，所以单元测试可以直接试各种 `HOME` 和 `XDG_DATA_HOME`。先看 `XDG_DATA_HOME` 是不是绝对路径（[session_path.cpp:8](../apps/cli/session_path.cpp#L8)），再看 `HOME`（[session_path.cpp:11](../apps/cli/session_path.cpp#L11)）；都不是就返回错误信息（`std::expected`，错误即值，02 文档 D3）。
 - [session_path.cpp:17](../apps/cli/session_path.cpp#L17) `display_path()`：先去掉 `HOME` 末尾的 `/`（[session_path.cpp:20](../apps/cli/session_path.cpp#L20)）；`HOME` 是空的、相对路径或 `/` 时什么也不换（[session_path.cpp:21](../apps/cli/session_path.cpp#L21)）；路径以 `HOME` 开头、而且紧接着是 `/` 时，才把这一段换成 `~`（[session_path.cpp:24](../apps/cli/session_path.cpp#L24)）。少了“紧接着是 `/`”这个条件，`HOME` 是 `/Users/me` 时，`/Users/meg/x` 会被写成 `~g/x`。
-- [main.cpp:41](../apps/cli/main.cpp#L41) `environment()`：读一个环境变量，没有设置时返回空字符串。
-- [main.cpp:75](../apps/cli/main.cpp#L75)：没有 `--session` 时才用默认存档；算不出来就说明原因，以状态 2 退出（[main.cpp:78](../apps/cli/main.cpp#L78)）。
-- [main.cpp:87](../apps/cli/main.cpp#L87)：`create_directories` 创建存档所在的文件夹（已经存在时什么也不做），错误放进 `std::error_code`，不抛异常；失败时打印一行原因（[main.cpp:88](../apps/cli/main.cpp#L88)），然后照常打开存档，由 `Session::open()` 说明不能保存（§3.7）。
-- [main.cpp:102](../apps/cli/main.cpp#L102)：把 `HOME` 交给 REPL（`Options::home`），REPL 的每条提示都用 `display_path()` 写路径。
+- [main.cpp:44](../apps/cli/main.cpp#L44) `environment()`：读一个环境变量，没有设置时返回空字符串。
+- [main.cpp:89](../apps/cli/main.cpp#L89)：没有 `--session` 时才用默认存档；算不出来就说明原因，以状态 2 退出（[main.cpp:92](../apps/cli/main.cpp#L92)）。
+- [main.cpp:101](../apps/cli/main.cpp#L101)：`create_directories` 创建存档所在的文件夹（已经存在时什么也不做），错误放进 `std::error_code`，不抛异常；失败时打印一行原因（[main.cpp:102](../apps/cli/main.cpp#L102)），然后照常打开存档，由 `Session::open()` 说明不能保存（§3.7）。
+- [main.cpp:118](../apps/cli/main.cpp#L118)：把 `HOME` 交给 REPL（`Options::home`），REPL 的每条提示都用 `display_path()` 写路径。
+
+### 4.12 行编辑：[line_editor.cpp](../apps/cli/line_editor.cpp) 和 [terminal.cpp](../apps/cli/terminal.cpp)
+
+先看 [line_editor.hpp](../apps/cli/line_editor.hpp) 开头的图和各个类的注释，再按按键经过的顺序读。
+
+- [main.cpp:52](../apps/cli/main.cpp#L52) `use_line_editing()`：标准输入和标准输出都是终端、`TERM` 不是 `dumb` 时才用行编辑。不用时和以前一样从 `std::cin` 读（[main.cpp:119](../apps/cli/main.cpp#L119)）；用时把恢复的算式交给 `TerminalLines`（[main.cpp:122](../apps/cli/main.cpp#L122)），所以第一次按 ↑ 出现的是最近的一条。
+- [terminal.cpp:131](../apps/cli/terminal.cpp#L131) `TerminalLines::next_line()`：读一行的全过程。先把 calc 已经打印的内容送出去（[terminal.cpp:132](../apps/cli/terminal.cpp#L132)），再创建 `RawMode` 对象，切换到原始模式（[terminal.cpp:133](../apps/cli/terminal.cpp#L133)）；然后循环：把读到的字节交给 `LineReader`，把它要送给终端的字节写出去，直到这一行结束。函数无论从哪里返回，`raw_mode` 的析构函数都会恢复终端。
+- [terminal.cpp:62](../apps/cli/terminal.cpp#L62) `RawMode`：构造函数切换（各个设置的作用见 §3.8 的表），用 `TCSADRAIN`（[terminal.cpp:80](../apps/cli/terminal.cpp#L80)）；析构函数恢复（[terminal.cpp:84](../apps/cli/terminal.cpp#L84)）。
+- [terminal.cpp:36](../apps/cli/terminal.cpp#L36) `on_signal()`：信号处理函数里只能调用“异步信号安全”的函数，`tcsetattr`、`sigaction`、`raise` 都是 [公认，POSIX]；它读的全局变量 `raw_mode_on` 是 `volatile sig_atomic_t`（[terminal.cpp:25](../apps/cli/terminal.cpp#L25)），这是信号处理函数可以安全使用的类型。[terminal.cpp:39](../apps/cli/terminal.cpp#L39) 恢复这个信号原来的处理方式，[terminal.cpp:41](../apps/cli/terminal.cpp#L41) 重新发出它：处理函数返回后，信号按原来的方式结束程序。[terminal.cpp:51](../apps/cli/terminal.cpp#L51)：启动时已经被忽略的信号不接管。
+- [terminal.cpp:100](../apps/cli/terminal.cpp#L100) `read_input()`：用 `select()` 等待输入；`briefly` 时最多等 100 毫秒（刚收到 ESC，看后面还有没有字节）。被信号打断（`EINTR`，例如窗口大小改变时的 SIGWINCH）就接着等（[terminal.cpp:108](../apps/cli/terminal.cpp#L108)）。
+- [line_editor.cpp:153](../apps/cli/line_editor.cpp#L153) `KeyDecoder::add()`：一次一个字节的状态机。普通状态见 [line_editor.cpp:210](../apps/cli/line_editor.cpp#L210) `ground()`：控制字符变成键，ESC 进入 `Escape` 状态，UTF-8 字符的第一个字节进入 `Utf8` 状态。[line_editor.cpp:174](../apps/cli/line_editor.cpp#L174)：`ESC [` 之后收集参数，等到最后一个字节（0x40–0x7E），由 [line_editor.cpp:61](../apps/cli/line_editor.cpp#L61) `sequence_key()` 查出是哪个键；序列中间出现别的字节，序列丢掉，这个字节照常处理（[line_editor.cpp:188](../apps/cli/line_editor.cpp#L188)）。
+- [line_editor.cpp:102](../apps/cli/line_editor.cpp#L102) `decode_utf8()`：把 1–4 个字节拼成一个码点：第一个字节给出最高的几位，后面每个字节再给 6 位（[line_editor.cpp:112](../apps/cli/line_editor.cpp#L112)）。[line_editor.cpp:116](../apps/cli/line_editor.cpp#L116) 拒绝过长的写法、代理项和超过 U+10FFFF 的码点。
+- [line_editor.cpp:129](../apps/cli/line_editor.cpp#L129) `next_boundary()` 和 [line_editor.cpp:140](../apps/cli/line_editor.cpp#L140) `previous_boundary()`：光标只停在两个字符之间。往后走时跨过一个字符和跟在它后面的 0 列符号；往前走时先退到一个字符的第一个字节（[line_editor.cpp:144](../apps/cli/line_editor.cpp#L144)：UTF-8 的后续字节最高两位是 `10`），退到的是 0 列的符号就继续退。←、→、Backspace、Delete 都用这两个函数，所以不会把 `π` 拆开。
+- [line_editor.cpp:268](../apps/cli/line_editor.cpp#L268) `LineEditor::press()`：一个键对这一行做什么。它只改 `text_` 和 `cursor_`，不管屏幕。
+  - [line_editor.cpp:319](../apps/cli/line_editor.cpp#L319) `insert()`：插入后超过 1000 字节就不插入，只把打不进去的字节数记进 `refused_`，并要求响铃。回车时 `line()` 报告的长度包括它们，所以 REPL 照旧报 `Input is too long`。
+  - [line_editor.cpp:334](../apps/cli/line_editor.cpp#L334) `recall()`：↑、↓。离开一行之前，先把它现在的样子存进 `drafts_`（[line_editor.cpp:335](../apps/cli/line_editor.cpp#L335)），回到这一行时取出来。所以改了一半的旧行不会丢，以前的行本身也不变。
+  - [line_editor.cpp:347](../apps/cli/line_editor.cpp#L347) `remember_line()`：回车时决定这一行记不记：空行、超长的行、和上一行相同的行不记；超过 1000 行时丢掉最旧的一行。
+- [line_editor.cpp:358](../apps/cli/line_editor.cpp#L358) `LineDisplay::draw()`：§3.8 的画法。[line_editor.cpp:363](../apps/cli/line_editor.cpp#L363) 只在需要时才上移；[line_editor.cpp:376](../apps/cli/line_editor.cpp#L376) 是换行的规则，和终端的一样；[line_editor.cpp:399](../apps/cli/line_editor.cpp#L399)：光标应该在下一行的开头时，用 `\r\n` 移过去。
+- [line_editor.cpp:426](../apps/cli/line_editor.cpp#L426) `LineReader::feed()`：把三块连起来。一批字节里的键一个一个交给 `LineEditor`；Ctrl-C 时在这一行后面写 `^C`，开始新的一行（[line_editor.cpp:439](../apps/cli/line_editor.cpp#L439)）；Enter 时交出这一行，剩下的字节留给下一行（[line_editor.cpp:451](../apps/cli/line_editor.cpp#L451)）；这一批处理完才画一次（[line_editor.cpp:456](../apps/cli/line_editor.cpp#L456)）。
 
 ## 5. 测试
 
@@ -367,13 +455,15 @@ calc without --session
 | [tests/repl_tests.cpp](../tests/repl_tests.cpp) | 出错后继续、命令、空行、超长行、`read_line` 的边界、错误标记的对齐；重启后的 `:history`、损坏存档的提示和 `:recover`、保存失败时结果后面和退出时的提示；另一个程序在用存档时的警告、被拒绝的 `:recover` 和 `:reset`、退出时的提示；拿不到写权限时的提示；`--session` 指向文件夹时的警告、被拒绝的 `:reset` 和 `:recover`、退出时的提示，以及文件夹没有被改名；启动、恢复和 `:recover` 的提示里把主目录写成 `~` |
 | [tests/session_path_tests.cpp](../tests/session_path_tests.cpp) | 默认存档的位置：`HOME` 末尾有没有 `/`；`XDG_DATA_HOME` 是绝对路径（这时不需要 `HOME`）或相对路径（被忽略）；没有可用的 `HOME` 时的错误。`~` 的写法：主目录里面的路径、主目录本身、`HOME` 末尾带 `/`；不在主目录里面的 `/Users/meg`、主目录外的路径、相对路径，以及 `HOME` 为空、为 `/`、为相对路径时都照原样写 |
 | [tests/session_tests.cpp](../tests/session_tests.cpp) | CRC-32 的公认校验值；存档格式（版本 2）；结果的精确往返；版本 2 不重新计算算式；版本 2 的 20 种损坏和版本 1 的 7 种损坏各自报出的问题和留下的记录数；版本 1 的存档照常恢复，下一次保存（或 `:recover`）写成版本 2；保存和重启恢复；100 条上限；损坏的文件不被改动；`:recover`、`:reset` 和备份编号；读不了的文件；保存失败；残留的 `.tmp`；锁（同时只能有一个持有者、移动后仍然持有、析构时释放、锁文件保留）；第二个会话只读，但照样读入历史；两个会话不会静默丢失记录（双窗口问题在一个进程里的版本）；只读时不能 `:recover`、`:reset`；第一个会话结束后，下一个可以保存；建不了锁文件时只读；存档的位置不是普通文件（文件夹、指向文件夹的符号链接、命名管道）时不加锁、不读写、不改名，`:recover` 和 `:reset` 被拒绝；损坏的存档在启动后被换成文件夹时，`:reset` 不改名 |
+| [tests/line_editor_tests.cpp](../tests/line_editor_tests.cpp) | 行编辑中不用终端的部分（2026-12-08 加入）：按键的字节（方向键的各种写法、不认识的和太长的序列、单独的 Esc、Alt 加字母、残缺和不合法的 UTF-8）；字符的宽度和边界（组合符号、汉字、全角符号）；编辑时不会拆开 `π` 和汉字；Enter、Ctrl-C、Ctrl-D；↑ 能翻到的行（出错的行和命令也记；空行、Ctrl-C 放弃的行、超长的行、重复的行不记；1000 行的上限）；改了一半的旧行；1000 字节的上限和响铃。显示用模拟的终端屏幕（[tests/screen.hpp](../tests/screen.hpp)）检查：10 列窗口里的换行、汉字的换行、刚好写满一行、`^C`、一次粘贴好几行；还有一个不用终端的 U4.5（80 列，每按一次键都检查光标，并确认从不输出 `ESC [ 0`） |
 | [tests/two_programs.cpp](../tests/two_programs.cpp) | 同时运行两个真实的 `calc`，模拟两个终端窗口：A 计算 `1+1` 后保持打开；B 打开同一份存档，计算 `2+2`，试 `:recover` 和 `:reset`，然后退出；A 计算 `3+3` 后退出。检查 `2+2` 要么还在文件里，要么 B 说了它没有保存；再检查 B 的警告和文件的内容；最后再启动一次 B，确认它恢复了 A 的记录，并且能正常保存。它用 `popen()` 让 A 一直运行，所以只能在 POSIX 系统上运行 |
-| [tests/transcripts/](../tests/transcripts/) 和 [tests/transcript_test.cpp](../tests/transcript_test.cpp) | transcript 测试（2026-12-08 加入）：每个文件是一段终端记录，写着几条命令和终端会显示的全部内容；`transcript_test` 在一个空文件夹里运行这些命令（`calc` 带 `--echo`），逐字比对。首个闭环的手动检查 L1–L12、U1.1、第 2 步的 U2.1–U2.4（读版本 1 的存档、截断的存档不被改动、`:recover` 留下完整的行、改了一个数字的行被校验和发现）和第 3 步的 U3.2–U3.4（在别的文件夹运行用的是同一份存档；`--session` 仍然能换文件；旧的 `calc-session.txt` 不被搬走，按 README 的两条命令能移过去）都写成了这种测试，格式见 `docs/tests.md` |
+| [tests/line_editing_test.cpp](../tests/line_editing_test.cpp) | 在伪终端（pty）里运行真实的 `calc`，像终端一样把按键的字节送进去，用同一个模拟的屏幕检查显示（2026-12-08 加入）：U4.1–U4.5（U4.4 还检查退出后终端的设置和启动前相同，再打 `abc` 终端会回显）；一次粘贴 70 行（341 字节，比一次读的 256 字节多），每一行都算出来；被 SIGTERM、SIGHUP 结束时终端的设置恢复，退出状态表明是同一个信号；`TERM=dumb` 时、输入来自管道时（U4.6）、输出到文件时没有行编辑，也没有控制字符。只能在 POSIX 系统上运行 |
+| [tests/transcripts/](../tests/transcripts/) 和 [tests/transcript_test.cpp](../tests/transcript_test.cpp) | transcript 测试（2026-12-08 加入）：每个文件是一段终端记录，写着几条命令和终端会显示的全部内容；`transcript_test` 在一个空文件夹里运行这些命令（`calc` 带 `--echo`），逐字比对。首个闭环的手动检查 L1–L12、U1.1、第 2 步的 U2.1–U2.4（读版本 1 的存档、截断的存档不被改动、`:recover` 留下完整的行、改了一个数字的行被校验和发现）和第 3 步的 U3.2–U3.4（在别的文件夹运行用的是同一份存档；`--session` 仍然能换文件；旧的 `calc-session.txt` 不被搬走，按 README 的两条命令能移过去）、第 4 步的 U4.6（输入来自管道时和以前一样）都写成了这种测试，格式见 `docs/tests.md` |
 | [tests/cli_smoke.cmake](../tests/cli_smoke.cmake) | 启动真实的 `calc` 程序：用管道输入一组算式，检查输出和退出码；检查存档的内容（版本 2，带校验和），再启动一次检查 `:history`；损坏的存档（版本 1）在运行后一字不差，`:recover` 后备份和原文件相同、新存档是版本 2，再启动时恢复；`--session` 指向文件夹时，文件夹里的文件不变，旁边没有 `.damaged-1` 和 `.lock`；默认存档在 `HOME` 下的 `.local/share/calc/session.txt`，当前文件夹里没有 `calc-session.txt`；设置了 `XDG_DATA_HOME` 时存档在它下面；没有 `HOME` 时以状态 2 退出，`--session` 照样能用；存档的文件夹建不成时说明原因，只计算、不保存 |
 
-用到真实文件的测试，都在系统临时目录里建一个新文件夹（[tests/test_files.hpp](../tests/test_files.hpp) 的 `TempDir`），测试结束时删掉；`cli_smoke` 和 `two_programs` 分别在 `build/<预设>/tests/cli_smoke/` 和 `build/<预设>/tests/two_programs/` 里运行，每个 transcript 测试在 `build/<预设>/tests/transcripts/<文件名>/` 里运行。transcript 测试和 `cli_smoke` 把 `HOME` 设成它们自己的文件夹，并清除 `XDG_DATA_HOME`；`two_programs` 和单元测试总是指定存档的路径。所以没有一个测试会读写你真正的存档。
+用到真实文件的测试，都在系统临时目录里建一个新文件夹（[tests/test_files.hpp](../tests/test_files.hpp) 的 `TempDir`），测试结束时删掉；`cli_smoke`、`two_programs` 和 `line_editing` 分别在 `build/<预设>/tests/cli_smoke/`、`build/<预设>/tests/two_programs/` 和 `build/<预设>/tests/line_editing/` 里运行，每个 transcript 测试在 `build/<预设>/tests/transcripts/<文件名>/` 里运行。transcript 测试、`cli_smoke` 和 `line_editing` 把 `HOME` 设成它们自己的文件夹，并清除 `XDG_DATA_HOME`；`two_programs` 和单元测试总是指定存档的路径。所以没有一个测试会读写你真正的存档。
 
-CTest 里的测试：`unit_tests`（整个 Catch2 测试程序）、`two_programs`、`cli_smoke`，以及每个 transcript 文件一个测试（`transcript:<文件名>`）。没有用 Catch2 的 `catch_discover_tests` 把每个测试用例单独登记，原因见 §6。
+CTest 里的测试：`unit_tests`（整个 Catch2 测试程序）、`two_programs`、`line_editing`、`cli_smoke`，以及每个 transcript 文件一个测试（`transcript:<文件名>`）。没有用 Catch2 的 `catch_discover_tests` 把每个测试用例单独登记，原因见 §6。
 
 为了确认测试真的会失败，2026-12-03 临时把 `* /` 的绑定力改成和 `+ -` 一样，重新构建后有 4 个测试失败，改回后全部通过。同一天对存档做了三次同样的检查：保存时不管是否暂停；去掉重新计算后的比较；`:recover` 不先改名备份。每一次 `unit_tests` 和 `cli_smoke` 都失败，改回后全部通过。
 
@@ -384,6 +474,14 @@ CTest 里的测试：`unit_tests`（整个 Catch2 测试程序）、`two_program
 2026-12-08 改用校验和（存档格式版本 2）之后，做了四次故意改坏的检查：(1) 不检查校验和：`unit_tests` 和 U2.4 的 transcript 失败；(2) 不认识版本 1：`unit_tests`、`cli_smoke` 和 6 个 transcript（L10、L11、U2.1–U2.4）失败；(3) 把 CRC-32 的多项式改掉一位：`unit_tests`、`two_programs`、`cli_smoke` 和 3 个 transcript（U2.1、U2.3、U2.4）失败；(4) 不检查类型：`unit_tests` 失败。每次改回后全部通过。
 
 2026-12-08 改为固定的存档位置（§3.7）之后，做了三次故意改坏的检查（CTest 一共 23 个测试）：(1) 默认存档仍然放在当前文件夹：12 个失败；(2) 不创建存档的文件夹：11 个失败；(3) 提示里不把主目录写成 `~`：13 个失败，包括 `unit_tests`。每次改回后全部通过。
+
+2026-12-08 加入行编辑（§3.8）之后，做了三次故意改坏的检查（CTest 一共 25 个测试）：(1) 信号处理函数不恢复终端：`line_editing` 的 2 项检查失败（被 SIGTERM、SIGHUP 结束后，终端的设置没有恢复）；(2) 用 `TCSAFLUSH` 代替 `TCSADRAIN`：`line_editing` 的 2 项检查失败，都在一次粘贴 70 行的那次运行里；(3) 不需要上移时也输出 `ESC [ 0 A`：`line_editing` 的 5 项检查失败（U4.1、U4.2、U4.5 里按 ← 和 Backspace 之后光标的位置），`unit_tests` 的 6270 个断言里有 91 个失败。每次改回后全部通过。
+
+写 `line_editing` 时遇到的三件事 [已验证，macOS 27.0，2026-12-08]：
+
+- 测试不让 `calc` 成为伪终端的控制进程（不调用 `setsid`）：在 macOS 上，控制进程一结束，这个终端就被收回，之后测试读不到它的设置。实验 [pty_session_leader.cpp](experiments/pty_session_leader.cpp)：控制进程结束后，`tcgetattr` 失败（errno 25，ENOTTY），打的字也不再回显；普通的子进程结束后一切正常。
+- 从原始模式切换回正常模式时，内核在 `c_lflag` 里设置了 `PENDIN`（“有输入等待重新显示”，macOS 的 `termios.h` 把它注明为状态）。所以比较终端的设置时，不比较 `PENDIN` 和 `FLUSHO` 这两个状态位，其他设置必须和启动前完全相同。
+- 测试只发 SIGTERM 和 SIGHUP，不发 SIGSEGV、SIGABRT 这类默认会生成 core 文件的信号：macOS 会为这样结束的程序在主目录的 `~/Library/Logs/DiagnosticReports` 里写一份报告，而测试不能碰真正的主目录。这 9 种信号用的是同一个处理函数。
 
 ## 6. 已知限制和未验证事项
 
@@ -408,3 +506,13 @@ CTest 里的测试：`unit_tests`（整个 Catch2 测试程序）、`two_program
 - `--session` 指向的文件夹不存在时，程序不创建它，这次运行只计算、不保存。
 - `:recover`、`:reset` 改名之前才查路径的类型，但查和改名之间仍有极短的时间差：如果恰好在这之间把存档换成文件夹，文件夹仍会被改名 [没有测试]。
 - 保存与恢复、存档锁的手动测试只在 macOS 上做过；Linux 上只有 CI 的自动测试（2026-12-04 通过）。
+- 行编辑（§3.8）有这些限制：
+  - 只支持 macOS 和 Linux：用的是 POSIX 的 `termios`，在 Windows 上编译 `terminal.cpp` 会直接报错。
+  - `kill -9`（SIGKILL）结束 calc 时没法恢复终端，终端可能停在原始模式：打的字不显示。打 `reset` 回车可以恢复（看不见也照样打）[公认，没有测试]。
+  - 窗口大小改变时不立刻重画，下一次按键时才按新的宽度重画。正在编辑一行比窗口还宽的行时改变窗口大小，旧的几行可能留在屏幕上：各个终端重新排列已经显示的行的方式不同 [没有测试]。
+  - 一行比整个窗口还高时（窗口很小，这一行又很长），光标回不到提示符所在的行，画面会乱 [没有测试]。
+  - 字符的宽度用简化的表：一部分 emoji 和“宽度不定”的字符（例如 `·`），在不同的终端里宽度不同，可能和 calc 算的不一样，这时光标会错位。只涉及非 ASCII 字符，计算时它们本来就报错（R1）。
+  - macOS 的“终端”App 里，Home、End 可能被用来滚动窗口，不发给程序；这时用 Ctrl-A、Ctrl-E [待核实，U4.7]。
+  - 不支持 Ctrl-Z（把程序挂到后台）：原始模式里它只是一个被忽略的键。
+  - `line_editing` 测试只在 macOS 上运行过；Linux 上由 CI 运行。
+- 错误标记 `^` 按字节对齐（§4.7 的 `error_marker()`）：输入里有 `π`、汉字这样占几个字节的字符时，`^` 的位置不对；`Input is too long: N characters` 的 N 也是字节数。行编辑之前就是这样，第 13 步接受 `π` 等字符时一起改。

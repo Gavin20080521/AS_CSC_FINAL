@@ -40,7 +40,22 @@ The first three commands can also run as one: `cmake --workflow --preset debug`.
 `cmake --workflow --preset asan` does the same with AddressSanitizer and UBSan.
 
 Type an expression and press Enter. `:history` lists the saved calculations, `:help` lists
-the commands, and `:quit` (or Ctrl-D) exits.
+the commands and keys, and `:quit` (or Ctrl-D on an empty line) exits.
+
+In a terminal, the line can be changed before you press Enter:
+
+| Key | What it does |
+|---|---|
+| Left, Right | move the cursor |
+| Home, End, or Ctrl-A, Ctrl-E | go to the start or the end of the line |
+| Backspace, Delete | delete the character before or under the cursor |
+| Up, Down | go through earlier lines: the calculations restored from the session file, then every line typed in this run, errors too |
+| Ctrl-C | drop the line and start a new one; calc keeps running |
+| Ctrl-D | on an empty line: exit |
+
+If Home and End do nothing (in macOS's Terminal they may scroll the window instead), use
+Ctrl-A and Ctrl-E. Input from a file or a pipe is read as before, with no prompt and no line
+editing.
 
 Example, with the input piped in from a file instead of typed:
 
@@ -197,6 +212,9 @@ in the terminal, add `--session calc-session.txt`, as F5 does.
 - At most 256 operators in one expression.
 - At most 100 calculations in the history; the oldest is dropped. A session file larger than
   1 MiB is treated as damaged.
+- Up and Down reach at most 1000 earlier lines. They are kept in memory only, not saved.
+- Line editing needs macOS or Linux. If calc is killed with `kill -9`, the terminal may stop
+  showing what you type: type `reset` and press Enter.
 - Results are IEEE 754 doubles shown with up to 10 significant digits. Division by zero,
   overflow and numbers outside the range of a double are reported as errors.
 - The save-file lock only stops other calc programs, not other programs such as text
@@ -219,8 +237,8 @@ in the terminal, add `--session calc-session.txt`, as F5 does.
 ```
 libs/expr/     lexer, parser, syntax tree, evaluator, number formatting (library calc_expr)
 libs/session/  history, session file, file lock, damaged-file recovery (library calc_session)
-apps/cli/      the read-evaluate-print loop and the default session file's location (library
-               calc_repl), and the calc program
+apps/cli/      the read-evaluate-print loop, line editing in a terminal and the default
+               session file's location (library calc_repl), and the calc program
 tests/         Catch2 unit tests; transcript tests (tests/transcripts/) and programs that
                run the real calc
 docs/          planning notes, test record, small experiments

@@ -99,11 +99,24 @@ are marked 自动 (UN.1, UN.2, ... for step N):
 | U3.2 | One session file for each user, in `~/.local/share/calc`, whichever folder calc runs in | [u3.2-same-file-in-every-folder.txt](../tests/transcripts/u3.2-same-file-in-every-folder.txt) |
 | U3.3 | `--session` still chooses another file | [u3.3-session-option.txt](../tests/transcripts/u3.3-session-option.txt) |
 | U3.4 | An old `calc-session.txt` is not moved and can still be used; the README's two commands move it | [u3.4-old-session-file.txt](../tests/transcripts/u3.4-old-session-file.txt) |
+| U4.1 | Up brings back the last line; Left moves the cursor onto a character, which is then replaced | The `line_editing` test ([line_editing_test.cpp](../tests/line_editing_test.cpp)): runs calc in a pseudo-terminal, sends the bytes that a terminal sends for each key, and checks the screen |
+| U4.2 | End goes to the end of a recalled line (the test presses Left 3 times first), where `)` is added | The `line_editing` test |
+| U4.3 | After a restart, Up shows the calculations of the last run, newest first | The `line_editing` test |
+| U4.4 | Ctrl-C drops the line and calc goes on; Ctrl-D on an empty line exits; the terminal's settings are then as before calc started, and it echoes what is typed | The `line_editing` test |
+| U4.5 | A line wider than the window (60 `1+` and a `1`, at 80 columns): the cursor is in the right place after every key; deleting a `+1` in the middle gives `= 60` | The `line_editing` test |
+| U4.6 | Input from a pipe works as before: no prompt and no escape sequences | [u4.6-piped-input.txt](../tests/transcripts/u4.6-piped-input.txt); the `line_editing` test runs it again with the output going to a terminal |
 
 How the default session file is found is also checked without transcripts: `XDG_DATA_HOME`,
 a missing `HOME`, and a folder that cannot be created are in the `cli_smoke` test
 ([cli_smoke.cmake](../tests/cli_smoke.cmake)); the rules for the path and for writing the home
 folder as `~` are in the unit tests ([session_path_tests.cpp](../tests/session_path_tests.cpp)).
+
+Line editing is also checked without a terminal: the unit tests in
+[line_editor_tests.cpp](../tests/line_editor_tests.cpp) send the bytes of keys to the editor and
+check the line, the cursor, and what a terminal would show, using a model of a terminal screen
+([screen.hpp](../tests/screen.hpp)). Besides U4.1–U4.6, the `line_editing` test checks a paste
+of 70 lines, that the terminal's settings are restored when calc is ended by SIGTERM or SIGHUP,
+and that there is no line editing with `TERM=dumb` or with the output going to a file.
 
 ## Checks done by hand
 
@@ -157,6 +170,15 @@ Terminal > Run Task > Run calc builds and runs calc without the debugger.
 
 U3.1 is done by hand because the automated tests never use your own home folder: U3.2–U3.4
 check the same things with a temporary one.
+
+### Step 4
+
+| ID | Purpose | Starting condition | Steps | Expected result |
+|---|---|---|---|---|
+| U4.7 | Line editing feels right in the terminal you use every day | calc built and installed from the commit to check, as the README says (Install): `cmake --preset release`, `cmake --build --preset release`, `cmake --install build/release --prefix ~/.local`; the terminal you usually use | Run `calc` and use it for a few minutes as you normally would. Make a typing mistake and fix it with Left, Right, Backspace and Delete; bring back earlier input with Up and change it; drop a half-typed line with Ctrl-C; try Home and End, then Ctrl-A and Ctrl-E. Type `:quit`, then type a few characters at the shell prompt | The keys do what the README says; the cursor is always where the next character will go; after calc exits, the terminal shows what you type. Tell Claude Code the name of the terminal and anything that felt awkward |
+
+U4.7 is done by hand because only a person can say whether editing feels right; the
+`line_editing` test checks U4.1–U4.6 automatically.
 
 ## Results
 

@@ -25,8 +25,19 @@ std::optional<InputLine> read_line(std::istream& in, std::size_t limit);
 // it that the error is about. Tabs are copied so that the marks line up in a terminal.
 std::string error_marker(std::string_view input, expr::Span span);
 
+// Where the loop gets its lines: from a stream such as a file or a pipe (read_line), or from
+// a terminal with line editing (TerminalLines, terminal.hpp).
+class LineSource {
+  public:
+    virtual ~LineSource() = default;
+    // The next line, or std::nullopt at the end of the input.
+    virtual std::optional<InputLine> next_line() = 0;
+};
+
 struct Options {
-    bool show_prompt = false;  // print "> " before reading each line (useful in a terminal)
+    // Print "> " before reading each line. For input typed in a terminal without line
+    // editing; TerminalLines draws the prompt itself.
+    bool show_prompt = false;
     // Print "> " and each line after reading it, so that output from a file reads like a
     // terminal session. A line over the length limit is printed only up to the limit.
     bool echo_input = false;
@@ -38,6 +49,10 @@ struct Options {
 
 // Runs the read-evaluate-print loop until :quit or the end of the input. Calculations go
 // through `session`, which keeps the history and saves it. Returns the process exit code.
+int run_repl(LineSource& lines, std::ostream& out, session::Session& session,
+             const Options& options);
+
+// The same, with the lines read from `in` by read_line.
 int run_repl(std::istream& in, std::ostream& out, session::Session& session,
              const Options& options);
 

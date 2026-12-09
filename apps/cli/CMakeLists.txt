@@ -1,7 +1,8 @@
 # calc_repl: the read-evaluate-print loop as a library, so tests can drive it with
-# string streams, and where the session file is by default (session_path.cpp).
+# string streams; where the session file is by default (session_path.cpp); and line editing
+# in a terminal (line_editor.cpp works on bytes only, terminal.cpp is the POSIX part).
 # calc: the executable, which only handles command-line options and the environment.
-add_library(calc_repl STATIC repl.cpp session_path.cpp)
+add_library(calc_repl STATIC repl.cpp session_path.cpp line_editor.cpp terminal.cpp)
 target_include_directories(calc_repl PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(calc_repl PUBLIC calc_session calc_expr)
 calc_enable_warnings(calc_repl)
