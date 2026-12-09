@@ -1,0 +1,69 @@
+U4.7 on 2026-12-09, commit cd35cd1 (the installed calc was built from it).
+The user ran the three commands from the message box of the Claude Code session in the
+Claude desktop app, which runs them in the repository folder; their output appeared in the
+session and is copied below. In the paths that CMake printed, the home folder is written as
+"~" and the repository folder as "<repository>".
+
+The user then tried calc as the steps say and replied in the chat (at the end). Claude Code
+did not see the calc session itself: this record rests on the user's reply.
+
+Differences from the steps in docs/tests.md:
+- The user did not say which terminal calc was tried in. So whether Home and End reach calc
+  in macOS's Terminal (docs/04-first-loop.md, section 6) is still unchecked.
+- The build and the install were each run a second time. The second build had nothing to
+  do, and the second install printed "Up-to-date".
+
+$ cmake --preset release
+-- Configuring done (0.3s)
+-- Generating done (0.1s)
+-- Build files have been written to: <repository>/build/release
+
+$ cmake --build --preset release
+[  5%] Built target calc_expr
+[  9%] Built target calc_session
+[ 10%] Building CXX object apps/cli/CMakeFiles/calc_repl.dir/repl.cpp.o
+[ 11%] Building CXX object apps/cli/CMakeFiles/calc_repl.dir/line_editor.cpp.o
+[ 12%] Building CXX object apps/cli/CMakeFiles/calc_repl.dir/terminal.cpp.o
+[ 12%] Linking CXX static library libcalc_repl.a
+[ 12%] Built target calc_repl
+[ 12%] Building CXX object apps/cli/CMakeFiles/calc.dir/main.cpp.o
+[ 13%] Linking CXX executable calc
+[ 13%] Built target calc
+[ 89%] Built target Catch2
+[ 91%] Built target Catch2WithMain
+[ 91%] Building CXX object tests/CMakeFiles/calc_tests.dir/line_editor_tests.cpp.o
+[ 92%] Building CXX object tests/CMakeFiles/calc_tests.dir/repl_tests.cpp.o
+[ 92%] Linking CXX executable calc_tests
+[ 95%] Built target calc_tests
+[ 97%] Built target two_programs_test
+[ 98%] Building CXX object tests/CMakeFiles/line_editing_test.dir/line_editing_test.cpp.o
+[ 99%] Linking CXX executable line_editing_test
+[ 99%] Built target line_editing_test
+[100%] Built target transcript_test
+
+$ cmake --install build/release --prefix ~/.local
+-- Install configuration: "Release"
+-- Installing: ~/.local/bin/calc
+
+$ cmake --build --preset release
+[  5%] Built target calc_expr
+[  9%] Built target calc_session
+[ 12%] Built target calc_repl
+[ 13%] Built target calc
+[ 89%] Built target Catch2
+[ 91%] Built target Catch2WithMain
+[ 95%] Built target calc_tests
+[ 97%] Built target two_programs_test
+[ 99%] Built target line_editing_test
+[100%] Built target transcript_test
+
+$ cmake --install build/release --prefix ~/.local
+-- Install configuration: "Release"
+-- Up-to-date: ~/.local/bin/calc
+
+The user's reply in the chat, word for word:
+
+试过了，都正常
+
+("I tried it; everything is normal." These are the words of a reply button that Claude Code
+had offered with its question about U4.7; the user added nothing else.)
