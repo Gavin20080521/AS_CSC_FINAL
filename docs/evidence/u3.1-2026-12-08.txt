@@ -1,0 +1,53 @@
+U3.1 on 2026-12-08, commit af34427 (the installed calc was built from it).
+Run by the user in the Terminal panel of the Claude desktop app (tab 3); pasted into the chat
+by the user and also read from the panel by Claude Code. The shell prompt is shortened to the
+current folder and "%". In the paths that CMake and the shell printed, the home folder is
+written as "~" and the repository folder as "<repository>"; calc itself writes the home
+folder as "~".
+
+Differences from the steps in docs/tests.md:
+- All commands ran in one terminal tab, the one used for the install, not in a new Terminal
+  window. The shell in that tab had read ~/.zshrc when it started, and ~/.zshrc already put
+  ~/.local/bin on PATH, so no PATH line had to be added. A new window is needed only after
+  ~/.zshrc changes.
+- The release configure and build were already up to date: a few minutes earlier, Claude
+  Code had built build/release at the same commit for a rehearsal that installed calc into a
+  temporary folder.
+- The output was pasted before :quit was typed; calc was still waiting for input.
+
+AS_CSC_FINAL % cmake --preset release
+-- Configuring done (0.2s)
+-- Generating done (0.1s)
+-- Build files have been written to: <repository>/build/release
+AS_CSC_FINAL % cmake --build --preset release
+[  5%] Built target calc_expr
+[  9%] Built target calc_session
+[ 11%] Built target calc_repl
+[ 13%] Built target calc
+[ 92%] Built target Catch2
+[ 93%] Built target Catch2WithMain
+[ 97%] Built target calc_tests
+[ 99%] Built target two_programs_test
+[100%] Built target transcript_test
+AS_CSC_FINAL % cmake --install build/release --prefix ~/.local
+-- Install configuration: "Release"
+-- Installing: ~/.local/bin/calc
+AS_CSC_FINAL % command -v calc
+~/.local/bin/calc
+AS_CSC_FINAL % cd ~
+~ % calc
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in '~/.local/share/calc/session.txt'.
+> 6*7
+= 42
+>
+
+Afterwards Claude Code read the session folder. ~/.local/share/calc was created at 19:13
+local time and holds session.txt (43 bytes) and session.txt.lock (0 bytes). session.txt, with
+each tab shown as <TAB>:
+
+calc-session 2
+entry<TAB>42<TAB>6*7<TAB>00c47042
+end 1
+
+00c47042 is the CRC-32 of "entry<TAB>42<TAB>6*7", the same as Python's zlib.crc32 gives.
