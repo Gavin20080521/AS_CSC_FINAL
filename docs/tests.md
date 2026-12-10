@@ -109,6 +109,10 @@ are marked 自动 (UN.1, UN.2, ... for step N):
 | U5.3 | calc's part: a negative number to a power that is not a whole number is a domain error that marks the whole power; `(-8)^(2/2)` = -8 | [u5.3-negative-base.txt](../tests/transcripts/u5.3-negative-base.txt) |
 | U5.4 | `0^-1` is a division by zero, `0^0` = 1, `10^400` overflows, `10^-400` = 0 | [u5.4-zero-overflow-underflow.txt](../tests/transcripts/u5.4-zero-overflow-underflow.txt) |
 | U5.5 | Calculations with `^` are restored after a restart | [u5.5-history-with-powers.txt](../tests/transcripts/u5.5-history-with-powers.txt) |
+| U6.1 | The functions and constants: `sqrt(16)` = 4, `cbrt(-8)` = -2, `root(81, 4)` = 3, `abs(-3.5)` = 3.5, `ln(e)` = 1, `log(1000)` = 3, `exp(1)` = 2.718281828, `pi` = 3.141592654 | [u6.1-functions-and-constants.txt](../tests/transcripts/u6.1-functions-and-constants.txt); the unit tests also check that a root that is a whole number is exact, such as `root(1e6, 6)` = 10 |
+| U6.3 | A value outside a function's domain is an error that says why and marks the part that is wrong: `sqrt(-1)`, `ln(0)`, `log(-1)`, `root(-16, 4)` (the whole call), `root(8, 2.5)` | [u6.3-domain-errors.txt](../tests/transcripts/u6.3-domain-errors.txt) |
+| U6.4 | `PI` is an unknown name and the message suggests `pi`; `sqrt(1, 2)` has too many arguments and `sqrt()` too few; `2e` is an incomplete exponent and the message says to write `2*e`; `2*e` = 5.436563657 | [u6.4-names-and-arguments.txt](../tests/transcripts/u6.4-names-and-arguments.txt) |
+| U6.5 | The error for `(-8)^(1/3)` suggests `cbrt(-8)` or `root(-8, 3)`, and both give -2 | [u6.5-negative-base-hint.txt](../tests/transcripts/u6.5-negative-base-hint.txt) |
 
 How the default session file is found is also checked without transcripts: `XDG_DATA_HOME`,
 a missing `HOME`, and a folder that cannot be created are in the `cli_smoke` test
@@ -192,6 +196,14 @@ U4.7 is done by hand because only a person can say whether editing feels right; 
 | U5.3 (TI-84 part) | What a TI-84 does with a negative number to a fractional power | As for U5.2 | Type `(-8)^(1/3)`, with the minus sign from the `(-)` key, and press ENTER. Write down what the screen shows: a number, or the name of an error | Only recorded: calc reports a domain error (checked automatically, U5.3 above); what the TI-84 shows was not known before this check |
 
 These two need a real calculator; calc's side of them is automated (U5.1 and U5.3 above). They can be done now or later with the TI-84 comparison table of step 14, which gathers the TI-84 checks of the earlier steps.
+
+### Step 6
+
+| ID | Purpose | Starting condition | Steps | Expected result |
+|---|---|---|---|---|
+| U6.2 | Compare the functions of step 6 with a real TI-84 | A TI-84 Plus CE. On the MODE screen, REAL is selected (the default); note whether MATHPRINT or CLASSIC is selected | On the home screen, enter each of these and press ENTER. The keys are from memory and have not been checked; if a key does something else, write down what it did. Type the minus signs with the `(-)` key. In MATHPRINT, a template may close itself, so the `)` may not be needed. (1) `√(16)`: 2nd then x², 16, `)`. (2) `³√(-8)`: MATH, then 4 (`³√(`), -8, `)`. (3) `4 ˣ√ 81`: 4, MATH, then 5 (`ˣ√`), 81. (4) `abs(-3.5)`: MATH, right arrow to NUM, then 1 (`abs(`), -3.5, `)`. (5) `ln(e)`: LN, then 2nd then ÷ (`e`), `)`. (6) `log(1000)`: LOG, 1000, `)`. (7) `e^(1)`: 2nd then LN (`e^(`), 1, `)`. Write down each result as the screen shows it, and the mode | 4, -2, 3, 3.5, 1, 3 and 2.718281828: the same as calc (U6.1 above) |
+
+This needs a real calculator; calc's side of it is automated (U6.1 above). It can be done now or later with the TI-84 comparison table of step 14.
 
 ## Results
 

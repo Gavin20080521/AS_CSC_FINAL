@@ -5,14 +5,16 @@
 #include <cstddef>
 #include <format>
 #include <optional>
+#include <string>
 
+#include "calc/expr/builtins.hpp"
 #include "decimal.hpp"
 
 namespace calc::expr {
 namespace {
 
 bool is_space(char c) { return c == ' ' || c == '\t'; }
-bool is_letter(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; }
+bool is_letter(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
 bool is_ascii(char c) { return static_cast<unsigned char>(c) < 0x80; }
 bool is_control(char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7f; }
 
@@ -32,6 +34,8 @@ std::optional<TokenKind> operator_kind(char c) {
             return TokenKind::LParen;
         case ')':
             return TokenKind::RParen;
+        case ',':
+            return TokenKind::Comma;
         default:
             return std::nullopt;
     }
@@ -66,14 +70,19 @@ Result<Token> read_number(std::string_view input, std::size_t begin) {
     // R4: an e or E right after a number ALWAYS starts an exponent, for every number.
     // So 1e and 2e are both errors; there is no special case for the constant e.
     if (pos < input.size() && (input[pos] == 'e' || input[pos] == 'E')) {
+        const std::size_t e = pos;
         ++pos;
         if (pos < input.size() && (input[pos] == '+' || input[pos] == '-')) ++pos;
         if (pos == input.size() || !detail::is_digit(input[pos])) {
-            return fail(ErrorKind::Syntax,
-                        std::format("Incomplete exponent in '{}': write digits after the e, "
-                                    "as in 2e5",
-                                    input.substr(begin, pos - begin)),
-                        {begin, pos});
+            std::string message =
+                std::format("Incomplete exponent in '{}': write digits after the e, as in 2e5",
+                            input.substr(begin, pos - begin));
+            // R8: 2e is never 2 times the constant e, so say how to write that.
+            if (input[e] == 'e' && pos == e + 1) {
+                const std::string_view number = input.substr(begin, e - begin);
+                message += std::format(" ({} times the constant e is {}*e)", number, number);
+            }
+            return fail(ErrorKind::Syntax, message, {begin, pos});
         }
         while (pos < input.size() && detail::is_digit(input[pos])) ++pos;
         if (pos < input.size() && input[pos] == '.') return malformed();
@@ -113,25 +122,26 @@ Result<std::vector<Token>> tokenize(std::string_view input) {
             pos = number->span.end;
             continue;
         }
+        if (is_letter(c)) {
+            // R6: the longest built-in name that starts here, with the same case, such as pi
+            // in "pie" or exp in "exp(1)"; if there is none, this one letter is a name. So
+            // "pie" is pi and e, and "junk" is j, u, n and k. Whether a name is known is up to
+            // the parser.
+            const BuiltinInfo* builtin = longest_builtin_prefix(input.substr(pos));
+            const std::size_t length = builtin != nullptr ? builtin->name.size() : 1;
+            tokens.push_back(Token{TokenKind::Name, {pos, pos + length}});
+            pos += length;
+            continue;
+        }
         if (const std::optional<TokenKind> kind = operator_kind(c)) {
             tokens.push_back(Token{*kind, {pos, pos + 1}});
             ++pos;
             continue;
         }
 
-        // Everything else is an error. Point at the whole run of similar characters.
+        // Everything else is an error.
         std::size_t end = pos + 1;
-        if (is_letter(c)) {
-            // The first loop has no names yet, so any word is an error. A letter right
-            // after a number is also caught here (R9: no implicit multiplication).
-            while (end < input.size() && (is_letter(input[end]) || detail::is_digit(input[end]))) {
-                ++end;
-            }
-            return fail(ErrorKind::Syntax,
-                        std::format("Unexpected text '{}'", input.substr(pos, end - pos)),
-                        {pos, end});
-        }
-        if (!is_ascii(c)) {  // R1
+        if (!is_ascii(c)) {  // R1: point at the whole run of non-ASCII bytes
             while (end < input.size() && !is_ascii(input[end])) ++end;
             return fail(ErrorKind::Syntax,
                         "Only ASCII characters are accepted (use * to multiply and / to divide)",

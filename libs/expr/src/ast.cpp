@@ -1,5 +1,6 @@
 #include "calc/expr/ast.hpp"
 
+#include <cstddef>
 #include <utility>
 
 #include "calc/expr/number.hpp"
@@ -11,6 +12,15 @@ NodePtr make_number(double value, Span span) {
     node->kind = NodeKind::Number;
     node->span = span;
     node->value = value;
+    return node;
+}
+
+NodePtr make_constant(const BuiltinInfo& constant, Span span) {
+    auto node = std::make_unique<Node>();
+    node->kind = NodeKind::Constant;
+    node->span = span;
+    node->value = constant.value;
+    node->builtin = &constant;
     return node;
 }
 
@@ -31,6 +41,15 @@ NodePtr make_binary(NodeKind kind, NodePtr left, NodePtr right) {
     return node;
 }
 
+NodePtr make_call(const BuiltinInfo& function, std::vector<NodePtr> arguments, Span span) {
+    auto node = std::make_unique<Node>();
+    node->kind = NodeKind::Call;
+    node->span = span;
+    node->builtin = &function;
+    node->arguments = std::move(arguments);
+    return node;
+}
+
 std::string to_string(const Node& node) {
     auto binary = [&](const char* op) {
         return "(" + to_string(*node.left) + " " + op + " " + to_string(*node.right) + ")";
@@ -38,6 +57,8 @@ std::string to_string(const Node& node) {
     switch (node.kind) {
         case NodeKind::Number:
             return format_exact(node.value);
+        case NodeKind::Constant:
+            return std::string(node.builtin->name);
         case NodeKind::Negate:
             return "(-" + to_string(*node.left) + ")";
         case NodeKind::Add:
@@ -50,6 +71,14 @@ std::string to_string(const Node& node) {
             return binary("/");
         case NodeKind::Power:
             return binary("^");
+        case NodeKind::Call: {
+            std::string text = std::string(node.builtin->name) + "(";
+            for (std::size_t i = 0; i < node.arguments.size(); ++i) {
+                if (i > 0) text += ", ";
+                text += to_string(*node.arguments[i]);
+            }
+            return text + ")";
+        }
     }
     return "?";  // not reached: the switch above handles every NodeKind
 }

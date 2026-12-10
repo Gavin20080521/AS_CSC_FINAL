@@ -40,7 +40,7 @@ bool contains(const std::string& text, std::string_view part) {
 TEST_CASE("REPL: a result, an error, then a result again") {
     const std::string out = run("1+2*3\n1+2 junk\n(1+2)*3\n");
     CHECK(contains(out, "= 7\n"));
-    CHECK(contains(out, "Error: Unexpected text 'junk'\n  1+2 junk\n      ^^^^\n"));
+    CHECK(contains(out, "Error: Unknown name 'junk'\n  1+2 junk\n      ^^^^\n"));
     CHECK(contains(out, "= 9\n"));
     CHECK(out.find("= 7") < out.find("Error"));
     CHECK(out.find("Error") < out.find("= 9"));

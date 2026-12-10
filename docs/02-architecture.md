@@ -1,9 +1,10 @@
 # 02 · 软件架构与技术选型
 
-> 状态：v0.12 · 2026-12-09
+> 状态：v0.13 · 2026-12-09
 > 标签（[已验证] / [公认] / [待核实] / [估计]）和阶段名（首个闭环、阶段 1–8）的含义见 [01 文档 §0](01-requirements.md#0-信息可信度标注)。
 >
 > **修订记录**
+> - 2026-12-09 v0.13：加入名字、内置函数和常数（05 文档第 6 步）：§2 写明它们放在 `calc_expr`（`builtins.hpp`）；§4 的两个例子改成现在的规则和错误信息；D3 加入错误种类 `Argument`，写明未定义的名字和参数个数在解析时报错；D4 写上名字和函数调用怎样解析；D5 加入 `Constant` 和 `Call` 两种节点；D8 写明哪些函数的结果可以用 `==` 检查。
 > - 2026-12-09 v0.12：加入乘方 `^`（05 文档第 5 步）：D3 的错误种类加入 `Domain`；D4 写上 `^` 的绑定力 40/39 已经实现。
 > - 2026-12-08 v0.11：新增 D17“命令行的行编辑：自己写”；§2 的 `calc_repl` 和 `calc`、D6、D8 和 §8 相应更新（05 文档第 4 步）。
 > - 2026-12-08 v0.10：新增 D16“默认存档的位置：每个用户一份”；D7 加入安装规则；§2 的 `calc_repl` 和 `calc` 相应更新（05 文档第 3 步）。
@@ -34,19 +35,20 @@
                      |
  libs/session   calc_session        <- history in memory, save file, recovery
                      |
- libs/expr      calc_expr           <- lexer, parser, AST, evaluator, number text
+ libs/expr      calc_expr           <- lexer, parser, AST, evaluator, built-in functions,
+                                       number text
 ```
 
 | CMake target | 目录 | 职责 | 依赖 |
 |---|---|---|---|
-| `calc_expr` | `libs/expr` | 词法分析、Pratt 解析、AST、求值；数字与文本的互相转换（显示格式、存档格式）；各项限制的常量 | 只有标准库 |
+| `calc_expr` | `libs/expr` | 词法分析、Pratt 解析、AST、求值；内置的函数和常数（`builtins.hpp`：名字、参数个数、常数的值，第 6 步加入）；数字与文本的互相转换（显示格式、存档格式）；各项限制的常量 | 只有标准库 |
 | `calc_session` | `libs/session` | `Session`：提交一行输入 → 求值 → 记入历史 → 自动保存；读取存档并严格检查；存档损坏时的 `:recover` / `:reset`；`FileLock`：保证一份存档同时只有一个程序写入（D15） | `calc_expr` |
 | `calc_repl` | `apps/cli` | 读取一行（长度受限）、分派 `:` 命令、打印结果或错误（带位置标记）；默认存档的位置，提示里把主目录写成 `~`（D16）；在终端里的行编辑（D17）：`line_editor` 只把按键的字节变成这一行和要送给终端的字节，不读写终端，`terminal` 读写终端（只支持 POSIX） | `calc_session` |
 | `calc` | `apps/cli` | 可执行文件：解析 `--session` 等命令行参数；没有 `--session` 时找出默认存档、创建它的文件夹（D16）；然后运行 REPL，标准输入和输出都是终端时带行编辑（D17） | `calc_repl` |
 
 为什么把 REPL 做成库：测试可以把字符串流交给它，像用户一样输入、检查输出，而不必启动真实的程序。真实的程序另由一个 CTest 脚本启动和检查。
 
-阶段 1 的内置函数、变量和模式，阶段 3 的命名函数、数值表和 SVG 输出，到时再定放在哪个模块。
+阶段 1 的内置函数和常数放在 `calc_expr`（第 6 步）：它们只做计算，没有要保存的状态。变量和模式要随存档保存（01 文档 §3.7），它们和阶段 3 的命名函数、数值表、SVG 输出一样，到时再定放在哪个模块。
 
 ## 3. 以后的分层设想
 
@@ -73,7 +75,7 @@
 
 ```
 input   "2*(3+4)-5/2"
-   | tokenize   (rules R1-R5: ASCII only, numbers, operators, parentheses)
+   | tokenize   (rules R1-R6: ASCII only, numbers, names, operators, parentheses, commas)
    v
 tokens  Number(2) Star LParen Number(3) Plus Number(4) RParen Minus Number(5) Slash Number(2) End
    | parse      (Pratt parser: precedence, unary minus, limits, whole input consumed)
@@ -94,9 +96,10 @@ value   11.5 --> display "11.5" --> history entry --> save file rewritten
 
 ```
 input   "1+2 junk"
-   | tokenize   -> error: Unexpected text 'junk', at bytes 4..8
+   | tokenize   -> Number(1) Plus Number(2) Name(j) Name(u) Name(n) Name(k) End   (rule R6)
+   | parse      -> error: Unknown name 'junk', at bytes 4..8                      (rule R7)
    v
-REPL prints     Error: Unexpected text 'junk'
+REPL prints     Error: Unknown name 'junk'
                   1+2 junk
                       ^^^^
 history and save file: unchanged; the next line is read normally
@@ -124,7 +127,8 @@ history and save file: unchanged; the next line is read normally
 ### D3 错误处理：错误即值（已采纳）
 
 - **设计**：`template <class T> using Result = std::expected<T, Error>;`，`Error` 包含错误种类、一句英文说明和出错位置（输入中的字节范围）。
-- **错误种类**：首个闭环有 `Syntax`（语法）、`Limit`（超出 01 文档 §3.6 的限制）、`OutOfRange`（数字字面量超出范围）、`DivideByZero`、`Overflow`；第 5 步加入 `Domain`（定义域：没有实数结果，例如 `(-8)^(1/3)`，01 文档 N7）。以后需要时再加别的种类。
+- **错误种类**：首个闭环有 `Syntax`（语法）、`Limit`（超出 01 文档 §3.6 的限制）、`OutOfRange`（数字字面量超出范围）、`DivideByZero`、`Overflow`；第 5 步加入 `Domain`（定义域：没有实数结果，例如 `(-8)^(1/3)`，01 文档 N7）；第 6 步加入 `Argument`（函数不接受这个参数值，例如 `root(8, 2.5)`，01 文档 N10）。以后需要时再加别的种类。
+- **在哪一步报**：未定义的名字（01 文档 R7）和参数的个数不对（S6）在解析时就能发现，报 `Syntax`；定义域和参数值的错误要先算出参数的值才知道，在求值时报。
 - **理由**：(1) 用户输错是家常便饭，不是“异常”情况；(2) 错误路径写在明处，更容易测试；(3) 为以后移植到关闭异常的单片机留出余地。
 - **代价**：传递错误的代码更啰嗦（`if (!r) return std::unexpected(r.error());`）。
 
@@ -133,12 +137,14 @@ history and save file: unchanged; the next line is read normally
 - **备选**：Bison、ANTLR 等解析器生成器；调度场算法；每个优先级写一个函数的递归下降。
 - **理由**：Pratt 解析器用“绑定力”统一处理前缀、中缀运算符和结合性；错误信息完全可控；不依赖代码生成工具；算法本身值得学。
 - **绑定力**：`+ -` 为 10/11（左结合），`* /` 为 20/21（左结合），一元负号 30，`^` 为 40/39（右结合，2026-12-09 加入）。所以 `-2^2` = −4；`2^-3` 也能解析，因为 `^` 右边的操作数可以以一元负号开头。
+- **名字和函数调用**（第 6 步加入）：Lexer 按 01 文档 R6 把连在一起的字母切成 `Name` 记号，逗号是 `Comma` 记号。`Name` 和数字一样是操作数的开头：常数直接成为叶子节点；函数名后面必须是 `(`，参数用 `parse_expression(0)` 一个一个地解析，用逗号隔开，调用的括号和普通括号一样计入嵌套深度。名字有没有定义、参数的个数对不对，都在这里检查。
 - **代价**：要先理解绑定力的概念（《Crafting Interpreters》讲得很好）。
 
 ### D5 AST：`unique_ptr` 树 + `enum class` 节点种类 + `switch`（已采纳）
 
 - **备选**：虚函数 + Visitor（样板代码多）；`std::variant` 节点（类型最安全，但递归 variant 对初学者门槛高）；扁平数组 + 下标（最快，但 bug 更隐蔽）。
 - **理由**：结构直观；`switch` 配合 `-Wswitch`，漏处理某种节点时编译器会警告；能学到 `unique_ptr` 和移动语义。
+- **节点种类**：`Number`、`Constant`（`pi`、`e`）、`Negate`、五个二元运算符和 `Call`（函数调用）；`Constant` 和 `Call` 是第 6 步加入的。`Call` 的参数放在 `std::vector<std::unique_ptr<Node>>` 里；`Constant` 和 `Call` 记着自己在内置名字表里的那一项（`const BuiltinInfo*`），求值时按它的 `Builtin` 种类用 `switch` 分派。
 - **代价**：树的析构是递归的，所以嵌套深度和运算符个数都要设上限（01 文档 §3.6）。
 
 ### D6 第三方依赖（已采纳）
@@ -171,7 +177,7 @@ history and save file: unchanged; the next line is read normally
 | 以后 | 性质测试、精度测试、模糊测试、基准 | 届时再定 |
 
 - 测试数量由要覆盖的情况决定，不设凑数的目标。
-- 测试中不用 `==` 比较计算出来的浮点数，除非精确相等是设计上的保证（例如 `1+2*3` 必须恰好得 7）。
+- 测试中不用 `==` 比较计算出来的浮点数，除非精确相等是设计上的保证（例如 `1+2*3` 必须恰好得 7；`sqrt(16)` 和 `root(81, 4)` 这类整数的根，见 01 文档 N10、N11）。`exp`、`ln`、`log` 由 C 标准库计算，不保证正确舍入，测试允许最后 2 位二进制的误差（Catch2 的 `WithinULP`）。
 - sanitizer：本机 UBSan 可用 [已验证]；本机 ASan 以前会超时，2026-12-07 安装 Command Line Tools 27.2 之后可以用了，`asan` 预设的 3 个测试都通过 [已验证]（01 文档 §1）；CI 上 Linux 的 ASan + UBSan 任务已经运行并通过（提交 a856d67，2026-12-04）。
 
 ### D9 开发工具（建议）

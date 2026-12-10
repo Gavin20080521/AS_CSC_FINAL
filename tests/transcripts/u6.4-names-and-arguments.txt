@@ -1,0 +1,24 @@
+# U6.4: names are case-sensitive, with a hint when only the case is wrong (R7); a function
+# takes an exact number of arguments (S6); and an e right after a number still starts an
+# exponent (R4), so 2 times e is written 2*e.
+$ calc
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in '~/.local/share/calc/session.txt'.
+> PI
+Error: Unknown name 'PI' (names are case-sensitive: did you mean 'pi'?)
+  PI
+  ^^
+> sqrt(1, 2)
+Error: Too many arguments: sqrt takes 1, as in sqrt(2)
+  sqrt(1, 2)
+          ^
+> sqrt()
+Error: Missing an argument: sqrt takes 1, as in sqrt(2)
+  sqrt()
+       ^
+> 2e
+Error: Incomplete exponent in '2e': write digits after the e, as in 2e5 (2 times the constant e is 2*e)
+  2e
+  ^^
+> 2*e
+= 5.436563657

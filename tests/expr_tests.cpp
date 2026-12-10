@@ -1,24 +1,32 @@
-// Tests for calc_expr: rules R1-R9, S1-S5 and N1-N8 in docs/01-requirements.md, section 3.
+// Tests for calc_expr: rules R1-R9, S1-S6 and N1-N13 in docs/01-requirements.md, section 3.
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <cfloat>
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <numbers>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "calc/expr/ast.hpp"
+#include "calc/expr/builtins.hpp"
 #include "calc/expr/error.hpp"
 #include "calc/expr/evaluator.hpp"
+#include "calc/expr/lexer.hpp"
 #include "calc/expr/limits.hpp"
 #include "calc/expr/number.hpp"
 #include "calc/expr/parser.hpp"
 
 using namespace calc::expr;
+using Catch::Matchers::WithinULP;
 
 namespace {
+
+using Names = std::vector<std::string>;
 
 double value_of(std::string_view text) {
     const Result<double> result = evaluate_text(text);
@@ -40,6 +48,20 @@ std::string tree_of(std::string_view text) {
     INFO("input: " << text);
     if (!tree) FAIL("unexpected error: " << tree.error().message);
     return to_string(**tree);
+}
+
+// The names that the lexer finds in the input, in order, such as {"pi", "e"} for "pie".
+Names names_in(std::string_view text) {
+    const Result<std::vector<Token>> tokens = tokenize(text);
+    INFO("input: " << text);
+    if (!tokens) FAIL("unexpected error: " << tokens.error().message);
+    Names names;
+    for (const Token& token : *tokens) {
+        if (token.kind == TokenKind::Name) {
+            names.emplace_back(text.substr(token.span.begin, token.span.end - token.span.begin));
+        }
+    }
+    return names;
 }
 
 void check_error(std::string_view text, ErrorKind kind, std::string_view message, std::size_t begin,
@@ -121,14 +143,16 @@ TEST_CASE("Malformed numbers (R5)") {
 }
 
 TEST_CASE("The whole input must be one expression (S3, R9)") {
-    check_error("1+2 junk", ErrorKind::Syntax, "Unexpected text 'junk'", 4, 8);
+    check_error("1+2 junk", ErrorKind::Syntax, "Unknown name 'junk'", 4, 8);
     check_error("1 2", ErrorKind::Syntax, "Missing an operator before '2' (write * to multiply)", 2,
                 3);
     check_error("(1+2)3", ErrorKind::Syntax, "Missing an operator before '3' (write * to multiply)",
                 5, 6);
     check_error("2(3+4)", ErrorKind::Syntax, "Missing an operator before '(' (write * to multiply)",
                 1, 2);
-    check_error("2x", ErrorKind::Syntax, "Unexpected text 'x'", 1, 2);
+    check_error("2x", ErrorKind::Syntax, "Unknown name 'x'", 1, 2);
+    check_error("2pi", ErrorKind::Syntax, "Missing an operator before 'pi' (write * to multiply)",
+                1, 3);
     check_error("1+2)", ErrorKind::Syntax, "Unmatched ')'", 3, 4);
 }
 
@@ -217,7 +241,8 @@ TEST_CASE("Mistakes with ^ are syntax errors (S5)") {
 
 TEST_CASE("A negative base needs a whole-number exponent (N7)") {
     constexpr std::string_view message =
-        "A negative number can only be raised to a whole-number power";
+        "A negative number can only be raised to a whole-number power (for a root, use "
+        "cbrt(-8) or root(-8, 3))";
     // The error marks the whole power.
     check_error("(-8)^(1/3)", ErrorKind::Domain, message, 0, 10);
     check_error("1+(-2)^0.5", ErrorKind::Domain, message, 2, 10);
@@ -227,6 +252,9 @@ TEST_CASE("A negative base needs a whole-number exponent (N7)") {
     CHECK(value_of("(-2)^2") == 4);
     CHECK(value_of("(-2)^-1") == -0.5);
     CHECK(value_of("(-1)^1e300") == 1);  // every double this large is a whole number
+    // The two calls that the message suggests.
+    CHECK(value_of("cbrt(-8)") == -2);
+    CHECK(value_of("root(-8, 3)") == -2);
 }
 
 TEST_CASE("0 to a negative power is a division by zero, and 0^0 is 1 (N8)") {
@@ -247,6 +275,241 @@ TEST_CASE("Powers overflow and underflow like the other operators (N4, N5, N6)")
     CHECK(tiny > 0);
     CHECK(tiny < DBL_MIN);
     CHECK_FALSE(std::signbit(value_of("(-2)^-1101")));  // -0 becomes 0
+}
+
+TEST_CASE("A run of letters is split into built-in names and single letters (R6)") {
+    // At each letter: the longest built-in name that starts there, or else one letter.
+    CHECK(names_in("pi") == Names{"pi"});
+    CHECK(names_in("pie") == Names{"pi", "e"});
+    CHECK(names_in("epi") == Names{"e", "pi"});
+    CHECK(names_in("exp(1)") == Names{"exp"});  // exp is longer than e
+    CHECK(names_in("expi") == Names{"exp", "i"});
+    CHECK(names_in("ex") == Names{"e", "x"});
+    CHECK(names_in("lnx") == Names{"ln", "x"});
+    CHECK(names_in("logpi") == Names{"log", "pi"});
+    CHECK(names_in("sqrtabs") == Names{"sqrt", "abs"});
+    CHECK(names_in("2pir") == Names{"pi", "r"});
+    CHECK(names_in("junk") == Names{"j", "u", "n", "k"});
+    CHECK(names_in("x2y") == Names{"x", "y"});  // a digit is not part of a name
+    CHECK(names_in("pi e") == Names{"pi", "e"});
+    // The case must be the same: PI is the two letters P and I.
+    CHECK(names_in("PI") == Names{"P", "I"});
+    CHECK(names_in("Exp") == Names{"E", "x", "p"});
+    // An e right after a number still starts an exponent (R4), so 2e3 has no names.
+    CHECK(names_in("2e3") == Names{});
+    // Names have no underscores.
+    check_error("a_b", ErrorKind::Syntax, "Unexpected character '_'", 1, 2);
+}
+
+TEST_CASE("Every built-in name has an example that works") {
+    for (const BuiltinInfo& builtin : builtins()) {
+        INFO("name: " << builtin.name);
+        CHECK(find_builtin(builtin.name) == &builtin);
+        CHECK(evaluate_text(builtin.example).has_value());
+        const Result<NodePtr> tree = parse(builtin.example);
+        REQUIRE(tree.has_value());
+        CHECK(to_string(**tree).find(builtin.name) != std::string::npos);
+    }
+    CHECK(find_builtin("PI") == nullptr);
+    CHECK(find_builtin_ignoring_case("PI") == find_builtin("pi"));
+    CHECK(find_builtin_ignoring_case("x") == nullptr);
+    CHECK(longest_builtin_prefix("exp") == find_builtin("exp"));
+    CHECK(longest_builtin_prefix("ex") == find_builtin("e"));
+    CHECK(longest_builtin_prefix("x") == nullptr);
+}
+
+TEST_CASE("The constants pi and e (R8)") {
+    CHECK(value_of("pi") == std::numbers::pi);
+    CHECK(value_of("e") == std::numbers::e);
+    CHECK(value_of("2*e") == 2 * std::numbers::e);
+    CHECK(format_for_display(value_of("pi")) == "3.141592654");
+    CHECK(format_for_display(value_of("e")) == "2.718281828");
+    CHECK(format_for_display(value_of("2*e")) == "5.436563657");
+    CHECK(tree_of("2*pi") == "(2 * pi)");
+    CHECK(tree_of("-pi^2") == "(-(pi ^ 2))");
+    CHECK(tree_of("e^2") == "(e ^ 2)");
+    // R4 still comes first: 2e is an incomplete exponent, never 2 times e. When the e is a
+    // lone small e, the message says how to write 2 times e.
+    check_error("2e", ErrorKind::Syntax,
+                "Incomplete exponent in '2e': write digits after the e, as in 2e5 (2 times the "
+                "constant e is 2*e)",
+                0, 2);
+    check_error("1.5e", ErrorKind::Syntax,
+                "Incomplete exponent in '1.5e': write digits after the e, as in 2e5 (1.5 times "
+                "the constant e is 1.5*e)",
+                0, 4);
+    check_error("2exp(1)", ErrorKind::Syntax,
+                "Incomplete exponent in '2e': write digits after the e, as in 2e5 (2 times the "
+                "constant e is 2*e)",
+                0, 2);
+    check_error("2E", ErrorKind::Syntax,
+                "Incomplete exponent in '2E': write digits after the e, as in 2e5", 0, 2);
+    check_error("2e+", ErrorKind::Syntax,
+                "Incomplete exponent in '2e+': write digits after the e, as in 2e5", 0, 3);
+}
+
+TEST_CASE("A function call is an operand (S6)") {
+    CHECK(tree_of("sqrt(16)") == "sqrt(16)");
+    CHECK(tree_of("sqrt (16)") == "sqrt(16)");  // spaces are allowed before '('
+    CHECK(tree_of("root(8, 3)") == "root(8, 3)");
+    CHECK(tree_of("root(8,3)") == "root(8, 3)");
+    CHECK(tree_of("sqrt(1+2)*3") == "(sqrt((1 + 2)) * 3)");
+    CHECK(tree_of("-sqrt(4)^2") == "(-(sqrt(4) ^ 2))");
+    CHECK(tree_of("2^sqrt(4)") == "(2 ^ sqrt(4))");
+    CHECK(tree_of("abs(-pi)") == "abs((-pi))");
+    CHECK(tree_of("root(root(64, 2), 3)") == "root(root(64, 2), 3)");
+    CHECK(value_of("-sqrt(4)^2") == -4);
+    CHECK(value_of("2^sqrt(4)") == 4);
+    CHECK(value_of("sqrt(9)+root(8, 3)*2") == 7);
+}
+
+TEST_CASE("Mistakes in a function call are syntax errors (S6)") {
+    check_error("sqrt 16", ErrorKind::Syntax, "Missing '(' after sqrt, as in sqrt(2)", 0, 4);
+    check_error("sqrt", ErrorKind::Syntax, "Missing '(' after sqrt, as in sqrt(2)", 0, 4);
+    check_error("2*root", ErrorKind::Syntax, "Missing '(' after root, as in root(8, 3)", 2, 6);
+    // Too few arguments: the mark is on the ')' where the next one would go.
+    check_error("sqrt()", ErrorKind::Syntax, "Missing an argument: sqrt takes 1, as in sqrt(2)", 5,
+                6);
+    check_error("root(8)", ErrorKind::Syntax, "Missing an argument: root takes 2, as in root(8, 3)",
+                6, 7);
+    check_error("root()", ErrorKind::Syntax, "Missing an argument: root takes 2, as in root(8, 3)",
+                5, 6);
+    // Too many: the mark is on the extra arguments.
+    check_error("sqrt(1, 2)", ErrorKind::Syntax, "Too many arguments: sqrt takes 1, as in sqrt(2)",
+                8, 9);
+    check_error("root(8, 3, 1, 2)", ErrorKind::Syntax,
+                "Too many arguments: root takes 2, as in root(8, 3)", 11, 15);
+    // The rules for parentheses and operands are the same as anywhere else.
+    check_error("sqrt(16", ErrorKind::Syntax, "Missing ')' to close this '('", 4, 5);
+    check_error("sqrt(1 2)", ErrorKind::Syntax,
+                "Missing an operator before '2' (write * to multiply)", 7, 8);
+    check_error("sqrt(4))", ErrorKind::Syntax, "Unmatched ')'", 7, 8);
+    check_error("root(,3)", ErrorKind::Syntax, "Missing a number before ','", 5, 6);
+    check_error("root(8,)", ErrorKind::Syntax, "Missing a number before ')'", 7, 8);
+    check_error("sqrt(4)pi", ErrorKind::Syntax,
+                "Missing an operator before 'pi' (write * to multiply)", 7, 9);
+    check_error("pi(2)", ErrorKind::Syntax, "Missing an operator before '(' (write * to multiply)",
+                2, 3);
+    check_error("pie", ErrorKind::Syntax, "Missing an operator before 'e' (write * to multiply)", 2,
+                3);
+    // A comma only separates arguments.
+    check_error("1,5", ErrorKind::Syntax,
+                "A ',' only separates the arguments of a function, as in root(8, 3)", 1, 2);
+    check_error("(1,5)", ErrorKind::Syntax,
+                "A ',' only separates the arguments of a function, as in root(8, 3)", 2, 3);
+}
+
+TEST_CASE("Unknown names are errors, with a hint for one that differs only in case (R7)") {
+    check_error("x", ErrorKind::Syntax, "Unknown name 'x'", 0, 1);
+    check_error("2*x+1", ErrorKind::Syntax, "Unknown name 'x'", 2, 3);
+    check_error("sin(30)", ErrorKind::Syntax, "Unknown name 'sin'", 0, 3);
+    // The mark covers the unknown letters together, not the built-in names next to them.
+    check_error("pijunk", ErrorKind::Syntax, "Unknown name 'junk'", 2, 6);
+    check_error("xe", ErrorKind::Syntax, "Unknown name 'x'", 0, 1);
+    check_error("sqrt(y)", ErrorKind::Syntax, "Unknown name 'y'", 5, 6);
+    // The hint: the whole run of letters, or its unknown letters, is a built-in name apart
+    // from upper and lower case.
+    constexpr std::string_view case_hint = " (names are case-sensitive: did you mean ";
+    check_error("PI", ErrorKind::Syntax,
+                std::string("Unknown name 'PI'") + case_hint.data() + "'pi'?)", 0, 2);
+    check_error("2*Pi", ErrorKind::Syntax,
+                std::string("Unknown name 'Pi'") + case_hint.data() + "'pi'?)", 2, 4);
+    check_error("E", ErrorKind::Syntax,
+                std::string("Unknown name 'E'") + case_hint.data() + "'e'?)", 0, 1);
+    check_error("SQRT(16)", ErrorKind::Syntax,
+                std::string("Unknown name 'SQRT'") + case_hint.data() + "'sqrt'?)", 0, 4);
+    check_error("Sqrt(16)", ErrorKind::Syntax,
+                std::string("Unknown name 'Sqrt'") + case_hint.data() + "'sqrt'?)", 0, 4);
+    check_error("Ln(2)", ErrorKind::Syntax,
+                std::string("Unknown name 'Ln'") + case_hint.data() + "'ln'?)", 0, 2);
+    check_error("sqrt(PI)", ErrorKind::Syntax,
+                std::string("Unknown name 'PI'") + case_hint.data() + "'pi'?)", 5, 7);
+    // eXP starts with the constant e, but the whole run is exp apart from case.
+    check_error("eXP(1)", ErrorKind::Syntax,
+                std::string("Unknown name 'eXP'") + case_hint.data() + "'exp'?)", 0, 3);
+    // pi is right in piE; only the E is unknown.
+    check_error("piE", ErrorKind::Syntax,
+                std::string("Unknown name 'E'") + case_hint.data() + "'e'?)", 2, 3);
+    check_error("Pie", ErrorKind::Syntax,
+                std::string("Unknown name 'Pi'") + case_hint.data() + "'pi'?)", 0, 2);
+}
+
+TEST_CASE("Values of the functions (N9-N13)") {
+    // Exact where the result is a whole number: sqrt is correctly rounded (IEEE 754), and
+    // cbrt and root take the whole number k when k^n is exactly x.
+    CHECK(value_of("sqrt(16)") == 4);
+    CHECK(value_of("sqrt(0)") == 0);
+    CHECK(value_of("sqrt(2)") == std::sqrt(2.0));
+    CHECK(value_of("cbrt(-8)") == -2);
+    CHECK(value_of("cbrt(27)") == 3);
+    CHECK(value_of("cbrt(1000)") == 10);
+    CHECK(value_of("cbrt(0)") == 0);
+    CHECK_THAT(value_of("cbrt(2)"), WithinULP(1.2599210498948732, 1));
+    CHECK(value_of("root(81, 4)") == 3);
+    CHECK(value_of("root(-8, 3)") == -2);
+    CHECK(value_of("root(-32, 5)") == -2);
+    CHECK(value_of("root(8, 1)") == 8);
+    CHECK(value_of("root(-8, 1)") == -8);
+    CHECK(value_of("root(0, 5)") == 0);
+    CHECK(value_of("root(16, 2)") == 4);
+    // pow(x, 1.0/n) alone misses these in the last bit (1.0/n is rounded).
+    CHECK(value_of("root(1e6, 6)") == 10);
+    CHECK(value_of("root(16807, 5)") == 7);
+    CHECK(value_of("root(1e10, 10)") == 10);
+    CHECK(value_of("root(16807, 5)-7") == 0);
+    // Not whole numbers: k^n is not x, so the result stays as pow gave it.
+    CHECK_THAT(value_of("root(8, 4)"), WithinULP(1.681792830507429, 1));  // 2^4 is 16, not 8
+    CHECK_THAT(value_of("root(64, 4)"), WithinULP(2.8284271247461903, 1));
+    CHECK(value_of("root(8, 1e300)") == 1);  // a huge n: the loop that checks k^n still stops
+    CHECK(value_of("abs(-3.5)") == 3.5);
+    CHECK(value_of("abs(2)") == 2);
+    CHECK(value_of("abs(0)") == 0);
+    // exp, ln and log come from the C library, which is accurate to about the last bit but
+    // not required to round correctly, so these allow 2 units in the last place. Only the
+    // special values are exact: the C standard's Annex F (IEEE 754 support) requires
+    // exp(0) = 1, log(1) = 0 and log10(1) = 0.
+    CHECK(value_of("exp(0)") == 1);
+    CHECK_THAT(value_of("exp(1)"), WithinULP(std::numbers::e, 2));
+    CHECK(value_of("ln(1)") == 0);
+    CHECK_THAT(value_of("ln(e)"), WithinULP(1.0, 2));
+    CHECK_THAT(value_of("ln(2)"), WithinULP(std::numbers::ln2, 2));
+    CHECK(value_of("log(1)") == 0);
+    CHECK_THAT(value_of("log(1000)"), WithinULP(3.0, 2));
+    CHECK_THAT(value_of("log(0.01)"), WithinULP(-2.0, 2));
+    CHECK(format_for_display(value_of("exp(1)")) == "2.718281828");
+    CHECK(format_for_display(value_of("log(1000)")) == "3");
+    CHECK(format_for_display(value_of("ln(e)")) == "1");
+}
+
+TEST_CASE("Domain and argument errors of the functions (N10-N13)") {
+    // The mark is on the argument that is wrong.
+    check_error("sqrt(-1)", ErrorKind::Domain, "A negative number has no real square root", 5, 7);
+    check_error("sqrt(1-2)", ErrorKind::Domain, "A negative number has no real square root", 5, 8);
+    check_error("ln(0)", ErrorKind::Domain, "ln(x) needs x greater than 0", 3, 4);
+    check_error("ln(-1)", ErrorKind::Domain, "ln(x) needs x greater than 0", 3, 5);
+    check_error("log(0)", ErrorKind::Domain, "log(x) needs x greater than 0", 4, 5);
+    check_error("log(-1)", ErrorKind::Domain, "log(x) needs x greater than 0", 4, 6);
+    check_error("root(8, 2.5)", ErrorKind::Argument,
+                "root(x, n) needs a whole number n of at least 1", 8, 11);
+    check_error("root(8, 0)", ErrorKind::Argument,
+                "root(x, n) needs a whole number n of at least 1", 8, 9);
+    check_error("root(8, -3)", ErrorKind::Argument,
+                "root(x, n) needs a whole number n of at least 1", 8, 10);
+    check_error("root(-8, 2.5)", ErrorKind::Argument,
+                "root(x, n) needs a whole number n of at least 1", 9, 12);
+    // An even root of a negative number: the mark is on the whole call, as in N7.
+    check_error("root(-16, 4)", ErrorKind::Domain, "root(x, n) with a negative x needs an odd n", 0,
+                12);
+    check_error("1+root(-8, 2)", ErrorKind::Domain, "root(x, n) with a negative x needs an odd n",
+                2, 13);
+    check_error("root(-8, 1e300)", ErrorKind::Domain, "root(x, n) with a negative x needs an odd n",
+                0, 15);
+    // An error inside an argument comes first.
+    check_error("sqrt(1/0)", ErrorKind::DivideByZero, "Division by zero", 7, 8);
+    // exp overflows like the operators (the mark is on the whole call) and underflows to 0.
+    check_error("exp(1000)", ErrorKind::Overflow, "Overflow: the result is too large", 0, 9);
+    check_error("2*exp(710)", ErrorKind::Overflow, "Overflow: the result is too large", 2, 10);
+    CHECK(value_of("exp(-1000)") == 0);
 }
 
 TEST_CASE("Input length limit") {
@@ -273,6 +536,27 @@ TEST_CASE("Nesting depth limit") {
     const Result<NodePtr> very_deep = parse(std::string(100000, '('));
     REQUIRE_FALSE(very_deep.has_value());
     CHECK(very_deep.error().kind == ErrorKind::Limit);
+
+    // The parentheses of a function call count too.
+    const auto calls = [](std::size_t depth) {
+        std::string text;
+        for (std::size_t i = 0; i < depth; ++i) text += "sqrt(";
+        return text + "1" + std::string(depth, ')');
+    };
+    CHECK(value_of(calls(kMaxNestingDepth)) == 1);
+    const Error calls_too_deep = error_of(calls(kMaxNestingDepth + 1));
+    CHECK(calls_too_deep.kind == ErrorKind::Limit);
+    CHECK(calls_too_deep.span.begin == kMaxNestingDepth * 5 + 4);  // the '(' over the limit
+    std::string very_deep_calls;
+    for (int i = 0; i < 100000; ++i) very_deep_calls += "sqrt(";
+    const Result<NodePtr> deep_calls = parse(very_deep_calls);
+    REQUIRE_FALSE(deep_calls.has_value());
+    CHECK(deep_calls.error().kind == ErrorKind::Limit);
+
+    // A very long run of letters is one error, not a crash.
+    const Result<NodePtr> letters = parse(std::string(100000, 'x'));
+    REQUIRE_FALSE(letters.has_value());
+    CHECK(letters.error().span.end == 100000);
 }
 
 TEST_CASE("Operator count limit") {

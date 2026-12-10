@@ -177,7 +177,7 @@ TEST_CASE("Session file: version 1 is still read, and checked by calculating aga
          "line 2: there is no tab between the result and the expression", 0},
         {"calc-session 1\nseven\t1+2*3\nend 1\n", "line 2: the result is not a valid number", 0},
         {"calc-session 1\n7\t1+2 junk\nend 1\n",
-         "line 2: the expression is not valid: Unexpected text 'junk'", 0},
+         "line 2: the expression is not valid: Unknown name 'junk'", 0},
         {kVersion1Damaged, "line 3: the result does not match the expression", 1},
         // After "calc-session 1", every line is checked by the rules of version 1.
         {"calc-session 1\n" + line("entry\t7\t1+2*3") + "end 1\n",

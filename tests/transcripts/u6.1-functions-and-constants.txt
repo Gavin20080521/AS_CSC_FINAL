@@ -1,0 +1,21 @@
+# U6.1: the built-in functions and the constants pi and e (N9-N13, R8). A root that is a
+# whole number is exact, and results show 10 significant digits.
+$ calc
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in '~/.local/share/calc/session.txt'.
+> sqrt(16)
+= 4
+> cbrt(-8)
+= -2
+> root(81, 4)
+= 3
+> abs(-3.5)
+= 3.5
+> ln(e)
+= 1
+> log(1000)
+= 3
+> exp(1)
+= 2.718281828
+> pi
+= 3.141592654

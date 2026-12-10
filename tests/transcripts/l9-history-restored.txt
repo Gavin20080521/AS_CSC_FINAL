@@ -8,7 +8,7 @@ Calculations will be saved in 'l9.txt'.
 > (1+2)*3
 = 9
 > 1+2 junk
-Error: Unexpected text 'junk'
+Error: Unknown name 'junk'
   1+2 junk
       ^^^^
 > :quit

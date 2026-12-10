@@ -67,7 +67,7 @@ run_calc("1+2*3\n(1+2)*3\n1+2 junk\n1/0\n2*(3+4)\n:quit\n" 0 out)
 expect_contains("${out}" "Calculations will be saved in '~/.local/share/calc/session.txt'.\n")
 expect_contains("${out}" "= 7\n")
 expect_contains("${out}" "= 9\n")
-expect_contains("${out}" "Error: Unexpected text 'junk'")
+expect_contains("${out}" "Error: Unknown name 'junk'")
 expect_contains("${out}" "Error: Division by zero")
 expect_contains("${out}" "= 14\n")
 

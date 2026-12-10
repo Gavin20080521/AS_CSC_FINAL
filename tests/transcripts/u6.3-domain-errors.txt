@@ -1,0 +1,26 @@
+# U6.3: a value outside a function's domain is an error that says why (N10-N12). The mark
+# is on the argument that is wrong, or on the whole call when only x and n together are
+# wrong, as in root(-16, 4).
+$ calc
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in '~/.local/share/calc/session.txt'.
+> sqrt(-1)
+Error: A negative number has no real square root
+  sqrt(-1)
+       ^^
+> ln(0)
+Error: ln(x) needs x greater than 0
+  ln(0)
+     ^
+> log(-1)
+Error: log(x) needs x greater than 0
+  log(-1)
+      ^^
+> root(-16, 4)
+Error: root(x, n) with a negative x needs an odd n
+  root(-16, 4)
+  ^^^^^^^^^^^^
+> root(8, 2.5)
+Error: root(x, n) needs a whole number n of at least 1
+  root(8, 2.5)
+          ^^^

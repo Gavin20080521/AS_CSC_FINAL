@@ -20,7 +20,8 @@ enum class ErrorKind {
     OutOfRange,    // a number in the input is too large or too small for a double
     DivideByZero,  // x / 0, including 0 / 0, and 0 to a negative power
     Overflow,      // finite numbers produced a result too large for a double
-    Domain,        // no real result, such as a negative number to the power 1/3
+    Domain,        // no real result, such as a negative number to the power 1/3, or sqrt(-1)
+    Argument,      // a value that a function does not take, such as n = 2.5 in root(8, 2.5)
 };
 
 struct Error {

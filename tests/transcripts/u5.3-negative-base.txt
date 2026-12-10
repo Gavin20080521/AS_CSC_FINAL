@@ -5,7 +5,7 @@ $ calc
 Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
 Calculations will be saved in '~/.local/share/calc/session.txt'.
 > (-8)^(1/3)
-Error: A negative number can only be raised to a whole-number power
+Error: A negative number can only be raised to a whole-number power (for a root, use cbrt(-8) or root(-8, 3))
   (-8)^(1/3)
   ^^^^^^^^^^
 > (-8)^(2/2)

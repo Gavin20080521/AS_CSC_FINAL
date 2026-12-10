@@ -2,7 +2,9 @@
 
 #include <cmath>
 #include <format>
+#include <vector>
 
+#include "calc/expr/builtins.hpp"
 #include "calc/expr/limits.hpp"
 #include "calc/expr/parser.hpp"
 
@@ -19,9 +21,101 @@ Result<double> power(double base, double exponent, Span span) {
     // is not a whole number, so (-8)^(1/3) is an error, but 2/2 is exactly 1.
     if (base < 0 && std::trunc(exponent) != exponent) {
         return fail(ErrorKind::Domain,
-                    "A negative number can only be raised to a whole-number power", span);
+                    "A negative number can only be raised to a whole-number power (for a root, "
+                    "use cbrt(-8) or root(-8, 3))",
+                    span);
     }
     return std::pow(base, exponent);  // 0^0 is 1 (N8)
+}
+
+// Whether k^n is exactly x, for whole numbers k >= 2 and n >= 1. k^i at least doubles with
+// each step, so it is larger than x (at most about 1.8e308) within 1100 steps, and the loop
+// stops there even when n is huge.
+bool is_exact_power(double k, double n, double x) {
+    double product = 1;
+    for (int i = 0; i < n; ++i) {
+        product *= k;
+        if (product > x) return false;
+    }
+    return product == x;
+}
+
+// The n-th root of x >= 0, for a whole number n >= 1 (N10). n = 2 and n = 3 use sqrt and
+// cbrt. Other n use pow(x, 1/n), but 1/n is rounded, so pow can miss a whole-number root in
+// the last bit: pow(1e6, 1.0/6) is 9.999999999999998. So when the nearest whole number k
+// has k^n exactly equal to x, k is the root: root(1e6, 6) is exactly 10.
+double nth_root(double x, double n) {
+    if (n == 1) return x;
+    double root = 0;
+    if (n == 2) {
+        root = std::sqrt(x);
+    } else if (n == 3) {
+        root = std::cbrt(x);
+    } else {
+        root = std::pow(x, 1 / n);
+    }
+    const double k = std::round(root);
+    if (k >= 2 && k != root && is_exact_power(k, n, x)) return k;
+    return root;
+}
+
+// root(x, n), rule N10.
+Result<double> root(double x, double n, const Node& call) {
+    if (n < 1 || std::trunc(n) != n) {  // mark n
+        return fail(ErrorKind::Argument, "root(x, n) needs a whole number n of at least 1",
+                    call.arguments[1]->span);
+    }
+    if (x >= 0) return nth_root(x, n);
+    // An even root of a negative number: the mistake is in x and n together, as in N7, so
+    // mark the whole call.
+    if (std::fmod(n, 2) == 0) {
+        return fail(ErrorKind::Domain, "root(x, n) with a negative x needs an odd n", call.span);
+    }
+    return -nth_root(-x, n);
+}
+
+// The function that a Call node names, applied to the values of its arguments (rules
+// N9-N13). An error marks the argument that is wrong, or the whole call when only the
+// arguments together are wrong.
+Result<double> apply_function(const Node& call, const std::vector<double>& values) {
+    const double x = values[0];
+    const Span x_span = call.arguments[0]->span;
+    switch (call.builtin->id) {
+        case Builtin::Sqrt:  // N11
+            if (x < 0) {
+                return fail(ErrorKind::Domain, "A negative number has no real square root", x_span);
+            }
+            return std::sqrt(x);
+        case Builtin::Cbrt:  // N9: every real number has one
+            return x < 0 ? -nth_root(-x, 3) : nth_root(x, 3);
+        case Builtin::Root:
+            return root(x, values[1], call);
+        case Builtin::Abs:  // N13
+            return std::fabs(x);
+        case Builtin::Exp:  // N13: a result too large is caught as an overflow by the caller
+            return std::exp(x);
+        case Builtin::Ln:  // N12
+            if (x <= 0) return fail(ErrorKind::Domain, "ln(x) needs x greater than 0", x_span);
+            return std::log(x);
+        case Builtin::Log:  // N12: to base 10
+            if (x <= 0) return fail(ErrorKind::Domain, "log(x) needs x greater than 0", x_span);
+            return std::log10(x);
+        case Builtin::Pi:
+        case Builtin::E:
+            break;  // constants are never called
+    }
+    return fail(ErrorKind::Syntax, "Unknown function", call.span);  // not reached
+}
+
+// The last check of every operator and function. The operands were finite (every successful
+// result is), and the cases without a result (0/0, 0^-1, (-8)^0.5, sqrt(-1), ...) were caught
+// before, so a result that is not finite can only mean overflow (N4), as in 10^400 or
+// exp(1000).
+Result<double> checked(double result, Span span) {
+    if (!std::isfinite(result)) {
+        return fail(ErrorKind::Overflow, "Overflow: the result is too large", span);
+    }
+    return result == 0 ? 0.0 : result;  // N6: never produce -0
 }
 
 }  // namespace
@@ -29,11 +123,23 @@ Result<double> power(double base, double exponent, Span span) {
 Result<double> evaluate(const Node& node) {
     switch (node.kind) {
         case NodeKind::Number:
+        case NodeKind::Constant:
             return node.value;
         case NodeKind::Negate: {
             Result<double> operand = evaluate(*node.left);
             if (!operand) return operand;
             return *operand == 0 ? 0.0 : -*operand;  // N6: never produce -0
+        }
+        case NodeKind::Call: {
+            std::vector<double> values;  // the arguments, from left to right
+            for (const NodePtr& argument : node.arguments) {
+                Result<double> value = evaluate(*argument);
+                if (!value) return value;
+                values.push_back(*value);
+            }
+            const Result<double> result = apply_function(node, values);
+            if (!result) return result;
+            return checked(*result, node.span);
         }
         case NodeKind::Add:
         case NodeKind::Subtract:
@@ -69,13 +175,7 @@ Result<double> evaluate(const Node& node) {
                     break;
                 }
             }
-            // Both operands are finite (every successful result is), and the cases without a
-            // result (0/0, 0^-1, (-8)^0.5) were caught above, so a non-finite result can only
-            // mean overflow (N4).
-            if (!std::isfinite(result)) {
-                return fail(ErrorKind::Overflow, "Overflow: the result is too large", node.span);
-            }
-            return result == 0 ? 0.0 : result;  // N6
+            return checked(result, node.span);
         }
     }
     return fail(ErrorKind::Syntax, "Unknown node", node.span);  // not reached

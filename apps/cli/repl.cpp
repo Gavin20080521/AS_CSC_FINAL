@@ -16,12 +16,16 @@ constexpr std::string_view kBanner =
     "Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.\n";
 
 constexpr std::string_view kHelp =
-    "Type an arithmetic expression and press Enter, for example (1+2)*3.\n"
+    "Type an expression and press Enter, for example (1+2)*3 or 2*sqrt(2).\n"
     "  Numbers:    12  1.5  .5  2.5e-3   (an e right after a number always starts an "
     "exponent)\n"
     "  Operators:  + - * / ^ and parentheses. ^ is done first and from the right, so\n"
     "              2^3^2 is 2^(3^2) and -2^2 is -(2^2); then * and /; then + and -.\n"
-    "  Write every multiplication with *, for example 2*(3+4).\n"
+    "  Functions:  sqrt(x)  cbrt(x)  root(x, n)  abs(x)  exp(x)  ln(x)  log(x)\n"
+    "              root(x, n) is the n-th root of x; ln is to base e, log to base 10.\n"
+    "  Constants:  pi  e\n"
+    "  Names are case-sensitive: pi, not PI. Write every multiplication with *, for\n"
+    "  example 2*(3+4) and 2*pi.\n"
     "Successful calculations are saved, and restored when the program starts again.\n"
     "Only one calc program at a time can save to a session file; others only calculate.\n"
     "Commands:\n"

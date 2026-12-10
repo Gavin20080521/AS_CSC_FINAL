@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 
+#include "calc/expr/builtins.hpp"
 #include "calc/expr/lexer.hpp"
 #include "calc/expr/limits.hpp"
 
@@ -81,9 +82,10 @@ class Parser {
         return token;
     }
 
-    std::string_view text_of(const Token& token) const {
-        return input_.substr(token.span.begin, token.span.end - token.span.begin);
+    std::string_view text_of(Span span) const {
+        return input_.substr(span.begin, span.end - span.begin);
     }
+    std::string_view text_of(const Token& token) const { return text_of(token.span); }
 
     // Parses an expression whose infix operators bind at least as tightly as `min_power`.
     Result<NodePtr> parse_expression(int min_power) {
@@ -106,14 +108,16 @@ class Parser {
         return left;
     }
 
-    // Parses what can start an expression: a number, a unary minus, or a parenthesized
-    // expression. Everything else is reported as an error.
+    // Parses what can start an expression: a number, a name (a constant or a function call),
+    // a unary minus, or a parenthesized expression. Everything else is reported as an error.
     Result<NodePtr> parse_operand() {
         const Token token = peek();
         switch (token.kind) {
             case TokenKind::Number:
                 advance();
                 return make_number(token.value, token.span);
+            case TokenKind::Name:
+                return parse_name();
             case TokenKind::Minus: {
                 advance();
                 if (Result<void> counted = count_operator(token); !counted) {
@@ -153,12 +157,79 @@ class Parser {
             case TokenKind::Star:
             case TokenKind::Slash:
             case TokenKind::Caret:
-            case TokenKind::RParen:  // S5, e.g. "*2", "^2" or "()"
+            case TokenKind::RParen:
+            case TokenKind::Comma:  // S5, e.g. "*2", "^2", "()" or "root(,3)"
                 return fail(ErrorKind::Syntax,
                             std::format("Missing a number before '{}'", text_of(token)),
                             token.span);
         }
         return fail(ErrorKind::Syntax, "Unexpected token", token.span);  // not reached
+    }
+
+    // A name where an operand is expected: a constant such as pi, or a function call such
+    // as sqrt(2). Any other name is an error (R7).
+    Result<NodePtr> parse_name() {
+        const std::size_t index = next_;
+        const Token name = advance();
+        const BuiltinInfo* builtin = find_builtin(text_of(name));
+        if (builtin == nullptr) return unknown_name(index);
+        if (builtin->arguments == 0) return make_constant(*builtin, name.span);
+        return parse_call(name, *builtin);
+    }
+
+    // The rest of a function call (S6) after its name: '(', the arguments separated by
+    // commas, and ')'. The number of arguments must be the one the function takes.
+    Result<NodePtr> parse_call(const Token& name, const BuiltinInfo& function) {
+        const Token open = peek();
+        if (open.kind != TokenKind::LParen) {
+            return fail(
+                ErrorKind::Syntax,
+                std::format("Missing '(' after {}, as in {}", function.name, function.example),
+                name.span);
+        }
+        advance();
+        // The parentheses of a call are a level of nesting, like any others.
+        if (Result<void> entered = enter_nesting(open); !entered) {
+            return std::unexpected(entered.error());
+        }
+        Result<std::vector<NodePtr>> arguments = parse_arguments();
+        leave_nesting();
+        if (!arguments) return std::unexpected(arguments.error());
+        if (peek().kind == TokenKind::End) {  // S4: point at the unclosed '('
+            return fail(ErrorKind::Syntax, "Missing ')' to close this '('", open.span);
+        }
+        if (peek().kind != TokenKind::RParen) return unexpected_after_operand();
+        const Token close = advance();
+
+        if (arguments->size() < function.arguments) {  // point where the next one would go
+            return fail(ErrorKind::Syntax,
+                        std::format("Missing an argument: {} takes {}, as in {}", function.name,
+                                    function.arguments, function.example),
+                        close.span);
+        }
+        if (arguments->size() > function.arguments) {  // point at the ones that are too many
+            const Span extra{(*arguments)[function.arguments]->span.begin,
+                             arguments->back()->span.end};
+            return fail(ErrorKind::Syntax,
+                        std::format("Too many arguments: {} takes {}, as in {}", function.name,
+                                    function.arguments, function.example),
+                        extra);
+        }
+        return make_call(function, std::move(*arguments), Span{name.span.begin, close.span.end});
+    }
+
+    // The arguments between the parentheses of a call: none, when ')' comes next, or
+    // expressions separated by commas.
+    Result<std::vector<NodePtr>> parse_arguments() {
+        std::vector<NodePtr> arguments;
+        if (peek().kind == TokenKind::RParen) return arguments;
+        while (true) {
+            Result<NodePtr> argument = parse_expression(0);
+            if (!argument) return std::unexpected(argument.error());
+            arguments.push_back(std::move(*argument));
+            if (peek().kind != TokenKind::Comma) return arguments;
+            advance();
+        }
     }
 
     // Called when a complete operand is followed by something that cannot come next.
@@ -167,11 +238,57 @@ class Parser {
         if (token.kind == TokenKind::RParen) {  // S4
             return fail(ErrorKind::Syntax, "Unmatched ')'", token.span);
         }
-        // A number or '(' right after an operand, such as "1 2" or "2(3+4)" (R9, S3).
+        if (token.kind == TokenKind::Comma) {  // S6
+            return fail(ErrorKind::Syntax,
+                        "A ',' only separates the arguments of a function, as in root(8, 3)",
+                        token.span);
+        }
+        // An unknown name is the bigger mistake: it would be an error even with a * before it.
+        if (token.kind == TokenKind::Name && find_builtin(text_of(token)) == nullptr) {
+            return unknown_name(next_);
+        }
+        // A number, a name or '(' right after an operand, such as "1 2", "2pi" or "2(3+4)"
+        // (R9, S3).
         return fail(
             ErrorKind::Syntax,
             std::format("Missing an operator before '{}' (write * to multiply)", text_of(token)),
             token.span);
+    }
+
+    // R7: tokens_[index] is a name that is not built in. The error marks it together with the
+    // unknown single letters right after it, such as the whole of "junk" (j, u, n and k by
+    // R6). If the whole run of letters, or those unknown letters, would be a built-in name if
+    // upper and lower case were not told apart, the message suggests that name: pi for "PI".
+    Result<NodePtr> unknown_name(std::size_t index) const {
+        std::size_t first = index;  // the run of letters is tokens_[first] to tokens_[last]
+        while (first > 0 && same_run(first - 1)) --first;
+        std::size_t last = index;
+        while (same_run(last)) ++last;
+        std::size_t last_unknown = index;
+        while (last_unknown < last && find_builtin(text_of(tokens_[last_unknown + 1])) == nullptr) {
+            ++last_unknown;
+        }
+        const Span unknown{tokens_[index].span.begin, tokens_[last_unknown].span.end};
+        const Span run{tokens_[first].span.begin, tokens_[last].span.end};
+        for (const Span letters : {run, unknown}) {
+            if (const BuiltinInfo* match = find_builtin_ignoring_case(text_of(letters))) {
+                return fail(ErrorKind::Syntax,
+                            std::format("Unknown name '{}' (names are case-sensitive: did you "
+                                        "mean '{}'?)",
+                                        text_of(letters), match->name),
+                            letters);
+            }
+        }
+        return fail(ErrorKind::Syntax, std::format("Unknown name '{}'", text_of(unknown)), unknown);
+    }
+
+    // Whether tokens_[i] and tokens_[i + 1] are names with nothing between them: the lexer cut
+    // them from one run of letters (R6), like pi and e from "pie".
+    bool same_run(std::size_t i) const {
+        if (i + 1 >= tokens_.size()) return false;
+        const Token& a = tokens_[i];
+        const Token& b = tokens_[i + 1];
+        return a.kind == TokenKind::Name && b.kind == TokenKind::Name && a.span.end == b.span.begin;
     }
 
     Result<void> count_operator(const Token& op) {

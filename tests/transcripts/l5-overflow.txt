@@ -12,6 +12,6 @@ Error: Number is too large: '1e400'
   1e400
   ^^^^^
 > 2e
-Error: Incomplete exponent in '2e': write digits after the e, as in 2e5
+Error: Incomplete exponent in '2e': write digits after the e, as in 2e5 (2 times the constant e is 2*e)
   2e
   ^^
