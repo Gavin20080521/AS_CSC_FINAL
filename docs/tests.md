@@ -3,10 +3,10 @@
 How the calculator is checked, and the record of the checks that a person does by hand.
 
 Since 2026-12-08, every check that can be judged from what `calc` prints and what it does to
-files is automated. A person does only the checks that need one: a real TI-84, VS Code or
-Codex, looking at a graph, how the program feels to use, a classmate's trial. Each step of
-the [development plan](05-development-plan.md) says which checks are which (the 谁做 column
-of its 验收 table).
+files is automated. A person does only the checks that need one: a TI-84 (a real one or an
+emulator), VS Code or Codex, looking at a graph, how the program feels to use, a classmate's
+trial. Each step of the [development plan](05-development-plan.md) says which checks are
+which (the 谁做 column of its 验收 table).
 
 ## Automated checks
 
@@ -135,6 +135,11 @@ and that there is no line editing with `TERM=dumb` or with the output going to a
 
 Only the checks that need a person. When a step of the development plan starts, its checks
 marked 你 are added here.
+
+Since 2026-12-10 the TI-84 checks are references, not requirements: the user said that there
+is no need to insist on results from a real calculator, because the aim is a good calculator
+that is comfortable to use. They can be done on a real TI-84 Plus CE or on an emulator (say
+which), and a step does not wait for them (development plan §1).
 
 ### Step 1
 
