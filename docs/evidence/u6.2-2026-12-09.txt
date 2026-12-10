@@ -1,0 +1,29 @@
+U6.2 on 2026-12-09, compared with calc at commit df229ab. calc's side of the check is
+automated (tests/transcripts/u6.1-functions-and-constants.txt) and passed at that commit,
+locally and in CI.
+
+The user did the check on the TIHub online emulator of a TI-84 Plus CE, not on a real
+calculator as the steps in docs/tests.md (Step 6) say. Claude Code had given those steps in
+the chat: the keys for each expression and a template to fill in. Claude Code did not see the
+emulator: this record rests on the user's reply. The reply does not say whether the keys
+worked as the steps describe, so those key sequences are still unchecked. Whether this
+emulator behaves exactly like a real TI-84 Plus CE was not checked.
+
+The user's reply in the chat, word for word. It fills in the template: "型号" means model,
+"在线模拟器" means online emulator, and "REAL 选中" means "REAL selected".
+
+U6.2
+型号：TI-84 Plus CE（TIHub 在线模拟器）
+MODE：MATHPRINT，REAL 选中
+
+1. √(16) = 4
+2. ³√(-8) = -2
+3. 4 ˣ√ 81 = 3
+4. abs(-3.5) = 3.5
+5. ln(e) = 1
+6. log(1000) = 3
+7. e^(1) = 2.718281828
+
+Compared with calc at df229ab, which gives sqrt(16) = 4, cbrt(-8) = -2, root(81, 4) = 3,
+abs(-3.5) = 3.5, ln(e) = 1, log(1000) = 3 and exp(1) = 2.718281828: the emulator gave the
+same seven results.
