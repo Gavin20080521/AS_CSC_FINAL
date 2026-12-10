@@ -1,0 +1,18 @@
+# U5.4: 0 to a negative power is a division by zero, and 0^0 is 1, as is usual in
+# mathematics (N8). A result too large for a double is an overflow (N4); a result too small
+# becomes 0 without an error (N5).
+$ calc
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in '~/.local/share/calc/session.txt'.
+> 0^-1
+Error: Division by zero
+  0^-1
+  ^^^^
+> 0^0
+= 1
+> 10^400
+Error: Overflow: the result is too large
+  10^400
+  ^^^^^^
+> 10^-400
+= 0

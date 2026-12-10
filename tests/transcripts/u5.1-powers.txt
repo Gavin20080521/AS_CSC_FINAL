@@ -1,0 +1,17 @@
+# U5.1: ^ is done before everything else and from the right, as in mathematics: 2^3^2 is
+# 2^(3^2) = 2^9, and -2^2 is -(2^2). The minus in 2^-3 belongs to the exponent.
+$ calc
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in '~/.local/share/calc/session.txt'.
+> 2^3^2
+= 512
+> -2^2
+= -4
+> 2^-3
+= 0.125
+> (-2)^3
+= -8
+> (2^3)^2
+= 64
+> 2^0.5
+= 1.414213562

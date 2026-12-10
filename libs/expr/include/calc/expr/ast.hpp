@@ -7,10 +7,10 @@
 
 namespace calc::expr {
 
-enum class NodeKind { Number, Negate, Add, Subtract, Multiply, Divide };
+enum class NodeKind { Number, Negate, Add, Subtract, Multiply, Divide, Power };
 
 // One node of the syntax tree. A Number has no children, Negate has one (left),
-// and the four binary operators have two. Use the make_* functions below, which
+// and the five binary operators (Add to Power) have two. Use the make_* functions below, which
 // keep these rules, instead of filling in a Node by hand.
 struct Node {
     NodeKind kind = NodeKind::Number;
@@ -24,7 +24,7 @@ using NodePtr = std::unique_ptr<Node>;
 
 NodePtr make_number(double value, Span span);
 NodePtr make_negate(NodePtr operand, Span span);
-// `kind` must be Add, Subtract, Multiply or Divide. The span covers both operands.
+// `kind` must be Add, Subtract, Multiply, Divide or Power. The span covers both operands.
 NodePtr make_binary(NodeKind kind, NodePtr left, NodePtr right);
 
 // Fully parenthesized text such as "(1 + (2 * 3))". Tests use it to check precedence.

@@ -105,6 +105,10 @@ are marked 自动 (UN.1, UN.2, ... for step N):
 | U4.4 | Ctrl-C drops the line and calc goes on; Ctrl-D on an empty line exits; the terminal's settings are then as before calc started, and it echoes what is typed | The `line_editing` test |
 | U4.5 | A line wider than the window (60 `1+` and a `1`, at 80 columns): the cursor is in the right place after every key; deleting a `+1` in the middle gives `= 60` | The `line_editing` test |
 | U4.6 | Input from a pipe works as before: no prompt and no escape sequences | [u4.6-piped-input.txt](../tests/transcripts/u4.6-piped-input.txt); the `line_editing` test runs it again with the output going to a terminal |
+| U5.1 | `^` is done before unary minus and from the right: `2^3^2` = 512, `-2^2` = -4, `2^-3` = 0.125, `(-2)^3` = -8 | [u5.1-powers.txt](../tests/transcripts/u5.1-powers.txt); the unit tests also print the trees fully parenthesized, such as `(2 ^ (3 ^ 2))` |
+| U5.3 | calc's part: a negative number to a power that is not a whole number is a domain error that marks the whole power; `(-8)^(2/2)` = -8 | [u5.3-negative-base.txt](../tests/transcripts/u5.3-negative-base.txt) |
+| U5.4 | `0^-1` is a division by zero, `0^0` = 1, `10^400` overflows, `10^-400` = 0 | [u5.4-zero-overflow-underflow.txt](../tests/transcripts/u5.4-zero-overflow-underflow.txt) |
+| U5.5 | Calculations with `^` are restored after a restart | [u5.5-history-with-powers.txt](../tests/transcripts/u5.5-history-with-powers.txt) |
 
 How the default session file is found is also checked without transcripts: `XDG_DATA_HOME`,
 a missing `HOME`, and a folder that cannot be created are in the `cli_smoke` test
@@ -179,6 +183,15 @@ check the same things with a temporary one.
 
 U4.7 is done by hand because only a person can say whether editing feels right; the
 `line_editing` test checks U4.1–U4.6 automatically.
+
+### Step 5
+
+| ID | Purpose | Starting condition | Steps | Expected result |
+|---|---|---|---|---|
+| U5.2 | Compare `^` with a real TI-84 | A TI-84 Plus CE. On the MODE screen, REAL is selected (the default); note whether MATHPRINT or CLASSIC is selected | On the home screen, type each of these and press ENTER: `2^3^2`, `-2^2`, `2^-3`, `(-2)^3`. Type every minus sign here with the `(-)` key, not the subtraction key. In MATHPRINT, `^` starts an exponent and a second `^` starts an exponent inside it (from memory, not yet checked), so `2^3^2` is entered as 2^(3^2): if MATHPRINT is selected, switch to CLASSIC, type `2^3^2` once more, then switch back. Write down each result as the screen shows it, and the mode it was typed in | `-2^2` = -4, `2^-3` = 0.125 and `(-2)^3` = -8, as in calc. In CLASSIC, `2^3^2` may give 64, worked out from the left (from memory, not yet checked); calc gives 512 on purpose (decision 4 in the development plan) |
+| U5.3 (TI-84 part) | What a TI-84 does with a negative number to a fractional power | As for U5.2 | Type `(-8)^(1/3)`, with the minus sign from the `(-)` key, and press ENTER. Write down what the screen shows: a number, or the name of an error | Only recorded: calc reports a domain error (checked automatically, U5.3 above); what the TI-84 shows is not known yet |
+
+These two need a real calculator; calc's side of them is automated (U5.1 and U5.3 above). They can be done now or later with the TI-84 comparison table of step 14, which gathers the TI-84 checks of the earlier steps.
 
 ## Results
 

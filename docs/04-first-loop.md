@@ -1,7 +1,7 @@
 # 04 · 首个闭环：设计与关键代码
 
-> 状态：v0.12 · 2026-12-09
-> 规则编号（R1–R9、S1–S5、N1–N6）见 [01 文档 §3](01-requirements.md#3-需求里没写但必须先定下来的事)；模块划分见 [02 文档 §2](02-architecture.md#2-首个闭环的模块)。
+> 状态：v0.13 · 2026-12-09
+> 规则编号（R1–R9、S1–S5、N1–N8）见 [01 文档 §3](01-requirements.md#3-需求里没写但必须先定下来的事)；模块划分见 [02 文档 §2](02-architecture.md#2-首个闭环的模块)。
 >
 > **修订记录**
 > - 2026-12-03 v0.1：计算部分（输入 → 求值或报错 → 继续）。
@@ -16,13 +16,14 @@
 > - 2026-12-08 v0.10：默认存档改为每个用户一份，`~/.local/share/calc/session.txt`（05 文档第 3 步）。新增 §3.7 和 §4.11；§1、§2、§5、§6 相应更新；§4.7 的行号按新代码重新标注。
 > - 2026-12-08 v0.11：命令行的行编辑（05 文档第 4 步）。新增 §3.8 和 §4.12；§1、§2、§5、§6 相应更新；§4.7、§4.11 的行号按新代码重新标注。
 > - 2026-12-09 v0.12：§6 Home、End 一条：U4.7 时你说都正常，但没有说明用的是哪个终端，所以仍然待核实。
+> - 2026-12-09 v0.13：乘方 `^`（05 文档第 5 步）。§1、§3.1、§3.3、§4.1–§4.3、§4.5、§5、§6 相应更新；§4 里指向 `error.hpp`、`lexer.cpp`、`parser.cpp`、`evaluator.cpp`、`repl.cpp` 的行号按新代码重新标注。
 
 ## 1. 这一部分做了什么
 
 一条从输入到结果的路径：
 
 1. 读入一行 ASCII 算式；数字可以用科学计数法；
-2. 支持 `+ - * /`、括号、优先级、一元负号；
+2. 支持 `+ - * / ^`、括号、优先级、一元负号（`^` 是 2026-12-09 加入的）；
 3. 必须消费完整个输入；
 4. 求值成功就显示结果，失败就给出明确的错误，并标出位置；
 5. 出错之后继续接受下一条输入；
@@ -80,7 +81,7 @@ Number(2) Star LParen Number(3) Plus Number(4) RParen Minus Number(5) Slash Numb
    2  (+)  5   2
       / \
      3   4
-   │ evaluate()        evaluator.cpp 语法树 → 数值（除以零、溢出）
+   │ evaluate()        evaluator.cpp 语法树 → 数值（除以零、定义域、溢出）
    ▼
  11.5 ──format_for_display()──► "= 11.5"
 ```
@@ -99,9 +100,9 @@ Number(2) Star LParen Number(3) Plus Number(4) RParen Minus Number(5) Slash Numb
 |---|---|---|
 | 一行的长度 | 1000 字节 | 内存和计算量没有边界 |
 | 括号和一元负号的嵌套 | 64 层 | 解析、求值、析构都是递归的，嵌套太深会耗尽栈空间，让程序崩溃 |
-| 运算符个数 | 256 个 | `1+1+…+1` 不需要括号，却会生成很深的左偏树，同样让递归变深 |
+| 运算符个数 | 256 个 | `1+1+…+1` 不需要括号，却会生成很深的左偏树，同样让递归变深；`2^2^…^2` 是右结合的，解析器每读一个 `^` 就多递归一层 |
 
-测试里专门检查了“刚好在上限”和“超过上限一点”两种情况，还检查了 10 万层括号只报错、不崩溃。
+测试里专门检查了“刚好在上限”和“超过上限一点”两种情况，还检查了 10 万层括号和 10 万个 `^` 都只报错、不崩溃。
 
 ### 3.4 保存与恢复
 
@@ -334,44 +335,49 @@ terminal.cpp:    raw mode, signals, waiting for input, the window's width; Termi
 
 ### 4.1 错误类型：[error.hpp](../libs/expr/include/calc/expr/error.hpp)
 
-- [error.hpp:34](../libs/expr/include/calc/expr/error.hpp#L34)：`Result<T>` 就是 `std::expected<T, Error>`。
-- [error.hpp:37](../libs/expr/include/calc/expr/error.hpp#L37)：`fail(...)` 用来写 `return fail(ErrorKind::Syntax, "...", span);`，比每次手写 `std::unexpected(Error{...})` 短。
+- [error.hpp:17](../libs/expr/include/calc/expr/error.hpp#L17)：错误的种类。`Domain`（定义域：没有实数结果，例如 `(-8)^(1/3)`）是第 5 步加入的。
+- [error.hpp:35](../libs/expr/include/calc/expr/error.hpp#L35)：`Result<T>` 就是 `std::expected<T, Error>`。
+- [error.hpp:38](../libs/expr/include/calc/expr/error.hpp#L38)：`fail(...)` 用来写 `return fail(ErrorKind::Syntax, "...", span);`，比每次手写 `std::unexpected(Error{...})` 短。
 
 ### 4.2 Lexer：把文字切成记号
 
-- [lexer.cpp:96](../libs/expr/src/lexer.cpp#L96) `tokenize()`：从左到右扫描。空格和制表符跳过；数字交给 `read_number()`；`+ - * / ( )` 各成一个记号；其他字符都报错，并且标出整段相同类型的字符（例如整个单词 `junk`）。
-- [lexer.cpp:40](../libs/expr/src/lexer.cpp#L40) `read_number()`：读一个数字。重点看两处：
-  - [lexer.cpp:64](../libs/expr/src/lexer.cpp#L64)：**规则 R4**。数字后面紧跟的 `e` 或 `E` 一律当作指数开始，后面没有数字就报错。对所有数字一视同仁，所以 `1e` 和 `2e` 都是错误，v0.1 文档里“`2e` 合法、`1e` 报错”的矛盾不会出现。
-  - [lexer.cpp:82](../libs/expr/src/lexer.cpp#L82)：**规则 N2**。数字转成 `double` 后，变成无穷大、落进次正规数范围，或者有非零数字却变成 0，都报“超出范围”。
+- [lexer.cpp:98](../libs/expr/src/lexer.cpp#L98) `tokenize()`：从左到右扫描。空格和制表符跳过；数字交给 `read_number()`；`+ - * / ^ ( )` 各成一个记号；其他字符都报错，并且标出整段相同类型的字符（例如整个单词 `junk`）。
+- [lexer.cpp:42](../libs/expr/src/lexer.cpp#L42) `read_number()`：读一个数字。重点看两处：
+  - [lexer.cpp:66](../libs/expr/src/lexer.cpp#L66)：**规则 R4**。数字后面紧跟的 `e` 或 `E` 一律当作指数开始，后面没有数字就报错。对所有数字一视同仁，所以 `1e` 和 `2e` 都是错误，v0.1 文档里“`2e` 合法、`1e` 报错”的矛盾不会出现。
+  - [lexer.cpp:84](../libs/expr/src/lexer.cpp#L84)：**规则 N2**。数字转成 `double` 后，变成无穷大、落进次正规数范围，或者有非零数字却变成 0，都报“超出范围”。
 - 数字文本怎样变成 `double`：[decimal.cpp:15](../libs/expr/src/decimal.cpp#L15) 用 `std::strtod`。它会四舍五入到最近的 `double`。它受 locale 影响，但程序从不调用 `setlocale`，所以小数点一直是 `.`（02 文档 D1 说明了为什么不用 `std::from_chars`）。
 
 ### 4.3 Pratt 解析器：优先级和结合性
 
 这是本轮最值得仔细理解的代码。
 
-- [parser.cpp:19](../libs/expr/src/parser.cpp#L19) 和 [parser.cpp:24](../libs/expr/src/parser.cpp#L24)：每个中缀运算符有一对“绑定力”。`+ -` 是 10/11，`* /` 是 20/21。数字越大，运算符把两边的操作数抓得越紧。
-- [parser.cpp:85](../libs/expr/src/parser.cpp#L85) `parse_expression(min_power)`：
+- [parser.cpp:19](../libs/expr/src/parser.cpp#L19) 和 [parser.cpp:24](../libs/expr/src/parser.cpp#L24)：每个中缀运算符有一对“绑定力”。`+ -` 是 10/11，`* /` 是 20/21，`^` 是 40/39。数字越大，运算符把两边的操作数抓得越紧。
+- [parser.cpp:89](../libs/expr/src/parser.cpp#L89) `parse_expression(min_power)`：
   1. 先读一个操作数（`parse_operand()`）；
   2. 然后循环：看下一个记号是不是中缀运算符，并且它左边的绑定力不小于 `min_power`；
   3. 是的话，就用它右边的绑定力递归读右操作数，把两边组合成一个节点，继续循环；
   4. 不是的话就停下，把已经组合好的树交还给调用者。
 - 用 `1+2*3` 走一遍：读到 `1`；看到 `+`（左 10 ≥ 0），用 11 去读右边；读到 `2`，看到 `*`（左 20 ≥ 11），用 21 读右边得到 `3`，组合成 `2*3`；回到外层，组合成 `1+(2*3)`。
 - 再看 `1-2-3`：读到 `1`，看到 `-`，用 11 读右边；读到 `2` 后又看到 `-`，它的左绑定力 10 < 11，所以内层停下，只交回 `2`；外层先组合 `1-2`，再处理第二个 `-`，得到 `(1-2)-3`。这就是“左边 < 右边”让运算符左结合的原因。
-- [parser.cpp:39](../libs/expr/src/parser.cpp#L39)：一元负号用 30 读它的操作数，所以 `-2*3` 是 `(-2)*3`。以后加入 `^` 时用 40/39，`-2^2` 就会是 `-(2^2)`。
-- [parser.cpp:107](../libs/expr/src/parser.cpp#L107) `parse_operand()`：处理数字、一元负号、括号。括号里面用 `parse_expression(0)` 读一个完整的表达式，然后必须看到 `)`；到了输入末尾还没看到，就报错，并指向没有配对的 `(`（[parser.cpp:136](../libs/expr/src/parser.cpp#L136)）。其他记号出现在这里，说明缺了一个数字（`*2`、`()`、`1+`）。
+- 最后看 `2^3^2`：读到 `2`，看到 `^`（左 40 ≥ 0），用 39 读右边；读到 `3` 后又看到 `^`，它的左绑定力 40 ≥ 39，所以内层不停，先组合 `3^2` 再交回；外层得到 `2^(3^2)` = 512。“左边 > 右边”让 `^` 右结合。
+- [parser.cpp:41](../libs/expr/src/parser.cpp#L41)：一元负号用 30 读它的操作数。`*` 的左绑定力 20 < 30，所以 `-2*3` 是 `(-2)*3`；`^` 的 40 ≥ 30，所以 `-2^2` 是 `-(2^2)` = −4。`2^-3` 也能解析：`^` 右边的操作数以 `-` 开头，就是一个一元负号，得到 `2^(-3)`。
+- [parser.cpp:111](../libs/expr/src/parser.cpp#L111) `parse_operand()`：处理数字、一元负号、括号。括号里面用 `parse_expression(0)` 读一个完整的表达式，然后必须看到 `)`；到了输入末尾还没看到，就报错，并指向没有配对的 `(`（[parser.cpp:140](../libs/expr/src/parser.cpp#L140)）。其他记号出现在这里，说明缺了一个数字（`*2`、`^2`、`()`、`1+`）。
+- 加入 `^` 时，解析器只改了三处：[parser.cpp:32](../libs/expr/src/parser.cpp#L32) 的绑定力 40/39，[parser.cpp:51](../libs/expr/src/parser.cpp#L51) 对应的节点种类 `Power`，[parser.cpp:155](../libs/expr/src/parser.cpp#L155) 开头是 `^` 时报缺少数字（`^2`）。`parse_expression()` 的循环一行没改。
 
 ### 4.4 完整消费输入和两个计数器
 
-- [parser.cpp:65](../libs/expr/src/parser.cpp#L65)：**规则 S3**。解析完一个表达式后，下一个记号必须是 End，否则报错。`1 2`、`(1+2)3` 就是在这里被拒绝的。[parser.cpp:160](../libs/expr/src/parser.cpp#L160) 决定报“多余的 `)`”还是“缺少运算符”。
-- [parser.cpp:172](../libs/expr/src/parser.cpp#L172) `count_operator()` 和 [parser.cpp:182](../libs/expr/src/parser.cpp#L182) `enter_nesting()`：每遇到一个运算符或一层嵌套就加一，超过上限就返回 `Limit` 错误。因为在递归之前检查，所以再深的输入也只会报错，不会耗尽栈空间。
+- [parser.cpp:69](../libs/expr/src/parser.cpp#L69)：**规则 S3**。解析完一个表达式后，下一个记号必须是 End，否则报错。`1 2`、`(1+2)3` 就是在这里被拒绝的。[parser.cpp:165](../libs/expr/src/parser.cpp#L165) 决定报“多余的 `)`”还是“缺少运算符”。
+- [parser.cpp:177](../libs/expr/src/parser.cpp#L177) `count_operator()` 和 [parser.cpp:187](../libs/expr/src/parser.cpp#L187) `enter_nesting()`：每遇到一个运算符或一层嵌套就加一，超过上限就返回 `Limit` 错误。因为在递归之前检查，所以再深的输入也只会报错，不会耗尽栈空间。
 
 ### 4.5 求值器
 
-- [evaluator.cpp:11](../libs/expr/src/evaluator.cpp#L11) `evaluate()`：对节点种类做 `switch`，递归地算左右两边。
-- [evaluator.cpp:41](../libs/expr/src/evaluator.cpp#L41)：除数为 0（包括 `0/0`）报错，位置指向除数。
-- [evaluator.cpp:48](../libs/expr/src/evaluator.cpp#L48)：两个操作数都是有限数，`0/0` 也已经排除，所以结果不是有限数只能是溢出。
-- [evaluator.cpp:52](../libs/expr/src/evaluator.cpp#L52)：`-0` 一律换成 `0`（规则 N6）。
-- [evaluator.cpp:58](../libs/expr/src/evaluator.cpp#L58) `evaluate_text()`：检查长度 → 解析 → 求值，整条流程的入口。
+- [evaluator.cpp:29](../libs/expr/src/evaluator.cpp#L29) `evaluate()`：对节点种类做 `switch`，递归地算左右两边。
+- [evaluator.cpp:60](../libs/expr/src/evaluator.cpp#L60)：除数为 0（包括 `0/0`）报错，位置指向除数。
+- [evaluator.cpp:14](../libs/expr/src/evaluator.cpp#L14) `power()`：乘方先做两项检查，再交给 `std::pow`。`0` 的负数次幂报除以零（N8）；负底数配上不是整数的指数报定义域错误（N7），判断用 `std::trunc(exponent) != exponent`，只看这个 `double` 本身，所以 `1/3` 不行、`2/2` 可以。这两种情况 `std::pow` 会返回无穷大或 NaN [公认]，不先检查的话都会被当成溢出（§5 故意去掉检查时看到的）。`0^0` 由 `std::pow` 算出 1。
+- [evaluator.cpp:65](../libs/expr/src/evaluator.cpp#L65)：乘方出错时，标出的是整个乘方（`node.span`），例如 `(-8)^(1/3)` 的全部：毛病出在底数和指数的搭配上，单看哪一边都没有错。除以零则只标出除数。
+- [evaluator.cpp:72](../libs/expr/src/evaluator.cpp#L72)：两个操作数都是有限数，没有结果的几种情况（`0/0`、`0^-1`、`(-8)^0.5`）也已经排除，所以结果不是有限数只能是溢出，例如 `10^400`。结果太小时得到 0 或次正规数，不报错（N5），例如 `10^-400` 得 0。
+- [evaluator.cpp:78](../libs/expr/src/evaluator.cpp#L78)：`-0` 一律换成 `0`（规则 N6）。
+- [evaluator.cpp:84](../libs/expr/src/evaluator.cpp#L84) `evaluate_text()`：检查长度 → 解析 → 求值，整条流程的入口。
 
 ### 4.6 数字的两种文本形式
 
@@ -380,15 +386,15 @@ terminal.cpp:    raw mode, signals, waiting for input, the window's width; Termi
 
 ### 4.7 REPL
 
-- [repl.cpp:42](../apps/cli/repl.cpp#L42) `StreamLines`：REPL 从 `LineSource` 取一行（[repl.cpp:249](../apps/cli/repl.cpp#L249)），不管这一行从哪里来。`StreamLines` 用 `read_line()` 从文件或管道读；另一个实现 `TerminalLines` 带行编辑（§4.12）。
-- [repl.cpp:202](../apps/cli/repl.cpp#L202) `read_line()`：一个字符一个字符地读，最多保存 1000 字节，超出的部分只计数。这样即使有人粘贴一行几百万字符的文本，内存占用也有上限。行尾的 `\r` 会被去掉。
-- [repl.cpp:254](../apps/cli/repl.cpp#L254)：带 `--echo` 运行时（`Options::echo_input`），读到一行就先在 `> ` 后面印出来，这样输入来自文件或管道时，输出读起来就和在终端里输入一样；transcript 测试靠它把输入印在读到它的位置（§5）。超长的行只印出保存下来的前 1000 字节。在终端里，终端自己会显示输入，所以 `--echo` 不起作用。
-- [repl.cpp:256](../apps/cli/repl.cpp#L256)：先检查长度。超长的行没有被完整保存，所以只报告长度，不回显内容。
-- [repl.cpp:268](../apps/cli/repl.cpp#L268)：算式交给 `session.calculate()`，求值、记入历史、保存都在里面完成。REPL 只负责打印：出错时（[repl.cpp:270](../apps/cli/repl.cpp#L270)）打印错误和标记，然后循环继续读下一行，这就是“出错后继续接受输入”；保存失败时（[repl.cpp:274](../apps/cli/repl.cpp#L274)）在结果后面加一行警告。
-- [repl.cpp:222](../apps/cli/repl.cpp#L222) `error_marker()`：在错误位置下方画 `^`。前面的制表符原样复制，这样在终端里能对齐。
-- [repl.cpp:69](../apps/cli/repl.cpp#L69) `print_session_status()`：启动时说明存档的情况：存档的位置不是普通文件时，只说明这一点（[repl.cpp:72](../apps/cli/repl.cpp#L72)，§3.6）；否则先说明能不能写入（不能写入时说明原因，§3.5），再说新建、恢复了几条，或者损坏的原因和两种恢复办法。路径都经过 `display_path()`，主目录写成 `~`（§4.11）。
-- [repl.cpp:151](../apps/cli/repl.cpp#L151) `recover_or_reset()`：`:recover` 和 `:reset`。存档的位置不是普通文件时（[repl.cpp:153](../apps/cli/repl.cpp#L153)）、没有写权限时（[repl.cpp:160](../apps/cli/repl.cpp#L160)）和存档没有损坏时只报错，什么也不做。
-- [repl.cpp:115](../apps/cli/repl.cpp#L115) `print_unsaved()`：退出时（[repl.cpp:281](../apps/cli/repl.cpp#L281)）如果本次运行有计算没有写进文件，说明有几条，以及原因：存档的位置不是普通文件、另一个程序在用、没有写权限、存档损坏，或者保存失败。
+- [repl.cpp:43](../apps/cli/repl.cpp#L43) `StreamLines`：REPL 从 `LineSource` 取一行（[repl.cpp:250](../apps/cli/repl.cpp#L250)），不管这一行从哪里来。`StreamLines` 用 `read_line()` 从文件或管道读；另一个实现 `TerminalLines` 带行编辑（§4.12）。
+- [repl.cpp:203](../apps/cli/repl.cpp#L203) `read_line()`：一个字符一个字符地读，最多保存 1000 字节，超出的部分只计数。这样即使有人粘贴一行几百万字符的文本，内存占用也有上限。行尾的 `\r` 会被去掉。
+- [repl.cpp:255](../apps/cli/repl.cpp#L255)：带 `--echo` 运行时（`Options::echo_input`），读到一行就先在 `> ` 后面印出来，这样输入来自文件或管道时，输出读起来就和在终端里输入一样；transcript 测试靠它把输入印在读到它的位置（§5）。超长的行只印出保存下来的前 1000 字节。在终端里，终端自己会显示输入，所以 `--echo` 不起作用。
+- [repl.cpp:257](../apps/cli/repl.cpp#L257)：先检查长度。超长的行没有被完整保存，所以只报告长度，不回显内容。
+- [repl.cpp:269](../apps/cli/repl.cpp#L269)：算式交给 `session.calculate()`，求值、记入历史、保存都在里面完成。REPL 只负责打印：出错时（[repl.cpp:271](../apps/cli/repl.cpp#L271)）打印错误和标记，然后循环继续读下一行，这就是“出错后继续接受输入”；保存失败时（[repl.cpp:275](../apps/cli/repl.cpp#L275)）在结果后面加一行警告。
+- [repl.cpp:223](../apps/cli/repl.cpp#L223) `error_marker()`：在错误位置下方画 `^`。前面的制表符原样复制，这样在终端里能对齐。
+- [repl.cpp:70](../apps/cli/repl.cpp#L70) `print_session_status()`：启动时说明存档的情况：存档的位置不是普通文件时，只说明这一点（[repl.cpp:73](../apps/cli/repl.cpp#L73)，§3.6）；否则先说明能不能写入（不能写入时说明原因，§3.5），再说新建、恢复了几条，或者损坏的原因和两种恢复办法。路径都经过 `display_path()`，主目录写成 `~`（§4.11）。
+- [repl.cpp:152](../apps/cli/repl.cpp#L152) `recover_or_reset()`：`:recover` 和 `:reset`。存档的位置不是普通文件时（[repl.cpp:154](../apps/cli/repl.cpp#L154)）、没有写权限时（[repl.cpp:161](../apps/cli/repl.cpp#L161)）和存档没有损坏时只报错，什么也不做。
+- [repl.cpp:116](../apps/cli/repl.cpp#L116) `print_unsaved()`：退出时（[repl.cpp:282](../apps/cli/repl.cpp#L282)）如果本次运行有计算没有写进文件，说明有几条，以及原因：存档的位置不是普通文件、另一个程序在用、没有写权限、存档损坏，或者保存失败。
 
 ### 4.8 存档格式：[session_file.cpp](../libs/session/src/session_file.cpp) 和 [crc32.cpp](../libs/session/src/crc32.cpp)
 
@@ -452,14 +458,14 @@ terminal.cpp:    raw mode, signals, waiting for input, the window's width; Termi
 
 | 测试 | 内容 |
 |---|---|
-| [tests/expr_tests.cpp](../tests/expr_tests.cpp) | R1–R5、R9、S1–S5、N2–N6 的每一条规则；三个上限的边界值；显示格式；精确格式的往返 |
+| [tests/expr_tests.cpp](../tests/expr_tests.cpp) | R1–R5、R9、S1–S5、N2–N8 的每一条规则，乘方（2026-12-09 加入）的结合性、错误、溢出和下溢也在内；三个上限的边界值，包括 `^` 的长链；显示格式；精确格式的往返 |
 | [tests/repl_tests.cpp](../tests/repl_tests.cpp) | 出错后继续、命令、空行、超长行、`read_line` 的边界、错误标记的对齐；重启后的 `:history`、损坏存档的提示和 `:recover`、保存失败时结果后面和退出时的提示；另一个程序在用存档时的警告、被拒绝的 `:recover` 和 `:reset`、退出时的提示；拿不到写权限时的提示；`--session` 指向文件夹时的警告、被拒绝的 `:reset` 和 `:recover`、退出时的提示，以及文件夹没有被改名；启动、恢复和 `:recover` 的提示里把主目录写成 `~` |
 | [tests/session_path_tests.cpp](../tests/session_path_tests.cpp) | 默认存档的位置：`HOME` 末尾有没有 `/`；`XDG_DATA_HOME` 是绝对路径（这时不需要 `HOME`）或相对路径（被忽略）；没有可用的 `HOME` 时的错误。`~` 的写法：主目录里面的路径、主目录本身、`HOME` 末尾带 `/`；不在主目录里面的 `/Users/meg`、主目录外的路径、相对路径，以及 `HOME` 为空、为 `/`、为相对路径时都照原样写 |
 | [tests/session_tests.cpp](../tests/session_tests.cpp) | CRC-32 的公认校验值；存档格式（版本 2）；结果的精确往返；版本 2 不重新计算算式；版本 2 的 20 种损坏和版本 1 的 7 种损坏各自报出的问题和留下的记录数；版本 1 的存档照常恢复，下一次保存（或 `:recover`）写成版本 2；保存和重启恢复；100 条上限；损坏的文件不被改动；`:recover`、`:reset` 和备份编号；读不了的文件；保存失败；残留的 `.tmp`；锁（同时只能有一个持有者、移动后仍然持有、析构时释放、锁文件保留）；第二个会话只读，但照样读入历史；两个会话不会静默丢失记录（双窗口问题在一个进程里的版本）；只读时不能 `:recover`、`:reset`；第一个会话结束后，下一个可以保存；建不了锁文件时只读；存档的位置不是普通文件（文件夹、指向文件夹的符号链接、命名管道）时不加锁、不读写、不改名，`:recover` 和 `:reset` 被拒绝；损坏的存档在启动后被换成文件夹时，`:reset` 不改名 |
 | [tests/line_editor_tests.cpp](../tests/line_editor_tests.cpp) | 行编辑中不用终端的部分（2026-12-08 加入）：按键的字节（方向键的各种写法、不认识的和太长的序列、单独的 Esc、Alt 加字母、残缺和不合法的 UTF-8）；字符的宽度和边界（组合符号、汉字、全角符号）；编辑时不会拆开 `π` 和汉字；Enter、Ctrl-C、Ctrl-D；↑ 能翻到的行（出错的行和命令也记；空行、Ctrl-C 放弃的行、超长的行、重复的行不记；1000 行的上限）；改了一半的旧行；1000 字节的上限和响铃。显示用模拟的终端屏幕（[tests/screen.hpp](../tests/screen.hpp)）检查：10 列窗口里的换行、汉字的换行、刚好写满一行、`^C`、一次粘贴好几行；还有一个不用终端的 U4.5（80 列，每按一次键都检查光标，并确认从不输出 `ESC [ 0`） |
 | [tests/two_programs.cpp](../tests/two_programs.cpp) | 同时运行两个真实的 `calc`，模拟两个终端窗口：A 计算 `1+1` 后保持打开；B 打开同一份存档，计算 `2+2`，试 `:recover` 和 `:reset`，然后退出；A 计算 `3+3` 后退出。检查 `2+2` 要么还在文件里，要么 B 说了它没有保存；再检查 B 的警告和文件的内容；最后再启动一次 B，确认它恢复了 A 的记录，并且能正常保存。它用 `popen()` 让 A 一直运行，所以只能在 POSIX 系统上运行 |
 | [tests/line_editing_test.cpp](../tests/line_editing_test.cpp) | 在伪终端（pty）里运行真实的 `calc`，像终端一样把按键的字节送进去，用同一个模拟的屏幕检查显示（2026-12-08 加入）：U4.1–U4.5（U4.4 还检查退出后终端的设置和启动前相同，再打 `abc` 终端会回显）；一次粘贴 70 行（341 字节，比一次读的 256 字节多），每一行都算出来；被 SIGTERM、SIGHUP 结束时终端的设置恢复，退出状态表明是同一个信号；`TERM=dumb` 时、输入来自管道时（U4.6）、输出到文件时没有行编辑，也没有控制字符。只能在 POSIX 系统上运行 |
-| [tests/transcripts/](../tests/transcripts/) 和 [tests/transcript_test.cpp](../tests/transcript_test.cpp) | transcript 测试（2026-12-08 加入）：每个文件是一段终端记录，写着几条命令和终端会显示的全部内容；`transcript_test` 在一个空文件夹里运行这些命令（`calc` 带 `--echo`），逐字比对。首个闭环的手动检查 L1–L12、U1.1、第 2 步的 U2.1–U2.4（读版本 1 的存档、截断的存档不被改动、`:recover` 留下完整的行、改了一个数字的行被校验和发现）和第 3 步的 U3.2–U3.4（在别的文件夹运行用的是同一份存档；`--session` 仍然能换文件；旧的 `calc-session.txt` 不被搬走，按 README 的两条命令能移过去）、第 4 步的 U4.6（输入来自管道时和以前一样）都写成了这种测试，格式见 `docs/tests.md` |
+| [tests/transcripts/](../tests/transcripts/) 和 [tests/transcript_test.cpp](../tests/transcript_test.cpp) | transcript 测试（2026-12-08 加入）：每个文件是一段终端记录，写着几条命令和终端会显示的全部内容；`transcript_test` 在一个空文件夹里运行这些命令（`calc` 带 `--echo`），逐字比对。首个闭环的手动检查 L1–L12、U1.1、第 2 步的 U2.1–U2.4（读版本 1 的存档、截断的存档不被改动、`:recover` 留下完整的行、改了一个数字的行被校验和发现）和第 3 步的 U3.2–U3.4（在别的文件夹运行用的是同一份存档；`--session` 仍然能换文件；旧的 `calc-session.txt` 不被搬走，按 README 的两条命令能移过去）、第 4 步的 U4.6（输入来自管道时和以前一样）和第 5 步的 U5.1、U5.3–U5.5（乘方的结合性，负底数，`0` 的负数次幂、`0^0`、溢出和下溢，重启后恢复含 `^` 的算式）都写成了这种测试，格式见 `docs/tests.md` |
 | [tests/cli_smoke.cmake](../tests/cli_smoke.cmake) | 启动真实的 `calc` 程序：用管道输入一组算式，检查输出和退出码；检查存档的内容（版本 2，带校验和），再启动一次检查 `:history`；损坏的存档（版本 1）在运行后一字不差，`:recover` 后备份和原文件相同、新存档是版本 2，再启动时恢复；`--session` 指向文件夹时，文件夹里的文件不变，旁边没有 `.damaged-1` 和 `.lock`；默认存档在 `HOME` 下的 `.local/share/calc/session.txt`，当前文件夹里没有 `calc-session.txt`；设置了 `XDG_DATA_HOME` 时存档在它下面；没有 `HOME` 时以状态 2 退出，`--session` 照样能用；存档的文件夹建不成时说明原因，只计算、不保存 |
 
 用到真实文件的测试，都在系统临时目录里建一个新文件夹（[tests/test_files.hpp](../tests/test_files.hpp) 的 `TempDir`），测试结束时删掉；`cli_smoke`、`two_programs` 和 `line_editing` 分别在 `build/<预设>/tests/cli_smoke/`、`build/<预设>/tests/two_programs/` 和 `build/<预设>/tests/line_editing/` 里运行，每个 transcript 测试在 `build/<预设>/tests/transcripts/<文件名>/` 里运行。transcript 测试、`cli_smoke` 和 `line_editing` 把 `HOME` 设成它们自己的文件夹，并清除 `XDG_DATA_HOME`；`two_programs` 和单元测试总是指定存档的路径。所以没有一个测试会读写你真正的存档。
@@ -484,11 +490,16 @@ CTest 里的测试：`unit_tests`（整个 Catch2 测试程序）、`two_program
 - 从原始模式切换回正常模式时，内核在 `c_lflag` 里设置了 `PENDIN`（“有输入等待重新显示”，macOS 的 `termios.h` 把它注明为状态）。所以比较终端的设置时，不比较 `PENDIN` 和 `FLUSHO` 这两个状态位，其他设置必须和启动前完全相同。
 - 测试只发 SIGTERM 和 SIGHUP，不发 SIGSEGV、SIGABRT 这类默认会生成 core 文件的信号：macOS 会为这样结束的程序在主目录的 `~/Library/Logs/DiagnosticReports` 里写一份报告，而测试不能碰真正的主目录。这 9 种信号用的是同一个处理函数。
 
+2026-12-09 加入乘方之后，做了四次故意改坏的检查（CTest 一共 29 个测试）：(1) `^` 的绑定力改成 39/40，变成左结合：`unit_tests` 和 2 个 transcript（U5.1、U5.5）失败；(2) 一元负号的绑定力改成 50，比 `^` 结合得紧：`unit_tests` 和 U5.1 的 transcript 失败；(3) 去掉负底数的检查：`unit_tests` 和 U5.3 的 transcript 失败，`(-8)^(1/3)` 报成了溢出；(4) 去掉 `0` 的负数次幂的检查：`unit_tests` 和 U5.4 的 transcript 失败，`0^-1` 也报成了溢出。每次改回后全部通过。
+
 ## 6. 已知限制和未验证事项
 
 - **Linux 和 GCC 没有在本机验证**：只由 CI 验证。2026-12-04，提交 a856d67 在 Ubuntu（GCC 15.2.0）上的构建和测试、ASan + UBSan 测试都通过 [已验证，CI 日志]。
 - **本机 ASan**（2026-12-07 已解决）：安装 Command Line Tools 27.2（Apple clang 21）之后，`asan` 预设从零配置、构建，3 个测试全部通过 [已验证]。以前的情况：用 `asan` 预设（Apple clang 17）构建成功；直接运行 `build/asan/tests/calc_tests`，限时 30 秒，被强制结束，没有任何输出。这和 01 文档 §1 的观察一致，原因未确定。加入存档功能后，又运行了 ASan 版的 `calc` 程序本身（输入 `1+2*3`，限时 20 秒），同样没有任何输出，被强制结束（退出码 142），所以问题不只出在 Catch2 测试程序上。最初用 `catch_discover_tests` 时，构建过程会运行这个 ASan 测试程序来列出测试用例，它同样不结束，导致构建卡住（240 秒后被强制停止）；所以改成把整个测试程序登记为一个 CTest 测试，这样构建不再运行它，`ctest` 也有 120 秒的时间限制。
 - 计算结果下溢时可能得到次正规数，显示的 10 位数字可能超过它实际的精度（01 文档 N5）。
+- `^` 用 `std::pow` 计算。C++ 标准不要求 `pow` 给出最接近真值的 `double`，所以同一个乘方在 macOS 和 Linux 上的结果可能差最后一位二进制 [公认]。显示只有 10 位有效数字，一般看不出这个差别。
+- `2^3^2` 本程序得 512（数学惯例，05 文档决定 4）；TI-84 可能从左往右算，得 64 [待核实，U5.2]。
+- 负底数的错误还没有“改用 `cbrt` 或 `root`”的提示（N7），第 6 步加入这两个函数时再加。
 - 错误信息是英文的。
 - “一份存档只允许一个程序写入”（§3.5）有这些限制：
   - 只支持 macOS 和 Linux：锁用的是 POSIX `flock`，在 Windows 上编译会直接报错。

@@ -1,4 +1,4 @@
-// Tests for calc_expr: rules R1-R9, S1-S5 and N1-N6 in docs/01-requirements.md, section 3.
+// Tests for calc_expr: rules R1-R9, S1-S5 and N1-N8 in docs/01-requirements.md, section 3.
 
 #include <catch2/catch_test_macros.hpp>
 #include <cfloat>
@@ -153,7 +153,6 @@ TEST_CASE("Characters outside the grammar are rejected (R1)") {
         "3",
         ErrorKind::Syntax, "Only ASCII characters are accepted (use * to multiply and / to divide)",
         1, 3);
-    check_error("2^3", ErrorKind::Syntax, "Powers (^) are not supported yet", 1, 2);
     check_error("1$", ErrorKind::Syntax, "Unexpected character '$'", 1, 2);
     check_error("1\x01", ErrorKind::Syntax, "Unexpected control character (code 1)", 1, 2);
 }
@@ -187,6 +186,67 @@ TEST_CASE("Results may underflow gradually (N5)") {
     const double tiny = value_of("1e-300*1e-10");
     CHECK(tiny > 0);
     CHECK(tiny < DBL_MIN);
+}
+
+TEST_CASE("^ is right-associative and binds tighter than unary minus (S1, S2)") {
+    CHECK(tree_of("2^3^2") == "(2 ^ (3 ^ 2))");
+    CHECK(tree_of("(2^3)^2") == "((2 ^ 3) ^ 2)");
+    CHECK(tree_of("-2^2") == "(-(2 ^ 2))");
+    CHECK(tree_of("2^-3") == "(2 ^ (-3))");
+    CHECK(tree_of("(-2)^3") == "((-2) ^ 3)");
+    CHECK(tree_of("-2^-2") == "(-(2 ^ (-2)))");
+    CHECK(tree_of("2^-3^2") == "(2 ^ (-(3 ^ 2)))");
+    CHECK(tree_of("2^3*4") == "((2 ^ 3) * 4)");
+    CHECK(tree_of("4*2^3") == "(4 * (2 ^ 3))");
+    CHECK(tree_of("1+2^3") == "(1 + (2 ^ 3))");
+    CHECK(value_of("2^3^2") == 512);
+    CHECK(value_of("(2^3)^2") == 64);
+    CHECK(value_of("-2^2") == -4);
+    CHECK(value_of("2^-3") == 0.125);
+    CHECK(value_of("(-2)^3") == -8);
+    CHECK(value_of("-2^-2") == -0.25);
+    CHECK(value_of("2^3*4") == 32);
+}
+
+TEST_CASE("Mistakes with ^ are syntax errors (S5)") {
+    check_error("^2", ErrorKind::Syntax, "Missing a number before '^'", 0, 1);
+    check_error("2+^3", ErrorKind::Syntax, "Missing a number before '^'", 2, 3);
+    check_error("2^^3", ErrorKind::Syntax, "Missing a number before '^'", 2, 3);
+    check_error("2^", ErrorKind::Syntax, "The expression is incomplete", 2, 2);
+}
+
+TEST_CASE("A negative base needs a whole-number exponent (N7)") {
+    constexpr std::string_view message =
+        "A negative number can only be raised to a whole-number power";
+    // The error marks the whole power.
+    check_error("(-8)^(1/3)", ErrorKind::Domain, message, 0, 10);
+    check_error("1+(-2)^0.5", ErrorKind::Domain, message, 2, 10);
+    check_error("(-8)^(-1/3)", ErrorKind::Domain, message, 0, 11);
+    // Only the exponent's value counts: 2/2 is exactly 1.
+    CHECK(value_of("(-8)^(2/2)") == -8);
+    CHECK(value_of("(-2)^2") == 4);
+    CHECK(value_of("(-2)^-1") == -0.5);
+    CHECK(value_of("(-1)^1e300") == 1);  // every double this large is a whole number
+}
+
+TEST_CASE("0 to a negative power is a division by zero, and 0^0 is 1 (N8)") {
+    check_error("0^-1", ErrorKind::DivideByZero, "Division by zero", 0, 4);
+    check_error("(1-1)^-0.5", ErrorKind::DivideByZero, "Division by zero", 0, 10);
+    CHECK(value_of("0^0") == 1);
+    CHECK(value_of("(1-1)^(2-2)") == 1);
+    CHECK(value_of("0^0.5") == 0);
+    CHECK(value_of("0^2") == 0);
+}
+
+TEST_CASE("Powers overflow and underflow like the other operators (N4, N5, N6)") {
+    check_error("10^400", ErrorKind::Overflow, "Overflow: the result is too large", 0, 6);
+    check_error("(-10)^401", ErrorKind::Overflow, "Overflow: the result is too large", 0, 9);
+    check_error("2^2^2^2^2", ErrorKind::Overflow, "Overflow: the result is too large", 0, 9);
+    CHECK(value_of("10^-400") == 0);
+    const double tiny = value_of("2^-1074");
+    CHECK(tiny > 0);
+    CHECK(tiny < DBL_MIN);
+    CHECK_FALSE(std::signbit(value_of("(-2)^-1101")));  // -0 becomes 0
 }
 
 TEST_CASE("Input length limit") {
@@ -226,6 +286,15 @@ TEST_CASE("Operator count limit") {
     const Error too_many = error_of(chain(kMaxOperators + 1, "+1"));
     CHECK(too_many.kind == ErrorKind::Limit);
     CHECK(too_many.message == "Too many operators: at most 256 in one expression");
+
+    // ^ is right-associative: each ^ is one more level of recursion in the parser, and the
+    // operator limit bounds that depth too.
+    CHECK(value_of(chain(kMaxOperators, "^1")) == 1);
+    CHECK(error_of(chain(kMaxOperators + 1, "^1")).kind == ErrorKind::Limit);
+    // Far beyond the limit: an error, not a crash. parse() skips the input length check.
+    const Result<NodePtr> very_long = parse(chain(100000, "^1"));
+    REQUIRE_FALSE(very_long.has_value());
+    CHECK(very_long.error().kind == ErrorKind::Limit);
 }
 
 TEST_CASE("Display format") {

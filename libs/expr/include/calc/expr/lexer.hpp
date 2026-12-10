@@ -7,7 +7,7 @@
 
 namespace calc::expr {
 
-enum class TokenKind { Number, Plus, Minus, Star, Slash, LParen, RParen, End };
+enum class TokenKind { Number, Plus, Minus, Star, Slash, Caret, LParen, RParen, End };
 
 struct Token {
     TokenKind kind;

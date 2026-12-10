@@ -26,6 +26,8 @@ std::optional<TokenKind> operator_kind(char c) {
             return TokenKind::Star;
         case '/':
             return TokenKind::Slash;
+        case '^':
+            return TokenKind::Caret;
         case '(':
             return TokenKind::LParen;
         case ')':
@@ -135,8 +137,6 @@ Result<std::vector<Token>> tokenize(std::string_view input) {
                         "Only ASCII characters are accepted (use * to multiply and / to divide)",
                         {pos, end});
         }
-        if (c == '^')
-            return fail(ErrorKind::Syntax, "Powers (^) are not supported yet", {pos, end});
         if (c == '.') return fail(ErrorKind::Syntax, "A number cannot be just '.'", {pos, end});
         if (is_control(c)) {
             return fail(ErrorKind::Syntax,

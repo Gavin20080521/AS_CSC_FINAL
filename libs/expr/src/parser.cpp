@@ -15,7 +15,7 @@ namespace {
 // A Pratt parser (decision D4 in docs/02-architecture.md). Each infix operator has a
 // binding power for its left side and its right side: the higher the number, the more
 // tightly the operator holds its operands. Using left < right makes it left-associative,
-// so 1-2-3 is (1-2)-3.
+// so 1-2-3 is (1-2)-3; left > right makes it right-associative, so 2^3^2 is 2^(3^2).
 struct BindingPower {
     int left;
     int right;
@@ -29,13 +29,15 @@ std::optional<BindingPower> infix_binding_power(TokenKind kind) {
         case TokenKind::Star:
         case TokenKind::Slash:
             return BindingPower{20, 21};
+        case TokenKind::Caret:
+            return BindingPower{40, 39};
         default:
             return std::nullopt;  // not an infix operator
     }
 }
 
-// The operand of a unary minus is parsed with this power, so -2*3 is (-2)*3. A future ^
-// with powers 40/39 will bind tighter, which makes -2^2 mean -(2^2).
+// The operand of a unary minus is parsed with this power, so -2*3 is (-2)*3. ^ binds
+// tighter (40), so -2^2 is -(2^2). 2^-3 works too: the - starts the operand after ^.
 constexpr int kUnaryMinusPower = 30;
 
 NodeKind binary_node_kind(TokenKind kind) {
@@ -46,8 +48,10 @@ NodeKind binary_node_kind(TokenKind kind) {
             return NodeKind::Subtract;
         case TokenKind::Star:
             return NodeKind::Multiply;
+        case TokenKind::Caret:
+            return NodeKind::Power;
         default:
-            return NodeKind::Divide;  // only called for + - * /
+            return NodeKind::Divide;  // only called for + - * / ^
     }
 }
 
@@ -148,7 +152,8 @@ class Parser {
                             token.span);
             case TokenKind::Star:
             case TokenKind::Slash:
-            case TokenKind::RParen:  // S5, e.g. "*2" or "()"
+            case TokenKind::Caret:
+            case TokenKind::RParen:  // S5, e.g. "*2", "^2" or "()"
                 return fail(ErrorKind::Syntax,
                             std::format("Missing a number before '{}'", text_of(token)),
                             token.span);

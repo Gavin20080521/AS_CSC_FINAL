@@ -48,6 +48,8 @@ std::string to_string(const Node& node) {
             return binary("*");
         case NodeKind::Divide:
             return binary("/");
+        case NodeKind::Power:
+            return binary("^");
     }
     return "?";  // not reached: the switch above handles every NodeKind
 }

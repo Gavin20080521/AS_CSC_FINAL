@@ -18,8 +18,9 @@ enum class ErrorKind {
     Syntax,        // the text is not a valid expression
     Limit,         // too long, nested too deeply, or too many operators
     OutOfRange,    // a number in the input is too large or too small for a double
-    DivideByZero,  // x / 0, including 0 / 0
+    DivideByZero,  // x / 0, including 0 / 0, and 0 to a negative power
     Overflow,      // finite numbers produced a result too large for a double
+    Domain,        // no real result, such as a negative number to the power 1/3
 };
 
 struct Error {

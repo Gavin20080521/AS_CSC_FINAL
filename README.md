@@ -4,13 +4,14 @@ A command-line calculator written in C++23. It started as an AS Computer Science
 project in November 2026; the goal now is simply a good calculator, built in stages toward a
 TI-84-style graphing calculator (see `docs/03-roadmap.md`).
 
-**Current state (2026-12-08): the first runnable loop.** The program reads arithmetic
+**Current state (2026-12-09): the first runnable loop, line editing and powers.** The program reads arithmetic
 expressions, evaluates them or explains what is wrong, and keeps going after an error.
 Successful calculations are saved in one session file for each user and restored the next
 time the program starts, a damaged save file is never overwritten, and only one program at a
-time can save to a file. `calc` can be installed so that it runs in any folder. The next steps
-are planned in `docs/05-development-plan.md`: line editing, then stage 1, a scientific home
-screen (powers, built-in functions, angle modes, `Ans` and variables).
+time can save to a file. `calc` can be installed so that it runs in any folder. In a terminal,
+the line can be edited with the arrow keys, and Up brings back earlier lines. Powers (`^`) are
+the first part of stage 1, a scientific home screen; the rest (built-in functions, angle
+modes, `Ans` and variables) is planned in `docs/05-development-plan.md`.
 
 ## Requirements
 
@@ -200,8 +201,10 @@ in the terminal, add `--session calc-session.txt`, as F5 does.
 
 - Numbers: `12`, `1.5`, `.5`, `1.`, and scientific notation such as `2.5e-3`. An `e` or `E`
   directly after a number always starts an exponent, so `2e` is an error.
-- Operators `+ - * /`, parentheses, and unary minus (`-2`, `--2`, `2*-3`). `*` and `/` are
-  done before `+` and `-`.
+- Operators `+ - * / ^`, parentheses, and unary minus (`-2`, `--2`, `2*-3`). `^` is done
+  first and from the right, as in mathematics: `2^3^2` is `2^(3^2)` = 512, and `-2^2` is
+  `-(2^2)` = -4. An exponent can start with a minus sign: `2^-3` = 0.125. Then `*` and `/`
+  are done, then `+` and `-`.
 - Every multiplication needs `*`: `2(3+4)` and `2x` are errors.
 - ASCII characters only.
 
@@ -215,8 +218,10 @@ in the terminal, add `--session calc-session.txt`, as F5 does.
 - Up and Down reach at most 1000 earlier lines. They are kept in memory only, not saved.
 - Line editing needs macOS or Linux. If calc is killed with `kill -9`, the terminal may stop
   showing what you type: type `reset` and press Enter.
-- Results are IEEE 754 doubles shown with up to 10 significant digits. Division by zero,
-  overflow and numbers outside the range of a double are reported as errors.
+- Results are IEEE 754 doubles shown with up to 10 significant digits. Division by zero
+  (including `0^-1`), overflow, a negative number to a power that is not a whole number
+  (`(-8)^(1/3)`), and numbers outside the range of a double are reported as errors. A result
+  too small for a double becomes 0 (`10^-400`). `0^0` is 1.
 - The save-file lock only stops other calc programs, not other programs such as text
   editors. It has not been tested on network drives. Opening the same file under another name
   (a symbolic or hard link) gets around it: the two names then become two separate files.
