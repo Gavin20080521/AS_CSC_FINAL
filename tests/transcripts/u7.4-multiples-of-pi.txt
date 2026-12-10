@@ -1,0 +1,23 @@
+# U7.4, the program's part: in radians, an x within its own rounding error of a multiple
+# of pi counts as exactly that multiple (N15). The double pi is 1.2e-16 less than pi, but
+# sin(pi) and cos(pi/2) are 0. Digits of pi typed by hand are a different number, so the
+# last sine is small but not 0. The TI-84's part of U7.4 is in docs/tests.md.
+$ calc --session u7.txt
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in 'u7.txt'.
+> :mode rad
+Angle mode: RAD (radians).
+> sin(pi)
+= 0
+> cos(pi/2)
+= 0
+> sin(1000*pi)
+= 0
+> cos(3*pi/2)
+= 0
+> tan(pi)
+= 0
+> sin(pi/2)
+= 1
+> sin(3.14159265358979)
+= 3.231089149e-15

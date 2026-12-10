@@ -17,6 +17,12 @@ constexpr BuiltinInfo kBuiltins[] = {
     {Builtin::Exp, "exp", 1, "exp(1)", 0},
     {Builtin::Ln, "ln", 1, "ln(2)", 0},
     {Builtin::Log, "log", 1, "log(100)", 0},
+    {Builtin::Sin, "sin", 1, "sin(pi/6)", 0},
+    {Builtin::Cos, "cos", 1, "cos(pi/3)", 0},
+    {Builtin::Tan, "tan", 1, "tan(pi/4)", 0},
+    {Builtin::Asin, "asin", 1, "asin(0.5)", 0},
+    {Builtin::Acos, "acos", 1, "acos(0.5)", 0},
+    {Builtin::Atan, "atan", 1, "atan(1)", 0},
 };
 
 char to_lower(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }

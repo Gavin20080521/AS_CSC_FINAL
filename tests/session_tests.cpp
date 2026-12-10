@@ -4,9 +4,11 @@
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
+#include <cmath>
 #include <cstddef>
 #include <filesystem>
 #include <format>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -19,6 +21,7 @@
 #include "test_files.hpp"
 
 using namespace calc::session;
+using calc::expr::AngleMode;
 using calc::testing::read_file;
 using calc::testing::TempDir;
 using calc::testing::write_file;
@@ -76,11 +79,11 @@ TEST_CASE("CRC-32: the published check values") {
 
 TEST_CASE("Session file: the format") {
     const std::vector<Entry> two = {{"1+2*3", 7}, {"(1+2)*3", 9}};
-    CHECK(to_text(two) == kTwoEntries);
-    CHECK(to_text({}) == "calc-session 2\nend 0\n");
+    CHECK(to_text(two, AngleMode::Radians) == kTwoEntries);
+    CHECK(to_text({}, AngleMode::Radians) == "calc-session 2\nend 0\n");
     // A checksum always has 8 digits, with zeros in front when needed.
     const std::vector<Entry> one = {{"4+4", 8}};
-    CHECK(to_text(one) == "calc-session 2\nentry\t8\t4+4\t0010870c\nend 1\n");
+    CHECK(to_text(one, AngleMode::Radians) == "calc-session 2\nentry\t8\t4+4\t0010870c\nend 1\n");
 
     const Parsed parsed = parse_text(kTwoEntries);
     CHECK_FALSE(parsed.problem.has_value());
@@ -96,7 +99,7 @@ TEST_CASE("Session file: results are read back exactly") {
         {"1e-300/1e10", 1e-300 / 1e10},  // a subnormal result (rule N5)
         {"2 *\t3", 6},                   // a tab inside the expression
     };
-    const std::string text = to_text(entries);
+    const std::string text = to_text(entries, AngleMode::Radians);
     CHECK(text.starts_with("calc-session 2\nentry\t0.30000000000000004\t0.1+0.2\t"));
     const Parsed parsed = parse_text(text);
     CHECK_FALSE(parsed.problem.has_value());
@@ -113,6 +116,65 @@ TEST_CASE("Session file: version 2 does not calculate again") {
     CHECK_FALSE(parsed.problem.has_value());
     const std::vector<Entry> expected = {{"(1+2)*3", 8}, {"2^3", 8}};
     CHECK(parsed.entries == expected);
+}
+
+TEST_CASE("Session file: the angle mode line, written only for degrees") {
+    const std::vector<Entry> one = {{"sin(30)", 0.5}};
+    // Radians, the default, writes the file as before the angle mode existed.
+    CHECK(to_text(one, AngleMode::Radians) ==
+          "calc-session 2\nentry\t0.5\tsin(30)\t78bf7c8f\nend 1\n");
+    const std::string degrees = to_text(one, AngleMode::Degrees);
+    CHECK(degrees ==
+          "calc-session 2\nmode\tangle\tdeg\t22dbea6f\nentry\t0.5\tsin(30)\t78bf7c8f\nend 2\n");
+    CHECK(to_text({}, AngleMode::Degrees) == "calc-session 2\nmode\tangle\tdeg\t22dbea6f\nend 1\n");
+
+    Parsed parsed = parse_text(degrees);
+    CHECK_FALSE(parsed.problem.has_value());
+    CHECK(parsed.angle_mode == AngleMode::Degrees);
+    CHECK(parsed.entries == one);
+    // No mode line: radians. Version 1 files never have one.
+    CHECK(parse_text(kTwoEntries).angle_mode == AngleMode::Radians);
+    CHECK(parse_text(kVersion1).angle_mode == AngleMode::Radians);
+    // calc never writes "rad", but reads it, and the mode line may come after entries.
+    parsed = parse_text("calc-session 2\n" + line("entry\t7\t1+2*3") + line("mode\tangle\trad") +
+                        "end 2\n");
+    CHECK_FALSE(parsed.problem.has_value());
+    CHECK(parsed.angle_mode == AngleMode::Radians);
+    CHECK(parsed.entries.size() == 1);
+}
+
+TEST_CASE("Session file: a wrong mode line is damage, but a good one is still used") {
+    const std::string seven = line("entry\t7\t1+2*3");
+    const std::string deg = line("mode\tangle\tdeg");
+    check_damage({
+        {"calc-session 2\n" + deg + deg + seven + "end 3\n",
+         "line 3: the angle mode is given twice", 1},
+        {"calc-session 2\n" + deg + line("mode\tangle\trad") + "end 2\n",
+         "line 3: the angle mode is given twice", 0},
+        {"calc-session 2\n" + line("mode\tangle\tgrad") + seven + "end 2\n",
+         "line 2: unknown angle mode 'grad'", 1},
+        {"calc-session 2\n" + line("mode\tangle") + "end 1\n", "line 2: unknown angle mode ''", 0},
+        {"calc-session 2\n" + line("mode\tunit\tdeg") + "end 1\n", "line 2: unknown mode 'unit'",
+         0},
+        {"calc-session 2\nmode\tangle\tdeg\t00000000\n" + seven + "end 2\n",
+         "line 2: the checksum does not match", 1},
+        // The 'end' line counts the mode line too.
+        {"calc-session 2\n" + deg + seven + "end 1\n",
+         "line 4: should be 'end 2', the number of lines between it and line 1", 1},
+    });
+
+    // Line 3 is damaged, but the mode line passed its own checks, so it is used: calc does
+    // not switch to radians without the user noticing.
+    const Parsed damaged =
+        parse_text("calc-session 2\n" + deg + "entry\t8\t(1+2)*3\t8fd75cdc\nend 2\n");
+    CHECK(damaged.problem == "line 3: the checksum does not match");
+    CHECK(damaged.angle_mode == AngleMode::Degrees);
+    // The first of two mode lines counts.
+    CHECK(parse_text("calc-session 2\n" + deg + line("mode\tangle\trad") + "end 2\n").angle_mode ==
+          AngleMode::Degrees);
+    // A mode line that fails its own checks gives nothing.
+    CHECK(parse_text("calc-session 2\nmode\tangle\tdeg\t00000000\nend 1\n").angle_mode ==
+          AngleMode::Radians);
 }
 
 TEST_CASE("Session file: every kind of damage is found") {
@@ -409,6 +471,77 @@ TEST_CASE("Session: a failed save is reported, and the calculation still counts"
     CHECK(calculation.save_error->starts_with("cannot create '"));
     CHECK(session.history().size() == 1);
     CHECK(session.unsaved_count() == 1);
+}
+
+TEST_CASE("Session: the angle mode is used, saved at once, and restored") {
+    TempDir dir;
+    const fs::path file = dir.path() / "session.txt";
+    {
+        Session session = Session::open(file);
+        CHECK(session.angle_mode() == AngleMode::Radians);
+        CHECK_FALSE(session.set_angle_mode(AngleMode::Radians).has_value());
+        CHECK_FALSE(fs::exists(file));  // the same mode as in the file: nothing to save
+        CHECK_FALSE(session.set_angle_mode(AngleMode::Degrees).has_value());
+        CHECK(read_file(file) == "calc-session 2\nmode\tangle\tdeg\t22dbea6f\nend 1\n");
+        CHECK(session.calculate("sin(30)").value == 0.5);
+        CHECK_FALSE(session.angle_mode_unsaved());
+    }
+    {
+        Session session = Session::open(file);
+        CHECK(session.angle_mode() == AngleMode::Degrees);
+        CHECK(session.restored_count() == 1);
+        // Back to radians: the mode line goes, and sin(30) = 0.5 stays as it was calculated.
+        CHECK_FALSE(session.set_angle_mode(AngleMode::Radians).has_value());
+        CHECK(read_file(file) == "calc-session 2\nentry\t0.5\tsin(30)\t78bf7c8f\nend 1\n");
+        CHECK(session.calculate("sin(30)").value == std::sin(30.0));
+    }
+    // The entries are not calculated again, so the file is not damaged.
+    const Session restarted = Session::open(file);
+    CHECK(restarted.angle_mode() == AngleMode::Radians);
+    CHECK_FALSE(restarted.damaged());
+    CHECK(restarted.history().front() == Entry{"sin(30)", 0.5});
+}
+
+TEST_CASE("Session: an angle mode that is not saved is known") {
+    TempDir dir;
+    const fs::path file = dir.path() / "session.txt";
+    Session first = Session::open(file);
+    Session second = Session::open(file);  // read-only: the first one holds the lock
+    REQUIRE(second.read_only());
+    CHECK_FALSE(second.set_angle_mode(AngleMode::Degrees).has_value());  // not even tried
+    CHECK(second.angle_mode() == AngleMode::Degrees);  // used in this run all the same
+    CHECK(second.angle_mode_unsaved());
+    CHECK(second.calculate("asin(1)").value == 90);
+    CHECK_FALSE(fs::exists(file));
+    // Back to the mode in the file: nothing is unsaved any more.
+    CHECK_FALSE(second.set_angle_mode(AngleMode::Radians).has_value());
+    CHECK_FALSE(second.angle_mode_unsaved());
+
+    // A save that fails is reported.
+    TempDir other;
+    fs::create_directory(other.path() / "session.txt.tmp");  // the temporary file cannot be made
+    Session failing = Session::open(other.path() / "session.txt");
+    REQUIRE(failing.saving());
+    const std::optional<std::string> error = failing.set_angle_mode(AngleMode::Degrees);
+    REQUIRE(error.has_value());
+    CHECK(error->starts_with("cannot create '"));
+    CHECK(failing.angle_mode_unsaved());
+}
+
+TEST_CASE("Session: a damaged file keeps its angle mode, and :recover saves the current one") {
+    TempDir dir;
+    const fs::path file = dir.path() / "session.txt";
+    const std::string damaged =
+        "calc-session 2\n" + line("mode\tangle\tdeg") + "entry\t8\t(1+2)*3\t8fd75cdc\nend 2\n";
+    write_file(file, damaged);
+    Session session = Session::open(file);
+    CHECK(session.damaged());
+    CHECK(session.angle_mode() == AngleMode::Degrees);  // from the good mode line
+    CHECK(session.calculate("asin(1)").value == 90);
+    CHECK(read_file(file) == damaged);  // not changed
+    REQUIRE(session.recover().has_value());
+    CHECK(read_file(file) ==
+          "calc-session 2\n" + line("mode\tangle\tdeg") + line("entry\t90\tasin(1)") + "end 2\n");
 }
 
 TEST_CASE("Session: a temporary file left over from a crash does not matter") {

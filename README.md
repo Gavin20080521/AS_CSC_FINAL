@@ -4,16 +4,16 @@ A command-line calculator written in C++23. It started as an AS Computer Science
 project in November 2026; the goal now is simply a good calculator, built in stages toward a
 TI-84-style graphing calculator (see `docs/03-roadmap.md`).
 
-**Current state (2026-12-09): the first runnable loop, line editing, powers, and built-in
-functions and constants.** The program reads expressions, evaluates them or explains what is
+**Current state (2026-12-10): the first runnable loop, line editing, powers, built-in
+functions and constants, and trigonometric functions with an angle mode.** The program reads expressions, evaluates them or explains what is
 wrong, and keeps going after an error. Successful calculations are saved in one session file
 for each user and restored the next time the program starts, a damaged save file is never
 overwritten, and only one program at a time can save to a file. `calc` can be installed so
 that it runs in any folder. In a terminal, the line can be edited with the arrow keys, and Up
 brings back earlier lines. Powers (`^`), the functions `sqrt`, `cbrt`, `root`, `abs`, `exp`,
-`ln` and `log`, and the constants `pi` and `e` are the first parts of stage 1, a scientific
-home screen; the rest (trigonometric functions and angle modes, `Ans` and variables) is
-planned in `docs/05-development-plan.md`.
+`ln` and `log`, the trigonometric functions in radians or degrees, and the constants `pi` and
+`e` are the first parts of stage 1, a scientific home screen; the rest (`Ans` and variables,
+display modes, fractions) is planned in `docs/05-development-plan.md`.
 
 ## Requirements
 
@@ -42,8 +42,9 @@ build/debug/apps/cli/calc
 The first three commands can also run as one: `cmake --workflow --preset debug`.
 `cmake --workflow --preset asan` does the same with AddressSanitizer and UBSan.
 
-Type an expression and press Enter. `:history` lists the saved calculations, `:help` lists
-the commands and keys, and `:quit` (or Ctrl-D on an empty line) exits.
+Type an expression and press Enter. `:history` lists the saved calculations, `:mode` shows
+the angle mode (`:mode deg` and `:mode rad` change it), `:help` lists the commands and keys,
+and `:quit` (or Ctrl-D on an empty line) exits.
 
 In a terminal, the line can be changed before you press Enter:
 
@@ -151,10 +152,13 @@ in the terminal, add `--session calc-session.txt`, as F5 does.
 - When neither `XDG_DATA_HOME` nor `HOME` is an absolute path, there is no default session
   file: calc stops and asks for `--session`. If the folder cannot be created, calc says why,
   then calculates without saving.
-- When the program starts, it restores the history from that file; `:history` lists it.
+- When the program starts, it restores the history and the angle mode from that file;
+  `:history` lists the history.
 - The file is plain text. Each line between the first and the last holds one calculation:
   the type of the line (`entry`), the result, the expression and a checksum, with a tab
-  between them. The last line says how many lines there are between it and the first:
+  between them. In degrees, a line `mode`, `angle`, `deg` with its checksum comes first; in
+  radians, the default, there is no such line. The last line says how many lines there are
+  between it and the first:
 
   ```text
   calc-session 2
@@ -211,6 +215,14 @@ in the terminal, add `--session calc-session.txt`, as F5 does.
   number n of at least 1), `abs(x)`, `exp(x)`, `ln(x)` (to base e) and `log(x)` (to base 10).
   The arguments go in parentheses, separated by commas: `sqrt(2)`, `root(8, 3)`. A root that
   is a whole number is exact: `root(1e6, 6)` is 10.
+- Trigonometric functions: `sin(x)`, `cos(x)`, `tan(x)` and their inverses `asin(x)`,
+  `acos(x)`, `atan(x)`. Angles are in radians at first; `:mode deg` switches to degrees and
+  `:mode rad` back, and the mode is saved. In degrees, whole and quarter turns are taken off
+  exactly, so `sin(180)` and `cos(90)` are 0, `sin(30)` is exactly 0.5 and `tan(45)` exactly
+  1. In radians, an argument within its own rounding error of a multiple of pi counts as
+  that multiple (up to 10^6), so `sin(pi)` and `cos(pi/2)` are 0, although the double `pi`
+  is 1.2e-16 less than π. `tan` is undefined at the odd multiples of 90 degrees or pi/2, and
+  `asin` and `acos` need x from -1 to 1.
 - Constants: `pi` and `e`.
 - Names are case-sensitive: `PI` is an error, and the message suggests `pi`. Letters written
   together are split into the longest built-in names, as on a TI-84: `pie` is `pi` and `e`,

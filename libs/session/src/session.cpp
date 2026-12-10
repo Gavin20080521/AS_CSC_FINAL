@@ -153,6 +153,9 @@ Session Session::open(std::filesystem::path path) {
         parsed.problem = text.error();
     }
 
+    // The angle mode is used even when the file is damaged (see Parsed::angle_mode).
+    session.angle_mode_ = parsed.angle_mode;
+    session.saved_angle_mode_ = parsed.angle_mode;
     if (parsed.problem) {
         session.damaged_ = true;  // never write over a file that failed the checks
         session.problem_ = std::move(*parsed.problem);
@@ -165,20 +168,25 @@ Session Session::open(std::filesystem::path path) {
 }
 
 Calculation Session::calculate(std::string_view input) {
-    Calculation calculation{expr::evaluate_text(input), std::nullopt};
+    Calculation calculation{expr::evaluate_text(input, angle_mode_), std::nullopt};
     if (!calculation.value) return calculation;  // errors are not added to the history
 
     history_.push_back(Entry{std::string(input), *calculation.value});
     drop_oldest(history_);
     ++unsaved_count_;
     if (saving()) {
-        if (std::expected<void, std::string> saved = save(); saved) {
-            unsaved_count_ = 0;  // the whole history is in the file now
-        } else {
+        if (std::expected<void, std::string> saved = save(); !saved) {
             calculation.save_error = saved.error();
         }
     }
     return calculation;
+}
+
+std::optional<std::string> Session::set_angle_mode(expr::AngleMode mode) {
+    angle_mode_ = mode;
+    if (!saving() || !angle_mode_unsaved()) return std::nullopt;
+    if (std::expected<void, std::string> saved = save(); !saved) return saved.error();
+    return std::nullopt;
 }
 
 std::expected<std::filesystem::path, std::string> Session::recover() {
@@ -191,10 +199,16 @@ std::expected<std::filesystem::path, std::string> Session::reset() {
     return move_damaged_file_and_save(history_);
 }
 
-std::expected<void, std::string> Session::save() const {
+std::expected<void, std::string> Session::save() {
     // Every write goes through save() or move_damaged_file_and_save(); both need the lock.
     if (!lock_) return std::unexpected(std::string(kNoWriteAccess));
-    return write_whole_file(path_, to_text(history_));
+    std::expected<void, std::string> written =
+        write_whole_file(path_, to_text(history_, angle_mode_));
+    if (written) {  // the whole history and the angle mode are in the file now
+        unsaved_count_ = 0;
+        saved_angle_mode_ = angle_mode_;
+    }
+    return written;
 }
 
 std::expected<std::filesystem::path, std::string> Session::move_damaged_file_and_save(
@@ -230,7 +244,6 @@ std::expected<std::filesystem::path, std::string> Session::move_damaged_file_and
         return std::unexpected(std::format("the damaged file is now '{}', but saving failed: {}",
                                            backup->string(), saved.error()));
     }
-    unsaved_count_ = 0;
     return *backup;
 }
 

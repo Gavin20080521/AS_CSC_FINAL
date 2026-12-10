@@ -113,6 +113,11 @@ are marked 自动 (UN.1, UN.2, ... for step N):
 | U6.3 | A value outside a function's domain is an error that says why and marks the part that is wrong: `sqrt(-1)`, `ln(0)`, `log(-1)`, `root(-16, 4)` (the whole call), `root(8, 2.5)` | [u6.3-domain-errors.txt](../tests/transcripts/u6.3-domain-errors.txt) |
 | U6.4 | `PI` is an unknown name and the message suggests `pi`; `sqrt(1, 2)` has too many arguments and `sqrt()` too few; `2e` is an incomplete exponent and the message says to write `2*e`; `2*e` = 5.436563657 | [u6.4-names-and-arguments.txt](../tests/transcripts/u6.4-names-and-arguments.txt) |
 | U6.5 | The error for `(-8)^(1/3)` suggests `cbrt(-8)` or `root(-8, 3)`, and both give -2 | [u6.5-negative-base-hint.txt](../tests/transcripts/u6.5-negative-base-hint.txt) |
+| U7.1 | A new session starts in radians: `:mode` shows RAD, and `sin(pi/6)` = 0.5 | [u7.1-default-radians.txt](../tests/transcripts/u7.1-default-radians.txt) |
+| U7.2 | In degrees, `sin(30)` = 0.5, `cos(90)` = 0, `sin(180)` = 0, `tan(45)` = 1 and `asin(1)` = 90, and `sin(30)`, `tan(45)` and `asin(0.5)` are exact | [u7.2-degrees.txt](../tests/transcripts/u7.2-degrees.txt); the unit tests in [trig_tests.cpp](../tests/trig_tests.cpp) also check every multiple of 15 degrees from -720 to 720 and the accuracy near 90 degrees |
+| U7.3 | `tan(90)` in degrees, `tan(pi/2)` in radians, `asin(2)` and `acos(-1.5)` are domain errors that mark the argument | [u7.3-trig-domain-errors.txt](../tests/transcripts/u7.3-trig-domain-errors.txt) |
+| U7.4 | calc's part: in radians, `sin(pi)`, `cos(pi/2)`, `sin(1000*pi)`, `cos(3*pi/2)` and `tan(pi)` are 0, while `sin(3.14159265358979)` keeps its small value | [u7.4-multiples-of-pi.txt](../tests/transcripts/u7.4-multiples-of-pi.txt); the unit tests also check every `n*pi` and `n*pi/2` up to 10^6, that no whole number up to 10^6, no number with one decimal up to 10^5 and no number with two decimals up to 10^4 is changed, and the limit at 10^6 |
+| U7.5 | The angle mode is saved at once and restored after a restart; `sin(30) = 0.5` from degrees stays in the history in radians, and the file is not judged damaged; only degrees adds a mode line to the file | [u7.5-mode-saved.txt](../tests/transcripts/u7.5-mode-saved.txt); the unit tests also check the mode line of a damaged file, a mode that cannot be saved, and the message at the end |
 
 How the default session file is found is also checked without transcripts: `XDG_DATA_HOME`,
 a missing `HOME`, and a folder that cannot be created are in the `cli_smoke` test
@@ -204,6 +209,14 @@ These two need a real calculator; calc's side of them is automated (U5.1 and U5.
 | U6.2 | Compare the functions of step 6 with a real TI-84 | A TI-84 Plus CE. On the MODE screen, REAL is selected (the default); note whether MATHPRINT or CLASSIC is selected | On the home screen, enter each of these and press ENTER. The keys are from memory and have not been checked; if a key does something else, write down what it did. Type the minus signs with the `(-)` key. In MATHPRINT, a template may close itself, so the `)` may not be needed. (1) `√(16)`: 2nd then x², 16, `)`. (2) `³√(-8)`: MATH, then 4 (`³√(`), -8, `)`. (3) `4 ˣ√ 81`: 4, MATH, then 5 (`ˣ√`), 81. (4) `abs(-3.5)`: MATH, right arrow to NUM, then 1 (`abs(`), -3.5, `)`. (5) `ln(e)`: LN, then 2nd then ÷ (`e`), `)`. (6) `log(1000)`: LOG, 1000, `)`. (7) `e^(1)`: 2nd then LN (`e^(`), 1, `)`. Write down each result as the screen shows it, and the mode | 4, -2, 3, 3.5, 1, 3 and 2.718281828: the same as calc (U6.1 above) |
 
 This needs a real calculator; calc's side of it is automated (U6.1 above). It can be done now or later with the TI-84 comparison table of step 14.
+
+### Step 7
+
+| ID | Purpose | Starting condition | Steps | Expected result |
+|---|---|---|---|---|
+| U7.4 (TI-84 part) | What a TI-84 shows for a multiple of π in radians, and for `tan` and `sin⁻¹` where they are undefined | A TI-84 Plus CE, or, as for U6.2, the TIHub online emulator; write down which. On the MODE screen, REAL is selected; note whether MATHPRINT or CLASSIC is selected, and whether RADIAN or DEGREE is selected at the start | The keys are from memory and have not been checked; if a key does something else, write down what it did. In MATHPRINT, a template may close itself, so the `)` may not be needed. (a) Press MODE, move to RADIAN on the angle line and press ENTER, then 2nd and MODE (QUIT). On the home screen enter each of these and press ENTER: (1) `sin(π)`: SIN, then 2nd and ^ (`π`), `)`. (2) `cos(π/2)`: COS, `π`, ÷, 2, `)`. (3) `tan(π/2)`: TAN, `π`, ÷, 2, `)`. (b) Select DEGREE the same way, then enter: (4) `tan(90)`: TAN, 90, `)`. (5) `sin⁻¹(2)`: 2nd and SIN (`sin⁻¹(`), 2, `)`. When an error screen appears, write down its first line (such as `ERR:DOMAIN`) and choose Quit. At the end, set the angle back to what it was. Write down each result as the screen shows it | Only recorded: calc gives 0 for (1) and (2) (U7.4 above) and a domain error for (3), (4) and (5) (U7.3 above); what the TI-84 shows was not checked before |
+
+This needs a real calculator or an emulator; calc's side of it is automated (U7.3 and U7.4 above). It can be done now or later with the TI-84 comparison table of step 14.
 
 ## Results
 

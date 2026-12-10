@@ -3,10 +3,13 @@
 #include <algorithm>
 #include <format>
 #include <istream>
+#include <optional>
 #include <ostream>
+#include <string>
 
 #include "calc/expr/limits.hpp"
 #include "calc/expr/number.hpp"
+#include "calc/expr/trig.hpp"
 #include "session_path.hpp"
 
 namespace calc::cli {
@@ -22,7 +25,9 @@ constexpr std::string_view kHelp =
     "  Operators:  + - * / ^ and parentheses. ^ is done first and from the right, so\n"
     "              2^3^2 is 2^(3^2) and -2^2 is -(2^2); then * and /; then + and -.\n"
     "  Functions:  sqrt(x)  cbrt(x)  root(x, n)  abs(x)  exp(x)  ln(x)  log(x)\n"
+    "              sin(x)  cos(x)  tan(x)  asin(x)  acos(x)  atan(x)\n"
     "              root(x, n) is the n-th root of x; ln is to base e, log to base 10.\n"
+    "              Angles are in radians or in degrees: see :mode below.\n"
     "  Constants:  pi  e\n"
     "  Names are case-sensitive: pi, not PI. Write every multiplication with *, for\n"
     "  example 2*(3+4) and 2*pi.\n"
@@ -30,6 +35,7 @@ constexpr std::string_view kHelp =
     "Only one calc program at a time can save to a session file; others only calculate.\n"
     "Commands:\n"
     "  :history  list the calculations, oldest first\n"
+    "  :mode     show the angle mode; :mode rad and :mode deg change it, and it is saved\n"
     "  :help     show this help\n"
     "  :quit     exit (:q and the end of the input, Ctrl-D, also exit)\n"
     "Only when the session file cannot be used (a warning at the start says so):\n"
@@ -63,6 +69,17 @@ std::string_view trim(std::string_view text) {
 // "1 calculation", "2 calculations"
 std::string calculations(std::size_t count) {
     return std::format("{} calculation{}", count, count == 1 ? "" : "s");
+}
+
+// "RAD", "DEG": the angle mode as a TI-84 shows it in its status bar, shortened.
+std::string_view angle_mode_short_name(expr::AngleMode mode) {
+    return mode == expr::AngleMode::Degrees ? "DEG" : "RAD";
+}
+
+// "RAD (radians)", "DEG (degrees)"
+std::string angle_mode_name(expr::AngleMode mode) {
+    return std::format("{} ({})", angle_mode_short_name(mode),
+                       mode == expr::AngleMode::Degrees ? "degrees" : "radians");
 }
 
 void print_error(std::ostream& out, std::string_view input, const expr::Error& error) {
@@ -114,12 +131,22 @@ void print_session_status(std::ostream& out, const session::Session& session,
     } else if (!session.read_only()) {
         out << std::format("Calculations will be saved in '{}'.\n", file);
     }
+    // Radians, the default, is not mentioned.
+    if (session.angle_mode() == expr::AngleMode::Degrees) {
+        out << std::format("Angle mode: {}.\n", angle_mode_name(session.angle_mode()));
+    }
 }
 
-// Printed at the end if some of this run's calculations are not in the file.
+// Printed at the end if some of this run's calculations, or its angle mode, are not in the
+// file.
 void print_unsaved(std::ostream& out, const session::Session& session, std::string_view home) {
-    if (session.unsaved_count() == 0) return;
-    const std::string count = calculations(session.unsaved_count());
+    std::string count;  // what is not saved, such as "2 calculations and the angle mode (DEG)"
+    if (session.unsaved_count() > 0) count = calculations(session.unsaved_count());
+    if (session.angle_mode_unsaved()) {
+        if (!count.empty()) count += " and ";
+        count += std::format("the angle mode ({})", angle_mode_short_name(session.angle_mode()));
+    }
+    if (count.empty()) return;
     const std::string file = display_path(session.path(), home);
     if (session.not_a_file()) {
         out << std::format("Not saved: {} from this run, because '{}' is {}, not a regular file.\n",
@@ -185,11 +212,39 @@ void recover_or_reset(std::ostream& out, session::Session& session, std::string_
                        display_path(session.path(), home));
 }
 
+// :mode shows the angle mode; :mode rad and :mode deg change it.
+void mode_command(std::ostream& out, session::Session& session, std::string_view argument) {
+    if (argument.empty()) {
+        const bool degrees = session.angle_mode() == expr::AngleMode::Degrees;
+        out << std::format("Angle mode: {}. Type :mode {} for {}.\n",
+                           angle_mode_name(session.angle_mode()), degrees ? "rad" : "deg",
+                           degrees ? "radians" : "degrees");
+        return;
+    }
+    expr::AngleMode mode{};
+    if (argument == "rad") {
+        mode = expr::AngleMode::Radians;
+    } else if (argument == "deg") {
+        mode = expr::AngleMode::Degrees;
+    } else {
+        out << std::format("Error: Unknown mode '{}'. Type :mode rad or :mode deg.\n", argument);
+        return;
+    }
+    const std::optional<std::string> save_error = session.set_angle_mode(mode);
+    out << std::format("Angle mode: {}.\n", angle_mode_name(mode));
+    if (save_error) out << std::format("Warning: not saved: {}.\n", *save_error);
+}
+
 // Returns false when the loop should stop.
 bool run_command(std::ostream& out, session::Session& session, std::string_view command,
                  std::string_view home) {
     if (command == ":quit" || command == ":q") return false;
-    if (command == ":help") {
+    // The command name, and what follows it after spaces or tabs.
+    const std::size_t name_end = command.find_first_of(" \t");
+    const std::string_view name = command.substr(0, name_end);
+    if (name == ":mode") {
+        mode_command(out, session, name_end == command.npos ? "" : trim(command.substr(name_end)));
+    } else if (command == ":help") {
         out << kHelp;
     } else if (command == ":history") {
         print_history(out, session);

@@ -1,0 +1,24 @@
+# U7.2: in degrees (DEG), whole and quarter turns are taken off x exactly before it is
+# converted to radians (N14), and asin(0.5) is exactly 30 (N17). So these results are
+# exact, not just close: the last three lines show no difference at all.
+$ calc --session u7.txt
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in 'u7.txt'.
+> :mode deg
+Angle mode: DEG (degrees).
+> sin(30)
+= 0.5
+> cos(90)
+= 0
+> sin(180)
+= 0
+> tan(45)
+= 1
+> asin(1)
+= 90
+> sin(30)-0.5
+= 0
+> tan(45)-1
+= 0
+> asin(0.5)-30
+= 0

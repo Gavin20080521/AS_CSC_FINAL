@@ -8,6 +8,8 @@
 #include <string_view>
 #include <vector>
 
+#include "calc/expr/trig.hpp"
+
 namespace calc::session {
 
 // One successful calculation: the expression as it was typed (without spaces or tabs at
@@ -27,22 +29,31 @@ inline constexpr std::uintmax_t kMaxFileSize = 1 << 20;  // 1 MiB; a larger file
 // example, with <TAB> for a tab:
 //
 //   calc-session 2                         format name and version
+//   mode<TAB>angle<TAB>deg<TAB>22dbea6f    the angle mode, only when it is degrees
 //   entry<TAB>7<TAB>1+2*3<TAB>742e6575     one line per entry: its type, the exact result,
 //   entry<TAB>9<TAB>(1+2)*3<TAB>8fd75cdc   the expression, and a checksum
-//   end 2                                  the number of lines between the first and this
+//   end 3                                  the number of lines between the first and this
 //                                          one, so that a file that was cut short is noticed
 //
-// Each line between the first and the last starts with its type ("entry" is the only one
-// so far) and ends with a tab and its checksum: the CRC-32 of everything before that tab,
-// as 8 lowercase hexadecimal digits. Every line ends with '\n'. Results are written by
+// Each line between the first and the last starts with its type ("mode" or "entry") and
+// ends with a tab and its checksum: the CRC-32 of everything before that tab, as 8
+// lowercase hexadecimal digits. Every line ends with '\n'. Results are written by
 // expr::format_exact, so reading them back gives exactly the same double.
-std::string to_text(std::span<const Entry> entries);
+//
+// The mode line is left out when the angle mode is radians, the default, so a file without
+// one is in radians. The file of someone who never uses degrees is then the same as before
+// the angle mode existed, and older versions of calc can still read it.
+std::string to_text(std::span<const Entry> entries, expr::AngleMode angle_mode);
 
 // The result of checking the text of a session file.
 struct Parsed {
     // If the text is valid: all its entries. If not: only the entries on lines that passed
     // their own checks, in file order (":recover" keeps these).
     std::vector<Entry> entries;
+    // The angle mode of the first mode line that passed its own checks, or radians if there
+    // is none. Set even when the text is not valid, so that a file damaged elsewhere does
+    // not switch calc to radians without the user noticing.
+    expr::AngleMode angle_mode = expr::AngleMode::Radians;
     // The first problem found, such as "line 3: the checksum does not match". Nothing if
     // the whole text is valid.
     std::optional<std::string> problem;
@@ -52,8 +63,9 @@ struct Parsed {
 // lines, and each line on its own. Any problem makes the whole text invalid.
 //
 // Version 2: a line passes if its checksum matches, its type is known, and its fields are
-// valid. The expressions are not evaluated, so the check does not depend on how calc
-// calculates (which angle mode, which values of variables).
+// valid. A second mode line is a problem too. The expressions are not evaluated, so the
+// check does not depend on how calc calculates (which angle mode, which values of
+// variables).
 //
 // Version 1 ("calc-session 1", from before 2026-12-08) is still read: its lines are
 // "<result><TAB><expression>" with no type and no checksum, and each expression is

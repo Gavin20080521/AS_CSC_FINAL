@@ -156,6 +156,50 @@ TEST_CASE("REPL: the history is saved and restored after a restart") {
     CHECK(contains(third, "  3. 2*(3+4) = 14\n"));
 }
 
+TEST_CASE("REPL: :mode shows and changes the angle mode") {
+    const TempDir dir;
+    const std::filesystem::path file = dir.path() / "session.txt";
+    const std::string first =
+        run(":mode\nsin(30)\n:mode deg\nsin(30)\n:mode\n:mode grad\n:mode DEG\n:mode  rad\t\n"
+            ":modex\n:mode deg\n",
+            file);
+    CHECK(contains(first, "Angle mode: RAD (radians). Type :mode deg for degrees.\n"));
+    CHECK(contains(first, "= -0.9880316241\n"));  // sin(30) in radians
+    CHECK(contains(first, "Angle mode: DEG (degrees).\n= 0.5\n"));
+    CHECK(contains(first, "Angle mode: DEG (degrees). Type :mode rad for radians.\n"));
+    CHECK(contains(first, "Error: Unknown mode 'grad'. Type :mode rad or :mode deg.\n"));
+    CHECK(contains(first, "Error: Unknown mode 'DEG'. Type :mode rad or :mode deg.\n"));
+    CHECK(contains(first, "Angle mode: RAD (radians).\n"));  // spaces and tabs around rad
+    CHECK(contains(first, "Error: Unknown command ':modex'."));
+    CHECK_FALSE(contains(first, "Not saved"));
+    CHECK(contains(run(":help\n"), ":mode"));
+
+    // The last change, to degrees, was saved; the next start says so.
+    const std::string second = run(":mode\nsin(30)\n", file);
+    CHECK(contains(second, "Restored 2 calculations from '" + file.string() +
+                               "' (:history lists them).\nAngle mode: DEG (degrees).\n"));
+    CHECK(contains(second, "= 0.5\n"));
+}
+
+TEST_CASE("REPL: an angle mode that is not saved is reported at the end") {
+    const TempDir dir;
+    const std::filesystem::path file = dir.path() / "session.txt";
+    session::Session first = session::Session::open(file);  // like a calc that stays open
+
+    const std::string mode_only = run(":mode deg\n", file);
+    CHECK(contains(mode_only, "Angle mode: DEG (degrees).\n"));
+    CHECK(contains(mode_only,
+                   "Not saved: the angle mode (DEG) from this run, because another calc program "
+                   "is using '" +
+                       file.string() + "'.\n"));
+
+    const std::string both = run(":mode deg\nsin(30)\n", file);
+    CHECK(contains(both, "Not saved: 1 calculation and the angle mode (DEG) from this run"));
+
+    const std::string changed_back = run(":mode deg\n:mode rad\n", file);
+    CHECK_FALSE(contains(changed_back, "Not saved"));
+}
+
 TEST_CASE("REPL: messages write the home folder as ~") {
     const TempDir home;
     const std::filesystem::path file = home.path() / ".local" / "share" / "calc" / "session.txt";

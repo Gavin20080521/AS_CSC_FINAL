@@ -1,0 +1,25 @@
+# U7.3: tan is undefined at the odd multiples of 90 degrees and of pi/2 (N16), and asin
+# and acos need x from -1 to 1 (N17). The mark is on the argument.
+$ calc --session u7.txt
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in 'u7.txt'.
+> :mode deg
+Angle mode: DEG (degrees).
+> tan(90)
+Error: tan(x) is undefined when x is an odd multiple of 90 degrees
+  tan(90)
+      ^^
+> asin(2)
+Error: asin(x) needs x from -1 to 1
+  asin(2)
+       ^
+> acos(-1.5)
+Error: acos(x) needs x from -1 to 1
+  acos(-1.5)
+       ^^^^
+> :mode rad
+Angle mode: RAD (radians).
+> tan(pi/2)
+Error: tan(x) is undefined when x is an odd multiple of pi/2
+  tan(pi/2)
+      ^^^^

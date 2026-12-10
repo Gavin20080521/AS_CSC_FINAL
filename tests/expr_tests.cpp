@@ -28,15 +28,15 @@ namespace {
 
 using Names = std::vector<std::string>;
 
-double value_of(std::string_view text) {
-    const Result<double> result = evaluate_text(text);
+double value_of(std::string_view text, AngleMode mode = AngleMode::Radians) {
+    const Result<double> result = evaluate_text(text, mode);
     INFO("input: " << text);
     if (!result) FAIL("unexpected error: " << result.error().message);
     return *result;
 }
 
-Error error_of(std::string_view text) {
-    const Result<double> result = evaluate_text(text);
+Error error_of(std::string_view text, AngleMode mode = AngleMode::Radians) {
+    const Result<double> result = evaluate_text(text, mode);
     INFO("input: " << text);
     if (result) FAIL("expected an error, got " << *result);
     return result.error();
@@ -65,8 +65,8 @@ Names names_in(std::string_view text) {
 }
 
 void check_error(std::string_view text, ErrorKind kind, std::string_view message, std::size_t begin,
-                 std::size_t end) {
-    const Error error = error_of(text);
+                 std::size_t end, AngleMode mode = AngleMode::Radians) {
+    const Error error = error_of(text, mode);
     INFO("input: " << text);
     CHECK(error.kind == kind);
     CHECK(error.message == message);
@@ -288,6 +288,10 @@ TEST_CASE("A run of letters is split into built-in names and single letters (R6)
     CHECK(names_in("lnx") == Names{"ln", "x"});
     CHECK(names_in("logpi") == Names{"log", "pi"});
     CHECK(names_in("sqrtabs") == Names{"sqrt", "abs"});
+    CHECK(names_in("asin(1)") == Names{"asin"});  // asin is longer than a
+    CHECK(names_in("atan") == Names{"atan"});
+    CHECK(names_in("sinpi") == Names{"sin", "pi"});
+    CHECK(names_in("cosh") == Names{"cos", "h"});
     CHECK(names_in("2pir") == Names{"pi", "r"});
     CHECK(names_in("junk") == Names{"j", "u", "n", "k"});
     CHECK(names_in("x2y") == Names{"x", "y"});  // a digit is not part of a name
@@ -305,7 +309,8 @@ TEST_CASE("Every built-in name has an example that works") {
     for (const BuiltinInfo& builtin : builtins()) {
         INFO("name: " << builtin.name);
         CHECK(find_builtin(builtin.name) == &builtin);
-        CHECK(evaluate_text(builtin.example).has_value());
+        CHECK(evaluate_text(builtin.example, AngleMode::Radians).has_value());
+        CHECK(evaluate_text(builtin.example, AngleMode::Degrees).has_value());
         const Result<NodePtr> tree = parse(builtin.example);
         REQUIRE(tree.has_value());
         CHECK(to_string(**tree).find(builtin.name) != std::string::npos);
@@ -402,7 +407,7 @@ TEST_CASE("Mistakes in a function call are syntax errors (S6)") {
 TEST_CASE("Unknown names are errors, with a hint for one that differs only in case (R7)") {
     check_error("x", ErrorKind::Syntax, "Unknown name 'x'", 0, 1);
     check_error("2*x+1", ErrorKind::Syntax, "Unknown name 'x'", 2, 3);
-    check_error("sin(30)", ErrorKind::Syntax, "Unknown name 'sin'", 0, 3);
+    check_error("floor(2.5)", ErrorKind::Syntax, "Unknown name 'floor'", 0, 5);
     // The mark covers the unknown letters together, not the built-in names next to them.
     check_error("pijunk", ErrorKind::Syntax, "Unknown name 'junk'", 2, 6);
     check_error("xe", ErrorKind::Syntax, "Unknown name 'x'", 0, 1);
@@ -510,6 +515,50 @@ TEST_CASE("Domain and argument errors of the functions (N10-N13)") {
     check_error("exp(1000)", ErrorKind::Overflow, "Overflow: the result is too large", 0, 9);
     check_error("2*exp(710)", ErrorKind::Overflow, "Overflow: the result is too large", 2, 10);
     CHECK(value_of("exp(-1000)") == 0);
+}
+
+TEST_CASE("sin, cos, tan and their inverses use the angle mode (N14-N17)") {
+    constexpr AngleMode deg = AngleMode::Degrees;
+    CHECK(value_of("sin(30)", deg) == 0.5);
+    CHECK(value_of("sin(30)") == std::sin(30.0));  // radians
+    CHECK(value_of("sin(pi/6)") == std::sin(std::numbers::pi / 6));
+    CHECK(value_of("cos(90)", deg) == 0);
+    CHECK(value_of("sin(180)", deg) == 0);
+    CHECK(value_of("tan(45)", deg) == 1);
+    CHECK(value_of("asin(1)", deg) == 90);
+    CHECK(value_of("asin(1)") == std::numbers::pi / 2);
+    CHECK(value_of("sin(pi)") == 0);
+    CHECK(value_of("cos(pi/2)") == 0);
+    CHECK(value_of("2*acos(0.5)", deg) == 120);
+    // Never -0 (N6): sin(-180) is -0 before the last check.
+    for (const char* text : {"sin(-180)", "tan(-180)", "atan(-0)", "asin(-0)"}) {
+        INFO("input: " << text);
+        CHECK_FALSE(std::signbit(value_of(text, deg)));
+    }
+    CHECK_FALSE(std::signbit(value_of("sin(-pi)")));
+}
+
+TEST_CASE("Domain errors of tan, asin and acos (N16, N17)") {
+    constexpr AngleMode deg = AngleMode::Degrees;
+    // The mark is on the argument, as for sqrt and ln.
+    check_error("tan(90)", ErrorKind::Domain,
+                "tan(x) is undefined when x is an odd multiple of 90 degrees", 4, 6, deg);
+    check_error("tan(-270)", ErrorKind::Domain,
+                "tan(x) is undefined when x is an odd multiple of 90 degrees", 4, 8, deg);
+    check_error("tan(pi/2)", ErrorKind::Domain,
+                "tan(x) is undefined when x is an odd multiple of pi/2", 4, 8);
+    check_error("1+tan(3*pi/2)", ErrorKind::Domain,
+                "tan(x) is undefined when x is an odd multiple of pi/2", 6, 12);
+    // tan(90) in radians is fine, and so is tan(pi/2) in degrees.
+    CHECK(value_of("tan(90)") == std::tan(90.0));
+    CHECK_THAT(value_of("tan(pi/2)", deg),
+               WithinULP(std::tan(std::numbers::pi / 2 * (std::numbers::pi / 180)), 2));
+    check_error("asin(2)", ErrorKind::Domain, "asin(x) needs x from -1 to 1", 5, 6);
+    check_error("asin(-1.0000000000000002)", ErrorKind::Domain, "asin(x) needs x from -1 to 1", 5,
+                24, deg);
+    check_error("acos(-1.5)", ErrorKind::Domain, "acos(x) needs x from -1 to 1", 5, 9);
+    CHECK(value_of("acos(-1)", deg) == 180);
+    CHECK(value_of("atan(1e300)", deg) == 90);  // atan has no domain error
 }
 
 TEST_CASE("Input length limit") {

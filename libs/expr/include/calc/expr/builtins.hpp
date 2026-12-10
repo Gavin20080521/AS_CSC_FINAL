@@ -6,9 +6,9 @@
 
 namespace calc::expr {
 
-// The names calc knows: two constants and the functions (rules R6-R8 and N9-N13 in
+// The names calc knows: two constants and the functions (rules R6-R8 and N9-N17 in
 // docs/01-requirements.md). Variables come later (step 9 of docs/05-development-plan.md).
-enum class Builtin { Pi, E, Sqrt, Cbrt, Root, Abs, Exp, Ln, Log };
+enum class Builtin { Pi, E, Sqrt, Cbrt, Root, Abs, Exp, Ln, Log, Sin, Cos, Tan, Asin, Acos, Atan };
 
 struct BuiltinInfo {
     Builtin id;

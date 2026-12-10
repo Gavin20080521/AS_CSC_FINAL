@@ -1,0 +1,9 @@
+# U7.1: a new session starts in radians (RAD). sin(pi/6) is 0.49999999999999994 in full;
+# ten digits show 0.5.
+$ calc --session u7.txt
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in 'u7.txt'.
+> :mode
+Angle mode: RAD (radians). Type :mode deg for degrees.
+> sin(pi/6)
+= 0.5

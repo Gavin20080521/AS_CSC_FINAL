@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "calc/expr/error.hpp"
+#include "calc/expr/trig.hpp"
 #include "calc/session/file_lock.hpp"
 #include "calc/session/session_file.hpp"
 
@@ -20,8 +21,9 @@ struct Calculation {
     std::optional<std::string> save_error;  // set if the result could not be saved
 };
 
-// The history of one session, kept in memory and saved to a file after every successful
-// calculation (docs/01-requirements.md, section 3.7).
+// The history of one session and its angle mode, kept in memory and saved to a file after
+// every successful calculation and every change of the angle mode (docs/01-requirements.md,
+// section 3.7).
 //
 // Only one program at a time may write a session file. open() first takes the lock on
 // "<file>.lock" and keeps it until the Session is destroyed. A Session that cannot get the
@@ -40,9 +42,19 @@ class Session {
     // (see not_a_file()).
     static Session open(std::filesystem::path path);
 
-    // Evaluates `input`. If that succeeds, adds it to the history (dropping the oldest entry
-    // beyond kMaxHistory) and saves the history if saving() is true. Errors are not added.
+    // Evaluates `input` with angles in angle_mode(). If that succeeds, adds it to the history
+    // (dropping the oldest entry beyond kMaxHistory) and saves the history if saving() is
+    // true. Errors are not added.
     Calculation calculate(std::string_view input);
+
+    // The unit of angles for calculate(): the one in the file (radians if the file has no
+    // mode line), until set_angle_mode() changes it.
+    expr::AngleMode angle_mode() const { return angle_mode_; }
+    // Changes the angle mode for the following calculations. Saves it if saving() is true
+    // and the file has a different one. Returns why saving failed, if it did.
+    std::optional<std::string> set_angle_mode(expr::AngleMode mode);
+    // True if the angle mode is not the one in the file: it was changed but not saved.
+    bool angle_mode_unsaved() const { return angle_mode_ != saved_angle_mode_; }
 
     const std::filesystem::path& path() const { return path_; }
     // Oldest first. While the file is damaged, only this run's calculations.
@@ -87,7 +99,7 @@ class Session {
   private:
     Session() = default;  // use open()
 
-    std::expected<void, std::string> save() const;
+    std::expected<void, std::string> save();
     std::expected<std::filesystem::path, std::string> move_damaged_file_and_save(
         std::vector<Entry> entries);
 
@@ -98,6 +110,8 @@ class Session {
     std::vector<Entry> history_;
     std::size_t restored_count_ = 0;
     std::size_t unsaved_count_ = 0;
+    expr::AngleMode angle_mode_ = expr::AngleMode::Radians;
+    expr::AngleMode saved_angle_mode_ = expr::AngleMode::Radians;  // the one in the file
     bool damaged_ = false;
     std::string problem_;
     std::vector<Entry> recoverable_;  // the good entries of the damaged file

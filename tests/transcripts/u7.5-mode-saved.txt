@@ -1,0 +1,38 @@
+# U7.5: the angle mode is saved at once and restored after a restart. sin(30) = 0.5 was
+# calculated in degrees; in radians it would be -0.988..., but the file is not calculated
+# again, so it is not judged damaged. Only degrees adds a mode line to the file.
+$ calc --session u7.txt
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in 'u7.txt'.
+> :mode deg
+Angle mode: DEG (degrees).
+> sin(30)
+= 0.5
+> :mode rad
+Angle mode: RAD (radians).
+> :quit
+$ cat u7.txt
+calc-session 2
+entry	0.5	sin(30)	78bf7c8f
+end 1
+$ calc --session u7.txt
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Restored 1 calculation from 'u7.txt' (:history lists them).
+> :mode
+Angle mode: RAD (radians). Type :mode deg for degrees.
+> :history
+  1. sin(30) = 0.5
+> :mode deg
+Angle mode: DEG (degrees).
+> :quit
+$ cat u7.txt
+calc-session 2
+mode	angle	deg	22dbea6f
+entry	0.5	sin(30)	78bf7c8f
+end 2
+$ calc --session u7.txt
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Restored 1 calculation from 'u7.txt' (:history lists them).
+Angle mode: DEG (degrees).
+> sin(30)
+= 0.5

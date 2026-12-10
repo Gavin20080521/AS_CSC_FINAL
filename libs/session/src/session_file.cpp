@@ -2,6 +2,7 @@
 
 #include <expected>
 #include <format>
+#include <optional>
 #include <utility>
 
 #include "calc/expr/evaluator.hpp"
@@ -14,6 +15,14 @@ namespace {
 constexpr std::string_view kHeader = "calc-session 2";
 constexpr std::string_view kVersion1Header = "calc-session 1";
 constexpr std::string_view kEntryType = "entry";
+constexpr std::string_view kModeType = "mode";
+constexpr std::string_view kAngleSetting = "angle";  // the setting that a mode line sets
+
+// What one line between the first and the last holds: an entry, or the angle mode.
+struct Line {
+    std::optional<Entry> entry{};
+    std::optional<expr::AngleMode> angle_mode{};
+};
 
 // The checksum of a line: the CRC-32 of the text before it, as 8 lowercase hex digits.
 std::string checksum(std::string_view body) { return std::format("{:08x}", crc32(body)); }
@@ -33,10 +42,22 @@ std::expected<Entry, std::string> parse_entry_fields(std::string_view fields) {
     return Entry{std::string(input), *value};
 }
 
+// "angle<TAB>deg" or "angle<TAB>rad": the fields of a mode line. The angle mode is the only
+// setting so far; step 10 of docs/05-development-plan.md adds others.
+std::expected<expr::AngleMode, std::string> parse_mode_fields(std::string_view fields) {
+    const std::size_t tab = fields.find('\t');
+    const std::string_view setting = fields.substr(0, tab);
+    const std::string_view value = tab == std::string_view::npos ? "" : fields.substr(tab + 1);
+    if (setting != kAngleSetting) return std::unexpected(std::format("unknown mode '{}'", setting));
+    if (value == "rad") return expr::AngleMode::Radians;
+    if (value == "deg") return expr::AngleMode::Degrees;
+    return std::unexpected(std::format("unknown angle mode '{}'", value));
+}
+
 // Checks one line of version 2: "<type><TAB><fields><TAB><checksum>". The checksum is
 // checked first: if it matches, the line is exactly as calc wrote it, so a damaged type or
 // field shows up as a wrong checksum.
-std::expected<Entry, std::string> parse_line(std::string_view line) {
+std::expected<Line, std::string> parse_line(std::string_view line) {
     // The checksum has no tab, so the last tab comes right before it.
     const std::size_t last_tab = line.rfind('\t');
     if (last_tab == std::string_view::npos) return std::unexpected("there is no checksum");
@@ -48,39 +69,56 @@ std::expected<Entry, std::string> parse_line(std::string_view line) {
     const std::size_t tab = body.find('\t');  // the type ends at the first tab
     const std::string_view type = body.substr(0, tab);
     const std::string_view fields = tab == std::string_view::npos ? "" : body.substr(tab + 1);
-    // New kinds of lines (modes, variables, functions) will be new types. Until this
-    // program knows a type, a line of that type makes the file damaged: skipping it would
-    // drop it from the file at the next save.
-    if (type != kEntryType) return std::unexpected(std::format("unknown line type '{}'", type));
-    return parse_entry_fields(fields);
+    if (type == kEntryType) {
+        std::expected<Entry, std::string> entry = parse_entry_fields(fields);
+        if (!entry) return std::unexpected(entry.error());
+        return Line{.entry = std::move(*entry)};
+    }
+    if (type == kModeType) {
+        const std::expected<expr::AngleMode, std::string> mode = parse_mode_fields(fields);
+        if (!mode) return std::unexpected(mode.error());
+        return Line{.angle_mode = *mode};
+    }
+    // New kinds of lines (variables, functions) will be new types. Until this program
+    // knows a type, a line of that type makes the file damaged: skipping it would drop it
+    // from the file at the next save.
+    return std::unexpected(std::format("unknown line type '{}'", type));
 }
 
 // Checks one line of version 1: "<result><TAB><expression>", with no checksum. Instead, the
 // expression is evaluated again. Version 1 files hold only + - * / and parentheses, whose
 // results later versions of calc never change (docs/03-roadmap.md: the meaning of an input
-// that works never changes), so this check stays valid.
-std::expected<Entry, std::string> parse_version1_line(std::string_view line) {
+// that works never changes), so this check stays valid. They do not depend on the angle
+// mode either: version 1 files have no trigonometric functions.
+std::expected<Line, std::string> parse_version1_line(std::string_view line) {
     std::expected<Entry, std::string> entry = parse_entry_fields(line);
-    if (!entry) return entry;
-    const expr::Result<double> value = expr::evaluate_text(entry->input);
+    if (!entry) return std::unexpected(entry.error());
+    const expr::Result<double> value = expr::evaluate_text(entry->input, expr::AngleMode::Radians);
     if (!value) return std::unexpected("the expression is not valid: " + value.error().message);
     // Exact comparison on purpose: the file stores the exact result, so a difference even
     // in the last bit means that the line was changed.
     if (*value != entry->value) return std::unexpected("the result does not match the expression");
-    return entry;
+    return Line{.entry = std::move(*entry)};
 }
 
 }  // namespace
 
-std::string to_text(std::span<const Entry> entries) {
+std::string to_text(std::span<const Entry> entries, expr::AngleMode angle_mode) {
     std::string text{kHeader};
     text += '\n';
-    for (const Entry& entry : entries) {
-        const std::string body =
-            std::format("{}\t{}\t{}", kEntryType, expr::format_exact(entry.value), entry.input);
+    std::size_t count = 0;  // the lines between the first line and the 'end' line
+    const auto add_line = [&text, &count](const std::string& body) {
         text += std::format("{}\t{}\n", body, checksum(body));
+        ++count;
+    };
+    if (angle_mode == expr::AngleMode::Degrees) {  // radians, the default, is left out
+        add_line(std::format("{}\t{}\tdeg", kModeType, kAngleSetting));
     }
-    text += std::format("end {}\n", entries.size());
+    for (const Entry& entry : entries) {
+        add_line(
+            std::format("{}\t{}\t{}", kEntryType, expr::format_exact(entry.value), entry.input));
+    }
+    text += std::format("end {}\n", count);
     return text;
 }
 
@@ -119,18 +157,24 @@ Parsed parse_text(std::string_view text) {
     // The lines between the first line and the 'end' line.
     const bool has_end_line = lines.size() >= 2 && lines.back().starts_with("end");
     const std::size_t middle_lines = has_end_line ? lines.size() - 2 : lines.size() - 1;
+    bool has_angle_mode = false;  // a mode line has passed its checks
     for (std::size_t i = 1; i <= middle_lines; ++i) {
         const std::size_t line_number = i + 1;
         if (lines[i].starts_with("end")) {
             note(std::format("line {}: 'end' must be the last line", line_number));
             continue;
         }
-        std::expected<Entry, std::string> entry =
+        std::expected<Line, std::string> line =
             version1 ? parse_version1_line(lines[i]) : parse_line(lines[i]);
-        if (entry) {
-            parsed.entries.push_back(std::move(*entry));
+        if (!line) {
+            note(std::format("line {}: {}", line_number, line.error()));
+        } else if (line->entry) {
+            parsed.entries.push_back(std::move(*line->entry));
+        } else if (has_angle_mode) {  // two different modes, or the same one twice
+            note(std::format("line {}: the angle mode is given twice", line_number));
         } else {
-            note(std::format("line {}: {}", line_number, entry.error()));
+            parsed.angle_mode = *line->angle_mode;
+            has_angle_mode = true;
         }
     }
     if (parsed.entries.size() > kMaxHistory) {
