@@ -1,0 +1,32 @@
+U7.4, the TI-84 part, on 2026-12-10, compared with calc at commit af9efc6. calc's side of the
+check is automated (tests/transcripts/u7.4-multiples-of-pi.txt, and
+tests/transcripts/u7.3-trig-domain-errors.txt for the errors) and passed at that commit,
+locally and in CI.
+
+The user did the check on the TIHub online emulator of a TI-84 Plus CE, which the steps in
+docs/tests.md (Step 7) allow. Claude Code had given those steps in the chat: the keys for each
+expression and a template to fill in. Claude Code did not see the emulator: this record rests
+on the user's reply. The reply says that the keys worked as the steps describe.
+
+With the reply the user wrote: "不用执意看真机运行结果，目的是做一个好的，用户用的舒服的计算机"
+("there is no need to insist on results from a real calculator; the aim is a good calculator
+that is comfortable to use").
+
+The user's reply in the chat, word for word. It fills in the template: "设备" means device,
+"开始时是 RADIAN" means "RADIAN at the start", "已选中" means "selected", and the last line
+says that no key differed from the steps.
+
+U7.4
+设备：TIHub 模拟器（TI-84 Plus CE）
+MODE：MATHPRINT；开始时是 RADIAN；REAL 已选中
+(1) sin(π)（RADIAN）：0
+(2) cos(π/2)（RADIAN）：0
+(3) tan(π/2)（RADIAN）：ERROR: DOMAIN
+(4) tan(90)（DEGREE）：ERROR: DOMAIN
+(5) sin⁻¹(2)（DEGREE）：ERROR: DOMAIN
+按键和上面写的不一样的地方：没有
+
+Compared with calc at af9efc6, which gives sin(pi) = 0 and cos(pi/2) = 0 in radians, and
+domain errors for tan(pi/2) in radians and for tan(90) and asin(2) in degrees: the emulator
+gave the same results. calc's messages also say why: "tan(x) is undefined when x is an odd
+multiple of pi/2" (or "of 90 degrees") and "asin(x) needs x from -1 to 1".
