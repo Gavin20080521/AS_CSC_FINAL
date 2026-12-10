@@ -119,6 +119,8 @@ class LineEditor {
     explicit LineEditor(std::vector<std::string> history = {},
                         std::size_t limit = expr::kMaxInputLength);
 
+    // Acts on one key. A character goes in at the cursor, but an operator (+ * / ^) typed
+    // on an empty line comes after "Ans" (S7), as on a TI-84: * gives "Ans*".
     Outcome press(const Key& key);
 
     // Starts the next line: empty, and Up starts again from the newest earlier line.

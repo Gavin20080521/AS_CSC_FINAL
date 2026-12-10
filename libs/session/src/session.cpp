@@ -10,6 +10,7 @@
 #include <system_error>
 #include <utility>
 
+#include "calc/expr/ans.hpp"
 #include "calc/expr/evaluator.hpp"
 
 namespace calc::session {
@@ -167,11 +168,13 @@ Session Session::open(std::filesystem::path path) {
     return session;
 }
 
-Calculation Session::calculate(std::string_view input) {
-    Calculation calculation{expr::evaluate_text(input, angle_mode_), std::nullopt};
+Calculation Session::calculate(std::string_view line) {
+    const std::string input = expr::with_ans(line);  // S7: "*2" is calculated as "Ans*2"
+    const expr::Context context{.angle_mode = angle_mode_, .ans = ans()};
+    Calculation calculation{input, expr::evaluate_text(input, context), std::nullopt};
     if (!calculation.value) return calculation;  // errors are not added to the history
 
-    history_.push_back(Entry{std::string(input), *calculation.value});
+    history_.push_back(Entry{input, *calculation.value});
     drop_oldest(history_);
     ++unsaved_count_;
     if (saving()) {

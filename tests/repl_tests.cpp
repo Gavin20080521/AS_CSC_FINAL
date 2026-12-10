@@ -156,6 +156,25 @@ TEST_CASE("REPL: the history is saved and restored after a restart") {
     CHECK(contains(third, "  3. 2*(3+4) = 14\n"));
 }
 
+TEST_CASE("REPL: Ans, and a line that starts with an operator (R10, S7)") {
+    const TempDir dir;
+    const std::filesystem::path file = dir.path() / "session.txt";
+    const std::string first = run("Ans\n3*4\nAns+1\n*2\n-2\n*\n:history\n", file);
+    CHECK(contains(first, "= 0\n= 12\n= 13\n= 26\n= -2\n"));
+    // The error marks a place in the line as calculated, which starts with Ans.
+    CHECK(contains(first, "Error: The expression is incomplete\n  Ans*\n      ^\n"));
+    CHECK(contains(first, "  3. Ans+1 = 13\n  4. Ans*2 = 26\n  5. -2 = -2\n"));
+
+    // After a restart, Ans is the last result of the run before (U8.3).
+    CHECK(contains(run("Ans\n+1\n", file), "= -2\n= -1\n"));
+    CHECK(contains(run(":help\n"), "*2 is Ans*2"));
+
+    // The Ans in front counts toward the length limit: 1000 characters read, 1003 calculated.
+    const std::string longest = "*" + std::string(999, '1') + "\n";
+    CHECK(contains(run(longest),
+                   "Error: Input is too long: 1003 characters (the limit is 1000)\n  Ans*1"));
+}
+
 TEST_CASE("REPL: :mode shows and changes the angle mode") {
     const TempDir dir;
     const std::filesystem::path file = dir.path() / "session.txt";

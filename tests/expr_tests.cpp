@@ -12,6 +12,7 @@
 #include <string_view>
 #include <vector>
 
+#include "calc/expr/ans.hpp"
 #include "calc/expr/ast.hpp"
 #include "calc/expr/builtins.hpp"
 #include "calc/expr/error.hpp"
@@ -28,15 +29,20 @@ namespace {
 
 using Names = std::vector<std::string>;
 
-double value_of(std::string_view text, AngleMode mode = AngleMode::Radians) {
-    const Result<double> result = evaluate_text(text, mode);
+// The value of `text` in `context`; Context{} is a new session's: radians, and Ans = 0.
+double value_of(std::string_view text, const Context& context = {}) {
+    const Result<double> result = evaluate_text(text, context);
     INFO("input: " << text);
     if (!result) FAIL("unexpected error: " << result.error().message);
     return *result;
 }
 
+double value_of(std::string_view text, AngleMode mode) {
+    return value_of(text, Context{.angle_mode = mode});
+}
+
 Error error_of(std::string_view text, AngleMode mode = AngleMode::Radians) {
-    const Result<double> result = evaluate_text(text, mode);
+    const Result<double> result = evaluate_text(text, Context{.angle_mode = mode});
     INFO("input: " << text);
     if (result) FAIL("expected an error, got " << *result);
     return result.error();
@@ -163,6 +169,7 @@ TEST_CASE("Incomplete expressions are rejected (S4, S5)") {
     check_error("(", ErrorKind::Syntax, "The expression is incomplete", 1, 1);
     check_error("(1+2", ErrorKind::Syntax, "Missing ')' to close this '('", 0, 1);
     check_error("((1+2)", ErrorKind::Syntax, "Missing ')' to close this '('", 0, 1);
+    // At the prompt, *2 goes on from Ans (S7), but only because Session adds Ans in front.
     check_error("*2", ErrorKind::Syntax, "Missing a number before '*'", 0, 1);
     check_error("()", ErrorKind::Syntax, "Missing a number before ')'", 1, 2);
     check_error("+2", ErrorKind::Syntax,
@@ -299,6 +306,10 @@ TEST_CASE("A run of letters is split into built-in names and single letters (R6)
     // The case must be the same: PI is the two letters P and I.
     CHECK(names_in("PI") == Names{"P", "I"});
     CHECK(names_in("Exp") == Names{"E", "x", "p"});
+    CHECK(names_in("ans") == Names{"a", "n", "s"});
+    // Ans is one name, never A, n and s (R10).
+    CHECK(names_in("Ans") == Names{"Ans"});
+    CHECK(names_in("Anspi") == Names{"Ans", "pi"});
     // An e right after a number still starts an exponent (R4), so 2e3 has no names.
     CHECK(names_in("2e3") == Names{});
     // Names have no underscores.
@@ -309,8 +320,9 @@ TEST_CASE("Every built-in name has an example that works") {
     for (const BuiltinInfo& builtin : builtins()) {
         INFO("name: " << builtin.name);
         CHECK(find_builtin(builtin.name) == &builtin);
-        CHECK(evaluate_text(builtin.example, AngleMode::Radians).has_value());
-        CHECK(evaluate_text(builtin.example, AngleMode::Degrees).has_value());
+        for (const AngleMode mode : {AngleMode::Radians, AngleMode::Degrees}) {
+            CHECK(evaluate_text(builtin.example, Context{.angle_mode = mode}).has_value());
+        }
         const Result<NodePtr> tree = parse(builtin.example);
         REQUIRE(tree.has_value());
         CHECK(to_string(**tree).find(builtin.name) != std::string::npos);
@@ -318,6 +330,7 @@ TEST_CASE("Every built-in name has an example that works") {
     CHECK(find_builtin("PI") == nullptr);
     CHECK(find_builtin_ignoring_case("PI") == find_builtin("pi"));
     CHECK(find_builtin_ignoring_case("x") == nullptr);
+    CHECK(find_builtin_ignoring_case("ANS") == find_builtin("Ans"));
     CHECK(longest_builtin_prefix("exp") == find_builtin("exp"));
     CHECK(longest_builtin_prefix("ex") == find_builtin("e"));
     CHECK(longest_builtin_prefix("x") == nullptr);
@@ -351,6 +364,45 @@ TEST_CASE("The constants pi and e (R8)") {
                 "Incomplete exponent in '2E': write digits after the e, as in 2e5", 0, 2);
     check_error("2e+", ErrorKind::Syntax,
                 "Incomplete exponent in '2e+': write digits after the e, as in 2e5", 0, 3);
+}
+
+TEST_CASE("Ans is the number in the context: the last result (R10)") {
+    CHECK(value_of("Ans") == 0);  // a new session
+    const Context context{.ans = 13};
+    CHECK(value_of("Ans", context) == 13);
+    CHECK(value_of("Ans*2", context) == 26);
+    CHECK(value_of("Ans+Ans", context) == 26);
+    CHECK(value_of("-Ans", context) == -13);
+    CHECK(value_of("sqrt(Ans+3)", context) == 4);
+    CHECK(tree_of("Ans*2") == "(Ans * 2)");
+    // Ans is one number, like a number in parentheses: with Ans = -2, Ans^2 is (-2)^2.
+    CHECK(value_of("Ans^2", Context{.ans = -2}) == 4);
+    CHECK(value_of("-Ans^2", Context{.ans = -2}) == -4);
+    // Every bit of the result counts, not the 10 digits on the screen: Ans = 2/3, then
+    // Ans*3 is exactly 2, where 0.6666666667*3 would be 2.0000000001.
+    CHECK(value_of("Ans*3", Context{.ans = 2.0 / 3}) == 2);
+    // The angle mode does not change Ans; it only matters to the functions.
+    CHECK(value_of("sin(Ans)", Context{.angle_mode = AngleMode::Degrees, .ans = 30}) == 0.5);
+    // Ans takes no arguments, like pi.
+    check_error("Ans(2)", ErrorKind::Syntax, "Missing an operator before '(' (write * to multiply)",
+                3, 4);
+}
+
+TEST_CASE("A line that starts with an operator goes on from Ans (S7)") {
+    CHECK(with_ans("*2") == "Ans*2");
+    CHECK(with_ans("+1") == "Ans+1");
+    CHECK(with_ans("/4") == "Ans/4");
+    CHECK(with_ans("^2") == "Ans^2");
+    CHECK(with_ans("  *2") == "Ans  *2");  // spaces may come first (R2)
+    CHECK(with_ans("\t^2") == "Ans\t^2");
+    CHECK(with_ans("*") == "Ans*");  // still incomplete (S5), but now the error says so
+    CHECK(value_of(with_ans("*2"), Context{.ans = 13}) == 26);
+    // A minus sign starts a negative number (S2); other lines stay as they are.
+    for (const std::string_view line : {"-2", "2*3", "(*2)", "Ans*2", "pi", "", "   "}) {
+        INFO("line: '" << line << "'");
+        CHECK_FALSE(needs_ans(line));
+        CHECK(with_ans(line) == line);
+    }
 }
 
 TEST_CASE("A function call is an operand (S6)") {
@@ -421,6 +473,10 @@ TEST_CASE("Unknown names are errors, with a hint for one that differs only in ca
                 std::string("Unknown name 'Pi'") + case_hint.data() + "'pi'?)", 2, 4);
     check_error("E", ErrorKind::Syntax,
                 std::string("Unknown name 'E'") + case_hint.data() + "'e'?)", 0, 1);
+    check_error("ans", ErrorKind::Syntax,
+                std::string("Unknown name 'ans'") + case_hint.data() + "'Ans'?)", 0, 3);
+    check_error("ANS+1", ErrorKind::Syntax,
+                std::string("Unknown name 'ANS'") + case_hint.data() + "'Ans'?)", 0, 3);
     check_error("SQRT(16)", ErrorKind::Syntax,
                 std::string("Unknown name 'SQRT'") + case_hint.data() + "'sqrt'?)", 0, 4);
     check_error("Sqrt(16)", ErrorKind::Syntax,

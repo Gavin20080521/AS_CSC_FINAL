@@ -5,11 +5,13 @@
 namespace calc::expr {
 namespace {
 
-// The constants are the doubles nearest to pi and e. The examples must be correct calls: a
-// unit test evaluates each of them.
+// The constants are the doubles nearest to pi and e. Ans is written like a constant, but its
+// value is the last result, which the evaluator takes from its Context (R10). The examples
+// must be correct calls: a unit test evaluates each of them.
 constexpr BuiltinInfo kBuiltins[] = {
     {Builtin::Pi, "pi", 0, "2*pi", std::numbers::pi},
     {Builtin::E, "e", 0, "2*e", std::numbers::e},
+    {Builtin::Ans, "Ans", 0, "Ans*2", 0},
     {Builtin::Sqrt, "sqrt", 1, "sqrt(2)", 0},
     {Builtin::Cbrt, "cbrt", 1, "cbrt(-8)", 0},
     {Builtin::Root, "root", 2, "root(8, 3)", 0},

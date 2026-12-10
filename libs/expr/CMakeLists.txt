@@ -1,8 +1,9 @@
 # calc_expr: lexer, parser, syntax tree, evaluator, the built-in functions and constants
-# (trig.cpp: sin, cos, tan and their inverses in radians or degrees), and number <-> text
-# conversions.
+# (trig.cpp: sin, cos, tan and their inverses in radians or degrees), Ans in front of a line
+# that starts with an operator (ans.cpp), and number <-> text conversions.
 # Depends only on the C++ standard library.
 add_library(calc_expr STATIC
+    src/ans.cpp
     src/ast.cpp
     src/builtins.cpp
     src/decimal.cpp

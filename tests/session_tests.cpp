@@ -544,6 +544,71 @@ TEST_CASE("Session: a damaged file keeps its angle mode, and :recover saves the 
           "calc-session 2\n" + line("mode\tangle\tdeg") + line("entry\t90\tasin(1)") + "end 2\n");
 }
 
+TEST_CASE("Session: Ans is the last result, and a line that starts with an operator uses it") {
+    TempDir dir;
+    const fs::path file = dir.path() / "session.txt";
+    {
+        Session session = Session::open(file);
+        CHECK(session.ans() == 0);  // nothing has been calculated yet
+        CHECK(session.calculate("3*4").value == 12);
+        CHECK(session.ans() == 12);
+        CHECK(session.calculate("Ans+1").value == 13);
+        const Calculation times_two = session.calculate("*2");  // S7
+        CHECK(times_two.input == "Ans*2");
+        CHECK(times_two.value == 26);
+        CHECK(session.calculate("-2").value == -2);  // S2: a negative number, not Ans-2
+        CHECK(session.calculate("^2").value == 4);   // Ans is one number: (-2)^2
+
+        // An error does not change Ans. Its input is the line as calculated, and the span
+        // of the error is a place in that text.
+        const Calculation incomplete = session.calculate("*");
+        CHECK(incomplete.input == "Ans*");
+        REQUIRE_FALSE(incomplete.value.has_value());
+        CHECK(incomplete.value.error().span.begin == 4);
+        CHECK_FALSE(session.calculate("Ans/0").value.has_value());
+        CHECK(session.ans() == 4);
+
+        // The history keeps each line as it was calculated.
+        const std::vector<Entry> expected = {
+            {"3*4", 12}, {"Ans+1", 13}, {"Ans*2", 26}, {"-2", -2}, {"Ans^2", 4}};
+        CHECK(session.history() == expected);
+    }
+    // Ans comes from the history, so a restart brings it back (U8.3).
+    Session restarted = Session::open(file);
+    CHECK(restarted.ans() == 4);
+    CHECK(restarted.calculate("+1").value == 5);
+}
+
+TEST_CASE("Session: Ans keeps every bit of the result, also after a restart") {
+    TempDir dir;
+    const fs::path file = dir.path() / "session.txt";
+    REQUIRE(Session::open(file).calculate("2/3").value == 2.0 / 3);
+    Session restarted = Session::open(file);
+    CHECK(restarted.ans() == 2.0 / 3);               // the file holds the exact result
+    CHECK(restarted.calculate("Ans*3").value == 2);  // 0.6666666667*3 would not be 2
+}
+
+TEST_CASE("Session: while the file is damaged, Ans starts again from this run") {
+    TempDir dir;
+    const fs::path file = dir.path() / "session.txt";
+    write_file(file, kDamaged);  // its good entry is 1+2*3 = 7
+    Session session = Session::open(file);
+    REQUIRE(session.damaged());
+    CHECK(session.ans() == 0);  // history() is empty until :recover or :reset
+    REQUIRE(session.calculate("4*4").value == 16);
+    CHECK(session.ans() == 16);
+    REQUIRE(session.recover().has_value());  // the history is now 1+2*3 = 7, then 4*4 = 16
+    CHECK(session.ans() == 16);
+
+    // With nothing calculated before :recover, Ans is the newest good entry of the file.
+    TempDir other;
+    write_file(other.path() / "session.txt", kDamaged);
+    Session recovered = Session::open(other.path() / "session.txt");
+    CHECK(recovered.ans() == 0);
+    REQUIRE(recovered.recover().has_value());
+    CHECK(recovered.ans() == 7);
+}
+
 TEST_CASE("Session: a temporary file left over from a crash does not matter") {
     TempDir dir;
     const fs::path file = dir.path() / "session.txt";

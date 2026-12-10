@@ -5,15 +5,16 @@ project in November 2026; the goal now is simply a good calculator, built in sta
 TI-84-style graphing calculator (see `docs/03-roadmap.md`).
 
 **Current state (2026-12-10): the first runnable loop, line editing, powers, built-in
-functions and constants, and trigonometric functions with an angle mode.** The program reads expressions, evaluates them or explains what is
-wrong, and keeps going after an error. Successful calculations are saved in one session file
-for each user and restored the next time the program starts, a damaged save file is never
-overwritten, and only one program at a time can save to a file. `calc` can be installed so
-that it runs in any folder. In a terminal, the line can be edited with the arrow keys, and Up
-brings back earlier lines. Powers (`^`), the functions `sqrt`, `cbrt`, `root`, `abs`, `exp`,
-`ln` and `log`, the trigonometric functions in radians or degrees, and the constants `pi` and
-`e` are the first parts of stage 1, a scientific home screen; the rest (`Ans` and variables,
-display modes, fractions) is planned in `docs/05-development-plan.md`.
+functions and constants, trigonometric functions with an angle mode, and `Ans`.** The program
+reads expressions, evaluates them or explains what is wrong, and keeps going after an error.
+Successful calculations are saved in one session file for each user and restored the next
+time the program starts, a damaged save file is never overwritten, and only one program at a
+time can save to a file. `calc` can be installed so that it runs in any folder. In a
+terminal, the line can be edited with the arrow keys, and Up brings back earlier lines.
+Powers (`^`), the functions `sqrt`, `cbrt`, `root`, `abs`, `exp`, `ln` and `log`, the
+trigonometric functions in radians or degrees, the constants `pi` and `e`, and `Ans` (the last
+result) are the first parts of stage 1, a scientific home screen; the rest (variables, display
+modes, fractions) is planned in `docs/05-development-plan.md`.
 
 ## Requirements
 
@@ -224,16 +225,22 @@ in the terminal, add `--session calc-session.txt`, as F5 does.
   is 1.2e-16 less than π. `tan` is undefined at the odd multiples of 90 degrees or pi/2, and
   `asin` and `acos` need x from -1 to 1.
 - Constants: `pi` and `e`.
-- Names are case-sensitive: `PI` is an error, and the message suggests `pi`. Letters written
-  together are split into the longest built-in names, as on a TI-84: `pie` is `pi` and `e`,
-  and `exp` is the function `exp`. There are no variables yet, so any other letter is an
-  error (`Unknown name`).
+- `Ans`: the last result, also after a restart; 0 before the first one. A line that starts
+  with `+`, `*`, `/` or `^` goes on from it, as on a TI-84: `*2` means `Ans*2`, and
+  `:history` shows `Ans*2`. In a terminal, `Ans` appears as soon as the operator is typed on
+  an empty line. A line that starts with `-` does not: `-2` is minus 2. `Ans` is the full
+  result, not the 10 digits shown: after `2/3`, `Ans*3` is exactly 2.
+- Names are case-sensitive: `PI` is an error, and the message suggests `pi`; `ans` suggests
+  `Ans`. Letters written together are split into the longest built-in names, as on a TI-84:
+  `pie` is `pi` and `e`, and `exp` is the function `exp`. There are no variables yet, so any
+  other letter is an error (`Unknown name`).
 - Every multiplication needs `*`: write `2*(3+4)` and `2*pi`, not `2(3+4)` or `2pi`.
 - ASCII characters only.
 
 ## Limits
 
-- At most 1000 characters in one line.
+- At most 1000 characters in one line, counting the `Ans` that a line starting with an
+  operator gets in front.
 - At most 64 levels of parentheses (function calls included) and minus signs.
 - At most 256 operators in one expression.
 - At most 100 calculations in the history; the oldest is dropped. A session file larger than

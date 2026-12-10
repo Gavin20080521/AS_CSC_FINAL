@@ -1,7 +1,7 @@
 # 04 · 首个闭环：设计与关键代码
 
-> 状态：v0.16 · 2026-12-10
-> 规则编号（R1–R9、S1–S6、N1–N17）见 [01 文档 §3](01-requirements.md#3-需求里没写但必须先定下来的事)；模块划分见 [02 文档 §2](02-architecture.md#2-首个闭环的模块)。
+> 状态：v0.17 · 2026-12-10
+> 规则编号（R1–R10、S1–S7、N1–N17）见 [01 文档 §3](01-requirements.md#3-需求里没写但必须先定下来的事)；模块划分见 [02 文档 §2](02-architecture.md#2-首个闭环的模块)。
 >
 > **修订记录**
 > - 2026-12-03 v0.1：计算部分（输入 → 求值或报错 → 继续）。
@@ -20,13 +20,14 @@
 > - 2026-12-09 v0.14：§6 写上 U5.2、U5.3 在 TI-84 真机上的结果。
 > - 2026-12-09 v0.15：名字、内置函数和常数（05 文档第 6 步）。§1、§3.1、§3.3、§4.1–§4.5、§5、§6 相应更新；§4.2 加入内置名字的表 `builtins.cpp`，§4.3 加入名字和函数调用的解析，§4.5 加入函数的求值和整数根；§4 里指向 `error.hpp`、`lexer.cpp`、`parser.cpp`、`evaluator.cpp`、`repl.cpp` 的行号按新代码重新标注。
 > - 2026-12-10 v0.16：三角函数和角度模式（05 文档第 7 步）。§1、§3.4、§4.5、§4.7–§4.9、§5、§6 相应更新；新增 §4.13，讲 `trig.cpp`；§4 里指向 `builtins.cpp`、`evaluator.cpp`、`repl.cpp`、`session_file.cpp`、`session.cpp`、`session.hpp` 的行号按新代码重新标注。
+> - 2026-12-10 v0.17：`Ans`（05 文档第 8 步）。§1、§3.1、§4.3、§4.5、§4.7、§4.9、§4.12、§5、§6 相应更新；新增 §4.14，讲 `Ans` 从哪里来、一行以运算符开头时怎样补上 `Ans`；§4 里指向 `builtins.cpp`、`evaluator.cpp`、`parser.cpp`、`repl.cpp`、`session_file.cpp`、`session.cpp`、`session.hpp`、`line_editor.cpp` 的行号按新代码重新标注。
 
 ## 1. 这一部分做了什么
 
 一条从输入到结果的路径：
 
 1. 读入一行 ASCII 算式；数字可以用科学计数法；
-2. 支持 `+ - * / ^`、括号、优先级、一元负号，内置函数 `sqrt`、`cbrt`、`root`、`abs`、`exp`、`ln`、`log` 和常数 `pi`、`e`（`^`、函数和常数都是 2026-12-09 加入的），以及三角函数 `sin`、`cos`、`tan`、`asin`、`acos`、`atan`：角度用弧度或角度制，用 `:mode` 切换，模式也保存在存档里（2026-12-10 加入，§4.13）；
+2. 支持 `+ - * / ^`、括号、优先级、一元负号，内置函数 `sqrt`、`cbrt`、`root`、`abs`、`exp`、`ln`、`log` 和常数 `pi`、`e`（`^`、函数和常数都是 2026-12-09 加入的），以及三角函数 `sin`、`cos`、`tan`、`asin`、`acos`、`atan`：角度用弧度或角度制，用 `:mode` 切换，模式也保存在存档里（2026-12-10 加入，§4.13）；还有 `Ans`：上一个结果，一行以 `+ * / ^` 开头时接着它算（2026-12-10 加入，§4.14）；
 3. 必须消费完整个输入；
 4. 求值成功就显示结果，失败就给出明确的错误，并标出位置；
 5. 出错之后继续接受下一条输入；
@@ -90,6 +91,8 @@ Number(2) Star LParen Number(3) Plus Number(4) RParen Minus Number(5) Slash Numb
 ```
 
 函数调用是一种操作数（2026-12-09 加入）：`2*sqrt(16)` 切成 `Number(2) Star Name(sqrt) LParen Number(16) RParen End`，解析成 `(2 * sqrt(16))`，其中 `sqrt(16)` 是一个 `Call` 节点，它的参数是 `16`；求值时先算参数，再算函数，得 8。
+
+一行以 `+ * / ^` 开头时（2026-12-10 加入），`Session` 先在前面加上 `Ans`，`*2` 变成 `Ans*2`，再交给上面的流程；`Ans` 的值和角度模式放在一起（`Context`），由 `evaluate()` 带着往下传（§4.14）。
 
 任何一步出错，都直接返回一个 `Error`，后面的步骤不再执行。REPL 打印错误，然后读下一行。
 
@@ -349,12 +352,12 @@ terminal.cpp:    raw mode, signals, waiting for input, the window's width; Termi
 ### 4.2 Lexer：把文字切成记号
 
 - [lexer.cpp:107](../libs/expr/src/lexer.cpp#L107) `tokenize()`：从左到右扫描。空格和制表符跳过；数字交给 `read_number()`；字母切成名字（下一条）；`+ - * / ^ ( ) ,` 各成一个记号；其他字符都报错（连续的非 ASCII 字节一起标出）。
-- [lexer.cpp:125](../libs/expr/src/lexer.cpp#L125)：**规则 R6**（第 6 步加入）。遇到字母，用 `longest_builtin_prefix()`（[builtins.cpp:49](../libs/expr/src/builtins.cpp#L49)）找从这里开始、大小写也相同的最长的内置名字；没有的话只取这一个字母。所以 `pie` 切成 `pi`、`e`，`exp` 是一个记号（`exp` 比 `e` 长），`junk` 切成 `j`、`u`、`n`、`k`。名字有没有定义，Lexer 不管，交给解析器（§4.3）。
+- [lexer.cpp:125](../libs/expr/src/lexer.cpp#L125)：**规则 R6**（第 6 步加入）。遇到字母，用 `longest_builtin_prefix()`（[builtins.cpp:51](../libs/expr/src/builtins.cpp#L51)）找从这里开始、大小写也相同的最长的内置名字；没有的话只取这一个字母。所以 `pie` 切成 `pi`、`e`，`exp` 是一个记号（`exp` 比 `e` 长），`junk` 切成 `j`、`u`、`n`、`k`。名字有没有定义，Lexer 不管，交给解析器（§4.3）。
 - [lexer.cpp:46](../libs/expr/src/lexer.cpp#L46) `read_number()`：读一个数字。重点看两处：
   - [lexer.cpp:70](../libs/expr/src/lexer.cpp#L70)：**规则 R4**。数字后面紧跟的 `e` 或 `E` 一律当作指数开始，后面没有数字就报错。对所有数字一视同仁，所以 `1e` 和 `2e` 都是错误，v0.1 文档里“`2e` 合法、`1e` 报错”的矛盾不会出现。有了常数 `e` 以后，[lexer.cpp:80](../libs/expr/src/lexer.cpp#L80) 在 `2e` 这样的错误后面加上“2 乘常数 e 要写 `2*e`”（R8）。
   - [lexer.cpp:93](../libs/expr/src/lexer.cpp#L93)：**规则 N2**。数字转成 `double` 后，变成无穷大、落进次正规数范围，或者有非零数字却变成 0，都报“超出范围”。
 - 数字文本怎样变成 `double`：[decimal.cpp:15](../libs/expr/src/decimal.cpp#L15) 用 `std::strtod`。它会四舍五入到最近的 `double`。它受 locale 影响，但程序从不调用 `setlocale`，所以小数点一直是 `.`（02 文档 D1 说明了为什么不用 `std::from_chars`）。
-- 内置的名字都在一张表里（第 6 步加入）：[builtins.cpp:10](../libs/expr/src/builtins.cpp#L10) `kBuiltins`，每一项是名字、参数的个数（常数是 0）、一个正确用法的例子（错误信息里用，例如 `sqrt(2)`）和常数的值（`std::numbers::pi`、`std::numbers::e`）。以后加一个函数：在这张表里加一行，在 [builtins.hpp:11](../libs/expr/include/calc/expr/builtins.hpp#L11) 的 `Builtin` 里加一个种类，再在求值器的 `apply_function()` 里加一个 `case`（漏了的话，`-Wswitch` 会警告）。有一个单元测试逐个计算表里的例子，保证例子本身是对的。
+- 内置的名字都在一张表里（第 6 步加入）：[builtins.cpp:11](../libs/expr/src/builtins.cpp#L11) `kBuiltins`，每一项是名字、参数的个数（常数是 0）、一个正确用法的例子（错误信息里用，例如 `sqrt(2)`）和常数的值（`std::numbers::pi`、`std::numbers::e`）。以后加一个函数：在这张表里加一行，在 [builtins.hpp:11](../libs/expr/include/calc/expr/builtins.hpp#L11) 的 `Builtin` 里加一个种类，再在求值器的 `apply_function()` 里加一个 `case`（漏了的话，`-Wswitch` 会警告）。有一个单元测试逐个计算表里的例子，保证例子本身是对的。
 
 ### 4.3 Pratt 解析器：优先级和结合性
 
@@ -373,25 +376,25 @@ terminal.cpp:    raw mode, signals, waiting for input, the window's width; Termi
 - [parser.cpp:113](../libs/expr/src/parser.cpp#L113) `parse_operand()`：处理数字、名字、一元负号、括号。括号里面用 `parse_expression(0)` 读一个完整的表达式，然后必须看到 `)`；到了输入末尾还没看到，就报错，并指向没有配对的 `(`（[parser.cpp:144](../libs/expr/src/parser.cpp#L144)）。其他记号出现在这里，说明缺了一个数字（`*2`、`^2`、`()`、`1+`、`root(,3)`）。
 - 加入 `^` 时，解析器只改了三处：[parser.cpp:33](../libs/expr/src/parser.cpp#L33) 的绑定力 40/39，[parser.cpp:52](../libs/expr/src/parser.cpp#L52) 对应的节点种类 `Power`，[parser.cpp:159](../libs/expr/src/parser.cpp#L159) 开头是 `^` 时报缺少数字（`^2`）。`parse_expression()` 的循环一行没改。
 - **名字和函数调用**（第 6 步加入），`parse_expression()` 的循环同样一行没改，函数调用只是一种新的操作数：
-  - [parser.cpp:171](../libs/expr/src/parser.cpp#L171) `parse_name()`：名字是常数，就成为一个 `Constant` 节点；是函数，就交给 `parse_call()`；没有定义，就交给 `unknown_name()` 报错。
-  - [parser.cpp:182](../libs/expr/src/parser.cpp#L182) `parse_call()`：函数名后面必须是 `(`，否则报错，并给出正确用法的例子；调用的括号和普通括号一样经过 `enter_nesting()`（[parser.cpp:192](../libs/expr/src/parser.cpp#L192)），所以也受 64 层的限制；参数由 [parser.cpp:223](../libs/expr/src/parser.cpp#L223) `parse_arguments()` 读：用 `parse_expression(0)` 读一个，遇到逗号就再读一个；读完必须看到 `)`；最后检查个数：少了指向 `)`（[parser.cpp:206](../libs/expr/src/parser.cpp#L206)），多了指向多出来的参数（[parser.cpp:214](../libs/expr/src/parser.cpp#L214)）。
-  - [parser.cpp:262](../libs/expr/src/parser.cpp#L262) `unknown_name()`：**规则 R7**。标出这个名字，连同紧跟在它后面的其他未定义的字母，所以 `1+2 junk` 标出整个 `junk`，而 `pijunk` 只标出 `junk`。整串字母（例如 `eXP`）或者这几个字母（例如 `piE` 里的 `E`）只差大小写就是一个内置名字时，提示正确的写法（[parser.cpp:274](../libs/expr/src/parser.cpp#L274)）。
+  - [parser.cpp:171](../libs/expr/src/parser.cpp#L171) `parse_name()`：名字是常数，就成为一个 `Constant` 节点；是 `Ans`，就成为一个 `Ans` 节点（[parser.cpp:176](../libs/expr/src/parser.cpp#L176)，第 8 步加入，§4.14）；是函数，就交给 `parse_call()`；没有定义，就交给 `unknown_name()` 报错。
+  - [parser.cpp:183](../libs/expr/src/parser.cpp#L183) `parse_call()`：函数名后面必须是 `(`，否则报错，并给出正确用法的例子；调用的括号和普通括号一样经过 `enter_nesting()`（[parser.cpp:193](../libs/expr/src/parser.cpp#L193)），所以也受 64 层的限制；参数由 [parser.cpp:224](../libs/expr/src/parser.cpp#L224) `parse_arguments()` 读：用 `parse_expression(0)` 读一个，遇到逗号就再读一个；读完必须看到 `)`；最后检查个数：少了指向 `)`（[parser.cpp:207](../libs/expr/src/parser.cpp#L207)），多了指向多出来的参数（[parser.cpp:215](../libs/expr/src/parser.cpp#L215)）。
+  - [parser.cpp:263](../libs/expr/src/parser.cpp#L263) `unknown_name()`：**规则 R7**。标出这个名字，连同紧跟在它后面的其他未定义的字母，所以 `1+2 junk` 标出整个 `junk`，而 `pijunk` 只标出 `junk`。整串字母（例如 `eXP`）或者这几个字母（例如 `piE` 里的 `E`）只差大小写就是一个内置名字时，提示正确的写法（[parser.cpp:275](../libs/expr/src/parser.cpp#L275)）。
 
 ### 4.4 完整消费输入和两个计数器
 
-- [parser.cpp:70](../libs/expr/src/parser.cpp#L70)：**规则 S3**。解析完一个表达式后，下一个记号必须是 End，否则报错。`1 2`、`(1+2)3`、`2pi` 就是在这里被拒绝的。[parser.cpp:236](../libs/expr/src/parser.cpp#L236) `unexpected_after_operand()` 决定报哪一种错：多余的 `)`；用错地方的逗号（`1,5`）；未定义的名字（`2x`：先报 `x` 没有定义，因为即使写成 `2*x` 也算不出来）；其他情况报“缺少运算符”，提示写 `*`。
-- [parser.cpp:294](../libs/expr/src/parser.cpp#L294) `count_operator()` 和 [parser.cpp:304](../libs/expr/src/parser.cpp#L304) `enter_nesting()`：每遇到一个运算符或一层嵌套就加一，超过上限就返回 `Limit` 错误。因为在递归之前检查，所以再深的输入也只会报错，不会耗尽栈空间。
+- [parser.cpp:70](../libs/expr/src/parser.cpp#L70)：**规则 S3**。解析完一个表达式后，下一个记号必须是 End，否则报错。`1 2`、`(1+2)3`、`2pi` 就是在这里被拒绝的。[parser.cpp:237](../libs/expr/src/parser.cpp#L237) `unexpected_after_operand()` 决定报哪一种错：多余的 `)`；用错地方的逗号（`1,5`）；未定义的名字（`2x`：先报 `x` 没有定义，因为即使写成 `2*x` 也算不出来）；其他情况报“缺少运算符”，提示写 `*`。
+- [parser.cpp:295](../libs/expr/src/parser.cpp#L295) `count_operator()` 和 [parser.cpp:305](../libs/expr/src/parser.cpp#L305) `enter_nesting()`：每遇到一个运算符或一层嵌套就加一，超过上限就返回 `Limit` 错误。因为在递归之前检查，所以再深的输入也只会报错，不会耗尽栈空间。
 
 ### 4.5 求值器
 
-- [evaluator.cpp:149](../libs/expr/src/evaluator.cpp#L149) `evaluate()`：对节点种类做 `switch`，递归地算左右两边。`Number` 和 `Constant` 直接返回节点里的值。第 7 步起它多了一个参数 `angle_mode`，一路传给 `apply_function()`。这个参数没有默认值，所以每个调用的地方都必须写明用哪种模式，漏写会编译出错（为什么由参数传进来，见 02 文档 §2）。
-- [evaluator.cpp:192](../libs/expr/src/evaluator.cpp#L192)：除数为 0（包括 `0/0`）报错，位置指向除数。
+- [evaluator.cpp:150](../libs/expr/src/evaluator.cpp#L150) `evaluate()`：对节点种类做 `switch`，递归地算左右两边。`Number` 和 `Constant` 直接返回节点里的值，`Ans` 返回 `context.ans`（[evaluator.cpp:155](../libs/expr/src/evaluator.cpp#L155)，第 8 步加入）。第二个参数 `context` 是计算环境：角度模式和 `Ans` 的值（第 7 步时这个参数只是 `angle_mode`，第 8 步改成 `Context`）。它一路往下传，角度模式交给 `apply_function()`（[evaluator.cpp:169](../libs/expr/src/evaluator.cpp#L169)）。这个参数没有默认值，所以每个调用的地方都必须写明用哪个环境，漏写会编译出错；写 `Context{}` 就是一个新会话的环境：弧度，`Ans` = 0（为什么由参数传进来，见 02 文档 §2）。
+- [evaluator.cpp:195](../libs/expr/src/evaluator.cpp#L195)：除数为 0（包括 `0/0`）报错，位置指向除数。
 - [evaluator.cpp:18](../libs/expr/src/evaluator.cpp#L18) `power()`：乘方先做两项检查，再交给 `std::pow`。`0` 的负数次幂报除以零（N8）；负底数配上不是整数的指数报定义域错误（N7），判断用 `std::trunc(exponent) != exponent`，只看这个 `double` 本身，所以 `1/3` 不行、`2/2` 可以。这两种情况 `std::pow` 会返回无穷大或 NaN [公认]，不先检查的话都会被当成溢出（§5 故意去掉检查时看到的）。`0^0` 由 `std::pow` 算出 1。负底数的错误信息提示改用 `cbrt(-8)` 或 `root(-8, 3)`（第 6 步加入）。
-- [evaluator.cpp:197](../libs/expr/src/evaluator.cpp#L197)：乘方出错时，标出的是整个乘方（`node.span`），例如 `(-8)^(1/3)` 的全部：毛病出在底数和指数的搭配上，单看哪一边都没有错。除以零则只标出除数。
-- [evaluator.cpp:159](../libs/expr/src/evaluator.cpp#L159)：函数调用（第 6 步加入）先从左到右算出各个参数，再交给 [evaluator.cpp:82](../libs/expr/src/evaluator.cpp#L82) `apply_function()`，按函数的种类 `switch`。定义域错误标出出错的参数，例如 `sqrt(-1)` 标出 `-1`；`root(-16, 4)` 标出整个调用，因为和负底数的乘方一样，错在 `x` 和 `n` 的搭配。三角函数的 `case`（[evaluator.cpp:106](../libs/expr/src/evaluator.cpp#L106) 起，第 7 步加入）只管定义域错误，计算交给 `trig.cpp`（§4.13）：`tangent()` 返回 `std::nullopt`（没有值）时报 `tan` 没有定义（[evaluator.cpp:110](../libs/expr/src/evaluator.cpp#L110)）；`asin`、`acos` 的参数不在 −1 到 1 之间时报错（[evaluator.cpp:117](../libs/expr/src/evaluator.cpp#L117)）。都标出参数。
+- [evaluator.cpp:200](../libs/expr/src/evaluator.cpp#L200)：乘方出错时，标出的是整个乘方（`node.span`），例如 `(-8)^(1/3)` 的全部：毛病出在底数和指数的搭配上，单看哪一边都没有错。除以零则只标出除数。
+- [evaluator.cpp:162](../libs/expr/src/evaluator.cpp#L162)：函数调用（第 6 步加入）先从左到右算出各个参数，再交给 [evaluator.cpp:82](../libs/expr/src/evaluator.cpp#L82) `apply_function()`，按函数的种类 `switch`。定义域错误标出出错的参数，例如 `sqrt(-1)` 标出 `-1`；`root(-16, 4)` 标出整个调用，因为和负底数的乘方一样，错在 `x` 和 `n` 的搭配。三角函数的 `case`（[evaluator.cpp:106](../libs/expr/src/evaluator.cpp#L106) 起，第 7 步加入）只管定义域错误，计算交给 `trig.cpp`（§4.13）：`tangent()` 返回 `std::nullopt`（没有值）时报 `tan` 没有定义（[evaluator.cpp:110](../libs/expr/src/evaluator.cpp#L110)）；`asin`、`acos` 的参数不在 −1 到 1 之间时报错（[evaluator.cpp:117](../libs/expr/src/evaluator.cpp#L117)）。都标出参数。
 - [evaluator.cpp:49](../libs/expr/src/evaluator.cpp#L49) `nth_root()`：`x ≥ 0` 的 n 次根（`root` 和 `cbrt` 都用它，负数的奇次根先取绝对值再加负号，见 [evaluator.cpp:65](../libs/expr/src/evaluator.cpp#L65) `root()`）。`n` 是 2、3 时用 `std::sqrt`、`std::cbrt`，其他用 `std::pow(x, 1/n)`。`1/n` 本身就有舍入误差，所以 `pow(1e6, 1.0/6)` 得 9.9999999999999982，不是 10 [已验证，本机]。因此再取最近的整数 `k`，用 [evaluator.cpp:36](../libs/expr/src/evaluator.cpp#L36) `is_exact_power()` 检查 `k` 的 `n` 次方是否恰好等于 `x`，是就返回 `k`：`root(1e6, 6)` 得到的就是 10。这个检查只做乘法：乘积一超过 `x` 就停，`k ≥ 2` 时乘积每次至少翻一倍，所以不超过 1100 次，`n` 再大也一样（`root(8, 1e300)` 也很快）。
-- [evaluator.cpp:140](../libs/expr/src/evaluator.cpp#L140) `checked()`：每个运算符和函数的最后一道检查。操作数都是有限数，没有结果的几种情况（`0/0`、`0^-1`、`(-8)^0.5`、`sqrt(-1)`、`ln(0)`）也已经排除，所以结果不是有限数只能是溢出，例如 `10^400`、`exp(1000)`。结果太小时得到 0 或次正规数，不报错（N5），例如 `10^-400` 得 0。最后 `-0` 一律换成 `0`（[evaluator.cpp:144](../libs/expr/src/evaluator.cpp#L144)，规则 N6）。
-- [evaluator.cpp:210](../libs/expr/src/evaluator.cpp#L210) `evaluate_text()`：检查长度 → 解析 → 求值，整条流程的入口。角度模式由调用它的 `Session` 传进来（§4.9）。
+- [evaluator.cpp:141](../libs/expr/src/evaluator.cpp#L141) `checked()`：每个运算符和函数的最后一道检查。操作数都是有限数，没有结果的几种情况（`0/0`、`0^-1`、`(-8)^0.5`、`sqrt(-1)`、`ln(0)`）也已经排除，所以结果不是有限数只能是溢出，例如 `10^400`、`exp(1000)`。结果太小时得到 0 或次正规数，不报错（N5），例如 `10^-400` 得 0。最后 `-0` 一律换成 `0`（[evaluator.cpp:145](../libs/expr/src/evaluator.cpp#L145)，规则 N6）。
+- [evaluator.cpp:213](../libs/expr/src/evaluator.cpp#L213) `evaluate_text()`：检查长度 → 解析 → 求值，整条流程的入口。计算环境由调用它的 `Session` 传进来（§4.9）。一行以运算符开头时补上 `Ans` 不在这里做（§4.14），所以 `evaluate_text("*2", ...)` 仍然报缺少数字。
 
 ### 4.6 数字的两种文本形式
 
@@ -400,17 +403,17 @@ terminal.cpp:    raw mode, signals, waiting for input, the window's width; Termi
 
 ### 4.7 REPL
 
-- [repl.cpp:53](../apps/cli/repl.cpp#L53) `StreamLines`：REPL 从 `LineSource` 取一行（[repl.cpp:309](../apps/cli/repl.cpp#L309)），不管这一行从哪里来。`StreamLines` 用 `read_line()` 从文件或管道读；另一个实现 `TerminalLines` 带行编辑（§4.12）。
-- [repl.cpp:262](../apps/cli/repl.cpp#L262) `read_line()`：一个字符一个字符地读，最多保存 1000 字节，超出的部分只计数。这样即使有人粘贴一行几百万字符的文本，内存占用也有上限。行尾的 `\r` 会被去掉。
-- [repl.cpp:314](../apps/cli/repl.cpp#L314)：带 `--echo` 运行时（`Options::echo_input`），读到一行就先在 `> ` 后面印出来，这样输入来自文件或管道时，输出读起来就和在终端里输入一样；transcript 测试靠它把输入印在读到它的位置（§5）。超长的行只印出保存下来的前 1000 字节。在终端里，终端自己会显示输入，所以 `--echo` 不起作用。
-- [repl.cpp:316](../apps/cli/repl.cpp#L316)：先检查长度。超长的行没有被完整保存，所以只报告长度，不回显内容。
-- [repl.cpp:328](../apps/cli/repl.cpp#L328)：算式交给 `session.calculate()`，求值、记入历史、保存都在里面完成。REPL 只负责打印：出错时（[repl.cpp:330](../apps/cli/repl.cpp#L330)）打印错误和标记，然后循环继续读下一行，这就是“出错后继续接受输入”；保存失败时（[repl.cpp:334](../apps/cli/repl.cpp#L334)）在结果后面加一行警告。
-- [repl.cpp:282](../apps/cli/repl.cpp#L282) `error_marker()`：在错误位置下方画 `^`。前面的制表符原样复制，这样在终端里能对齐。
-- [repl.cpp:91](../apps/cli/repl.cpp#L91) `print_session_status()`：启动时说明存档的情况：存档的位置不是普通文件时，只说明这一点（[repl.cpp:94](../apps/cli/repl.cpp#L94)，§3.6）；否则先说明能不能写入（不能写入时说明原因，§3.5），再说新建、恢复了几条，或者损坏的原因和两种恢复办法。路径都经过 `display_path()`，主目录写成 `~`（§4.11）。最后，角度模式是 DEG 时说一句 `Angle mode: DEG (degrees).`（[repl.cpp:135](../apps/cli/repl.cpp#L135)）；RAD 是默认的，不说。
-- [repl.cpp:183](../apps/cli/repl.cpp#L183) `recover_or_reset()`：`:recover` 和 `:reset`。存档的位置不是普通文件时（[repl.cpp:185](../apps/cli/repl.cpp#L185)）、没有写权限时（[repl.cpp:192](../apps/cli/repl.cpp#L192)）和存档没有损坏时只报错，什么也不做。
-- [repl.cpp:142](../apps/cli/repl.cpp#L142) `print_unsaved()`：退出时（[repl.cpp:341](../apps/cli/repl.cpp#L341)）如果本次运行有计算没有写进文件，说明有几条，以及原因：存档的位置不是普通文件、另一个程序在用、没有写权限、存档损坏，或者保存失败。第 7 步起，角度模式和存档里的不同时也算没有保存（[repl.cpp:145](../apps/cli/repl.cpp#L145)），例如 `Not saved: the angle mode (DEG) from this run, because ...`。
-- [repl.cpp:243](../apps/cli/repl.cpp#L243)：命令名在第一个空格或制表符处切开，后面的部分去掉首尾的空白就是参数（第 7 步加入）。只有 `:mode` 用参数；`:modex` 仍然是不认识的命令。
-- [repl.cpp:216](../apps/cli/repl.cpp#L216) `mode_command()`：`:mode` 不带参数时显示当前的模式，并说明怎样切换；`rad`、`deg` 交给 `Session::set_angle_mode()`（§4.9），它立刻保存，保存失败时在后面加一行警告（[repl.cpp:235](../apps/cli/repl.cpp#L235)）；别的参数报错，什么也不改（[repl.cpp:230](../apps/cli/repl.cpp#L230)）。
+- [repl.cpp:57](../apps/cli/repl.cpp#L57) `StreamLines`：REPL 从 `LineSource` 取一行（[repl.cpp:313](../apps/cli/repl.cpp#L313)），不管这一行从哪里来。`StreamLines` 用 `read_line()` 从文件或管道读；另一个实现 `TerminalLines` 带行编辑（§4.12）。
+- [repl.cpp:266](../apps/cli/repl.cpp#L266) `read_line()`：一个字符一个字符地读，最多保存 1000 字节，超出的部分只计数。这样即使有人粘贴一行几百万字符的文本，内存占用也有上限。行尾的 `\r` 会被去掉。
+- [repl.cpp:318](../apps/cli/repl.cpp#L318)：带 `--echo` 运行时（`Options::echo_input`），读到一行就先在 `> ` 后面印出来，这样输入来自文件或管道时，输出读起来就和在终端里输入一样；transcript 测试靠它把输入印在读到它的位置（§5）。超长的行只印出保存下来的前 1000 字节。在终端里，终端自己会显示输入，所以 `--echo` 不起作用。
+- [repl.cpp:320](../apps/cli/repl.cpp#L320)：先检查长度。超长的行没有被完整保存，所以只报告长度，不回显内容。
+- [repl.cpp:333](../apps/cli/repl.cpp#L333)：算式交给 `session.calculate()`，求值、记入历史、保存都在里面完成。REPL 只负责打印：出错时（[repl.cpp:336](../apps/cli/repl.cpp#L336)）打印错误和标记，标记画在 `calculation.input` 上，也就是补上 `Ans` 以后的那一行（第 8 步起，§4.14），然后循环继续读下一行，这就是“出错后继续接受输入”；保存失败时（[repl.cpp:340](../apps/cli/repl.cpp#L340)）在结果后面加一行警告。
+- [repl.cpp:286](../apps/cli/repl.cpp#L286) `error_marker()`：在错误位置下方画 `^`。前面的制表符原样复制，这样在终端里能对齐。
+- [repl.cpp:95](../apps/cli/repl.cpp#L95) `print_session_status()`：启动时说明存档的情况：存档的位置不是普通文件时，只说明这一点（[repl.cpp:98](../apps/cli/repl.cpp#L98)，§3.6）；否则先说明能不能写入（不能写入时说明原因，§3.5），再说新建、恢复了几条，或者损坏的原因和两种恢复办法。路径都经过 `display_path()`，主目录写成 `~`（§4.11）。最后，角度模式是 DEG 时说一句 `Angle mode: DEG (degrees).`（[repl.cpp:139](../apps/cli/repl.cpp#L139)）；RAD 是默认的，不说。
+- [repl.cpp:187](../apps/cli/repl.cpp#L187) `recover_or_reset()`：`:recover` 和 `:reset`。存档的位置不是普通文件时（[repl.cpp:189](../apps/cli/repl.cpp#L189)）、没有写权限时（[repl.cpp:196](../apps/cli/repl.cpp#L196)）和存档没有损坏时只报错，什么也不做。
+- [repl.cpp:146](../apps/cli/repl.cpp#L146) `print_unsaved()`：退出时（[repl.cpp:347](../apps/cli/repl.cpp#L347)）如果本次运行有计算没有写进文件，说明有几条，以及原因：存档的位置不是普通文件、另一个程序在用、没有写权限、存档损坏，或者保存失败。第 7 步起，角度模式和存档里的不同时也算没有保存（[repl.cpp:149](../apps/cli/repl.cpp#L149)），例如 `Not saved: the angle mode (DEG) from this run, because ...`。
+- [repl.cpp:247](../apps/cli/repl.cpp#L247)：命令名在第一个空格或制表符处切开，后面的部分去掉首尾的空白就是参数（第 7 步加入）。只有 `:mode` 用参数；`:modex` 仍然是不认识的命令。
+- [repl.cpp:220](../apps/cli/repl.cpp#L220) `mode_command()`：`:mode` 不带参数时显示当前的模式，并说明怎样切换；`rad`、`deg` 交给 `Session::set_angle_mode()`（§4.9），它立刻保存，保存失败时在后面加一行警告（[repl.cpp:239](../apps/cli/repl.cpp#L239)）；别的参数报错，什么也不改（[repl.cpp:234](../apps/cli/repl.cpp#L234)）。
 
 ### 4.8 存档格式：[session_file.cpp](../libs/session/src/session_file.cpp) 和 [crc32.cpp](../libs/session/src/crc32.cpp)
 
@@ -418,29 +421,29 @@ terminal.cpp:    raw mode, signals, waiting for input, the window's width; Termi
 
 - [crc32.cpp:9](../libs/session/src/crc32.cpp#L9) `crc32()`：逐位计算 CRC-32。可以把它想成“除法求余数”：把这一行的字节看成一个很长的二进制数，除以一个固定的 33 位数（多项式），余数就是校验和。[crc32.cpp:20](../libs/session/src/crc32.cpp#L20) 每次移出最低的一位，这一位是 1 就减去（异或）多项式。[crc32.cpp:12](../libs/session/src/crc32.cpp#L12) 的 `0xEDB88320` 是标准多项式 `0x04C11DB7` 倒过来写，因为这种 CRC 从每个字节的最低位算起。开始时余数是全 1（[crc32.cpp:13](../libs/session/src/crc32.cpp#L13)），最后再取反（[crc32.cpp:23](../libs/session/src/crc32.cpp#L23)），这是这种 CRC 的规定；从全 1 开始，开头多出几个 0 字节也会改变结果 [公认]。[crc32.cpp:16](../libs/session/src/crc32.cpp#L16) 先把 `char` 转成 `unsigned char`：在 `char` 有符号的平台上，0xFF 这样的字节是 −1，直接转成 32 位整数会变成 0xFFFFFFFF。测试用公认的校验值检查它：`crc32("123456789")` 是 `cbf43926`；本机 Python 的 `zlib.crc32` 对同样的输入、3 KB 和 1 MiB 的输入都给出同样的值 [已验证]。
 - [session_file.cpp:28](../libs/session/src/session_file.cpp#L28) `checksum()`：把 CRC-32 写成 8 位小写十六进制数，不够 8 位在前面补 0（例如 `0010870c`）。
-- [session_file.cpp:106](../libs/session/src/session_file.cpp#L106) `to_text()`：历史和角度模式 → 存档的文字。每一行先拼出“类型、结果、算式”，再在后面加上它的校验和（[session_file.cpp:111](../libs/session/src/session_file.cpp#L111)）。角度模式是 DEG 时，先在第一行后面写一行 `mode`（[session_file.cpp:114](../libs/session/src/session_file.cpp#L114)，第 7 步加入）。它总是写版本 2。
-- [session_file.cpp:125](../libs/session/src/session_file.cpp#L125) `parse_text()`：存档的文字 → 记录和“第一个问题”。它**发现问题后继续检查**：只记下第一个问题（报告给用户），但把每条单独通过检查的记录都留下来，`:recover` 用的就是这些记录。
-  - [session_file.cpp:152](../libs/session/src/session_file.cpp#L152)：第一行是 `calc-session 1` 就按版本 1 读；不是 `calc-session 2` 也不是 `calc-session 1`，记下问题，后面的行按版本 2 检查。
-  - [session_file.cpp:158](../libs/session/src/session_file.cpp#L158)：最后一行以 `end` 开头，才把它当作行数的那一行；第一行和最后一行之间的都要单独检查（[session_file.cpp:168](../libs/session/src/session_file.cpp#L168) 按版本选检查的函数）。
-  - [session_file.cpp:174](../libs/session/src/session_file.cpp#L174)：第二个通过检查的 `mode` 行也是问题，即使两行写的模式相同（第 7 步加入）。第一个的模式放进 `Parsed::angle_mode`（[session_file.cpp:176](../libs/session/src/session_file.cpp#L176)），文件有别的问题也照样放进去，`Session::open()` 会用它（§4.9）。
+- [session_file.cpp:108](../libs/session/src/session_file.cpp#L108) `to_text()`：历史和角度模式 → 存档的文字。每一行先拼出“类型、结果、算式”，再在后面加上它的校验和（[session_file.cpp:113](../libs/session/src/session_file.cpp#L113)）。角度模式是 DEG 时，先在第一行后面写一行 `mode`（[session_file.cpp:116](../libs/session/src/session_file.cpp#L116)，第 7 步加入）。它总是写版本 2。
+- [session_file.cpp:127](../libs/session/src/session_file.cpp#L127) `parse_text()`：存档的文字 → 记录和“第一个问题”。它**发现问题后继续检查**：只记下第一个问题（报告给用户），但把每条单独通过检查的记录都留下来，`:recover` 用的就是这些记录。
+  - [session_file.cpp:154](../libs/session/src/session_file.cpp#L154)：第一行是 `calc-session 1` 就按版本 1 读；不是 `calc-session 2` 也不是 `calc-session 1`，记下问题，后面的行按版本 2 检查。
+  - [session_file.cpp:160](../libs/session/src/session_file.cpp#L160)：最后一行以 `end` 开头，才把它当作行数的那一行；第一行和最后一行之间的都要单独检查（[session_file.cpp:170](../libs/session/src/session_file.cpp#L170) 按版本选检查的函数）。
+  - [session_file.cpp:176](../libs/session/src/session_file.cpp#L176)：第二个通过检查的 `mode` 行也是问题，即使两行写的模式相同（第 7 步加入）。第一个的模式放进 `Parsed::angle_mode`（[session_file.cpp:178](../libs/session/src/session_file.cpp#L178)），文件有别的问题也照样放进去，`Session::open()` 会用它（§4.9）。
 - [session_file.cpp:60](../libs/session/src/session_file.cpp#L60) `parse_line()`：检查版本 2 的一行。先用 `rfind` 找最后一个制表符（[session_file.cpp:62](../libs/session/src/session_file.cpp#L62)），切出校验和，和按前面的内容重新算出的比较（[session_file.cpp:65](../libs/session/src/session_file.cpp#L65)）。校验和对了，这一行就和程序写出时一模一样，再看类型和内容：`entry` 行（[session_file.cpp:72](../libs/session/src/session_file.cpp#L72)）交给 [session_file.cpp:33](../libs/session/src/session_file.cpp#L33) `parse_entry_fields()`，`mode` 行（[session_file.cpp:77](../libs/session/src/session_file.cpp#L77)，第 7 步加入）交给 [session_file.cpp:47](../libs/session/src/session_file.cpp#L47) `parse_mode_fields()`，别的类型报错（[session_file.cpp:85](../libs/session/src/session_file.cpp#L85)）。返回的 `Line`（[session_file.cpp:22](../libs/session/src/session_file.cpp#L22)）里有一条记录或者一个角度模式，两个 `std::optional` 里恰好一个有值。先查校验和，所以类型或内容坏了，报出的是“校验和不对”。
-- [session_file.cpp:93](../libs/session/src/session_file.cpp#L93) `parse_version1_line()`：检查版本 1 的一行。[session_file.cpp:100](../libs/session/src/session_file.cpp#L100) 是重新计算后的**精确比较**：版本 1 保存的是精确值，差一位也说明这一行被改过。
+- [session_file.cpp:95](../libs/session/src/session_file.cpp#L95) `parse_version1_line()`：检查版本 1 的一行。[session_file.cpp:102](../libs/session/src/session_file.cpp#L102) 是重新计算后的**精确比较**：版本 1 保存的是精确值，差一位也说明这一行被改过。
 
 ### 4.9 Session：保存、恢复和损坏处理：[session.cpp](../libs/session/src/session.cpp)
 
-- [session.cpp:123](../libs/session/src/session.cpp#L123) `Session::open()`：先看存档的位置是不是普通文件（[session.cpp:129](../libs/session/src/session.cpp#L129)），不是就记下它是什么，直接返回，不加锁也不读（§3.6）。然后对 `<存档>.lock` 加锁（[session.cpp:138](../libs/session/src/session.cpp#L138)），拿到就放进 `lock_`，拿不到就记下原因，这个会话从此只读。然后才看文件：文件不存在就是新的空会话（[session.cpp:145](../libs/session/src/session.cpp#L145)）；否则读入并检查，有任何问题就把 `damaged_` 设为真（[session.cpp:160](../libs/session/src/session.cpp#L160)），从此不再写这个文件。在这之前，先记下存档里的角度模式（[session.cpp:157](../libs/session/src/session.cpp#L157)，第 7 步加入），所以损坏的存档里通过检查的 `mode` 行照样起作用（§3.4）。
-- [session.cpp:36](../libs/session/src/session.cpp#L36) `not_a_regular_file()`：用 `fs::status` 查路径的类型（跟随符号链接）。文件夹、命名管道、套接字、设备等返回给用户看的名字，例如 `"a folder"`；普通文件、不存在的路径和查不出类型的路径返回 `std::nullopt`，交给后面的步骤处理。
-- 三个状态：`not_a_file()`（存档的位置不是普通文件，[session.hpp:74](../libs/session/include/calc/session/session.hpp#L74)）、`read_only()`（想加锁但没拿到，[session.hpp:78](../libs/session/include/calc/session/session.hpp#L78)）和 `damaged()`。`saving()` 只在持有锁、并且存档没有损坏时为真（[session.hpp:67](../libs/session/include/calc/session/session.hpp#L67)），也就是三个状态都不成立时。`read_only()` 看的是“有没有加锁失败的原因”，而不是“有没有锁”：位置不是普通文件时根本不加锁，既没有锁，也没有失败的原因，这时它不算只读。这样只要 `read_only()` 为真，`lock_problem()` 就一定有值，REPL 可以放心地读它。
-- [session.cpp:170](../libs/session/src/session.cpp#L170) `calculate()`：求值失败就直接返回，什么也不记；成功就记入历史，删去超出 100 条的最旧记录，把“未保存”的条数加一，然后**只在 `saving()` 为真时**保存（[session.cpp:177](../libs/session/src/session.cpp#L177)）；`save()` 成功时把条数归零。求值用的是当前的角度模式（[session.cpp:171](../libs/session/src/session.cpp#L171)）。REPL 退出时用这个条数说明有几条没有保存。
-- [session.cpp:202](../libs/session/src/session.cpp#L202) `save()`：没有锁就直接返回错误（[session.cpp:204](../libs/session/src/session.cpp#L204)），这是 §3.5 说的第二道防线；有锁才调用 [session.cpp:82](../libs/session/src/session.cpp#L82) `write_whole_file()`：先写 `.tmp`，再改名（[session.cpp:95](../libs/session/src/session.cpp#L95)）。写成功后把未保存的条数归零，并记下存档里现在的角度模式（[session.cpp:207](../libs/session/src/session.cpp#L207)）。第 7 步以前，归零分别写在 `calculate()` 和 `move_damaged_file_and_save()` 里，现在集中在这里，所以 `save()` 不再是 `const`。
-- [session.cpp:185](../libs/session/src/session.cpp#L185) `set_angle_mode()`（第 7 步加入）：改模式；`saving()` 为真、而且新模式和存档里的不同时，立刻保存，返回保存失败的原因。不能保存时（只读、损坏等）只改内存里的模式，退出时 `print_unsaved()` 会说（§4.7）。`angle_mode_unsaved()`（[session.hpp:57](../libs/session/include/calc/session/session.hpp#L57)）比较当前的模式和存档里的模式。
-- [session.cpp:214](../libs/session/src/session.cpp#L214) `move_damaged_file_and_save()`：`:recover` 和 `:reset` 共用的部分。存档的位置不是普通文件、没有锁、或者存档没有损坏，就直接返回错误（[session.cpp:216](../libs/session/src/session.cpp#L216)–[221](../libs/session/src/session.cpp#L221)）。改名之前再查一次路径的类型（[session.cpp:223](../libs/session/src/session.cpp#L223)），启动后被换成文件夹的不改名，这是 §3.6 说的第二道防线。然后先找一个没被占用的备份名（[session.cpp:105](../libs/session/src/session.cpp#L105)），改名（[session.cpp:231](../libs/session/src/session.cpp#L231)）成功之后才恢复保存；改名失败就返回错误，状态不变。
+- [session.cpp:124](../libs/session/src/session.cpp#L124) `Session::open()`：先看存档的位置是不是普通文件（[session.cpp:130](../libs/session/src/session.cpp#L130)），不是就记下它是什么，直接返回，不加锁也不读（§3.6）。然后对 `<存档>.lock` 加锁（[session.cpp:139](../libs/session/src/session.cpp#L139)），拿到就放进 `lock_`，拿不到就记下原因，这个会话从此只读。然后才看文件：文件不存在就是新的空会话（[session.cpp:146](../libs/session/src/session.cpp#L146)）；否则读入并检查，有任何问题就把 `damaged_` 设为真（[session.cpp:161](../libs/session/src/session.cpp#L161)），从此不再写这个文件。在这之前，先记下存档里的角度模式（[session.cpp:158](../libs/session/src/session.cpp#L158)，第 7 步加入），所以损坏的存档里通过检查的 `mode` 行照样起作用（§3.4）。
+- [session.cpp:37](../libs/session/src/session.cpp#L37) `not_a_regular_file()`：用 `fs::status` 查路径的类型（跟随符号链接）。文件夹、命名管道、套接字、设备等返回给用户看的名字，例如 `"a folder"`；普通文件、不存在的路径和查不出类型的路径返回 `std::nullopt`，交给后面的步骤处理。
+- 三个状态：`not_a_file()`（存档的位置不是普通文件，[session.hpp:84](../libs/session/include/calc/session/session.hpp#L84)）、`read_only()`（想加锁但没拿到，[session.hpp:88](../libs/session/include/calc/session/session.hpp#L88)）和 `damaged()`。`saving()` 只在持有锁、并且存档没有损坏时为真（[session.hpp:77](../libs/session/include/calc/session/session.hpp#L77)），也就是三个状态都不成立时。`read_only()` 看的是“有没有加锁失败的原因”，而不是“有没有锁”：位置不是普通文件时根本不加锁，既没有锁，也没有失败的原因，这时它不算只读。这样只要 `read_only()` 为真，`lock_problem()` 就一定有值，REPL 可以放心地读它。
+- [session.cpp:171](../libs/session/src/session.cpp#L171) `calculate()`：先按 S7 补上 `Ans`（[session.cpp:172](../libs/session/src/session.cpp#L172)，第 8 步加入，§4.14）；求值失败就直接返回，什么也不记；成功就把补过的这一行记入历史（[session.cpp:177](../libs/session/src/session.cpp#L177)），删去超出 100 条的最旧记录，把“未保存”的条数加一，然后**只在 `saving()` 为真时**保存（[session.cpp:180](../libs/session/src/session.cpp#L180)）；`save()` 成功时把条数归零。求值用的计算环境由当前的角度模式和 `ans()` 组成（[session.cpp:173](../libs/session/src/session.cpp#L173)）。REPL 退出时用这个条数说明有几条没有保存。
+- [session.cpp:205](../libs/session/src/session.cpp#L205) `save()`：没有锁就直接返回错误（[session.cpp:207](../libs/session/src/session.cpp#L207)），这是 §3.5 说的第二道防线；有锁才调用 [session.cpp:83](../libs/session/src/session.cpp#L83) `write_whole_file()`：先写 `.tmp`，再改名（[session.cpp:96](../libs/session/src/session.cpp#L96)）。写成功后把未保存的条数归零，并记下存档里现在的角度模式（[session.cpp:210](../libs/session/src/session.cpp#L210)）。第 7 步以前，归零分别写在 `calculate()` 和 `move_damaged_file_and_save()` 里，现在集中在这里，所以 `save()` 不再是 `const`。
+- [session.cpp:188](../libs/session/src/session.cpp#L188) `set_angle_mode()`（第 7 步加入）：改模式；`saving()` 为真、而且新模式和存档里的不同时，立刻保存，返回保存失败的原因。不能保存时（只读、损坏等）只改内存里的模式，退出时 `print_unsaved()` 会说（§4.7）。`angle_mode_unsaved()`（[session.hpp:67](../libs/session/include/calc/session/session.hpp#L67)）比较当前的模式和存档里的模式。
+- [session.cpp:217](../libs/session/src/session.cpp#L217) `move_damaged_file_and_save()`：`:recover` 和 `:reset` 共用的部分。存档的位置不是普通文件、没有锁、或者存档没有损坏，就直接返回错误（[session.cpp:219](../libs/session/src/session.cpp#L219)–[224](../libs/session/src/session.cpp#L224)）。改名之前再查一次路径的类型（[session.cpp:226](../libs/session/src/session.cpp#L226)），启动后被换成文件夹的不改名，这是 §3.6 说的第二道防线。然后先找一个没被占用的备份名（[session.cpp:106](../libs/session/src/session.cpp#L106)），改名（[session.cpp:234](../libs/session/src/session.cpp#L234)）成功之后才恢复保存；改名失败就返回错误，状态不变。
 - 文件操作的错误没有“输入中的位置”，所以不用 `expr::Error`，而是 `std::expected<..., std::string>`：错误就是一句给用户看的英文说明。
 
 ### 4.10 存档锁：[file_lock.cpp](../libs/session/src/file_lock.cpp)
 
 - [file_lock.cpp:18](../libs/session/src/file_lock.cpp#L18) `FileLock::acquire()`：用 `open()` 打开锁文件，没有就新建（[file_lock.cpp:20](../libs/session/src/file_lock.cpp#L20)）；再用 `flock(LOCK_EX | LOCK_NB)` 加锁（[file_lock.cpp:28](../libs/session/src/file_lock.cpp#L28)）：`LOCK_EX` 表示同时只能有一个持有者，`LOCK_NB` 表示拿不到就立即失败，不等待。失败的原因分两种（[file_lock.cpp:31](../libs/session/src/file_lock.cpp#L31)）：`EWOULDBLOCK` 说明别的程序拿着锁（`InUse`），其他都是 `Error`（例如文件夹不存在）。REPL 按这两种情况给出不同的提示。
-- 持有锁，就是持有这个打开的文件。`FileLock` 只能移动、不能复制（[file_lock.hpp:14](../libs/session/include/calc/session/file_lock.hpp#L14)），所以同一把锁不会被关闭两次；析构时关闭文件，锁随之释放（[file_lock.cpp:53](../libs/session/src/file_lock.cpp#L53)）。`Session` 把它放在 `lock_` 里，整个会话期间都持有（[session.hpp:108](../libs/session/include/calc/session/session.hpp#L108)）。
+- 持有锁，就是持有这个打开的文件。`FileLock` 只能移动、不能复制（[file_lock.hpp:14](../libs/session/include/calc/session/file_lock.hpp#L14)），所以同一把锁不会被关闭两次；析构时关闭文件，锁随之释放（[file_lock.cpp:53](../libs/session/src/file_lock.cpp#L53)）。`Session` 把它放在 `lock_` 里，整个会话期间都持有（[session.hpp:118](../libs/session/include/calc/session/session.hpp#L118)）。
 - `O_CLOEXEC`：calc 以后如果启动别的程序，那个程序不会继承这把锁。
 - 同一个程序里对同一个锁文件 `open()` 两次，得到的是两个独立的“打开的文件”，`flock` 同样会让第二次失败 [公认；本机单元测试已验证]。所以单元测试可以在一个进程里模拟两个程序；同时运行两个真实程序的测试是 `two_programs`（§5）。
 
@@ -462,15 +465,16 @@ terminal.cpp:    raw mode, signals, waiting for input, the window's width; Termi
 - [terminal.cpp:62](../apps/cli/terminal.cpp#L62) `RawMode`：构造函数切换（各个设置的作用见 §3.8 的表），用 `TCSADRAIN`（[terminal.cpp:80](../apps/cli/terminal.cpp#L80)）；析构函数恢复（[terminal.cpp:84](../apps/cli/terminal.cpp#L84)）。
 - [terminal.cpp:36](../apps/cli/terminal.cpp#L36) `on_signal()`：信号处理函数里只能调用“异步信号安全”的函数，`tcsetattr`、`sigaction`、`raise` 都是 [公认，POSIX]；它读的全局变量 `raw_mode_on` 是 `volatile sig_atomic_t`（[terminal.cpp:25](../apps/cli/terminal.cpp#L25)），这是信号处理函数可以安全使用的类型。[terminal.cpp:39](../apps/cli/terminal.cpp#L39) 恢复这个信号原来的处理方式，[terminal.cpp:41](../apps/cli/terminal.cpp#L41) 重新发出它：处理函数返回后，信号按原来的方式结束程序。[terminal.cpp:51](../apps/cli/terminal.cpp#L51)：启动时已经被忽略的信号不接管。
 - [terminal.cpp:100](../apps/cli/terminal.cpp#L100) `read_input()`：用 `select()` 等待输入；`briefly` 时最多等 100 毫秒（刚收到 ESC，看后面还有没有字节）。被信号打断（`EINTR`，例如窗口大小改变时的 SIGWINCH）就接着等（[terminal.cpp:108](../apps/cli/terminal.cpp#L108)）。
-- [line_editor.cpp:153](../apps/cli/line_editor.cpp#L153) `KeyDecoder::add()`：一次一个字节的状态机。普通状态见 [line_editor.cpp:210](../apps/cli/line_editor.cpp#L210) `ground()`：控制字符变成键，ESC 进入 `Escape` 状态，UTF-8 字符的第一个字节进入 `Utf8` 状态。[line_editor.cpp:174](../apps/cli/line_editor.cpp#L174)：`ESC [` 之后收集参数，等到最后一个字节（0x40–0x7E），由 [line_editor.cpp:61](../apps/cli/line_editor.cpp#L61) `sequence_key()` 查出是哪个键；序列中间出现别的字节，序列丢掉，这个字节照常处理（[line_editor.cpp:188](../apps/cli/line_editor.cpp#L188)）。
-- [line_editor.cpp:102](../apps/cli/line_editor.cpp#L102) `decode_utf8()`：把 1–4 个字节拼成一个码点：第一个字节给出最高的几位，后面每个字节再给 6 位（[line_editor.cpp:112](../apps/cli/line_editor.cpp#L112)）。[line_editor.cpp:116](../apps/cli/line_editor.cpp#L116) 拒绝过长的写法、代理项和超过 U+10FFFF 的码点。
-- [line_editor.cpp:129](../apps/cli/line_editor.cpp#L129) `next_boundary()` 和 [line_editor.cpp:140](../apps/cli/line_editor.cpp#L140) `previous_boundary()`：光标只停在两个字符之间。往后走时跨过一个字符和跟在它后面的 0 列符号；往前走时先退到一个字符的第一个字节（[line_editor.cpp:144](../apps/cli/line_editor.cpp#L144)：UTF-8 的后续字节最高两位是 `10`），退到的是 0 列的符号就继续退。←、→、Backspace、Delete 都用这两个函数，所以不会把 `π` 拆开。
-- [line_editor.cpp:268](../apps/cli/line_editor.cpp#L268) `LineEditor::press()`：一个键对这一行做什么。它只改 `text_` 和 `cursor_`，不管屏幕。
-  - [line_editor.cpp:319](../apps/cli/line_editor.cpp#L319) `insert()`：插入后超过 1000 字节就不插入，只把打不进去的字节数记进 `refused_`，并要求响铃。回车时 `line()` 报告的长度包括它们，所以 REPL 照旧报 `Input is too long`。
-  - [line_editor.cpp:334](../apps/cli/line_editor.cpp#L334) `recall()`：↑、↓。离开一行之前，先把它现在的样子存进 `drafts_`（[line_editor.cpp:335](../apps/cli/line_editor.cpp#L335)），回到这一行时取出来。所以改了一半的旧行不会丢，以前的行本身也不变。
-  - [line_editor.cpp:347](../apps/cli/line_editor.cpp#L347) `remember_line()`：回车时决定这一行记不记：空行、超长的行、和上一行相同的行不记；超过 1000 行时丢掉最旧的一行。
-- [line_editor.cpp:358](../apps/cli/line_editor.cpp#L358) `LineDisplay::draw()`：§3.8 的画法。[line_editor.cpp:363](../apps/cli/line_editor.cpp#L363) 只在需要时才上移；[line_editor.cpp:376](../apps/cli/line_editor.cpp#L376) 是换行的规则，和终端的一样；[line_editor.cpp:399](../apps/cli/line_editor.cpp#L399)：光标应该在下一行的开头时，用 `\r\n` 移过去。
-- [line_editor.cpp:426](../apps/cli/line_editor.cpp#L426) `LineReader::feed()`：把三块连起来。一批字节里的键一个一个交给 `LineEditor`；Ctrl-C 时在这一行后面写 `^C`，开始新的一行（[line_editor.cpp:439](../apps/cli/line_editor.cpp#L439)）；Enter 时交出这一行，剩下的字节留给下一行（[line_editor.cpp:451](../apps/cli/line_editor.cpp#L451)）；这一批处理完才画一次（[line_editor.cpp:456](../apps/cli/line_editor.cpp#L456)）。
+- [line_editor.cpp:155](../apps/cli/line_editor.cpp#L155) `KeyDecoder::add()`：一次一个字节的状态机。普通状态见 [line_editor.cpp:212](../apps/cli/line_editor.cpp#L212) `ground()`：控制字符变成键，ESC 进入 `Escape` 状态，UTF-8 字符的第一个字节进入 `Utf8` 状态。[line_editor.cpp:176](../apps/cli/line_editor.cpp#L176)：`ESC [` 之后收集参数，等到最后一个字节（0x40–0x7E），由 [line_editor.cpp:63](../apps/cli/line_editor.cpp#L63) `sequence_key()` 查出是哪个键；序列中间出现别的字节，序列丢掉，这个字节照常处理（[line_editor.cpp:190](../apps/cli/line_editor.cpp#L190)）。
+- [line_editor.cpp:104](../apps/cli/line_editor.cpp#L104) `decode_utf8()`：把 1–4 个字节拼成一个码点：第一个字节给出最高的几位，后面每个字节再给 6 位（[line_editor.cpp:114](../apps/cli/line_editor.cpp#L114)）。[line_editor.cpp:118](../apps/cli/line_editor.cpp#L118) 拒绝过长的写法、代理项和超过 U+10FFFF 的码点。
+- [line_editor.cpp:131](../apps/cli/line_editor.cpp#L131) `next_boundary()` 和 [line_editor.cpp:142](../apps/cli/line_editor.cpp#L142) `previous_boundary()`：光标只停在两个字符之间。往后走时跨过一个字符和跟在它后面的 0 列符号；往前走时先退到一个字符的第一个字节（[line_editor.cpp:146](../apps/cli/line_editor.cpp#L146)：UTF-8 的后续字节最高两位是 `10`），退到的是 0 列的符号就继续退。←、→、Backspace、Delete 都用这两个函数，所以不会把 `π` 拆开。
+- [line_editor.cpp:270](../apps/cli/line_editor.cpp#L270) `LineEditor::press()`：一个键对这一行做什么。它只改 `text_` 和 `cursor_`，不管屏幕。
+  - [line_editor.cpp:275](../apps/cli/line_editor.cpp#L275)：空行上打 `+ * / ^` 时，先插入 `Ans`（第 8 步加入，你选的 A1）。判断用的是 `calc_expr` 的 `needs_ans()`，`Session` 补 `Ans` 时用的 `with_ans()` 里面也是它（§4.14）。
+  - [line_editor.cpp:324](../apps/cli/line_editor.cpp#L324) `insert()`：插入后超过 1000 字节就不插入，只把打不进去的字节数记进 `refused_`，并要求响铃。回车时 `line()` 报告的长度包括它们，所以 REPL 照旧报 `Input is too long`。
+  - [line_editor.cpp:339](../apps/cli/line_editor.cpp#L339) `recall()`：↑、↓。离开一行之前，先把它现在的样子存进 `drafts_`（[line_editor.cpp:340](../apps/cli/line_editor.cpp#L340)），回到这一行时取出来。所以改了一半的旧行不会丢，以前的行本身也不变。
+  - [line_editor.cpp:352](../apps/cli/line_editor.cpp#L352) `remember_line()`：回车时决定这一行记不记：空行、超长的行、和上一行相同的行不记；超过 1000 行时丢掉最旧的一行。
+- [line_editor.cpp:363](../apps/cli/line_editor.cpp#L363) `LineDisplay::draw()`：§3.8 的画法。[line_editor.cpp:368](../apps/cli/line_editor.cpp#L368) 只在需要时才上移；[line_editor.cpp:381](../apps/cli/line_editor.cpp#L381) 是换行的规则，和终端的一样；[line_editor.cpp:404](../apps/cli/line_editor.cpp#L404)：光标应该在下一行的开头时，用 `\r\n` 移过去。
+- [line_editor.cpp:431](../apps/cli/line_editor.cpp#L431) `LineReader::feed()`：把三块连起来。一批字节里的键一个一个交给 `LineEditor`；Ctrl-C 时在这一行后面写 `^C`，开始新的一行（[line_editor.cpp:444](../apps/cli/line_editor.cpp#L444)）；Enter 时交出这一行，剩下的字节留给下一行（[line_editor.cpp:456](../apps/cli/line_editor.cpp#L456)）；这一批处理完才画一次（[line_editor.cpp:461](../apps/cli/line_editor.cpp#L461)）。
 
 ### 4.13 三角函数和角度模式：[trig.cpp](../libs/expr/src/trig.cpp)
 
@@ -490,19 +494,33 @@ terminal.cpp:    raw mode, signals, waiting for input, the window's width; Termi
 - **反三角函数（N17）**：结果用当前的单位。DEG 下把弧度乘 `180/pi` 会差最后几位：`asin(0.5)` 会得 29.999999999999996 [已验证]。所以 [trig.cpp:85](../libs/expr/src/trig.cpp#L85) 起的三张表列出结果是整数度的输入（同样由 Niven 定理，只有这几个），查到就直接返回准确的度数（[trig.cpp:92](../libs/expr/src/trig.cpp#L92) `inverse_result()`）。
 - 这些函数只看参数和模式，不读任何全局的东西。单元测试 [trig_tests.cpp](../tests/trig_tests.cpp) 直接调用它们，参考值用 `bc -l` 算到 50 位。
 
+### 4.14 `Ans`：[ans.cpp](../libs/expr/src/ans.cpp)
+
+第 8 步（2026-12-10）加入，规则见 01 文档 R10、S7。`Ans` 的值不存在表达式库里，而是由 `Session` 在每次计算时交给它。
+
+- [evaluator.hpp:13](../libs/expr/include/calc/expr/evaluator.hpp#L13) `Context`：计算环境，装着角度模式和 `Ans` 的值。`evaluate()` 每次都要传入它，表达式库里没有全局变量，同一棵树配同一个 `Context`，结果总是一样。第 9 步的变量打算也放进这里，那时不用再改每个调用的地方。
+- [builtins.cpp:14](../libs/expr/src/builtins.cpp#L14)：`Ans` 写进了内置名字表。所以按 R6，连在一起的 `A`、`n`、`s` 切成一个名字 `Ans`；按 R7，`ans`、`ANS` 自动提示 `Ans`。切名字和提示的代码都没有改。
+- [parser.cpp:176](../libs/expr/src/parser.cpp#L176)：`Ans` 不做成 `Constant` 节点。常数的值在解析时就放进节点里，`Ans` 的值要到求值时才知道，所以它是单独的一种节点 `Ans`（[ast.cpp:27](../libs/expr/src/ast.cpp#L27) `make_ans()`），求值时返回 `context.ans`（[evaluator.cpp:155](../libs/expr/src/evaluator.cpp#L155)）。它是一个完整的数：`Ans` 是 −2 时，`Ans^2` 得 4，和 `(-2)^2` 一样。
+- [session.hpp:58](../libs/session/include/calc/session/session.hpp#L58) `ans()`：历史记录最新一条的结果，历史是空的就是 0。`Ans` 不单独保存：重启后历史恢复了，`Ans` 也就回来了。存档里存的是完整的结果（§4.6 的 `format_exact()`），所以 `2/3` 之后即使重启，`Ans*3` 仍然正好是 2，而不是按屏幕上的 0.6666666667 算出的 2.0000000001。
+- [ans.cpp:5](../libs/expr/src/ans.cpp#L5) `needs_ans()`：跳过开头的空格和制表符，看第一个字符是不是 [ans.hpp:11](../libs/expr/include/calc/expr/ans.hpp#L11) `kOperatorsAfterAns` 里的 `+ * / ^` 之一。里面没有 `-`：`-2` 是负二（S2）。[ans.cpp:10](../libs/expr/src/ans.cpp#L10) `with_ans()`：需要时在前面加上 `"Ans"`。
+- 这条规则用在两个地方，判断都用 `needs_ans()`（`with_ans()` 里面也是调用它），所以两处的规则一定一样：
+  1. [session.cpp:172](../libs/session/src/session.cpp#L172) `Session::calculate()`：计算以前先补上 `Ans`，所以从文件、管道读入的行也一样。补过的这一行放在 `Calculation::input`（[session.hpp:23](../libs/session/include/calc/session/session.hpp#L23)）里，记进历史；REPL 出错时也在它上面画错误标记（[repl.cpp:336](../apps/cli/repl.cpp#L336)），所以只打 `*` 时，标记指向 `Ans*` 的末尾。
+  2. [line_editor.cpp:275](../apps/cli/line_editor.cpp#L275)：在终端里，空行上打这四个运算符时，先插入 `Ans`，马上就能看到要算的是什么（你选的 A1）。回车时这一行已经以 `Ans` 开头，`with_ans()` 不会再加。
+- `evaluate_text()` 本身不补 `Ans`：`*2` 在表达式库里仍然是不完整的表达式（S5）。存档版本 1 靠重新计算检查（[session_file.cpp:98](../libs/session/src/session_file.cpp#L98)），它用的是 `Context{}`，也不补 `Ans`：以前的 calc 从来没有保存过以运算符开头的行。
+
 ## 5. 测试
 
 | 测试 | 内容 |
 |---|---|
-| [tests/expr_tests.cpp](../tests/expr_tests.cpp) | R1–R9、S1–S6、N2–N17 的每一条规则，乘方（2026-12-09 加入）的结合性、错误、溢出和下溢也在内；名字、函数和常数（2026-12-09 加入）：字母的切法、只差大小写的提示、函数调用的各种错误和标记的位置、每个函数的值（整数的根用 `==`，`exp`、`ln`、`log` 允许最后 2 位二进制的误差）、定义域和参数的错误、名字表里的每个例子都能算；三角函数（2026-12-10 加入）：两种模式下的值、`tan`、`asin`、`acos` 的定义域错误和标记、名字表里的例子在两种模式下都能算，R6 把 `asin` 切成一个名字、把 `cosh` 切成 `cos` 和 `h`；三个上限的边界值，包括 `^` 的长链和嵌套的函数调用；显示格式；精确格式的往返 |
+| [tests/expr_tests.cpp](../tests/expr_tests.cpp) | R1–R10、S1–S7、N2–N17 的每一条规则，乘方（2026-12-09 加入）的结合性、错误、溢出和下溢也在内；名字、函数和常数（2026-12-09 加入）：字母的切法、只差大小写的提示、函数调用的各种错误和标记的位置、每个函数的值（整数的根用 `==`，`exp`、`ln`、`log` 允许最后 2 位二进制的误差）、定义域和参数的错误、名字表里的每个例子都能算；三角函数（2026-12-10 加入）：两种模式下的值、`tan`、`asin`、`acos` 的定义域错误和标记、名字表里的例子在两种模式下都能算，R6 把 `asin` 切成一个名字、把 `cosh` 切成 `cos` 和 `h`；`Ans`（2026-12-10 加入）：`Context` 里的值、和其他运算符的组合、`Ans^2` 在 `Ans` 是负数时得正数、完整的精度、`ans` 和 `ANS` 的提示，以及 S7 的 `needs_ans()`、`with_ans()`（开头有空格、`-2`、空行都不加）；三个上限的边界值，包括 `^` 的长链和嵌套的函数调用；显示格式；精确格式的往返 |
 | [tests/trig_tests.cpp](../tests/trig_tests.cpp) | 三角函数本身（2026-12-10 加入，§4.13）：DEG 下 −720° 到 720° 之间每个 15° 的倍数，30° 的倍数和 45° 的奇数倍恰好等于准确值；接近 90° 时的精度；`tan` 没有定义的地方；RAD 下 10⁶ 以内所有的 `n*pi` 和 `n*pi/2` 都当作 0，10⁶ 以内的整数、10⁵ 以内的一位小数和 10⁴ 以内的两位小数都不变，以及 10⁶ 的边界；反三角函数，包括 DEG 下准确的度数。参考值用 `bc -l` 算 |
-| [tests/repl_tests.cpp](../tests/repl_tests.cpp) | 出错后继续、命令、空行、超长行、`read_line` 的边界、错误标记的对齐；重启后的 `:history`、损坏存档的提示和 `:recover`、保存失败时结果后面和退出时的提示；另一个程序在用存档时的警告、被拒绝的 `:recover` 和 `:reset`、退出时的提示；拿不到写权限时的提示；`--session` 指向文件夹时的警告、被拒绝的 `:reset` 和 `:recover`、退出时的提示，以及文件夹没有被改名；启动、恢复和 `:recover` 的提示里把主目录写成 `~`；`:mode` 的显示、切换和错误，保存失败时的警告，退出时说明角度模式没有保存（2026-12-10 加入） |
+| [tests/repl_tests.cpp](../tests/repl_tests.cpp) | 出错后继续、命令、空行、超长行、`read_line` 的边界、错误标记的对齐；重启后的 `:history`、损坏存档的提示和 `:recover`、保存失败时结果后面和退出时的提示；另一个程序在用存档时的警告、被拒绝的 `:recover` 和 `:reset`、退出时的提示；拿不到写权限时的提示；`--session` 指向文件夹时的警告、被拒绝的 `:reset` 和 `:recover`、退出时的提示，以及文件夹没有被改名；启动、恢复和 `:recover` 的提示里把主目录写成 `~`；`:mode` 的显示、切换和错误，保存失败时的警告，退出时说明角度模式没有保存（2026-12-10 加入）；`Ans` 和以运算符开头的行（2026-12-10 加入）：结果、错误标记画在 `Ans*` 上、`:history` 记 `Ans*2`、重启后的 `Ans`、`:help` 里的说明，以及补上的 `Ans` 也算在 1000 字节里 |
 | [tests/session_path_tests.cpp](../tests/session_path_tests.cpp) | 默认存档的位置：`HOME` 末尾有没有 `/`；`XDG_DATA_HOME` 是绝对路径（这时不需要 `HOME`）或相对路径（被忽略）；没有可用的 `HOME` 时的错误。`~` 的写法：主目录里面的路径、主目录本身、`HOME` 末尾带 `/`；不在主目录里面的 `/Users/meg`、主目录外的路径、相对路径，以及 `HOME` 为空、为 `/`、为相对路径时都照原样写 |
-| [tests/session_tests.cpp](../tests/session_tests.cpp) | CRC-32 的公认校验值；存档格式（版本 2）；结果的精确往返；版本 2 不重新计算算式；版本 2 的 20 种损坏和版本 1 的 7 种损坏各自报出的问题和留下的记录数；版本 1 的存档照常恢复，下一次保存（或 `:recover`）写成版本 2；保存和重启恢复；100 条上限；损坏的文件不被改动；`:recover`、`:reset` 和备份编号；读不了的文件；保存失败；残留的 `.tmp`；锁（同时只能有一个持有者、移动后仍然持有、析构时释放、锁文件保留）；第二个会话只读，但照样读入历史；两个会话不会静默丢失记录（双窗口问题在一个进程里的版本）；只读时不能 `:recover`、`:reset`；第一个会话结束后，下一个可以保存；建不了锁文件时只读；存档的位置不是普通文件（文件夹、指向文件夹的符号链接、命名管道）时不加锁、不读写、不改名，`:recover` 和 `:reset` 被拒绝；损坏的存档在启动后被换成文件夹时，`:reset` 不改名；角度模式（2026-12-10 加入）：只有 DEG 写模式行，模式行的各种错误，损坏的存档里好的模式行照样起作用，模式立刻保存、重启后恢复，只读或保存失败时知道模式没有保存，`:recover` 写出当前的模式 |
-| [tests/line_editor_tests.cpp](../tests/line_editor_tests.cpp) | 行编辑中不用终端的部分（2026-12-08 加入）：按键的字节（方向键的各种写法、不认识的和太长的序列、单独的 Esc、Alt 加字母、残缺和不合法的 UTF-8）；字符的宽度和边界（组合符号、汉字、全角符号）；编辑时不会拆开 `π` 和汉字；Enter、Ctrl-C、Ctrl-D；↑ 能翻到的行（出错的行和命令也记；空行、Ctrl-C 放弃的行、超长的行、重复的行不记；1000 行的上限）；改了一半的旧行；1000 字节的上限和响铃。显示用模拟的终端屏幕（[tests/screen.hpp](../tests/screen.hpp)）检查：10 列窗口里的换行、汉字的换行、刚好写满一行、`^C`、一次粘贴好几行；还有一个不用终端的 U4.5（80 列，每按一次键都检查光标，并确认从不输出 `ESC [ 0`） |
+| [tests/session_tests.cpp](../tests/session_tests.cpp) | CRC-32 的公认校验值；存档格式（版本 2）；结果的精确往返；版本 2 不重新计算算式；版本 2 的 20 种损坏和版本 1 的 7 种损坏各自报出的问题和留下的记录数；版本 1 的存档照常恢复，下一次保存（或 `:recover`）写成版本 2；保存和重启恢复；100 条上限；损坏的文件不被改动；`:recover`、`:reset` 和备份编号；读不了的文件；保存失败；残留的 `.tmp`；锁（同时只能有一个持有者、移动后仍然持有、析构时释放、锁文件保留）；第二个会话只读，但照样读入历史；两个会话不会静默丢失记录（双窗口问题在一个进程里的版本）；只读时不能 `:recover`、`:reset`；第一个会话结束后，下一个可以保存；建不了锁文件时只读；存档的位置不是普通文件（文件夹、指向文件夹的符号链接、命名管道）时不加锁、不读写、不改名，`:recover` 和 `:reset` 被拒绝；损坏的存档在启动后被换成文件夹时，`:reset` 不改名；角度模式（2026-12-10 加入）：只有 DEG 写模式行，模式行的各种错误，损坏的存档里好的模式行照样起作用，模式立刻保存、重启后恢复，只读或保存失败时知道模式没有保存，`:recover` 写出当前的模式；`Ans`（2026-12-10 加入）：每一步之后的 `ans()`、`Calculation::input` 和错误的位置、出错时 `Ans` 不变、历史里记补过的行、重启后的 `Ans` 完全相同、存档损坏时从 0 开始和 `:recover` 以后的值 |
+| [tests/line_editor_tests.cpp](../tests/line_editor_tests.cpp) | 行编辑中不用终端的部分（2026-12-08 加入）：按键的字节（方向键的各种写法、不认识的和太长的序列、单独的 Esc、Alt 加字母、残缺和不合法的 UTF-8）；字符的宽度和边界（组合符号、汉字、全角符号）；编辑时不会拆开 `π` 和汉字；Enter、Ctrl-C、Ctrl-D；↑ 能翻到的行（出错的行和命令也记；空行、Ctrl-C 放弃的行、超长的行、重复的行不记；1000 行的上限）；改了一半的旧行；1000 字节的上限和响铃。显示用模拟的终端屏幕（[tests/screen.hpp](../tests/screen.hpp)）检查：10 列窗口里的换行、汉字的换行、刚好写满一行、`^C`、一次粘贴好几行；还有一个不用终端的 U4.5（80 列，每按一次键都检查光标，并确认从不输出 `ESC [ 0`）；空行上打 `+ * / ^` 先插入 `Ans`（2026-12-10 加入）：`-` 不插入，行里有字（包括空格）或光标移到行首时不插入，删空以后又插入，回车和 ↑ 得到的是带 `Ans` 的行 |
 | [tests/two_programs.cpp](../tests/two_programs.cpp) | 同时运行两个真实的 `calc`，模拟两个终端窗口：A 计算 `1+1` 后保持打开；B 打开同一份存档，计算 `2+2`，试 `:recover` 和 `:reset`，然后退出；A 计算 `3+3` 后退出。检查 `2+2` 要么还在文件里，要么 B 说了它没有保存；再检查 B 的警告和文件的内容；最后再启动一次 B，确认它恢复了 A 的记录，并且能正常保存。它用 `popen()` 让 A 一直运行，所以只能在 POSIX 系统上运行 |
-| [tests/line_editing_test.cpp](../tests/line_editing_test.cpp) | 在伪终端（pty）里运行真实的 `calc`，像终端一样把按键的字节送进去，用同一个模拟的屏幕检查显示（2026-12-08 加入）：U4.1–U4.5（U4.4 还检查退出后终端的设置和启动前相同，再打 `abc` 终端会回显）；一次粘贴 70 行（341 字节，比一次读的 256 字节多），每一行都算出来；被 SIGTERM、SIGHUP 结束时终端的设置恢复，退出状态表明是同一个信号；`TERM=dumb` 时、输入来自管道时（U4.6）、输出到文件时没有行编辑，也没有控制字符。只能在 POSIX 系统上运行 |
-| [tests/transcripts/](../tests/transcripts/) 和 [tests/transcript_test.cpp](../tests/transcript_test.cpp) | transcript 测试（2026-12-08 加入）：每个文件是一段终端记录，写着几条命令和终端会显示的全部内容；`transcript_test` 在一个空文件夹里运行这些命令（`calc` 带 `--echo`），逐字比对。首个闭环的手动检查 L1–L12、U1.1、第 2 步的 U2.1–U2.4（读版本 1 的存档、截断的存档不被改动、`:recover` 留下完整的行、改了一个数字的行被校验和发现）和第 3 步的 U3.2–U3.4（在别的文件夹运行用的是同一份存档；`--session` 仍然能换文件；旧的 `calc-session.txt` 不被搬走，按 README 的两条命令能移过去）、第 4 步的 U4.6（输入来自管道时和以前一样）、第 5 步的 U5.1、U5.3–U5.5（乘方的结合性，负底数，`0` 的负数次幂、`0^0`、溢出和下溢，重启后恢复含 `^` 的算式）第 6 步的 U6.1、U6.3–U6.5（函数和常数的值，定义域和参数的错误，名字和参数个数的错误，负底数的错误里的提示）和第 7 步的 U7.1–U7.3、U7.5 以及 U7.4 的本程序部分（默认是 RAD，DEG 下的准确值，定义域错误，π 的倍数，模式的保存和恢复）都写成了这种测试，格式见 `docs/tests.md` |
+| [tests/line_editing_test.cpp](../tests/line_editing_test.cpp) | 在伪终端（pty）里运行真实的 `calc`，像终端一样把按键的字节送进去，用同一个模拟的屏幕检查显示（2026-12-08 加入）：U4.1–U4.5（U4.4 还检查退出后终端的设置和启动前相同，再打 `abc` 终端会回显）；一次粘贴 70 行（341 字节，比一次读的 256 字节多），每一行都算出来；被 SIGTERM、SIGHUP 结束时终端的设置恢复，退出状态表明是同一个信号；`TERM=dumb` 时、输入来自管道时（U4.6）、输出到文件时没有行编辑，也没有控制字符；U8.5（2026-12-10 加入）：空行上打 `*` 马上显示 `Ans*`，打 `-` 仍是 `-`，↑ 调出 `Ans*2`。只能在 POSIX 系统上运行 |
+| [tests/transcripts/](../tests/transcripts/) 和 [tests/transcript_test.cpp](../tests/transcript_test.cpp) | transcript 测试（2026-12-08 加入）：每个文件是一段终端记录，写着几条命令和终端会显示的全部内容；`transcript_test` 在一个空文件夹里运行这些命令（`calc` 带 `--echo`），逐字比对。首个闭环的手动检查 L1–L12、U1.1、第 2 步的 U2.1–U2.4（读版本 1 的存档、截断的存档不被改动、`:recover` 留下完整的行、改了一个数字的行被校验和发现）和第 3 步的 U3.2–U3.4（在别的文件夹运行用的是同一份存档；`--session` 仍然能换文件；旧的 `calc-session.txt` 不被搬走，按 README 的两条命令能移过去）、第 4 步的 U4.6（输入来自管道时和以前一样）、第 5 步的 U5.1、U5.3–U5.5（乘方的结合性，负底数，`0` 的负数次幂、`0^0`、溢出和下溢，重启后恢复含 `^` 的算式）第 6 步的 U6.1、U6.3–U6.5（函数和常数的值，定义域和参数的错误，名字和参数个数的错误，负底数的错误里的提示）、第 7 步的 U7.1–U7.3、U7.5 以及 U7.4 的本程序部分（默认是 RAD，DEG 下的准确值，定义域错误，π 的倍数，模式的保存和恢复）和第 8 步的 U8.1、U8.3、U8.4（`Ans` 和以运算符开头的行，重启后的 `Ans`，新会话里的 `Ans` 和 `ans` 的提示）都写成了这种测试，格式见 `docs/tests.md` |
 | [tests/cli_smoke.cmake](../tests/cli_smoke.cmake) | 启动真实的 `calc` 程序：用管道输入一组算式，检查输出和退出码；检查存档的内容（版本 2，带校验和），再启动一次检查 `:history`；损坏的存档（版本 1）在运行后一字不差，`:recover` 后备份和原文件相同、新存档是版本 2，再启动时恢复；`--session` 指向文件夹时，文件夹里的文件不变，旁边没有 `.damaged-1` 和 `.lock`；默认存档在 `HOME` 下的 `.local/share/calc/session.txt`，当前文件夹里没有 `calc-session.txt`；设置了 `XDG_DATA_HOME` 时存档在它下面；没有 `HOME` 时以状态 2 退出，`--session` 照样能用；存档的文件夹建不成时说明原因，只计算、不保存 |
 
 用到真实文件的测试，都在系统临时目录里建一个新文件夹（[tests/test_files.hpp](../tests/test_files.hpp) 的 `TempDir`），测试结束时删掉；`cli_smoke`、`two_programs` 和 `line_editing` 分别在 `build/<预设>/tests/cli_smoke/`、`build/<预设>/tests/two_programs/` 和 `build/<预设>/tests/line_editing/` 里运行，每个 transcript 测试在 `build/<预设>/tests/transcripts/<文件名>/` 里运行。transcript 测试、`cli_smoke` 和 `line_editing` 把 `HOME` 设成它们自己的文件夹，并清除 `XDG_DATA_HOME`；`two_programs` 和单元测试总是指定存档的路径。所以没有一个测试会读写你真正的存档。
@@ -533,6 +551,8 @@ CTest 里的测试：`unit_tests`（整个 Catch2 测试程序）、`two_program
 
 2026-12-10 加入三角函数和角度模式之后，做了十一次故意改坏的检查（CTest 一共 38 个测试）：(1) DEG 不先规约，直接换算成弧度：`unit_tests` 和 2 个 transcript（U7.2、U7.5）失败；(2) 去掉 30°、45° 的准确值：`unit_tests` 和 U7.2、U7.5 失败；(3) RAD 下不当作 0：`unit_tests` 和 U7.3、U7.4 失败；(4) 去掉 10⁶ 的限制：`unit_tests` 失败；(5) 去掉反三角函数的准确度数：`unit_tests` 和 U7.2 失败；(6) 切换模式时不保存：`unit_tests` 和 U7.5 失败；(7) RAD 时也写模式行：`unit_tests`、`two_programs`、`cli_smoke` 和 6 个 transcript（U2.1–U2.4、U3.3、U7.5）失败；(8) 损坏的存档不用其中的模式：`unit_tests` 失败；(9) `calculate()` 不管模式，总用 RAD：`unit_tests` 和 U7.2、U7.3、U7.5 失败；(10) 第二个模式行不算问题：`unit_tests` 失败；(11) 退出时不说没有保存的角度模式：`unit_tests` 失败。每次改回后全部通过。
 
+2026-12-10 加入 `Ans` 之后，做了十一次故意改坏的检查（CTest 一共 41 个测试）：(1) 开头是 `^` 时不补 `Ans`：`unit_tests` 和 U8.1 的 transcript 失败；(2) 开头是 `-` 时也补 `Ans`：`unit_tests`、`line_editing` 和 2 个 transcript（U5.1、U8.1）失败，U5.1 里一行开头的 `-2^2` 变成了 `Ans-2^2`；(3) `with_ans()` 什么也不补：`unit_tests` 和 U8.1、U8.3 失败；(4) 求值时 `Ans` 总得 0，不用 `context.ans`：`unit_tests`、`line_editing` 和 U8.1、U8.3 失败；(5) `ans()` 取最旧的一条：`unit_tests` 和 U8.1、U8.3 失败；(6) 历史里记打进来的那一行，不记补过的：`unit_tests` 和 U8.1 失败；(7) 错误标记画在打进来的那一行上：`unit_tests` 和 U8.1 失败；(8) 行编辑不插入 `Ans`：`unit_tests` 和 `line_editing` 失败；(9) 行编辑在行里任何地方打运算符都插入 `Ans`：`unit_tests` 里 9 个行编辑的测试用例失败，`line_editing` 超时（很多检查各等满 10 秒，超过了 60 秒的上限）；(10) 名字表里写成 `ans`：`unit_tests`、`line_editing` 和 U8.1、U8.3、U8.4 失败；(11) 解析时把 `Ans` 当作值为 0 的常数：`unit_tests`、`line_editing` 和 U8.1、U8.3 失败。每次改回后全部通过。
+
 ## 6. 已知限制和未验证事项
 
 - **Linux 和 GCC 没有在本机验证**：只由 CI 验证。2026-12-04，提交 a856d67 在 Ubuntu（GCC 15.2.0）上的构建和测试、ASan + UBSan 测试都通过 [已验证，CI 日志]。
@@ -544,6 +564,9 @@ CTest 里的测试：`unit_tests`（整个 Catch2 测试程序）、`two_program
 - 现在加入新的内置名字，不会改变任何能算出结果的输入：这样的输入里，每串连在一起的字母恰好是一个内置名字（两个名字连在一起一定报错），而切名字时取最长的，新的名字插不进去。以后有了单个字母的变量和隐式乘法（05 文档第 9、12 步），新的名字就可能改变已有输入的切法，例如假如以后加入一个叫 `ab` 的函数，`ab` 就不再是 `a*b`。到那两步时要再看这个问题。
 - RAD 下“当作 π 的倍数”（N15）只到 10⁶：再大的 π 的倍数照实显示误差，例如 `sin(318310*pi)` 得 −8.258773996e-11（§4.13）。反过来，10⁶ 以内一个不是 π 的倍数的数，如果碰巧离某个倍数不到一个间隔，也会被当作 0。整数、一位和两位小数都检查过，没有这样的数 [已验证]；其他的数没有逐个查，对任何一个数，碰上的可能都不到 10⁻¹⁰ [估计：按间隔和 π 的比算]。
 - DEG 下的反三角函数只有表里的输入得到准确的度数（§4.13），其他的由弧度乘 `180/pi`，最后一两位二进制可能有误差，显示的 10 位里一般看不出来 [估计]。
+- 和 TI-84 有意的不同：一行开头的 `-` 是负号（S2），不补 `Ans`；据我记忆，TI-84 的减号键在空行上会补 `Ans` [待核实：U8.2 是可选的对照，还没有做]。
+- 在终端里，行里只有空格、或者把光标移到行首再打运算符时，不会显示 `Ans`，但计算时照样补上（01 文档 §3.8）：屏幕上是 `*2`，`:history` 里是 `Ans*2`。
+- 补上的 `Ans` 也算在 1000 字节里（01 文档 §3.6）：从文件或管道读入一行 998–1000 字节、以运算符开头的算式，报的长度是补上以后的，比读入的多 3，例如读入 1000 字节报 1003 [已验证，单元测试]。在终端里，`Ans` 插入时就算在这一行里，没有这个差别。
 - `cosh(1)` 报 `Missing '(' after cos`：按 R6 它被切成 `cos` 和 `h`。`arcsin(1)` 报 `Unknown name 'arc'`。以后加入双曲函数时，`cosh` 比 `cos` 长，会自动成为一个名字。
 - 存档里有 `mode` 行（用过 DEG）时，第 7 步以前的 calc 会把它当作损坏：不认识 `mode` 这个类型（见下面“以后的版本加入新的行类型”一条）。只用 RAD 的存档没有这一行，不受影响 [按提交 5cfaa9e 的代码推断，没有用旧程序试过]。用 `cmake --install` 装过旧版本的话，重新装一次就不会这样。
 - 错误信息是英文的。

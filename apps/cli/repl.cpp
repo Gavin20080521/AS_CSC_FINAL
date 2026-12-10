@@ -29,6 +29,10 @@ constexpr std::string_view kHelp =
     "              root(x, n) is the n-th root of x; ln is to base e, log to base 10.\n"
     "              Angles are in radians or in degrees: see :mode below.\n"
     "  Constants:  pi  e\n"
+    "  Ans:        the last result, or 0 if there is none yet.\n"
+    "              A line that starts with + * / or ^ goes on from it: *2 is Ans*2\n"
+    "              (in a terminal, Ans appears as soon as the operator is typed).\n"
+    "              -2 is still minus 2.\n"
     "  Names are case-sensitive: pi, not PI. Write every multiplication with *, for\n"
     "  example 2*(3+4) and 2*pi.\n"
     "Successful calculations are saved, and restored when the program starts again.\n"
@@ -324,10 +328,12 @@ int run_repl(LineSource& lines, std::ostream& out, session::Session& session,
             if (!run_command(out, session, text, options.home)) break;
             continue;
         }
-        // Evaluates, adds a success to the history and saves it; errors change nothing.
+        // Evaluates, with Ans in front if the line starts with an operator (S7), adds a
+        // success to the history and saves it; errors change nothing.
         const session::Calculation calculation = session.calculate(text);
         if (!calculation.value) {
-            print_error(out, text, calculation.value.error());  // then keep reading
+            // The error marks a place in the line as calculated, such as "Ans*" for "*".
+            print_error(out, calculation.input, calculation.value.error());  // keep reading
             continue;
         }
         out << "= " << expr::format_for_display(*calculation.value) << '\n';

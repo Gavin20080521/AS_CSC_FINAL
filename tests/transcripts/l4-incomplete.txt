@@ -1,4 +1,5 @@
-# L4: incomplete expressions are errors that say what is missing.
+# L4: incomplete expressions are errors that say what is missing. (A line that starts
+# with * is not one of them since step 8: *2 goes on from Ans, see u8.1-ans.txt.)
 $ calc
 Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
 Calculations will be saved in '~/.local/share/calc/session.txt'.
@@ -10,7 +11,7 @@ Error: The expression is incomplete
 Error: Missing ')' to close this '('
   (1+2
   ^
-> *2
-Error: Missing a number before '*'
-  *2
-  ^
+> ()
+Error: Missing a number before ')'
+  ()
+   ^

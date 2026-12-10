@@ -166,13 +166,14 @@ class Parser {
         return fail(ErrorKind::Syntax, "Unexpected token", token.span);  // not reached
     }
 
-    // A name where an operand is expected: a constant such as pi, or a function call such
-    // as sqrt(2). Any other name is an error (R7).
+    // A name where an operand is expected: a constant such as pi, Ans, or a function call
+    // such as sqrt(2). Any other name is an error (R7).
     Result<NodePtr> parse_name() {
         const std::size_t index = next_;
         const Token name = advance();
         const BuiltinInfo* builtin = find_builtin(text_of(name));
         if (builtin == nullptr) return unknown_name(index);
+        if (builtin->id == Builtin::Ans) return make_ans(name.span);  // R10
         if (builtin->arguments == 0) return make_constant(*builtin, name.span);
         return parse_call(name, *builtin);
     }

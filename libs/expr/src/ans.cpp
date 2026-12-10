@@ -1,0 +1,15 @@
+#include "calc/expr/ans.hpp"
+
+namespace calc::expr {
+
+bool needs_ans(std::string_view line) {
+    const std::size_t first = line.find_first_not_of(" \t");  // spaces may come first (R2)
+    return first != std::string_view::npos && kOperatorsAfterAns.contains(line[first]);
+}
+
+std::string with_ans(std::string_view line) {
+    if (!needs_ans(line)) return std::string(line);
+    return "Ans" + std::string(line);
+}
+
+}  // namespace calc::expr

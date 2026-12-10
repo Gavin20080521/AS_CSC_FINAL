@@ -1,0 +1,39 @@
+# U8.1: Ans is the last result. A line that starts with + * / or ^ goes on from Ans, and
+# :history shows it with Ans in front; a line that starts with - is a negative number (S2).
+# Ans is one number, with every bit of the result: Ans^2 squares a negative Ans, and 2/3
+# then Ans*3 gives exactly 2.
+$ calc
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in '~/.local/share/calc/session.txt'.
+> 3*4
+= 12
+> Ans+1
+= 13
+> *2
+= 26
+> -2
+= -2
+> +1
+= -1
+> /4
+= -0.25
+> ^2
+= 0.0625
+> *
+Error: The expression is incomplete
+  Ans*
+      ^
+> 2/3
+= 0.6666666667
+> Ans*3
+= 2
+> :history
+  1. 3*4 = 12
+  2. Ans+1 = 13
+  3. Ans*2 = 26
+  4. -2 = -2
+  5. Ans+1 = -1
+  6. Ans/4 = -0.25
+  7. Ans^2 = 0.0625
+  8. 2/3 = 0.6666666667
+  9. Ans*3 = 2

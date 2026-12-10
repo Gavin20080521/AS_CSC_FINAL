@@ -1,0 +1,15 @@
+# U8.4: in a new session, Ans is 0. Names are case-sensitive: ans and ANS are unknown, and
+# the message suggests Ans (R7).
+$ calc
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in '~/.local/share/calc/session.txt'.
+> Ans
+= 0
+> ans
+Error: Unknown name 'ans' (names are case-sensitive: did you mean 'Ans'?)
+  ans
+  ^^^
+> 5*ANS
+Error: Unknown name 'ANS' (names are case-sensitive: did you mean 'Ans'?)
+  5*ANS
+    ^^^

@@ -128,7 +128,8 @@ Result<double> apply_function(const Node& call, const std::vector<double>& value
             return arctangent(x, angle_mode);
         case Builtin::Pi:
         case Builtin::E:
-            break;  // constants are never called
+        case Builtin::Ans:
+            break;  // constants and Ans are never called
     }
     return fail(ErrorKind::Syntax, "Unknown function", call.span);  // not reached
 }
@@ -146,24 +147,26 @@ Result<double> checked(double result, Span span) {
 
 }  // namespace
 
-Result<double> evaluate(const Node& node, AngleMode angle_mode) {
+Result<double> evaluate(const Node& node, const Context& context) {
     switch (node.kind) {
         case NodeKind::Number:
         case NodeKind::Constant:
             return node.value;
+        case NodeKind::Ans:
+            return context.ans;  // R10: the last result, or 0
         case NodeKind::Negate: {
-            Result<double> operand = evaluate(*node.left, angle_mode);
+            Result<double> operand = evaluate(*node.left, context);
             if (!operand) return operand;
             return *operand == 0 ? 0.0 : -*operand;  // N6: never produce -0
         }
         case NodeKind::Call: {
             std::vector<double> values;  // the arguments, from left to right
             for (const NodePtr& argument : node.arguments) {
-                Result<double> value = evaluate(*argument, angle_mode);
+                Result<double> value = evaluate(*argument, context);
                 if (!value) return value;
                 values.push_back(*value);
             }
-            const Result<double> result = apply_function(node, values, angle_mode);
+            const Result<double> result = apply_function(node, values, context.angle_mode);
             if (!result) return result;
             return checked(*result, node.span);
         }
@@ -172,9 +175,9 @@ Result<double> evaluate(const Node& node, AngleMode angle_mode) {
         case NodeKind::Multiply:
         case NodeKind::Divide:
         case NodeKind::Power: {
-            Result<double> left = evaluate(*node.left, angle_mode);
+            Result<double> left = evaluate(*node.left, context);
             if (!left) return left;
-            Result<double> right = evaluate(*node.right, angle_mode);
+            Result<double> right = evaluate(*node.right, context);
             if (!right) return right;
 
             double result = 0;
@@ -207,7 +210,7 @@ Result<double> evaluate(const Node& node, AngleMode angle_mode) {
     return fail(ErrorKind::Syntax, "Unknown node", node.span);  // not reached
 }
 
-Result<double> evaluate_text(std::string_view input, AngleMode angle_mode) {
+Result<double> evaluate_text(std::string_view input, const Context& context) {
     if (input.size() > kMaxInputLength) {
         return fail(ErrorKind::Limit,
                     std::format("Input is too long: {} characters (the limit is {})", input.size(),
@@ -216,7 +219,7 @@ Result<double> evaluate_text(std::string_view input, AngleMode angle_mode) {
     }
     Result<NodePtr> tree = parse(input);
     if (!tree) return std::unexpected(tree.error());
-    return evaluate(**tree, angle_mode);
+    return evaluate(**tree, context);
 }
 
 }  // namespace calc::expr

@@ -17,6 +17,10 @@ namespace calc::session {
 
 // What Session::calculate did with one line of input.
 struct Calculation {
+    // The line as calculated: Ans followed by the line if it starts with an operator (S7),
+    // such as "Ans*2" for "*2", and otherwise the line itself. The span of an error is a
+    // place in this text.
+    std::string input;
     expr::Result<double> value;             // the result, or why the input is not valid
     std::optional<std::string> save_error;  // set if the result could not be saved
 };
@@ -42,10 +46,16 @@ class Session {
     // (see not_a_file()).
     static Session open(std::filesystem::path path);
 
-    // Evaluates `input` with angles in angle_mode(). If that succeeds, adds it to the history
-    // (dropping the oldest entry beyond kMaxHistory) and saves the history if saving() is
-    // true. Errors are not added.
-    Calculation calculate(std::string_view input);
+    // Evaluates `line`, with Ans in front of it if it starts with an operator (S7), angles in
+    // angle_mode() and Ans equal to ans(). If that succeeds, adds it to the history as it was
+    // calculated, such as "Ans*2" for "*2" (dropping the oldest entry beyond kMaxHistory),
+    // and saves the history if saving() is true. Errors are not added.
+    Calculation calculate(std::string_view line);
+
+    // The value of Ans (R10): the result of the newest entry in history(), or 0 if the
+    // history is empty. So after a restart it is the last result of the previous run; while
+    // the file is damaged, history() and so Ans start again from this run.
+    double ans() const { return history_.empty() ? 0 : history_.back().value; }
 
     // The unit of angles for calculate(): the one in the file (radians if the file has no
     // mode line), until set_angle_mode() changes it.

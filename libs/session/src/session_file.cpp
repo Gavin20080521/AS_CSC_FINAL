@@ -89,11 +89,13 @@ std::expected<Line, std::string> parse_line(std::string_view line) {
 // expression is evaluated again. Version 1 files hold only + - * / and parentheses, whose
 // results later versions of calc never change (docs/03-roadmap.md: the meaning of an input
 // that works never changes), so this check stays valid. They do not depend on the angle
-// mode either: version 1 files have no trigonometric functions.
+// mode or Ans either: version 1 files have no trigonometric functions and no Ans, so a new
+// session's Context{} will do. No Ans is added in front either (S7): calc never saved a line
+// that starts with an operator before Ans existed.
 std::expected<Line, std::string> parse_version1_line(std::string_view line) {
     std::expected<Entry, std::string> entry = parse_entry_fields(line);
     if (!entry) return std::unexpected(entry.error());
-    const expr::Result<double> value = expr::evaluate_text(entry->input, expr::AngleMode::Radians);
+    const expr::Result<double> value = expr::evaluate_text(entry->input, expr::Context{});
     if (!value) return std::unexpected("the expression is not valid: " + value.error().message);
     // Exact comparison on purpose: the file stores the exact result, so a difference even
     // in the last bit means that the line was changed.

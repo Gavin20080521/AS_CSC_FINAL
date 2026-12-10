@@ -6,16 +6,33 @@
 
 namespace calc::expr {
 
-// The names calc knows: two constants and the functions (rules R6-R8 and N9-N17 in
+// The names calc knows: two constants, Ans and the functions (rules R6-R8, R10 and N9-N17 in
 // docs/01-requirements.md). Variables come later (step 9 of docs/05-development-plan.md).
-enum class Builtin { Pi, E, Sqrt, Cbrt, Root, Abs, Exp, Ln, Log, Sin, Cos, Tan, Asin, Acos, Atan };
+enum class Builtin {
+    Pi,
+    E,
+    Ans,
+    Sqrt,
+    Cbrt,
+    Root,
+    Abs,
+    Exp,
+    Ln,
+    Log,
+    Sin,
+    Cos,
+    Tan,
+    Asin,
+    Acos,
+    Atan
+};
 
 struct BuiltinInfo {
     Builtin id;
     std::string_view name;     // as it is typed, such as "sqrt"
-    std::size_t arguments;     // 0 for a constant; a function takes exactly this many
+    std::size_t arguments;     // 0 for a constant and Ans; a function takes exactly this many
     std::string_view example;  // a correct use, for error messages, such as "sqrt(2)"
-    double value;              // the value of a constant; 0 for a function
+    double value;              // the value of a constant; 0 for Ans and the functions
 };
 
 // Every built-in name, in no particular order.

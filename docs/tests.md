@@ -118,6 +118,10 @@ are marked 自动 (UN.1, UN.2, ... for step N):
 | U7.3 | `tan(90)` in degrees, `tan(pi/2)` in radians, `asin(2)` and `acos(-1.5)` are domain errors that mark the argument | [u7.3-trig-domain-errors.txt](../tests/transcripts/u7.3-trig-domain-errors.txt) |
 | U7.4 | calc's part: in radians, `sin(pi)`, `cos(pi/2)`, `sin(1000*pi)`, `cos(3*pi/2)` and `tan(pi)` are 0, while `sin(3.14159265358979)` keeps its small value | [u7.4-multiples-of-pi.txt](../tests/transcripts/u7.4-multiples-of-pi.txt); the unit tests also check every `n*pi` and `n*pi/2` up to 10^6, that no whole number up to 10^6, no number with one decimal up to 10^5 and no number with two decimals up to 10^4 is changed, and the limit at 10^6 |
 | U7.5 | The angle mode is saved at once and restored after a restart; `sin(30) = 0.5` from degrees stays in the history in radians, and the file is not judged damaged; only degrees adds a mode line to the file | [u7.5-mode-saved.txt](../tests/transcripts/u7.5-mode-saved.txt); the unit tests also check the mode line of a damaged file, a mode that cannot be saved, and the message at the end |
+| U8.1 | `Ans` is the last result: `3*4`, `Ans+1`, `*2` and `-2` give 12, 13, 26 and -2. A line that starts with `+`, `*`, `/` or `^` goes on from `Ans`, and `:history` shows it with `Ans` in front; `*` alone is reported as the incomplete `Ans*`; after `2/3`, `Ans*3` is exactly 2 | [u8.1-ans.txt](../tests/transcripts/u8.1-ans.txt); the unit tests also check a line that starts with spaces, that an error does not change `Ans`, and that the `Ans` in front counts toward the length limit |
+| U8.3 | After a restart, `Ans` is the last result of the run before | [u8.3-ans-restored.txt](../tests/transcripts/u8.3-ans-restored.txt); the unit tests also check that every bit of `Ans` comes back, and that `Ans` starts again from 0 while the session file is damaged |
+| U8.4 | In a new session `Ans` is 0; `ans` and `ANS` are unknown names, and the message suggests `Ans` | [u8.4-ans-new-session.txt](../tests/transcripts/u8.4-ans-new-session.txt) |
+| U8.5 | In a terminal, `*` typed on an empty line shows `Ans*` at once, `-` stays `-`, and Up brings back `Ans*2` | The `line_editing` test (run 9); the unit tests in [line_editor_tests.cpp](../tests/line_editor_tests.cpp) also check `+`, `/` and `^`, a line with a space in it, and a line that was emptied |
 
 How the default session file is found is also checked without transcripts: `XDG_DATA_HOME`,
 a missing `HOME`, and a folder that cannot be created are in the `cli_smoke` test
@@ -127,7 +131,7 @@ folder as `~` are in the unit tests ([session_path_tests.cpp](../tests/session_p
 Line editing is also checked without a terminal: the unit tests in
 [line_editor_tests.cpp](../tests/line_editor_tests.cpp) send the bytes of keys to the editor and
 check the line, the cursor, and what a terminal would show, using a model of a terminal screen
-([screen.hpp](../tests/screen.hpp)). Besides U4.1–U4.6, the `line_editing` test checks a paste
+([screen.hpp](../tests/screen.hpp)). Besides U4.1–U4.6 and U8.5, the `line_editing` test checks a paste
 of 70 lines, that the terminal's settings are restored when calc is ended by SIGTERM or SIGHUP,
 and that there is no line editing with `TERM=dumb` or with the output going to a file.
 
@@ -222,6 +226,14 @@ This needs a real calculator; calc's side of it is automated (U6.1 above). It ca
 | U7.4 (TI-84 part) | What a TI-84 shows for a multiple of π in radians, and for `tan` and `sin⁻¹` where they are undefined | A TI-84 Plus CE, or, as for U6.2, the TIHub online emulator; write down which. On the MODE screen, REAL is selected; note whether MATHPRINT or CLASSIC is selected, and whether RADIAN or DEGREE is selected at the start | The keys are from memory and have not been checked; if a key does something else, write down what it did. In MATHPRINT, a template may close itself, so the `)` may not be needed. (a) Press MODE, move to RADIAN on the angle line and press ENTER, then 2nd and MODE (QUIT). On the home screen enter each of these and press ENTER: (1) `sin(π)`: SIN, then 2nd and ^ (`π`), `)`. (2) `cos(π/2)`: COS, `π`, ÷, 2, `)`. (3) `tan(π/2)`: TAN, `π`, ÷, 2, `)`. (b) Select DEGREE the same way, then enter: (4) `tan(90)`: TAN, 90, `)`. (5) `sin⁻¹(2)`: 2nd and SIN (`sin⁻¹(`), 2, `)`. When an error screen appears, write down its first line (such as `ERR:DOMAIN`) and choose Quit. At the end, set the angle back to what it was. Write down each result as the screen shows it | Only recorded: calc gives 0 for (1) and (2) (U7.4 above) and a domain error for (3), (4) and (5) (U7.3 above); what the TI-84 shows was not checked before |
 
 This needs a real calculator or an emulator; calc's side of it is automated (U7.3 and U7.4 above). It can be done now or later with the TI-84 comparison table of step 14.
+
+### Step 8
+
+| ID | Purpose | Starting condition | Steps | Expected result |
+|---|---|---|---|---|
+| U8.2 | Whether a TI-84 puts `Ans` in front of an operator pressed first on a line, and what its subtraction key does there | A TI-84 Plus CE or the TIHub online emulator; write down which. On the MODE screen, REAL is selected; note whether MATHPRINT or CLASSIC is selected | The keys are from memory and have not been checked; if a key does something else, write down what it did. On the home screen, enter each of these and press ENTER; for (2) and (4), also write down what the line shows before ENTER. (1) 3, ×, 4. (2) × first, then 2. (3) `(-)` (the negation key), then 2. (4) − first (the subtraction key), then 2 | Only recorded. From memory, not checked: 12, 24, −2 and −4, with (2) showing `Ans*2` and (4) showing `Ans-2`. calc gives 12, 24 and −2 for the same three lines (U8.5 above), and −2 again for (4): its `-2` is minus 2 on purpose (rule S2 in docs/01-requirements.md) |
+
+Optional, like every TI-84 comparison since 2026-12-10; calc's side of it is automated (U8.1 and U8.5 above). It can be done now, later with the TI-84 comparison table of step 14, or not at all.
 
 ## Results
 

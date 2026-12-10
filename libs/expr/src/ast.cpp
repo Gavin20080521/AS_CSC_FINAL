@@ -24,6 +24,13 @@ NodePtr make_constant(const BuiltinInfo& constant, Span span) {
     return node;
 }
 
+NodePtr make_ans(Span span) {
+    auto node = std::make_unique<Node>();
+    node->kind = NodeKind::Ans;
+    node->span = span;
+    return node;
+}
+
 NodePtr make_negate(NodePtr operand, Span span) {
     auto node = std::make_unique<Node>();
     node->kind = NodeKind::Negate;
@@ -59,6 +66,8 @@ std::string to_string(const Node& node) {
             return format_exact(node.value);
         case NodeKind::Constant:
             return std::string(node.builtin->name);
+        case NodeKind::Ans:
+            return "Ans";
         case NodeKind::Negate:
             return "(-" + to_string(*node.left) + ")";
         case NodeKind::Add:

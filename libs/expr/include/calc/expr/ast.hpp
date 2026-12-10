@@ -9,9 +9,9 @@
 
 namespace calc::expr {
 
-enum class NodeKind { Number, Constant, Negate, Add, Subtract, Multiply, Divide, Power, Call };
+enum class NodeKind { Number, Constant, Ans, Negate, Add, Subtract, Multiply, Divide, Power, Call };
 
-// One node of the syntax tree. A Number or a Constant has no children, Negate has one (left),
+// One node of the syntax tree. A Number, a Constant or Ans has no children, Negate has one (left),
 // the five binary operators (Add to Power) have two, and a Call has its arguments. Use the
 // make_* functions below, which keep these rules, instead of filling in a Node by hand.
 struct Node {
@@ -30,6 +30,8 @@ using NodePtr = std::unique_ptr<Node>;
 NodePtr make_number(double value, Span span);
 // `constant` must be a constant, such as pi (BuiltinInfo::arguments is 0).
 NodePtr make_constant(const BuiltinInfo& constant, Span span);
+// Ans: its value is not known until the tree is evaluated (R10).
+NodePtr make_ans(Span span);
 NodePtr make_negate(NodePtr operand, Span span);
 // `kind` must be Add, Subtract, Multiply, Divide or Power. The span covers both operands.
 NodePtr make_binary(NodeKind kind, NodePtr left, NodePtr right);

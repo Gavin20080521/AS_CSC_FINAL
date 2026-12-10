@@ -193,6 +193,45 @@ TEST_CASE("Line editing: typing, moving and deleting") {
     CHECK(editor.text() == "12*3 1");
 }
 
+TEST_CASE("Line editing: an operator typed on an empty line comes after Ans (S7)") {
+    LineEditor editor;
+    press(editor, "*");
+    CHECK(editor.text() == "Ans*");
+    CHECK(editor.cursor() == 4);
+    press(editor, "2");
+    CHECK(editor.text() == "Ans*2");
+    for (const std::string op : {"+", "/", "^"}) {
+        editor.new_line();
+        press(editor, op);
+        CHECK(editor.text() == "Ans" + op);
+    }
+    // A minus sign starts a negative number (S2), and an operator later in the line is
+    // only itself.
+    editor.new_line();
+    press(editor, "-2*");
+    CHECK(editor.text() == "-2*");
+    // Once everything is deleted, the line is empty again.
+    press(editor, kBackspace + kBackspace + kBackspace + "+");
+    CHECK(editor.text() == "Ans+");
+    // A line with a space or another character in it is not empty, even with the cursor at
+    // its start. (calc still puts Ans in front when it calculates " *2" or "*2".)
+    editor.new_line();
+    press(editor, " *");
+    CHECK(editor.text() == " *");
+    editor.new_line();
+    press(editor, "2" + kHome + "*");
+    CHECK(editor.text() == "*2");
+    // Enter gives the line as it is shown, and Up brings it back the same way.
+    editor.new_line();
+    CHECK(press(editor, "/4\r") == Outcome::Done);
+    CHECK(editor.line().text == "Ans/4");
+    editor.new_line();
+    press(editor, kUp);
+    CHECK(editor.text() == "Ans/4");
+    press(editor, "*");  // not an empty line: the * goes at the cursor, at the end
+    CHECK(editor.text() == "Ans/4*");
+}
+
 TEST_CASE("Line editing: moving and deleting never split a character") {
     LineEditor editor;
     press(editor, "2*π（");  // 2, *, π (2 bytes), （ (3 bytes)

@@ -5,6 +5,8 @@
 #include <format>
 #include <span>
 
+#include "calc/expr/ans.hpp"
+
 namespace calc::cli {
 namespace {
 
@@ -268,6 +270,9 @@ void LineEditor::new_line() {
 LineEditor::Outcome LineEditor::press(const Key& key) {
     switch (key.kind) {
         case Key::Kind::Character:
+            // S7, as on a TI-84: an operator typed on an empty line goes on from Ans, which
+            // appears at once, so the line shows what will be calculated: * gives "Ans*".
+            if (text_.empty() && expr::needs_ans(key.text)) insert("Ans");
             insert(key.text);
             break;
         case Key::Kind::Tab:
