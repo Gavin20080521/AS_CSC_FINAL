@@ -1,0 +1,29 @@
+U5.2 and the TI-84 part of U5.3 on 2026-12-09, compared with calc at commit d5323ed.
+calc's side of both checks is automated (tests/transcripts/u5.1-powers.txt and
+tests/transcripts/u5.3-negative-base.txt) and passed at that commit, locally and in CI.
+
+The user did the checks on a TI-84 Plus CE, following the steps of docs/tests.md (Step 5) as
+Claude Code gave them in the chat: the keys for each expression, every minus sign with the
+(-) key, and a template to fill in. Claude Code did not see the calculator: this record rests
+on the user's reply. The user did not describe how the screen showed the expressions.
+
+The user's reply in the chat, word for word. It fills in the template: "模式" means mode,
+"REAL 选中：是" means "REAL selected: yes", and "CLASSIC 下的" means "in CLASSIC".
+
+模式：MATHPRINT；REAL 选中：是
+2^3^2 → 512
+-2^2 → -4
+2^-3 → 0.125
+(-2)^3 → -8
+(-8)^(1/3) → -2
+CLASSIC 下的 2^3^2 → 64
+
+Compared with calc at d5323ed:
+- 2^3^2: calc gives 512. The TI-84 gave 512 in MATHPRINT and 64 in CLASSIC, where it works
+  from the left. calc's 512 is intended: decision 4 in docs/05-development-plan.md follows
+  the mathematical convention when it and the TI-84 differ.
+- -2^2, 2^-3, (-2)^3: calc gives -4, 0.125 and -8. The TI-84 gave the same.
+- (-8)^(1/3): calc reports "A negative number can only be raised to a whole-number power".
+  The TI-84 gave -2. calc's error is intended: rule N7 in docs/01-requirements.md accepts a
+  negative base only with a whole-number exponent, and does not guess a fraction from the
+  exponent's value (1/3 is 0.333... as a double).
