@@ -1,0 +1,42 @@
+# U10.3: the display mode changes only how numbers are shown. :history and :vars use it
+# too, but every digit is kept: Ans*3 is exactly 2, FLOAT shows the ten digits again, and the
+# session file has the exact values.
+$ calc --session u10.txt
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in 'u10.txt'.
+> 1/3->A
+= 0.3333333333
+> 2/3
+= 0.6666666667
+> :mode fix 2
+Display mode: NORMAL FIX 2 (12345.678 is shown as 12345.68).
+> :history
+  1. 1/3->A = 0.33
+  2. 2/3 = 0.67
+> :vars
+A = 0.33
+> Ans*3
+= 2.00
+> :mode float
+Display mode: NORMAL FLOAT (12345.678 is shown as 12345.678).
+> :history
+  1. 1/3->A = 0.3333333333
+  2. 2/3 = 0.6666666667
+  3. Ans*3 = 2
+> :vars
+A = 0.3333333333
+> :mode eng
+Display mode: ENG FLOAT (12345.678 is shown as 12.345678e3).
+> :history
+  1. 1/3->A = 333.3333333e-3
+  2. 2/3 = 666.6666667e-3
+  3. Ans*3 = 2e0
+> :quit
+$ cat u10.txt
+calc-session 2
+mode	notation	eng	1c6b5fb1
+var	A	0.3333333333333333	92c60e4c
+entry	0.3333333333333333	1/3->A	50797697
+entry	0.6666666666666666	2/3	b3614554
+entry	2	Ans*3	0256e5e5
+end 5

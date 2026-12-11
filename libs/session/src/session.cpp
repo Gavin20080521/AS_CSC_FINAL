@@ -154,10 +154,12 @@ Session Session::open(std::filesystem::path path) {
         parsed.problem = text.error();
     }
 
-    // The angle mode is used even when the file is damaged (see Parsed::angle_mode). The
-    // entries and the variables are not: they wait for recover() or reset().
+    // The modes are used even when the file is damaged (see Parsed::angle_mode). The entries
+    // and the variables are not: they wait for recover() or reset().
     session.angle_mode_ = parsed.angle_mode;
     session.saved_angle_mode_ = parsed.angle_mode;
+    session.display_mode_ = parsed.display_mode;
+    session.saved_display_mode_ = parsed.display_mode;
     if (parsed.problem) {
         session.damaged_ = true;  // never write over a file that failed the checks
         session.problem_ = std::move(*parsed.problem);
@@ -195,7 +197,18 @@ Calculation Session::calculate(std::string_view line) {
 
 std::optional<std::string> Session::set_angle_mode(expr::AngleMode mode) {
     angle_mode_ = mode;
-    if (!saving() || !angle_mode_unsaved()) return std::nullopt;
+    return save_modes();
+}
+
+std::optional<std::string> Session::set_display_mode(expr::DisplayMode mode) {
+    display_mode_ = mode;
+    return save_modes();
+}
+
+// After a mode has changed: saves if this program saves and a mode differs from the file's.
+// Returns why saving failed, if it did.
+std::optional<std::string> Session::save_modes() {
+    if (!saving() || (!angle_mode_unsaved() && !display_mode_unsaved())) return std::nullopt;
     if (std::expected<void, std::string> saved = save(); !saved) return saved.error();
     return std::nullopt;
 }
@@ -216,10 +229,11 @@ std::expected<void, std::string> Session::save() {
     // Every write goes through save() or move_damaged_file_and_save(); both need the lock.
     if (!lock_) return std::unexpected(std::string(kNoWriteAccess));
     std::expected<void, std::string> written =
-        write_whole_file(path_, to_text(history_, angle_mode_, variables_));
-    if (written) {  // the whole history, the angle mode and the variables are in the file now
+        write_whole_file(path_, to_text(history_, angle_mode_, display_mode_, variables_));
+    if (written) {  // the whole history, the modes and the variables are in the file now
         unsaved_count_ = 0;
         saved_angle_mode_ = angle_mode_;
+        saved_display_mode_ = display_mode_;
     }
     return written;
 }

@@ -1,13 +1,15 @@
 # calc_expr: lexer, parser, syntax tree, evaluator, the built-in functions and constants
 # (trig.cpp: sin, cos, tan and their inverses in radians or degrees), Ans in front of a line
 # that starts with an operator (ans.cpp), the names that variables can have (variables.cpp),
-# and number <-> text conversions.
+# exact number <-> text conversions (number.cpp), and how results are shown in each display
+# mode (display.cpp).
 # Depends only on the C++ standard library.
 add_library(calc_expr STATIC
     src/ans.cpp
     src/ast.cpp
     src/builtins.cpp
     src/decimal.cpp
+    src/display.cpp
     src/evaluator.cpp
     src/lexer.cpp
     src/number.cpp

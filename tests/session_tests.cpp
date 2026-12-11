@@ -22,6 +22,8 @@
 
 using namespace calc::session;
 using calc::expr::AngleMode;
+using calc::expr::DisplayMode;
+using calc::expr::Notation;
 using calc::expr::Variables;
 using calc::testing::read_file;
 using calc::testing::TempDir;
@@ -85,11 +87,11 @@ TEST_CASE("CRC-32: the published check values") {
 
 TEST_CASE("Session file: the format") {
     const std::vector<Entry> two = {{"1+2*3", 7}, {"(1+2)*3", 9}};
-    CHECK(to_text(two, AngleMode::Radians, {}) == kTwoEntries);
-    CHECK(to_text({}, AngleMode::Radians, {}) == "calc-session 2\nend 0\n");
+    CHECK(to_text(two, AngleMode::Radians, {}, {}) == kTwoEntries);
+    CHECK(to_text({}, AngleMode::Radians, {}, {}) == "calc-session 2\nend 0\n");
     // A checksum always has 8 digits, with zeros in front when needed.
     const std::vector<Entry> one = {{"4+4", 8}};
-    CHECK(to_text(one, AngleMode::Radians, {}) ==
+    CHECK(to_text(one, AngleMode::Radians, {}, {}) ==
           "calc-session 2\nentry\t8\t4+4\t0010870c\nend 1\n");
 
     const Parsed parsed = parse_text(kTwoEntries);
@@ -106,7 +108,7 @@ TEST_CASE("Session file: results are read back exactly") {
         {"1e-300/1e10", 1e-300 / 1e10},  // a subnormal result (rule N5)
         {"2 *\t3", 6},                   // a tab inside the expression
     };
-    const std::string text = to_text(entries, AngleMode::Radians, {});
+    const std::string text = to_text(entries, AngleMode::Radians, {}, {});
     CHECK(text.starts_with("calc-session 2\nentry\t0.30000000000000004\t0.1+0.2\t"));
     const Parsed parsed = parse_text(text);
     CHECK_FALSE(parsed.problem.has_value());
@@ -128,12 +130,12 @@ TEST_CASE("Session file: version 2 does not calculate again") {
 TEST_CASE("Session file: the angle mode line, written only for degrees") {
     const std::vector<Entry> one = {{"sin(30)", 0.5}};
     // Radians, the default, writes the file as before the angle mode existed.
-    CHECK(to_text(one, AngleMode::Radians, {}) ==
+    CHECK(to_text(one, AngleMode::Radians, {}, {}) ==
           "calc-session 2\nentry\t0.5\tsin(30)\t78bf7c8f\nend 1\n");
-    const std::string degrees = to_text(one, AngleMode::Degrees, {});
+    const std::string degrees = to_text(one, AngleMode::Degrees, {}, {});
     CHECK(degrees ==
           "calc-session 2\nmode\tangle\tdeg\t22dbea6f\nentry\t0.5\tsin(30)\t78bf7c8f\nend 2\n");
-    CHECK(to_text({}, AngleMode::Degrees, {}) ==
+    CHECK(to_text({}, AngleMode::Degrees, {}, {}) ==
           "calc-session 2\nmode\tangle\tdeg\t22dbea6f\nend 1\n");
 
     Parsed parsed = parse_text(degrees);
@@ -151,10 +153,80 @@ TEST_CASE("Session file: the angle mode line, written only for degrees") {
     CHECK(parsed.entries.size() == 1);
 }
 
+TEST_CASE("Session file: display mode lines, written only when not NORMAL FLOAT (step 10)") {
+    const std::vector<Entry> one = {{"1/3", 1.0 / 3}};
+    // NORMAL FLOAT, the default, writes the file as before the display modes existed.
+    CHECK(to_text(one, AngleMode::Radians, {}, {}) ==
+          "calc-session 2\nentry\t0.3333333333333333\t1/3\ta39eff79\nend 1\n");
+    const DisplayMode sci_fix2{.notation = Notation::Scientific, .fix = 2};
+    const std::string text = to_text(one, AngleMode::Degrees, sci_fix2, {});
+    CHECK(text ==
+          "calc-session 2\nmode\tangle\tdeg\t22dbea6f\nmode\tnotation\tsci\t56d6d339\n"
+          "mode\tdecimals\t2\t1684620f\nentry\t0.3333333333333333\t1/3\ta39eff79\nend 4\n");
+    CHECK(to_text({}, AngleMode::Radians, {.notation = Notation::Engineering}, {}) ==
+          "calc-session 2\nmode\tnotation\teng\t1c6b5fb1\nend 1\n");
+    CHECK(to_text({}, AngleMode::Radians, {.fix = 0}, {}) ==
+          "calc-session 2\nmode\tdecimals\t0\tf88a0323\nend 1\n");
+
+    const Parsed parsed = parse_text(text);
+    CHECK_FALSE(parsed.problem.has_value());
+    CHECK(parsed.display_mode == sci_fix2);
+    CHECK(parsed.angle_mode == AngleMode::Degrees);
+    CHECK(parsed.entries == one);
+    // No display mode lines: NORMAL FLOAT. Version 1 files never have them.
+    CHECK(parse_text(kTwoEntries).display_mode == DisplayMode{});
+    CHECK(parse_text(kVersion1).display_mode == DisplayMode{});
+    // calc never writes normal or float, but reads them, also after an entry.
+    const Parsed defaults =
+        parse_text("calc-session 2\n" + line("mode\tdecimals\tfloat") + line("entry\t7\t1+2*3") +
+                   line("mode\tnotation\tnormal") + "end 3\n");
+    CHECK_FALSE(defaults.problem.has_value());
+    CHECK(defaults.display_mode == DisplayMode{});
+    CHECK(parse_text("calc-session 2\n" + line("mode\tdecimals\t9") + "end 1\n").display_mode.fix ==
+          9);
+}
+
+TEST_CASE("Session file: a wrong display mode line is damage, but a good one is still used") {
+    const std::string seven = line("entry\t7\t1+2*3");
+    const std::string sci = line("mode\tnotation\tsci");
+    const std::string fix2 = line("mode\tdecimals\t2");
+    check_damage({
+        {"calc-session 2\n" + sci + sci + seven + "end 3\n", "line 3: the notation is given twice",
+         1},
+        {"calc-session 2\n" + sci + line("mode\tnotation\tnormal") + "end 2\n",
+         "line 3: the notation is given twice", 0},
+        {"calc-session 2\n" + fix2 + line("mode\tdecimals\tfloat") + "end 2\n",
+         "line 3: the number of decimals is given twice", 0},
+        {"calc-session 2\n" + line("mode\tnotation\tSCI") + seven + "end 2\n",
+         "line 2: unknown notation 'SCI'", 1},
+        {"calc-session 2\n" + line("mode\tnotation") + "end 1\n", "line 2: unknown notation ''", 0},
+        {"calc-session 2\n" + line("mode\tdecimals\t10") + "end 1\n",
+         "line 2: unknown number of decimals '10'", 0},
+        {"calc-session 2\n" + line("mode\tdecimals\t-1") + "end 1\n",
+         "line 2: unknown number of decimals '-1'", 0},
+        {"calc-session 2\n" + line("mode\tdecimals\tfix 2") + "end 1\n",
+         "line 2: unknown number of decimals 'fix 2'", 0},
+        {"calc-session 2\n" + line("mode\tdecimals\t") + "end 1\n",
+         "line 2: unknown number of decimals ''", 0},
+    });
+
+    // The entry on line 4 is damaged, but the mode lines passed their own checks, so they are
+    // used: the results look the same as before the damage.
+    const Parsed damaged =
+        parse_text("calc-session 2\n" + sci + fix2 + "entry\t8\t(1+2)*3\t8fd75cdc\nend 3\n");
+    CHECK(damaged.problem == "line 4: the checksum does not match");
+    CHECK(damaged.display_mode == DisplayMode{.notation = Notation::Scientific, .fix = 2});
+    // The first of two lines for one setting counts; the three settings are separate.
+    CHECK(parse_text("calc-session 2\n" + fix2 + line("mode\tdecimals\t5") + "end 2\n")
+              .display_mode.fix == 2);
+    CHECK_FALSE(parse_text("calc-session 2\n" + line("mode\tangle\tdeg") + sci + fix2 + "end 3\n")
+                    .problem.has_value());
+}
+
 TEST_CASE("Session file: a var line for each variable that has a value") {
     const std::vector<Entry> one = {{"5->A", 5}};
     const Variables variables = {{'b', 0.5}, {'A', 5}};
-    const std::string text = to_text(one, AngleMode::Radians, variables);
+    const std::string text = to_text(one, AngleMode::Radians, {}, variables);
     // A to Z, then a to z, before the entries.
     CHECK(text == "calc-session 2\n" + line("var\tA\t5") + line("var\tb\t0.5") +
                       line("entry\t5\t5->A") + "end 3\n");
@@ -166,13 +238,13 @@ TEST_CASE("Session file: a var line for each variable that has a value") {
     // Values are read back exactly, and var lines may come anywhere between the first line
     // and the last.
     const Variables third = {{'x', 1.0 / 3}};
-    CHECK(parse_text(to_text({}, AngleMode::Degrees, third)).variables == third);
+    CHECK(parse_text(to_text({}, AngleMode::Degrees, {}, third)).variables == third);
     parsed =
         parse_text("calc-session 2\n" + line("entry\t7\t1+2*3") + line("var\tx\t-2") + "end 2\n");
     CHECK_FALSE(parsed.problem.has_value());
     CHECK(parsed.variables == Variables{{'x', -2}});
     // No variables: no var lines, so the file is as before variables existed.
-    CHECK(to_text(one, AngleMode::Radians, {}) ==
+    CHECK(to_text(one, AngleMode::Radians, {}, {}) ==
           "calc-session 2\n" + line("entry\t5\t5->A") + "end 1\n");
     CHECK(parse_text(kTwoEntries).variables.empty());
 }
@@ -599,6 +671,86 @@ TEST_CASE("Session: a damaged file keeps its angle mode, and :recover saves the 
     REQUIRE(session.recover().has_value());
     CHECK(read_file(file) ==
           "calc-session 2\n" + line("mode\tangle\tdeg") + line("entry\t90\tasin(1)") + "end 2\n");
+}
+
+TEST_CASE("Session: the display mode is saved at once, and restored (step 10)") {
+    TempDir dir;
+    const fs::path file = dir.path() / "session.txt";
+    const DisplayMode eng_fix2{.notation = Notation::Engineering, .fix = 2};
+    {
+        Session session = Session::open(file);
+        CHECK(session.display_mode() == DisplayMode{});
+        CHECK_FALSE(session.set_display_mode({}).has_value());
+        CHECK_FALSE(fs::exists(file));  // the same mode as in the file: nothing to save
+        CHECK_FALSE(session.set_display_mode({.notation = Notation::Engineering}).has_value());
+        CHECK(read_file(file) == "calc-session 2\nmode\tnotation\teng\t1c6b5fb1\nend 1\n");
+        CHECK_FALSE(session.set_display_mode(eng_fix2).has_value());
+        CHECK(read_file(file) == "calc-session 2\nmode\tnotation\teng\t1c6b5fb1\n" +
+                                     line("mode\tdecimals\t2") + "end 2\n");
+        CHECK(session.calculate("1/3").value == 1.0 / 3);  // the exact value in every mode
+        CHECK_FALSE(session.display_mode_unsaved());
+    }
+    {
+        Session session = Session::open(file);
+        CHECK(session.display_mode() == eng_fix2);
+        CHECK(session.history().front() == Entry{"1/3", 1.0 / 3});
+        // Back to NORMAL FLOAT: the mode lines go.
+        CHECK_FALSE(session.set_display_mode({}).has_value());
+        CHECK(read_file(file) ==
+              "calc-session 2\n" + line("entry\t0.3333333333333333\t1/3") + "end 1\n");
+    }
+    CHECK(Session::open(file).display_mode() == DisplayMode{});
+}
+
+TEST_CASE("Session: a display mode that is not saved is known") {
+    TempDir dir;
+    const fs::path file = dir.path() / "session.txt";
+    Session first = Session::open(file);
+    Session second = Session::open(file);  // read-only: the first one holds the lock
+    REQUIRE(second.read_only());
+    CHECK_FALSE(second.set_display_mode({.fix = 3}).has_value());  // not even tried
+    CHECK(second.display_mode() == DisplayMode{.fix = 3});         // used in this run all the same
+    CHECK(second.display_mode_unsaved());
+    CHECK_FALSE(second.angle_mode_unsaved());
+    CHECK_FALSE(fs::exists(file));
+    CHECK_FALSE(second.set_display_mode({}).has_value());
+    CHECK_FALSE(second.display_mode_unsaved());
+
+    // A save that fails is reported; the next change of a mode tries again.
+    TempDir other;
+    const fs::path temporary = other.path() / "session.txt.tmp";
+    fs::create_directory(temporary);  // the temporary file cannot be made
+    Session failing = Session::open(other.path() / "session.txt");
+    REQUIRE(failing.saving());
+    const std::optional<std::string> error =
+        failing.set_display_mode({.notation = Notation::Scientific});
+    REQUIRE(error.has_value());
+    CHECK(error->starts_with("cannot create '"));
+    CHECK(failing.display_mode_unsaved());
+    fs::remove(temporary);
+    CHECK_FALSE(failing.set_angle_mode(AngleMode::Radians).has_value());  // no change, but saves
+    CHECK_FALSE(failing.display_mode_unsaved());
+    CHECK(read_file(other.path() / "session.txt") ==
+          "calc-session 2\nmode\tnotation\tsci\t56d6d339\nend 1\n");
+}
+
+TEST_CASE("Session: a damaged file keeps its display mode, and :reset saves the current one") {
+    TempDir dir;
+    const fs::path file = dir.path() / "session.txt";
+    const std::string damaged =
+        "calc-session 2\n" + line("mode\tnotation\tsci") + "entry\t8\t(1+2)*3\t8fd75cdc\nend 2\n";
+    write_file(file, damaged);
+    Session session = Session::open(file);
+    CHECK(session.damaged());
+    CHECK(session.display_mode() == DisplayMode{.notation = Notation::Scientific});
+    // A change is used, but not saved while the file is damaged.
+    CHECK_FALSE(session.set_display_mode({.notation = Notation::Scientific, .fix = 1}).has_value());
+    CHECK(session.display_mode_unsaved());
+    CHECK(read_file(file) == damaged);
+    REQUIRE(session.reset().has_value());
+    CHECK(read_file(file) ==
+          "calc-session 2\n" + line("mode\tnotation\tsci") + line("mode\tdecimals\t1") + "end 2\n");
+    CHECK_FALSE(session.display_mode_unsaved());
 }
 
 TEST_CASE("Session: Ans is the last result, and a line that starts with an operator uses it") {

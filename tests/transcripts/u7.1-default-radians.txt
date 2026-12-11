@@ -5,5 +5,8 @@ Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
 Calculations will be saved in 'u7.txt'.
 > :mode
 Angle mode: RAD (radians). Type :mode deg for degrees.
+Display mode: NORMAL FLOAT (12345.678 is shown as 12345.678).
+  Type :mode normal, :mode sci or :mode eng for the notation,
+  and :mode float or :mode fix 0 to :mode fix 9 for the decimals.
 > sin(pi/6)
 = 0.5

@@ -5,7 +5,8 @@ project in November 2026; the goal now is simply a good calculator, built in sta
 TI-84-style graphing calculator (see `docs/03-roadmap.md`).
 
 **Current state (2026-12-11): the first runnable loop, line editing, powers, built-in
-functions and constants, trigonometric functions with an angle mode, `Ans`, and variables.**
+functions and constants, trigonometric functions with an angle mode, `Ans`, variables, and
+display modes.**
 The program reads expressions, evaluates them or explains what is wrong, and keeps going
 after an error. Successful calculations are saved in one session file for each user and
 restored the next time the program starts, a damaged save file is never overwritten, and
@@ -14,8 +15,10 @@ folder. In a terminal, the line can be edited with the arrow keys, and Up brings
 earlier lines.
 Powers (`^`), the functions `sqrt`, `cbrt`, `root`, `abs`, `exp`, `ln` and `log`, the
 trigonometric functions in radians or degrees, the constants `pi` and `e`, `Ans` (the last
-result) and variables (`5->A` stores 5 in `A`) are the first parts of stage 1, a scientific
-home screen; the rest (display modes, fractions) is planned in `docs/05-development-plan.md`.
+result), variables (`5->A` stores 5 in `A`) and display modes (`:mode sci`, `:mode fix 2`)
+are the first parts of stage 1, a scientific home screen; the rest (fractions, implicit
+multiplication, closing parentheses for you, Unicode input) is planned in
+`docs/05-development-plan.md`.
 
 ## Requirements
 
@@ -45,8 +48,9 @@ The first three commands can also run as one: `cmake --workflow --preset debug`.
 `cmake --workflow --preset asan` does the same with AddressSanitizer and UBSan.
 
 Type an expression and press Enter. `:history` lists the saved calculations, `:vars` the
-variables, `:mode` shows the angle mode (`:mode deg` and `:mode rad` change it), `:help`
-lists the commands and keys, and `:quit` (or Ctrl-D on an empty line) exits.
+variables, `:mode` shows the angle and display modes (`:mode deg`, `:mode sci`, `:mode fix 2`
+and the like change them), `:help` lists the commands and keys, and `:quit` (or Ctrl-D on an
+empty line) exits.
 
 In a terminal, the line can be changed before you press Enter:
 
@@ -155,14 +159,15 @@ in the terminal, add `--session calc-session.txt`, as F5 does.
 - When neither `XDG_DATA_HOME` nor `HOME` is an absolute path, there is no default session
   file: calc stops and asks for `--session`. If the folder cannot be created, calc says why,
   then calculates without saving.
-- When the program starts, it restores the history, the variables and the angle mode from
-  that file; `:history` lists the history and `:vars` the variables.
+- When the program starts, it restores the history, the variables, the angle mode and the
+  display mode from that file; `:history` lists the history and `:vars` the variables.
 - The file is plain text. Each line between the first and the last holds one calculation:
   the type of the line (`entry`), the result, the expression and a checksum, with a tab
   between them. In degrees, a line `mode`, `angle`, `deg` with its checksum comes first; in
-  radians, the default, there is no such line. Each variable has a line `var` with its letter
-  and its exact value, after the mode line and before the calculations, sorted A to Z, then
-  a to z. The last line says how many lines there are between it and the first:
+  radians, the default, there is no such line. In the same way, a display mode other than
+  NORMAL FLOAT adds the lines `mode`, `notation`, `sci` (or `eng`) and `mode`, `decimals`, `2`
+  (for FIX 2) after it. Each variable has a line `var` with its letter and its exact value,
+  after the mode lines and before the calculations, sorted A to Z, then a to z. The last line says how many lines there are between it and the first:
 
   ```text
   calc-session 2
@@ -243,6 +248,15 @@ in the terminal, add `--session calc-session.txt`, as F5 does.
   the history. A letter that was never stored is an unknown name, and when an error stops a
   line, nothing is stored. `:vars` lists the variables. The TI-84's `→` is not accepted yet:
   type `->`.
+- Display modes, as on a TI-84's MODE screen: `:mode sci` shows results in scientific
+  notation (`12345.678` as `1.2345678e4`), `:mode eng` in engineering notation, with an
+  exponent that is a multiple of 3 (`12.345678e3`), and `:mode normal` the usual way again.
+  `:mode fix 2` shows 2 decimals (`12345.68`), `:mode fix 0` to `:mode fix 9` that many, and
+  `:mode float` as many as needed. Every mode shows at most 10 significant digits. A half
+  rounds away from zero, on the shortest decimal that gives back the same double (the one in
+  the session file): in FIX 2, `1.005` is `1.01` and `0.125` is `0.13`. The mode changes only
+  what is shown, in results, `:history` and `:vars`: `Ans`, the variables and the session
+  file keep the full values. The display mode is saved, like the angle mode.
 - Names are case-sensitive: `PI` is an error, and the message suggests `pi`; `ans` suggests
   `Ans`, and `a` suggests `A` when only `A` has a value. Letters written together are split
   into the longest built-in names, as on a TI-84: `pie` is `pi` and `e`, and `exp` is the

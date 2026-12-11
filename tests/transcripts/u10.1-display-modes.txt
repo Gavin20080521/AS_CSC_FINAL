@@ -1,0 +1,63 @@
+# U10.1: the display modes. :mode sci and :mode eng change how results are written, and
+# :mode fix 2 how many decimals they have; each change shows 12345.678 in the new mode. Also:
+# an exact half rounds away from zero, on the decimal that the session file stores (A1), so
+# 1.005 in FIX 2 is 1.01; rounding up can add a digit; FIX 9 still shows at most 10 digits;
+# NORMAL changes to scientific notation below 0.0001; zero has no sign; and two mistakes.
+$ calc --session u10.txt
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in 'u10.txt'.
+> :mode sci
+Display mode: SCI FLOAT (12345.678 is shown as 1.2345678e4).
+> 1234.5678
+= 1.2345678e3
+> :mode eng
+Display mode: ENG FLOAT (12345.678 is shown as 12.345678e3).
+> 12345
+= 12.345e3
+> 0.00012345
+= 123.45e-6
+> :mode normal
+Display mode: NORMAL FLOAT (12345.678 is shown as 12345.678).
+> :mode fix 2
+Display mode: NORMAL FIX 2 (12345.678 is shown as 12345.68).
+> 1/3
+= 0.33
+> 2/3
+= 0.67
+> 1.005
+= 1.01
+> 0.125
+= 0.13
+> 99.996
+= 100.00
+> -0.001
+= 0.00
+> 0.00002
+= 2.00e-5
+> :mode fix 0
+Display mode: NORMAL FIX 0 (12345.678 is shown as 12346).
+> 2.5
+= 3
+> -2.5
+= -3
+> :mode fix 9
+Display mode: NORMAL FIX 9 (12345.678 is shown as 12345.67800).
+> 0.1*3*1e8
+= 30000000.00
+> :mode sci
+Display mode: SCI FIX 9 (12345.678 is shown as 1.234567800e4).
+> 0
+= 0.000000000
+> :mode float
+Display mode: SCI FLOAT (12345.678 is shown as 1.2345678e4).
+> 0
+= 0
+> :mode
+Angle mode: RAD (radians). Type :mode deg for degrees.
+Display mode: SCI FLOAT (12345.678 is shown as 1.2345678e4).
+  Type :mode normal, :mode sci or :mode eng for the notation,
+  and :mode float or :mode fix 0 to :mode fix 9 for the decimals.
+> :mode fix 10
+Error: Type :mode fix and the number of decimals, 0 to 9, as in :mode fix 2.
+> :mode SCI
+Error: Unknown mode 'SCI'. Type :mode to see the modes.

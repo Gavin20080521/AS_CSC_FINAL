@@ -8,6 +8,7 @@
 #include <string_view>
 #include <vector>
 
+#include "calc/expr/display.hpp"
 #include "calc/expr/trig.hpp"
 #include "calc/expr/variables.hpp"
 
@@ -31,6 +32,8 @@ inline constexpr std::uintmax_t kMaxFileSize = 1 << 20;  // 1 MiB; a larger file
 //
 //   calc-session 2                           format name and version
 //   mode<TAB>angle<TAB>deg<TAB>22dbea6f      the angle mode, only when it is degrees
+//   mode<TAB>notation<TAB>sci<TAB>56d6d339   the display mode, only when it is not NORMAL
+//   mode<TAB>decimals<TAB>2<TAB>1684620f     FLOAT: here SCI and FIX 2 (step 10)
 //   var<TAB>A<TAB>7<TAB>3741e304             one line per variable: its letter and value
 //   entry<TAB>7<TAB>1+2*3->A<TAB>19ac5e38    one line per entry: its type, the exact result,
 //   entry<TAB>9<TAB>(1+2)*3<TAB>8fd75cdc     the expression, and a checksum
@@ -43,22 +46,27 @@ inline constexpr std::uintmax_t kMaxFileSize = 1 << 20;  // 1 MiB; a larger file
 // variables are written by expr::format_exact, so reading them back gives exactly the same
 // double.
 //
-// The mode line is left out when the angle mode is radians, the default, so a file without
-// one is in radians. The file of someone who never uses degrees is then the same as before
-// the angle mode existed, and older versions of calc can still read it. The same goes for
-// variables: there is a var line only for a variable that has a value, A to Z, then a to z.
+// A mode line is left out when its setting has the default value: radians, NORMAL, FLOAT. So
+// a file without mode lines is in radians and NORMAL FLOAT, and the file of someone who never
+// changes a mode is the same as before the modes existed; older versions of calc can still
+// read it. The same goes for variables: there is a var line only for a variable that has a
+// value, A to Z, then a to z.
 std::string to_text(std::span<const Entry> entries, expr::AngleMode angle_mode,
-                    const expr::Variables& variables);
+                    expr::DisplayMode display_mode, const expr::Variables& variables);
 
 // The result of checking the text of a session file.
 struct Parsed {
     // If the text is valid: all its entries. If not: only the entries on lines that passed
     // their own checks, in file order (":recover" keeps these).
     std::vector<Entry> entries;
-    // The angle mode of the first mode line that passed its own checks, or radians if there
-    // is none. Set even when the text is not valid, so that a file damaged elsewhere does
-    // not switch calc to radians without the user noticing.
+    // The angle mode of the first angle mode line that passed its own checks, or radians if
+    // there is none. Set even when the text is not valid, so that a file damaged elsewhere
+    // does not switch calc to radians without the user noticing.
     expr::AngleMode angle_mode = expr::AngleMode::Radians;
+    // The same for the display mode: its notation and decimals come from the first notation
+    // line and the first decimals line that passed their own checks; NORMAL and FLOAT if there
+    // is none.
+    expr::DisplayMode display_mode{};
     // Like `entries`: if the text is valid, all its variables; if not, the ones on var lines
     // that passed their own checks (the first line for each letter).
     expr::Variables variables;
@@ -71,7 +79,8 @@ struct Parsed {
 // lines, and each line on its own. Any problem makes the whole text invalid.
 //
 // Version 2: a line passes if its checksum matches, its type is known, and its fields are
-// valid. A second mode line, or a second var line for the same letter, is a problem too.
+// valid. A second mode line for the same setting, or a second var line for the same letter,
+// is a problem too.
 // The expressions are not evaluated, so the check does not depend on how calc calculates
 // (which angle mode, which values of variables).
 //

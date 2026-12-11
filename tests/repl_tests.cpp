@@ -1,6 +1,7 @@
 // Tests for the read-evaluate-print loop, driven through string streams.
 
 #include <catch2/catch_test_macros.hpp>
+#include <cstddef>
 #include <filesystem>
 #include <optional>
 #include <sstream>
@@ -33,6 +34,16 @@ std::string run(const std::string& input) {
 
 bool contains(const std::string& text, std::string_view part) {
     return text.find(part) != std::string::npos;
+}
+
+// How many times `part` is in `text`.
+std::size_t count(const std::string& text, std::string_view part) {
+    std::size_t found = 0;
+    for (std::size_t pos = text.find(part); pos != std::string::npos;
+         pos = text.find(part, pos + part.size())) {
+        ++found;
+    }
+    return found;
 }
 
 }  // namespace
@@ -243,8 +254,8 @@ TEST_CASE("REPL: :mode shows and changes the angle mode") {
     CHECK(contains(first, "= -0.9880316241\n"));  // sin(30) in radians
     CHECK(contains(first, "Angle mode: DEG (degrees).\n= 0.5\n"));
     CHECK(contains(first, "Angle mode: DEG (degrees). Type :mode rad for radians.\n"));
-    CHECK(contains(first, "Error: Unknown mode 'grad'. Type :mode rad or :mode deg.\n"));
-    CHECK(contains(first, "Error: Unknown mode 'DEG'. Type :mode rad or :mode deg.\n"));
+    CHECK(contains(first, "Error: Unknown mode 'grad'. Type :mode to see the modes.\n"));
+    CHECK(contains(first, "Error: Unknown mode 'DEG'. Type :mode to see the modes.\n"));
     CHECK(contains(first, "Angle mode: RAD (radians).\n"));  // spaces and tabs around rad
     CHECK(contains(first, "Error: Unknown command ':modex'."));
     CHECK_FALSE(contains(first, "Not saved"));
@@ -255,6 +266,71 @@ TEST_CASE("REPL: :mode shows and changes the angle mode") {
     CHECK(contains(second, "Restored 2 calculations from '" + file.string() +
                                "' (:history lists them).\nAngle mode: DEG (degrees).\n"));
     CHECK(contains(second, "= 0.5\n"));
+}
+
+TEST_CASE("REPL: the display mode changes results, :history and :vars (step 10)") {
+    const std::string out =
+        run("1/3->A\n2/3\n:mode fix 2\n:history\n:vars\nAns*3\n:mode sci\n12345.678\n"
+            ":mode eng\n:mode float\n12345\n:mode normal\n:history\n");
+    CHECK(contains(out, "= 0.3333333333\n= 0.6666666667\n"));
+    CHECK(contains(out,
+                   "Display mode: NORMAL FIX 2 (12345.678 is shown as 12345.68).\n"
+                   "  1. 1/3->A = 0.33\n  2. 2/3 = 0.67\nA = 0.33\n= 2.00\n"));
+    CHECK(contains(out, "Display mode: SCI FIX 2 (12345.678 is shown as 1.23e4).\n= 1.23e4\n"));
+    CHECK(contains(out, "Display mode: ENG FIX 2 (12345.678 is shown as 12.35e3).\n"));
+    CHECK(contains(out,
+                   "Display mode: ENG FLOAT (12345.678 is shown as 12.345678e3).\n"
+                   "= 12.345e3\n"));
+    // Back to NORMAL FLOAT, every digit is still there.
+    CHECK(contains(out,
+                   "Display mode: NORMAL FLOAT (12345.678 is shown as 12345.678).\n"
+                   "  1. 1/3->A = 0.3333333333\n  2. 2/3 = 0.6666666667\n"
+                   "  3. Ans*3 = 2\n  4. 12345.678 = 12345.678\n  5. 12345 = 12345\n"));
+}
+
+TEST_CASE("REPL: :mode lists the modes, and explains a wrong one") {
+    const std::string out =
+        run(":mode\n:mode fix\n:mode fix 10\n:mode fix2\n:mode fix x\n:mode SCI\n"
+            ":mode sci eng\n:mode fix  9\t\n:mode\n");
+    CHECK(contains(out,
+                   "Angle mode: RAD (radians). Type :mode deg for degrees.\n"
+                   "Display mode: NORMAL FLOAT (12345.678 is shown as 12345.678).\n"
+                   "  Type :mode normal, :mode sci or :mode eng for the notation,\n"
+                   "  and :mode float or :mode fix 0 to :mode fix 9 for the decimals.\n"));
+    CHECK(count(out,
+                "Error: Type :mode fix and the number of decimals, 0 to 9, as in :mode "
+                "fix 2.\n") == 4);
+    CHECK(contains(out, "Error: Unknown mode 'SCI'. Type :mode to see the modes.\n"));
+    CHECK(contains(out, "Error: Unknown mode 'sci eng'. Type :mode to see the modes.\n"));
+    // Spaces and tabs around the number are fine.
+    CHECK(count(out, "Display mode: NORMAL FIX 9 (12345.678 is shown as 12345.67800).\n") == 2);
+    const std::string help = run(":help\n");
+    CHECK(contains(help, "how results are written (normal, sci, eng)"));
+    CHECK(contains(help, "(float, fix 0 to fix 9), as in :mode sci. Changes are saved."));
+}
+
+TEST_CASE("REPL: the display mode is restored, and reported at the start and at the end") {
+    const TempDir dir;
+    const std::filesystem::path file = dir.path() / "session.txt";
+    CHECK_FALSE(contains(run(":mode sci\n:mode fix 2\n:mode deg\n", file), "Not saved"));
+    const std::string second = run("12345.678\n", file);
+    CHECK(contains(second, "Calculations will be saved in '" + file.string() +
+                               "'.\nAngle mode: DEG (degrees).\n"
+                               "Display mode: SCI FIX 2 (12345.678 is shown as 1.23e4).\n"
+                               "= 1.23e4\n"));
+
+    // Another program holds the lock, so nothing is saved.
+    const TempDir other;
+    const std::filesystem::path locked = other.path() / "session.txt";
+    session::Session first = session::Session::open(locked);  // like a calc that stays open
+    CHECK(contains(run(":mode eng\n", locked),
+                   "Not saved: the display mode (ENG FLOAT) from this run, because another calc "
+                   "program is using '" +
+                       locked.string() + "'.\n"));
+    CHECK(contains(run(":mode deg\n:mode fix 3\n1+1\n", locked),
+                   "Not saved: 1 calculation, the angle mode (DEG) and the display mode (NORMAL "
+                   "FIX 3) from this run"));
+    CHECK_FALSE(contains(run(":mode eng\n:mode normal\n", locked), "Not saved"));
 }
 
 TEST_CASE("REPL: an angle mode that is not saved is reported at the end") {

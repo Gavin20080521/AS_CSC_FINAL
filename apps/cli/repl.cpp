@@ -6,9 +6,10 @@
 #include <optional>
 #include <ostream>
 #include <string>
+#include <vector>
 
+#include "calc/expr/display.hpp"
 #include "calc/expr/limits.hpp"
-#include "calc/expr/number.hpp"
 #include "calc/expr/trig.hpp"
 #include "session_path.hpp"
 
@@ -44,7 +45,9 @@ constexpr std::string_view kHelp =
     "Commands:\n"
     "  :history  list the calculations, oldest first\n"
     "  :vars     list the variables and their values\n"
-    "  :mode     show the angle mode; :mode rad and :mode deg change it, and it is saved\n"
+    "  :mode     show the modes and how to change them: the angle unit (rad, deg),\n"
+    "            how results are written (normal, sci, eng) and their decimals\n"
+    "            (float, fix 0 to fix 9), as in :mode sci. Changes are saved.\n"
     "  :help     show this help\n"
     "  :quit     exit (:q and the end of the input, Ctrl-D, also exit)\n"
     "Only when the session file cannot be used (a warning at the start says so):\n"
@@ -99,6 +102,32 @@ std::string_view angle_mode_short_name(expr::AngleMode mode) {
 std::string angle_mode_name(expr::AngleMode mode) {
     return std::format("{} ({})", angle_mode_short_name(mode),
                        mode == expr::AngleMode::Degrees ? "degrees" : "radians");
+}
+
+// "NORMAL FLOAT", "SCI FIX 2": the display mode in the words of the TI-84 MODE screen.
+std::string display_mode_name(expr::DisplayMode mode) {
+    std::string_view notation = "NORMAL";
+    if (mode.notation == expr::Notation::Scientific) notation = "SCI";
+    if (mode.notation == expr::Notation::Engineering) notation = "ENG";
+    if (!mode.fix) return std::format("{} FLOAT", notation);
+    return std::format("{} FIX {}", notation, *mode.fix);
+}
+
+// "Display mode: SCI FIX 2 (12345.678 is shown as 1.23e4).": the same number every time, so
+// that the line shows what the mode does.
+std::string display_mode_line(expr::DisplayMode mode) {
+    return std::format("Display mode: {} (12345.678 is shown as {}).\n", display_mode_name(mode),
+                       expr::format_for_display(12345.678, mode));
+}
+
+// "a", "a and b", "a, b and c"
+std::string join_with_and(const std::vector<std::string>& parts) {
+    std::string text;
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        if (i > 0) text += i + 1 == parts.size() ? " and " : ", ";
+        text += parts[i];
+    }
+    return text;
 }
 
 void print_error(std::ostream& out, std::string_view input, const expr::Error& error) {
@@ -158,22 +187,29 @@ void print_session_status(std::ostream& out, const session::Session& session,
     } else if (!session.read_only()) {
         out << std::format("Calculations will be saved in '{}'.\n", file);
     }
-    // Radians, the default, is not mentioned.
+    // The defaults, radians and NORMAL FLOAT, are not mentioned.
     if (session.angle_mode() == expr::AngleMode::Degrees) {
         out << std::format("Angle mode: {}.\n", angle_mode_name(session.angle_mode()));
     }
+    if (session.display_mode() != expr::DisplayMode{}) {
+        out << display_mode_line(session.display_mode());
+    }
 }
 
-// Printed at the end if some of this run's calculations, or its angle mode, are not in the
-// file.
+// Printed at the end if some of this run's calculations, or its modes, are not in the file.
 void print_unsaved(std::ostream& out, const session::Session& session, std::string_view home) {
-    std::string count;  // what is not saved, such as "2 calculations and the angle mode (DEG)"
-    if (session.unsaved_count() > 0) count = calculations(session.unsaved_count());
+    std::vector<std::string> parts;  // what is not saved, such as "the angle mode (DEG)"
+    if (session.unsaved_count() > 0) parts.push_back(calculations(session.unsaved_count()));
     if (session.angle_mode_unsaved()) {
-        if (!count.empty()) count += " and ";
-        count += std::format("the angle mode ({})", angle_mode_short_name(session.angle_mode()));
+        parts.push_back(
+            std::format("the angle mode ({})", angle_mode_short_name(session.angle_mode())));
     }
-    if (count.empty()) return;
+    if (session.display_mode_unsaved()) {
+        parts.push_back(
+            std::format("the display mode ({})", display_mode_name(session.display_mode())));
+    }
+    if (parts.empty()) return;
+    const std::string count = join_with_and(parts);
     const std::string file = display_path(session.path(), home);
     if (session.not_a_file()) {
         out << std::format("Not saved: {} from this run, because '{}' is {}, not a regular file.\n",
@@ -201,7 +237,8 @@ void print_variables(std::ostream& out, const session::Session& session) {
         return;
     }
     for (const auto& [name, value] : session.variables()) {
-        out << std::format("{} = {}\n", name, expr::format_for_display(value));
+        out << std::format("{} = {}\n", name,
+                           expr::format_for_display(value, session.display_mode()));
     }
 }
 
@@ -213,7 +250,7 @@ void print_history(std::ostream& out, const session::Session& session) {
     std::size_t number = 0;
     for (const session::Entry& entry : session.history()) {
         out << std::format("{:>3}. {} = {}\n", ++number, entry.input,
-                           expr::format_for_display(entry.value));
+                           expr::format_for_display(entry.value, session.display_mode()));
     }
 }
 
@@ -252,26 +289,67 @@ void recover_or_reset(std::ostream& out, session::Session& session, std::string_
         display_path(session.path(), home));
 }
 
-// :mode shows the angle mode; :mode rad and :mode deg change it.
+// :mode with nothing after it: the modes, and how to change them.
+void print_modes(std::ostream& out, const session::Session& session) {
+    const bool degrees = session.angle_mode() == expr::AngleMode::Degrees;
+    out << std::format("Angle mode: {}. Type :mode {} for {}.\n",
+                       angle_mode_name(session.angle_mode()), degrees ? "rad" : "deg",
+                       degrees ? "radians" : "degrees")
+        << display_mode_line(session.display_mode())
+        << "  Type :mode normal, :mode sci or :mode eng for the notation,\n"
+           "  and :mode float or :mode fix 0 to :mode fix 9 for the decimals.\n";
+}
+
+// The display mode after ":mode <argument>", which changes one part of `mode`: normal, sci
+// or eng, the notation; float, or fix, spaces and a digit, the decimals. Nothing if
+// `argument` is not one of these.
+std::optional<expr::DisplayMode> changed_display_mode(expr::DisplayMode mode,
+                                                      std::string_view argument) {
+    if (argument == "normal") {
+        mode.notation = expr::Notation::Normal;
+    } else if (argument == "sci") {
+        mode.notation = expr::Notation::Scientific;
+    } else if (argument == "eng") {
+        mode.notation = expr::Notation::Engineering;
+    } else if (argument == "float") {
+        mode.fix.reset();
+    } else if (argument.size() > 3 && argument.starts_with("fix") &&
+               (argument[3] == ' ' || argument[3] == '\t')) {
+        const std::string_view digits = trim(argument.substr(3));
+        if (digits.size() != 1 || digits[0] < '0' || digits[0] - '0' > expr::kMaxFix) {
+            return std::nullopt;
+        }
+        mode.fix = digits[0] - '0';
+    } else {
+        return std::nullopt;
+    }
+    return mode;
+}
+
+// :mode shows the modes; :mode and the name of a mode changes one of them. A change is saved
+// at once if this program saves (docs/01-requirements.md, section 3.7).
 void mode_command(std::ostream& out, session::Session& session, std::string_view argument) {
     if (argument.empty()) {
-        const bool degrees = session.angle_mode() == expr::AngleMode::Degrees;
-        out << std::format("Angle mode: {}. Type :mode {} for {}.\n",
-                           angle_mode_name(session.angle_mode()), degrees ? "rad" : "deg",
-                           degrees ? "radians" : "degrees");
+        print_modes(out, session);
         return;
     }
-    expr::AngleMode mode{};
-    if (argument == "rad") {
-        mode = expr::AngleMode::Radians;
-    } else if (argument == "deg") {
-        mode = expr::AngleMode::Degrees;
+    std::optional<std::string> save_error;
+    if (argument == "rad" || argument == "deg") {
+        const expr::AngleMode mode =
+            argument == "deg" ? expr::AngleMode::Degrees : expr::AngleMode::Radians;
+        save_error = session.set_angle_mode(mode);
+        out << std::format("Angle mode: {}.\n", angle_mode_name(mode));
+    } else if (const std::optional<expr::DisplayMode> mode =
+                   changed_display_mode(session.display_mode(), argument)) {
+        save_error = session.set_display_mode(*mode);
+        out << display_mode_line(*mode);
+    } else if (argument.starts_with("fix")) {  // such as "fix", "fix 10" or "fix2"
+        out << "Error: Type :mode fix and the number of decimals, 0 to 9, as in :mode fix 2.\n";
+        return;
     } else {
-        out << std::format("Error: Unknown mode '{}'. Type :mode rad or :mode deg.\n", argument);
+        out << std::format("Error: Unknown mode '{}'. Type :mode to see the modes.\n", argument);
         return;
     }
-    const std::optional<std::string> save_error = session.set_angle_mode(mode);
-    out << std::format("Angle mode: {}.\n", angle_mode_name(mode));
     if (save_error) out << std::format("Warning: not saved: {}.\n", *save_error);
 }
 
@@ -374,7 +452,7 @@ int run_repl(LineSource& lines, std::ostream& out, session::Session& session,
             print_error(out, calculation.input, calculation.value.error());  // keep reading
             continue;
         }
-        out << "= " << expr::format_for_display(*calculation.value) << '\n';
+        out << "= " << expr::format_for_display(*calculation.value, session.display_mode()) << '\n';
         if (calculation.save_error) {
             out << std::format("Warning: not saved: {}.\n", *calculation.save_error);
         }

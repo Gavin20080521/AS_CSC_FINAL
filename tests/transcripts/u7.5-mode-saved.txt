@@ -20,6 +20,9 @@ Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
 Restored 1 calculation from 'u7.txt' (:history lists them).
 > :mode
 Angle mode: RAD (radians). Type :mode deg for degrees.
+Display mode: NORMAL FLOAT (12345.678 is shown as 12345.678).
+  Type :mode normal, :mode sci or :mode eng for the notation,
+  and :mode float or :mode fix 0 to :mode fix 9 for the decimals.
 > :history
   1. sin(30) = 0.5
 > :mode deg

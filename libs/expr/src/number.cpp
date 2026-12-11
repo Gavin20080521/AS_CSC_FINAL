@@ -3,30 +3,11 @@
 #include <charconv>
 #include <cmath>
 #include <cstddef>
-#include <format>
 #include <system_error>
 
 #include "decimal.hpp"
 
 namespace calc::expr {
-
-std::string format_for_display(double value) {
-    if (value == 0) return "0";  // also turns -0 into 0 (N6)
-    // "g" with precision 10: at most 10 significant digits, and scientific notation when
-    // the exponent is below -4 or at least 10, the same rule as printf's %.10g.
-    const std::string text = std::format("{:.10g}", value);
-    const std::size_t e = text.find('e');
-    if (e == std::string::npos) return text;
-
-    // Tidy the exponent: "1.5e+20" -> "1.5e20" and "1e-05" -> "1e-5".
-    std::string tidy = text.substr(0, e + 1);
-    std::size_t pos = e + 1;
-    if (text[pos] == '-') tidy += '-';
-    if (text[pos] == '+' || text[pos] == '-') ++pos;
-    while (pos + 1 < text.size() && text[pos] == '0') ++pos;  // keep at least one digit
-    tidy += text.substr(pos);
-    return tidy;
-}
 
 std::string format_exact(double value) {
     if (value == 0) return "0";

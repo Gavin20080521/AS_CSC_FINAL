@@ -1,0 +1,51 @@
+# U10.4: the display mode is saved as soon as it changes, and restored after a restart; the
+# start says which it is. The file gets a mode line for the notation and one for the
+# decimals, only when they are not NORMAL and FLOAT, so going back to NORMAL FLOAT (and to
+# radians) leaves the file as it would be without the modes.
+$ calc --session u10.txt
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in 'u10.txt'.
+> :mode sci
+Display mode: SCI FLOAT (12345.678 is shown as 1.2345678e4).
+> :quit
+$ calc --session u10.txt
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in 'u10.txt'.
+Display mode: SCI FLOAT (12345.678 is shown as 1.2345678e4).
+> :mode
+Angle mode: RAD (radians). Type :mode deg for degrees.
+Display mode: SCI FLOAT (12345.678 is shown as 1.2345678e4).
+  Type :mode normal, :mode sci or :mode eng for the notation,
+  and :mode float or :mode fix 0 to :mode fix 9 for the decimals.
+> :mode fix 2
+Display mode: SCI FIX 2 (12345.678 is shown as 1.23e4).
+> :mode deg
+Angle mode: DEG (degrees).
+> 12345.678
+= 1.23e4
+> :quit
+$ cat u10.txt
+calc-session 2
+mode	angle	deg	22dbea6f
+mode	notation	sci	56d6d339
+mode	decimals	2	1684620f
+entry	12345.678	12345.678	6df987e1
+end 4
+$ calc --session u10.txt
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Restored 1 calculation from 'u10.txt' (:history lists them).
+Angle mode: DEG (degrees).
+Display mode: SCI FIX 2 (12345.678 is shown as 1.23e4).
+> :history
+  1. 12345.678 = 1.23e4
+> :mode normal
+Display mode: NORMAL FIX 2 (12345.678 is shown as 12345.68).
+> :mode float
+Display mode: NORMAL FLOAT (12345.678 is shown as 12345.678).
+> :mode rad
+Angle mode: RAD (radians).
+> :quit
+$ cat u10.txt
+calc-session 2
+entry	12345.678	12345.678	6df987e1
+end 1

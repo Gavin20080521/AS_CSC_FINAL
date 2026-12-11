@@ -1,11 +1,13 @@
 #include "calc/session/session_file.hpp"
 
+#include <array>
 #include <expected>
 #include <format>
 #include <optional>
 #include <string>
 #include <utility>
 
+#include "calc/expr/display.hpp"
 #include "calc/expr/evaluator.hpp"
 #include "calc/expr/number.hpp"
 #include "calc/expr/variables.hpp"
@@ -19,13 +21,25 @@ constexpr std::string_view kVersion1Header = "calc-session 1";
 constexpr std::string_view kEntryType = "entry";
 constexpr std::string_view kModeType = "mode";
 constexpr std::string_view kVariableType = "var";
-constexpr std::string_view kAngleSetting = "angle";  // the setting that a mode line sets
+// The settings that a mode line can set, and their names in the file.
+enum class Setting { Angle, Notation, Decimals };
+constexpr std::string_view kAngleSetting = "angle";        // rad or deg
+constexpr std::string_view kNotationSetting = "notation";  // normal, sci or eng (step 10)
+constexpr std::string_view kDecimalsSetting = "decimals";  // float, or 0 to 9 for FIX n
 
-// What one line between the first and the last holds: an entry, the angle mode, or a
+// What one mode line sets: one setting, and its value in the matching field.
+struct ModeLine {
+    Setting setting = Setting::Angle;
+    expr::AngleMode angle_mode = expr::AngleMode::Radians;
+    expr::Notation notation = expr::Notation::Normal;
+    std::optional<int> fix{};  // for Setting::Decimals: FIX n, or empty for FLOAT
+};
+
+// What one line between the first and the last holds: an entry, a mode setting, or a
 // variable and its value.
 struct Line {
     std::optional<Entry> entry{};
-    std::optional<expr::AngleMode> angle_mode{};
+    std::optional<ModeLine> mode{};
     std::optional<std::pair<char, double>> variable{};
 };
 
@@ -47,16 +61,68 @@ std::expected<Entry, std::string> parse_entry_fields(std::string_view fields) {
     return Entry{std::string(input), *value};
 }
 
-// "angle<TAB>deg" or "angle<TAB>rad": the fields of a mode line. The angle mode is the only
-// setting so far; step 10 of docs/05-development-plan.md adds others.
-std::expected<expr::AngleMode, std::string> parse_mode_fields(std::string_view fields) {
+// The fields of a mode line: a setting and its value, such as "angle<TAB>deg",
+// "notation<TAB>sci" or "decimals<TAB>2". calc writes a line only for a value that is not the
+// default (rad, normal, float), but it reads the defaults too.
+std::expected<ModeLine, std::string> parse_mode_fields(std::string_view fields) {
     const std::size_t tab = fields.find('\t');
     const std::string_view setting = fields.substr(0, tab);
     const std::string_view value = tab == std::string_view::npos ? "" : fields.substr(tab + 1);
-    if (setting != kAngleSetting) return std::unexpected(std::format("unknown mode '{}'", setting));
-    if (value == "rad") return expr::AngleMode::Radians;
-    if (value == "deg") return expr::AngleMode::Degrees;
-    return std::unexpected(std::format("unknown angle mode '{}'", value));
+    if (setting == kAngleSetting) {
+        if (value == "rad") return ModeLine{.angle_mode = expr::AngleMode::Radians};
+        if (value == "deg") return ModeLine{.angle_mode = expr::AngleMode::Degrees};
+        return std::unexpected(std::format("unknown angle mode '{}'", value));
+    }
+    if (setting == kNotationSetting) {
+        ModeLine line{.setting = Setting::Notation};
+        if (value == "normal") {
+            line.notation = expr::Notation::Normal;
+        } else if (value == "sci") {
+            line.notation = expr::Notation::Scientific;
+        } else if (value == "eng") {
+            line.notation = expr::Notation::Engineering;
+        } else {
+            return std::unexpected(std::format("unknown notation '{}'", value));
+        }
+        return line;
+    }
+    if (setting == kDecimalsSetting) {
+        if (value == "float") return ModeLine{.setting = Setting::Decimals};
+        // One digit, 0 to 9: FIX 0 to FIX 9.
+        if (value.size() == 1 && value[0] >= '0' && value[0] - '0' <= expr::kMaxFix) {
+            return ModeLine{.setting = Setting::Decimals, .fix = value[0] - '0'};
+        }
+        return std::unexpected(std::format("unknown number of decimals '{}'", value));
+    }
+    return std::unexpected(std::format("unknown mode '{}'", setting));
+}
+
+// Sets the mode that `line` gives in `parsed`.
+void use_mode_line(const ModeLine& line, Parsed& parsed) {
+    switch (line.setting) {
+        case Setting::Angle:
+            parsed.angle_mode = line.angle_mode;
+            break;
+        case Setting::Notation:
+            parsed.display_mode.notation = line.notation;
+            break;
+        case Setting::Decimals:
+            parsed.display_mode.fix = line.fix;
+            break;
+    }
+}
+
+// "the angle mode", "the notation", "the number of decimals": a setting in a message.
+std::string_view setting_name(Setting setting) {
+    switch (setting) {
+        case Setting::Angle:
+            return "the angle mode";
+        case Setting::Notation:
+            return "the notation";
+        case Setting::Decimals:
+            break;
+    }
+    return "the number of decimals";
 }
 
 // "A<TAB>7": the fields of a var line, a variable's letter and its exact value.
@@ -95,9 +161,9 @@ std::expected<Line, std::string> parse_line(std::string_view line) {
         return Line{.entry = std::move(*entry)};
     }
     if (type == kModeType) {
-        const std::expected<expr::AngleMode, std::string> mode = parse_mode_fields(fields);
+        const std::expected<ModeLine, std::string> mode = parse_mode_fields(fields);
         if (!mode) return std::unexpected(mode.error());
-        return Line{.angle_mode = *mode};
+        return Line{.mode = *mode};
     }
     if (type == kVariableType) {
         std::expected<std::pair<char, double>, std::string> variable =
@@ -139,7 +205,7 @@ std::expected<Line, std::string> parse_version1_line(std::string_view line) {
 }  // namespace
 
 std::string to_text(std::span<const Entry> entries, expr::AngleMode angle_mode,
-                    const expr::Variables& variables) {
+                    expr::DisplayMode display_mode, const expr::Variables& variables) {
     std::string text{kHeader};
     text += '\n';
     std::size_t count = 0;  // the lines between the first line and the 'end' line
@@ -147,8 +213,16 @@ std::string to_text(std::span<const Entry> entries, expr::AngleMode angle_mode,
         text += std::format("{}\t{}\n", body, checksum(body));
         ++count;
     };
-    if (angle_mode == expr::AngleMode::Degrees) {  // radians, the default, is left out
+    // The defaults (radians, NORMAL, FLOAT) are left out.
+    if (angle_mode == expr::AngleMode::Degrees) {
         add_line(std::format("{}\t{}\tdeg", kModeType, kAngleSetting));
+    }
+    if (display_mode.notation != expr::Notation::Normal) {
+        add_line(std::format("{}\t{}\t{}", kModeType, kNotationSetting,
+                             display_mode.notation == expr::Notation::Scientific ? "sci" : "eng"));
+    }
+    if (display_mode.fix) {
+        add_line(std::format("{}\t{}\t{}", kModeType, kDecimalsSetting, *display_mode.fix));
     }
     for (const auto& [name, value] : variables) {  // A to Z, then a to z
         add_line(std::format("{}\t{}\t{}", kVariableType, name, expr::format_exact(value)));
@@ -196,7 +270,7 @@ Parsed parse_text(std::string_view text) {
     // The lines between the first line and the 'end' line.
     const bool has_end_line = lines.size() >= 2 && lines.back().starts_with("end");
     const std::size_t middle_lines = has_end_line ? lines.size() - 2 : lines.size() - 1;
-    bool has_angle_mode = false;  // a mode line has passed its checks
+    std::array<bool, 3> has_setting{};  // a mode line for that Setting has passed its checks
     for (std::size_t i = 1; i <= middle_lines; ++i) {
         const std::size_t line_number = i + 1;
         if (lines[i].starts_with("end")) {
@@ -216,11 +290,16 @@ Parsed parse_text(std::string_view text) {
             } else {
                 parsed.variables[name] = value;
             }
-        } else if (has_angle_mode) {  // two different modes, or the same one twice
-            note(std::format("line {}: the angle mode is given twice", line_number));
-        } else {
-            parsed.angle_mode = *line->angle_mode;
-            has_angle_mode = true;
+        } else {  // a mode line
+            const ModeLine& mode = *line->mode;
+            bool& seen = has_setting[static_cast<std::size_t>(mode.setting)];
+            if (seen) {  // two different values, or the same one twice: the first one counts
+                note(std::format("line {}: {} is given twice", line_number,
+                                 setting_name(mode.setting)));
+            } else {
+                seen = true;
+                use_mode_line(mode, parsed);
+            }
         }
     }
     if (parsed.entries.size() > kMaxHistory) {

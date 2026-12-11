@@ -15,6 +15,7 @@
 #include "calc/expr/ans.hpp"
 #include "calc/expr/ast.hpp"
 #include "calc/expr/builtins.hpp"
+#include "calc/expr/display.hpp"
 #include "calc/expr/error.hpp"
 #include "calc/expr/evaluator.hpp"
 #include "calc/expr/lexer.hpp"
@@ -830,22 +831,6 @@ TEST_CASE("Operator count limit") {
     const Result<Statement> very_long = parse(chain(100000, "^1"), {});
     REQUIRE_FALSE(very_long.has_value());
     CHECK(very_long.error().kind == ErrorKind::Limit);
-}
-
-TEST_CASE("Display format") {
-    CHECK(format_for_display(7) == "7");
-    CHECK(format_for_display(11.5) == "11.5");
-    CHECK(format_for_display(-2.5) == "-2.5");
-    CHECK(format_for_display(-0.0) == "0");
-    CHECK(format_for_display(0.1 + 0.2) == "0.3");
-    CHECK(format_for_display(1.0 / 3) == "0.3333333333");
-    CHECK(format_for_display(1234567890) == "1234567890");
-    CHECK(format_for_display(12345678901) == "1.23456789e10");
-    CHECK(format_for_display(1e20) == "1e20");
-    CHECK(format_for_display(1.5e-7) == "1.5e-7");
-    CHECK(format_for_display(0.0001) == "0.0001");
-    CHECK(format_for_display(0.00001) == "1e-5");
-    CHECK(format_for_display(DBL_MAX) == "1.797693135e308");
 }
 
 TEST_CASE("Exact format reads back as exactly the same double") {

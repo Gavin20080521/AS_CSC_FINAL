@@ -8,6 +8,7 @@
 #include <string_view>
 #include <vector>
 
+#include "calc/expr/display.hpp"
 #include "calc/expr/error.hpp"
 #include "calc/expr/trig.hpp"
 #include "calc/expr/variables.hpp"
@@ -26,9 +27,9 @@ struct Calculation {
     std::optional<std::string> save_error;  // set if the result could not be saved
 };
 
-// The history of one session, its angle mode and its variables, kept in memory and saved to
-// a file after every successful calculation and every change of the angle mode
-// (docs/01-requirements.md, section 3.7).
+// The history of one session, its modes (the angle mode and the display mode) and its
+// variables, kept in memory and saved to a file after every successful calculation and every
+// change of a mode (docs/01-requirements.md, section 3.7).
 //
 // Only one program at a time may write a session file. open() first takes the lock on
 // "<file>.lock" and keeps it until the Session is destroyed. A Session that cannot get the
@@ -67,6 +68,16 @@ class Session {
     std::optional<std::string> set_angle_mode(expr::AngleMode mode);
     // True if the angle mode is not the one in the file: it was changed but not saved.
     bool angle_mode_unsaved() const { return angle_mode_ != saved_angle_mode_; }
+
+    // How results are shown (docs/01-requirements.md, section 3.1): the display mode in the
+    // file (NORMAL FLOAT if the file has no display mode lines), until set_display_mode()
+    // changes it. calculate() does not use it: its results are always the exact values.
+    expr::DisplayMode display_mode() const { return display_mode_; }
+    // Like set_angle_mode(): changes the display mode, and saves it if saving() is true and
+    // the file has a different one. Returns why saving failed, if it did.
+    std::optional<std::string> set_display_mode(expr::DisplayMode mode);
+    // True if the display mode is not the one in the file: it was changed but not saved.
+    bool display_mode_unsaved() const { return display_mode_ != saved_display_mode_; }
 
     // The variables that have a value (R11), A to Z, then a to z: the ones in the file, and
     // the ones stored since. While the file is damaged, only the ones stored in this run.
@@ -117,6 +128,7 @@ class Session {
     Session() = default;  // use open()
 
     std::expected<void, std::string> save();
+    std::optional<std::string> save_modes();
     std::expected<std::filesystem::path, std::string> move_damaged_file_and_save(
         std::vector<Entry> entries, expr::Variables variables);
 
@@ -129,6 +141,8 @@ class Session {
     std::size_t unsaved_count_ = 0;
     expr::AngleMode angle_mode_ = expr::AngleMode::Radians;
     expr::AngleMode saved_angle_mode_ = expr::AngleMode::Radians;  // the one in the file
+    expr::DisplayMode display_mode_{};
+    expr::DisplayMode saved_display_mode_{};  // the one in the file
     expr::Variables variables_;
     bool damaged_ = false;
     std::string problem_;

@@ -12,6 +12,7 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(Catch2)
 
 add_executable(calc_tests
+    display_tests.cpp
     expr_tests.cpp
     line_editor_tests.cpp
     repl_tests.cpp
