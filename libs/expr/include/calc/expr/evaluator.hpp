@@ -15,7 +15,7 @@ namespace calc::expr {
 struct Context {
     AngleMode angle_mode = AngleMode::Radians;  // for sin, cos, tan and their inverses
     double ans = 0;                             // the value of Ans: the last result (R10)
-    Variables variables;                        // the variables that have a value (R11)
+    Variables variables{};                      // the variables that have a value (R11)
 };
 
 // Computes the value of a syntax tree. Division by zero, overflow, and values outside a
