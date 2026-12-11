@@ -7,7 +7,7 @@
 namespace calc::expr {
 
 // The names calc knows: two constants, Ans and the functions (rules R6-R8, R10 and N9-N17 in
-// docs/01-requirements.md). Variables come later (step 9 of docs/05-development-plan.md).
+// docs/01-requirements.md). Every other letter can be a variable (R11, variables.hpp).
 enum class Builtin {
     Pi,
     E,

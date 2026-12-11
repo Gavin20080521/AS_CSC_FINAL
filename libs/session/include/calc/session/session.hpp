@@ -10,6 +10,7 @@
 
 #include "calc/expr/error.hpp"
 #include "calc/expr/trig.hpp"
+#include "calc/expr/variables.hpp"
 #include "calc/session/file_lock.hpp"
 #include "calc/session/session_file.hpp"
 
@@ -25,9 +26,9 @@ struct Calculation {
     std::optional<std::string> save_error;  // set if the result could not be saved
 };
 
-// The history of one session and its angle mode, kept in memory and saved to a file after
-// every successful calculation and every change of the angle mode (docs/01-requirements.md,
-// section 3.7).
+// The history of one session, its angle mode and its variables, kept in memory and saved to
+// a file after every successful calculation and every change of the angle mode
+// (docs/01-requirements.md, section 3.7).
 //
 // Only one program at a time may write a session file. open() first takes the lock on
 // "<file>.lock" and keeps it until the Session is destroyed. A Session that cannot get the
@@ -47,9 +48,10 @@ class Session {
     static Session open(std::filesystem::path path);
 
     // Evaluates `line`, with Ans in front of it if it starts with an operator (S7), angles in
-    // angle_mode() and Ans equal to ans(). If that succeeds, adds it to the history as it was
-    // calculated, such as "Ans*2" for "*2" (dropping the oldest entry beyond kMaxHistory),
-    // and saves the history if saving() is true. Errors are not added.
+    // angle_mode(), Ans equal to ans() and the values of variables(). If that succeeds: stores
+    // the result if the line ends with "->" and a variable (S8), adds the line to the history
+    // as it was calculated, such as "Ans*2" for "*2" (dropping the oldest entry beyond
+    // kMaxHistory), and saves if saving() is true. An error changes nothing.
     Calculation calculate(std::string_view line);
 
     // The value of Ans (R10): the result of the newest entry in history(), or 0 if the
@@ -65,6 +67,10 @@ class Session {
     std::optional<std::string> set_angle_mode(expr::AngleMode mode);
     // True if the angle mode is not the one in the file: it was changed but not saved.
     bool angle_mode_unsaved() const { return angle_mode_ != saved_angle_mode_; }
+
+    // The variables that have a value (R11), A to Z, then a to z: the ones in the file, and
+    // the ones stored since. While the file is damaged, only the ones stored in this run.
+    const expr::Variables& variables() const { return variables_; }
 
     const std::filesystem::path& path() const { return path_; }
     // Oldest first. While the file is damaged, only this run's calculations.
@@ -94,15 +100,16 @@ class Session {
     // Why the file cannot be used, for example "line 3: the checksum does not match".
     // Empty when the file is not damaged.
     const std::string& problem() const { return problem_; }
-    // How many entries in that file passed their own checks.
+    // How many entries, and how many variables, in that file passed their own checks.
     std::size_t recoverable_count() const { return recoverable_.size(); }
+    std::size_t recoverable_variable_count() const { return recoverable_variables_.size(); }
 
     // Only while the file is damaged and this program holds the lock. Both first rename the
     // damaged file to "<file>.damaged-N", with the smallest N that is not used yet, then
-    // save and resume saving. recover() keeps the good entries from the damaged file,
-    // followed by this run's; reset() keeps only this run's. Return the new name of the
-    // damaged file, or why it did not work. Neither renames anything that is not a regular
-    // file at that moment.
+    // save and resume saving. recover() keeps the good entries and variables from the damaged
+    // file, followed by this run's (a variable stored in this run keeps this run's value);
+    // reset() keeps only this run's. Return the new name of the damaged file, or why it did
+    // not work. Neither renames anything that is not a regular file at that moment.
     std::expected<std::filesystem::path, std::string> recover();
     std::expected<std::filesystem::path, std::string> reset();
 
@@ -111,7 +118,7 @@ class Session {
 
     std::expected<void, std::string> save();
     std::expected<std::filesystem::path, std::string> move_damaged_file_and_save(
-        std::vector<Entry> entries);
+        std::vector<Entry> entries, expr::Variables variables);
 
     std::filesystem::path path_;
     std::optional<std::string> not_a_file_;  // what the path is, if not a regular file
@@ -122,9 +129,11 @@ class Session {
     std::size_t unsaved_count_ = 0;
     expr::AngleMode angle_mode_ = expr::AngleMode::Radians;
     expr::AngleMode saved_angle_mode_ = expr::AngleMode::Radians;  // the one in the file
+    expr::Variables variables_;
     bool damaged_ = false;
     std::string problem_;
-    std::vector<Entry> recoverable_;  // the good entries of the damaged file
+    std::vector<Entry> recoverable_;         // the good entries of the damaged file
+    expr::Variables recoverable_variables_;  // and its good variables
 };
 
 }  // namespace calc::session

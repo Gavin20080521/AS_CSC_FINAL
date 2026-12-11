@@ -122,6 +122,10 @@ are marked 自动 (UN.1, UN.2, ... for step N):
 | U8.3 | After a restart, `Ans` is the last result of the run before | [u8.3-ans-restored.txt](../tests/transcripts/u8.3-ans-restored.txt); the unit tests also check that every bit of `Ans` comes back, and that `Ans` starts again from 0 while the session file is damaged |
 | U8.4 | In a new session `Ans` is 0; `ans` and `ANS` are unknown names, and the message suggests `Ans` | [u8.4-ans-new-session.txt](../tests/transcripts/u8.4-ans-new-session.txt) |
 | U8.5 | In a terminal, `*` typed on an empty line shows `Ans*` at once, `-` stays `-`, and Up brings back `Ans*2` | The `line_editing` test (run 9); the unit tests in [line_editor_tests.cpp](../tests/line_editor_tests.cpp) also check `+`, `/` and `^`, a line with a space in it, and a line that was emptied |
+| U9.1 | Variables: `5->A`, `A^2`, `2->B`, `A*B` and `Ans` give 5, 25, 2, 10 and 10. `1+2->C` stores 3, `A+1->A` uses the old value of A, `A` and `a` are two variables, and after `2/3->x`, `x*3` is exactly 2; `:vars` lists A to Z, then a to z, and `:history` keeps each store | [u9.1-variables.txt](../tests/transcripts/u9.1-variables.txt); the unit tests also check which names can be variables, and that the history and `Ans` change with a store as with any calculation |
+| U9.2 | `3->pi` cannot store into `pi`, `1/0->A` is a division by zero and leaves A at 5, and `C`, never stored, is an unknown name. `3->e`, `3->Ans`, `3->sqrt`, a missing or wrong variable after `->`, anything after `->A`, `->` inside parentheses and `5- >A` are errors with the right mark, `a` suggests `A`, and afterwards `:vars` and `:history` are unchanged | [u9.2-store-errors.txt](../tests/transcripts/u9.2-store-errors.txt); the unit tests also check `->` inside a function call, `2x` before and after `x` has a value, and that an error changes no variable, the history or `Ans` |
+| U9.3 | After a restart, `A` is 5 and `:vars` lists A and B; the session file has one `var` line for each, and `1/3->B` comes back exactly: `B*3` is 1 | [u9.3-variables-restored.txt](../tests/transcripts/u9.3-variables-restored.txt); the unit tests also check every kind of damaged `var` line, that a damaged file's variables wait for `:recover` (where this run's values win), and that `:reset` keeps only this run's |
+| U9.5 | A line that starts with `->` stores `Ans`: after `3*4`, `->A` stores 12 and `:history` shows `Ans->A`; `-2->B` stores -2. In a terminal, `-` typed on an empty line stays `-`, and `>` typed right after it shows `Ans->` at once | [u9.5-store-ans.txt](../tests/transcripts/u9.5-store-ans.txt) and the `line_editing` test (run 10); the unit tests in [line_editor_tests.cpp](../tests/line_editor_tests.cpp) also check `-2->A`, `--`, a space first, and the cursor moved before the `-` |
 
 How the default session file is found is also checked without transcripts: `XDG_DATA_HOME`,
 a missing `HOME`, and a folder that cannot be created are in the `cli_smoke` test
@@ -131,7 +135,7 @@ folder as `~` are in the unit tests ([session_path_tests.cpp](../tests/session_p
 Line editing is also checked without a terminal: the unit tests in
 [line_editor_tests.cpp](../tests/line_editor_tests.cpp) send the bytes of keys to the editor and
 check the line, the cursor, and what a terminal would show, using a model of a terminal screen
-([screen.hpp](../tests/screen.hpp)). Besides U4.1–U4.6 and U8.5, the `line_editing` test checks a paste
+([screen.hpp](../tests/screen.hpp)). Besides U4.1–U4.6, U8.5 and U9.5, the `line_editing` test checks a paste
 of 70 lines, that the terminal's settings are restored when calc is ended by SIGTERM or SIGHUP,
 and that there is no line editing with `TERM=dumb` or with the output going to a file.
 
@@ -234,6 +238,14 @@ This needs a real calculator or an emulator; calc's side of it is automated (U7.
 | U8.2 | Whether a TI-84 puts `Ans` in front of an operator pressed first on a line, and what its subtraction key does there | A TI-84 Plus CE or the TIHub online emulator; write down which. On the MODE screen, REAL is selected; note whether MATHPRINT or CLASSIC is selected | The keys are from memory and have not been checked; if a key does something else, write down what it did. On the home screen, enter each of these and press ENTER; for (2) and (4), also write down what the line shows before ENTER. (1) 3, ×, 4. (2) × first, then 2. (3) `(-)` (the negation key), then 2. (4) − first (the subtraction key), then 2 | Only recorded. From memory, not checked: 12, 24, −2 and −4, with (2) showing `Ans*2` and (4) showing `Ans-2`. calc gives 12, 24 and −2 for the same three lines (U8.5 above), and −2 again for (4): its `-2` is minus 2 on purpose (rule S2 in docs/01-requirements.md) |
 
 Optional, like every TI-84 comparison since 2026-12-10; calc's side of it is automated (U8.1 and U8.5 above). It can be done now, later with the TI-84 comparison table of step 14, or not at all.
+
+### Step 9
+
+| ID | Purpose | Starting condition | Steps | Expected result |
+|---|---|---|---|---|
+| U9.4 | How a TI-84 stores a number in a variable, and what STO→ does first on a line | A TI-84 Plus CE or the TIHub online emulator; write down which. On the MODE screen, REAL is selected; note whether MATHPRINT or CLASSIC is selected | The keys are from memory and have not been checked; if a key does something else, write down what it did. On the home screen, enter each of these and press ENTER: (1) 5, STO→ (the line shows `→`), then ALPHA and MATH (`A`). (2) ALPHA and MATH (`A`), then x². (3) On an empty line, STO→ first: write down what the line shows; then ALPHA and APPS (`B`) | Only recorded. From memory, not checked: (1) 5, (2) 25, and (3) the line shows `Ans→`, and ENTER stores the last result, 25, in B. calc writes `->` for `→`: `5->A` and `A^2` give 5 and 25 (U9.1 above), and `->B` on an empty line stores `Ans` (U9.5 above) |
+
+Optional, like every TI-84 comparison since 2026-12-10; calc's side of it is automated (U9.1 and U9.5 above). It can be done now, later with the TI-84 comparison table of step 14, or not at all.
 
 ## Results
 

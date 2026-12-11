@@ -175,6 +175,63 @@ TEST_CASE("REPL: Ans, and a line that starts with an operator (R10, S7)") {
                    "Error: Input is too long: 1003 characters (the limit is 1000)\n  Ans*1"));
 }
 
+TEST_CASE("REPL: variables, -> and :vars (R11, S8)") {
+    const TempDir dir;
+    const std::filesystem::path file = dir.path() / "session.txt";
+    const std::string first =
+        run(":vars\n5->A\nA^2\n0.5->b\n2->B\n3*4\n->x\n:vars\nb*x\n:history\n", file);
+    CHECK(contains(first, "No variables yet. Store a value with ->, as in 5->A.\n"));
+    CHECK(contains(first, "= 5\n= 25\n= 0.5\n= 2\n= 12\n= 12\n"));
+    CHECK(contains(first, "A = 5\nB = 2\nb = 0.5\nx = 12\n"));  // A to Z, then a to z
+    CHECK(contains(first, "= 6\n"));
+    CHECK(contains(first, "  1. 5->A = 5\n"));
+    CHECK(contains(first, "  6. Ans->x = 12\n"));  // as calculated (S7)
+
+    // After a restart, the variables are back (U9.3), and the start says so.
+    const std::string second = run("A*B\n:vars\n", file);
+    CHECK(contains(second, "Restored 7 calculations and 4 variables from '" + file.string() +
+                               "' (:history and :vars list them).\n"));
+    CHECK(contains(second, "= 10\nA = 5\n"));
+
+    // A file with a variable and no calculations, which :recover can leave behind.
+    const TempDir other;
+    const std::filesystem::path only_one = other.path() / "session.txt";
+    {
+        session::Session session = session::Session::open(only_one);
+        REQUIRE(session.calculate("5->A").value == 5);
+    }
+    std::string text = calc::testing::read_file(only_one);
+    text.erase(text.find("entry"), text.find("end") - text.find("entry"));
+    text.replace(text.find("end 2"), 5, "end 1");
+    calc::testing::write_file(only_one, text);
+    CHECK(contains(run("A\n", only_one), "Restored 1 variable from '" + only_one.string() +
+                                             "' (:vars lists them).\n= 5\n"));
+
+    const std::string help = run(":help\n");
+    CHECK(contains(help, ":vars"));
+    CHECK(contains(help, "5->A stores 5 in A"));
+    CHECK(contains(help, "->A stores the last result in A"));
+}
+
+TEST_CASE("REPL: a damaged file's variables are counted, and come back with :recover") {
+    const TempDir dir;
+    const std::filesystem::path file = dir.path() / "session.txt";
+    {
+        session::Session session = session::Session::open(file);
+        REQUIRE(session.calculate("5->A").value == 5);
+        REQUIRE(session.calculate("2->B").value == 2);
+    }
+    std::string text = calc::testing::read_file(file);
+    text.replace(text.find("2->B"), 4, "2->C");  // the checksum no longer matches
+    calc::testing::write_file(file, text);
+    const std::string out = run("A\n7->c\n:recover\nA*c\n", file);
+    CHECK(contains(out, "  :recover  to keep the 1 calculation and 2 variables from the file"));
+    CHECK(contains(out, "Error: Unknown name 'A'\n"));  // not until :recover
+    CHECK(contains(out, "Saved 2 calculations and 3 variables in '" + file.string() +
+                            "'; saving is on again.\n"));
+    CHECK(contains(out, "= 35\n"));
+}
+
 TEST_CASE("REPL: :mode shows and changes the angle mode") {
     const TempDir dir;
     const std::filesystem::path file = dir.path() / "session.txt";

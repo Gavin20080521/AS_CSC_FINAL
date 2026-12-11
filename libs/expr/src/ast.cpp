@@ -31,6 +31,14 @@ NodePtr make_ans(Span span) {
     return node;
 }
 
+NodePtr make_variable(char name, Span span) {
+    auto node = std::make_unique<Node>();
+    node->kind = NodeKind::Variable;
+    node->span = span;
+    node->variable = name;
+    return node;
+}
+
 NodePtr make_negate(NodePtr operand, Span span) {
     auto node = std::make_unique<Node>();
     node->kind = NodeKind::Negate;
@@ -68,6 +76,8 @@ std::string to_string(const Node& node) {
             return std::string(node.builtin->name);
         case NodeKind::Ans:
             return "Ans";
+        case NodeKind::Variable:
+            return std::string(1, node.variable);
         case NodeKind::Negate:
             return "(-" + to_string(*node.left) + ")";
         case NodeKind::Add:

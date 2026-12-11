@@ -4,17 +4,18 @@ A command-line calculator written in C++23. It started as an AS Computer Science
 project in November 2026; the goal now is simply a good calculator, built in stages toward a
 TI-84-style graphing calculator (see `docs/03-roadmap.md`).
 
-**Current state (2026-12-10): the first runnable loop, line editing, powers, built-in
-functions and constants, trigonometric functions with an angle mode, and `Ans`.** The program
-reads expressions, evaluates them or explains what is wrong, and keeps going after an error.
-Successful calculations are saved in one session file for each user and restored the next
-time the program starts, a damaged save file is never overwritten, and only one program at a
-time can save to a file. `calc` can be installed so that it runs in any folder. In a
-terminal, the line can be edited with the arrow keys, and Up brings back earlier lines.
+**Current state (2026-12-11): the first runnable loop, line editing, powers, built-in
+functions and constants, trigonometric functions with an angle mode, `Ans`, and variables.**
+The program reads expressions, evaluates them or explains what is wrong, and keeps going
+after an error. Successful calculations are saved in one session file for each user and
+restored the next time the program starts, a damaged save file is never overwritten, and
+only one program at a time can save to a file. `calc` can be installed so that it runs in any
+folder. In a terminal, the line can be edited with the arrow keys, and Up brings back
+earlier lines.
 Powers (`^`), the functions `sqrt`, `cbrt`, `root`, `abs`, `exp`, `ln` and `log`, the
-trigonometric functions in radians or degrees, the constants `pi` and `e`, and `Ans` (the last
-result) are the first parts of stage 1, a scientific home screen; the rest (variables, display
-modes, fractions) is planned in `docs/05-development-plan.md`.
+trigonometric functions in radians or degrees, the constants `pi` and `e`, `Ans` (the last
+result) and variables (`5->A` stores 5 in `A`) are the first parts of stage 1, a scientific
+home screen; the rest (display modes, fractions) is planned in `docs/05-development-plan.md`.
 
 ## Requirements
 
@@ -43,9 +44,9 @@ build/debug/apps/cli/calc
 The first three commands can also run as one: `cmake --workflow --preset debug`.
 `cmake --workflow --preset asan` does the same with AddressSanitizer and UBSan.
 
-Type an expression and press Enter. `:history` lists the saved calculations, `:mode` shows
-the angle mode (`:mode deg` and `:mode rad` change it), `:help` lists the commands and keys,
-and `:quit` (or Ctrl-D on an empty line) exits.
+Type an expression and press Enter. `:history` lists the saved calculations, `:vars` the
+variables, `:mode` shows the angle mode (`:mode deg` and `:mode rad` change it), `:help`
+lists the commands and keys, and `:quit` (or Ctrl-D on an empty line) exits.
 
 In a terminal, the line can be changed before you press Enter:
 
@@ -144,7 +145,8 @@ in the terminal, add `--session calc-session.txt`, as F5 does.
 
 ## Saving and restoring
 
-- After every successful calculation, the history is saved in your session file,
+- After every successful calculation, the history and the variables are saved in your
+  session file,
   `~/.local/share/calc/session.txt`. There is one for each user, the same whichever folder
   calc runs in, and calc creates its folder the first time. When the environment variable
   `XDG_DATA_HOME` is set to an absolute path, the file is `$XDG_DATA_HOME/calc/session.txt`
@@ -153,13 +155,14 @@ in the terminal, add `--session calc-session.txt`, as F5 does.
 - When neither `XDG_DATA_HOME` nor `HOME` is an absolute path, there is no default session
   file: calc stops and asks for `--session`. If the folder cannot be created, calc says why,
   then calculates without saving.
-- When the program starts, it restores the history and the angle mode from that file;
-  `:history` lists the history.
+- When the program starts, it restores the history, the variables and the angle mode from
+  that file; `:history` lists the history and `:vars` the variables.
 - The file is plain text. Each line between the first and the last holds one calculation:
   the type of the line (`entry`), the result, the expression and a checksum, with a tab
   between them. In degrees, a line `mode`, `angle`, `deg` with its checksum comes first; in
-  radians, the default, there is no such line. The last line says how many lines there are
-  between it and the first:
+  radians, the default, there is no such line. Each variable has a line `var` with its letter
+  and its exact value, after the mode line and before the calculations, sorted A to Z, then
+  a to z. The last line says how many lines there are between it and the first:
 
   ```text
   calc-session 2
@@ -172,8 +175,9 @@ in the terminal, add `--session calc-session.txt`, as F5 does.
   every line and the number of lines are checked, so a damaged line and a file that was cut
   short are noticed; the expressions are not calculated again. The checksums find accidental
   damage, not deliberate edits. If anything is wrong, the program says what, leaves the file
-  unchanged, and saves nothing until you type `:recover` (keep the calculations on the lines
-  that passed the checks, plus the new ones) or `:reset` (keep only the new ones). Both first
+  unchanged, and saves nothing until you type `:recover` (keep the calculations and variables
+  on the lines that passed the checks, plus the new ones) or `:reset` (keep only the new
+  ones). Until then, the file's variables are not used: `A` is an unknown name. Both first
   rename the damaged file to `session.txt.damaged-1` (or the next unused number), so it is
   never overwritten.
 - A file in the format used before 2026-12-08 (first line `calc-session 1`, without types and
@@ -230,11 +234,21 @@ in the terminal, add `--session calc-session.txt`, as F5 does.
   `:history` shows `Ans*2`. In a terminal, `Ans` appears as soon as the operator is typed on
   an empty line. A line that starts with `-` does not: `-2` is minus 2. `Ans` is the full
   result, not the 10 digits shown: after `2/3`, `Ans*3` is exactly 2.
+- Variables: `5->A` stores 5 in `A` and shows `= 5`; then `A` can be used like a number, as
+  in `A^2`. `->` stores the value of the whole line and comes at its end: `1+2->A` stores 3,
+  and `A+1->A` adds 1 to A. A variable is one letter, `A` to `Z` or `a` to `z` (`A` and `a`
+  are two variables), except `e`, the constant. A line that starts with `->` stores `Ans`:
+  `->B` means `Ans->B`, and in a terminal `Ans->` appears as soon as `->` is typed on an
+  empty line. A variable keeps its full value, not the 10 digits shown, and is saved with
+  the history. A letter that was never stored is an unknown name, and when an error stops a
+  line, nothing is stored. `:vars` lists the variables. The TI-84's `→` is not accepted yet:
+  type `->`.
 - Names are case-sensitive: `PI` is an error, and the message suggests `pi`; `ans` suggests
-  `Ans`. Letters written together are split into the longest built-in names, as on a TI-84:
-  `pie` is `pi` and `e`, and `exp` is the function `exp`. There are no variables yet, so any
-  other letter is an error (`Unknown name`).
-- Every multiplication needs `*`: write `2*(3+4)` and `2*pi`, not `2(3+4)` or `2pi`.
+  `Ans`, and `a` suggests `A` when only `A` has a value. Letters written together are split
+  into the longest built-in names, as on a TI-84: `pie` is `pi` and `e`, and `exp` is the
+  function `exp`; any other letter is a variable on its own, so `AB` is `A` and `B`.
+- Every multiplication needs `*`: write `2*(3+4)`, `2*pi` and `2*A`, not `2(3+4)`, `2pi` or
+  `2A`.
 - ASCII characters only.
 
 ## Limits
@@ -276,8 +290,10 @@ in the terminal, add `--session calc-session.txt`, as F5 does.
 
 ```
 libs/expr/     lexer, parser, syntax tree, evaluator, built-in functions and constants,
-               number formatting (library calc_expr)
-libs/session/  history, session file, file lock, damaged-file recovery (library calc_session)
+               Ans and variables as the evaluator sees them, number formatting (library
+               calc_expr)
+libs/session/  history, variables, session file, file lock, damaged-file recovery (library
+               calc_session)
 apps/cli/      the read-evaluate-print loop, line editing in a terminal and the default
                session file's location (library calc_repl), and the calc program
 tests/         Catch2 unit tests; transcript tests (tests/transcripts/) and programs that

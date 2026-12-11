@@ -1,4 +1,4 @@
-// Tests for calc_expr: rules R1-R9, S1-S6 and N1-N13 in docs/01-requirements.md, section 3.
+// Tests for calc_expr: rules R1-R11, S1-S8 and N1-N13 in docs/01-requirements.md, section 3.
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -21,6 +21,7 @@
 #include "calc/expr/limits.hpp"
 #include "calc/expr/number.hpp"
 #include "calc/expr/parser.hpp"
+#include "calc/expr/variables.hpp"
 
 using namespace calc::expr;
 using Catch::Matchers::WithinULP;
@@ -29,31 +30,32 @@ namespace {
 
 using Names = std::vector<std::string>;
 
-// The value of `text` in `context`; Context{} is a new session's: radians, and Ans = 0.
+// The value of `text` in `context`; Context{} is a new session's: radians, Ans = 0, and no
+// variables.
 double value_of(std::string_view text, const Context& context = {}) {
-    const Result<double> result = evaluate_text(text, context);
+    const Result<LineValue> result = evaluate_line(text, context);
     INFO("input: " << text);
     if (!result) FAIL("unexpected error: " << result.error().message);
-    return *result;
+    return result->value;
 }
 
 double value_of(std::string_view text, AngleMode mode) {
     return value_of(text, Context{.angle_mode = mode});
 }
 
-Error error_of(std::string_view text, AngleMode mode = AngleMode::Radians) {
-    const Result<double> result = evaluate_text(text, Context{.angle_mode = mode});
+Error error_of(std::string_view text, const Context& context = {}) {
+    const Result<LineValue> result = evaluate_line(text, context);
     INFO("input: " << text);
-    if (result) FAIL("expected an error, got " << *result);
+    if (result) FAIL("expected an error, got " << result->value);
     return result.error();
 }
 
 // The fully parenthesized form of the parsed input, e.g. "(1 + (2 * 3))".
 std::string tree_of(std::string_view text) {
-    const Result<NodePtr> tree = parse(text);
+    const Result<Statement> statement = parse(text, {});
     INFO("input: " << text);
-    if (!tree) FAIL("unexpected error: " << tree.error().message);
-    return to_string(**tree);
+    if (!statement) FAIL("unexpected error: " << statement.error().message);
+    return to_string(*statement->expression);
 }
 
 // The names that the lexer finds in the input, in order, such as {"pi", "e"} for "pie".
@@ -71,13 +73,26 @@ Names names_in(std::string_view text) {
 }
 
 void check_error(std::string_view text, ErrorKind kind, std::string_view message, std::size_t begin,
-                 std::size_t end, AngleMode mode = AngleMode::Radians) {
-    const Error error = error_of(text, mode);
+                 std::size_t end, const Context& context) {
+    const Error error = error_of(text, context);
     INFO("input: " << text);
     CHECK(error.kind == kind);
     CHECK(error.message == message);
     CHECK(error.span.begin == begin);
     CHECK(error.span.end == end);
+}
+
+void check_error(std::string_view text, ErrorKind kind, std::string_view message, std::size_t begin,
+                 std::size_t end, AngleMode mode = AngleMode::Radians) {
+    check_error(text, kind, message, begin, end, Context{.angle_mode = mode});
+}
+
+// What evaluate_line gives for a line that works: its value, and where to store it.
+LineValue line_of(std::string_view text, const Context& context = {}) {
+    const Result<LineValue> result = evaluate_line(text, context);
+    INFO("input: " << text);
+    if (!result) FAIL("unexpected error: " << result.error().message);
+    return *result;
 }
 
 }  // namespace
@@ -321,11 +336,11 @@ TEST_CASE("Every built-in name has an example that works") {
         INFO("name: " << builtin.name);
         CHECK(find_builtin(builtin.name) == &builtin);
         for (const AngleMode mode : {AngleMode::Radians, AngleMode::Degrees}) {
-            CHECK(evaluate_text(builtin.example, Context{.angle_mode = mode}).has_value());
+            CHECK(evaluate_line(builtin.example, Context{.angle_mode = mode}).has_value());
         }
-        const Result<NodePtr> tree = parse(builtin.example);
-        REQUIRE(tree.has_value());
-        CHECK(to_string(**tree).find(builtin.name) != std::string::npos);
+        const Result<Statement> statement = parse(builtin.example, {});
+        REQUIRE(statement.has_value());
+        CHECK(to_string(*statement->expression).find(builtin.name) != std::string::npos);
     }
     CHECK(find_builtin("PI") == nullptr);
     CHECK(find_builtin_ignoring_case("PI") == find_builtin("pi"));
@@ -495,6 +510,137 @@ TEST_CASE("Unknown names are errors, with a hint for one that differs only in ca
                 std::string("Unknown name 'Pi'") + case_hint.data() + "'pi'?)", 0, 2);
 }
 
+TEST_CASE("A variable is one letter, any letter except the constant e (R11)") {
+    for (const std::string_view name : {"A", "Z", "a", "x", "E", "s"}) {
+        INFO("name: " << name);
+        CHECK(is_variable_name(name));
+    }
+    for (const std::string_view name : {"e", "pi", "AB", "Ans", "", "1", "_", "π"}) {
+        INFO("name: " << name);
+        CHECK_FALSE(is_variable_name(name));
+    }
+}
+
+TEST_CASE("A variable is the number that the context has for it (R11)") {
+    const Context context{.variables = {{'A', 5}, {'b', 0.5}}};
+    CHECK(value_of("A", context) == 5);
+    CHECK(value_of("A*b", context) == 2.5);
+    CHECK(value_of("-A^2", context) == -25);  // one number, like Ans
+    CHECK(value_of("sqrt(A+4)", context) == 3);
+    // Every bit of the value counts, not the 10 digits on the screen.
+    CHECK(value_of("A*3", Context{.variables = {{'A', 1.0 / 3}}}) == 1);
+    // In the tree, a variable is its letter.
+    const Result<Statement> statement = parse("2*A+b", context.variables);
+    REQUIRE(statement.has_value());
+    CHECK(to_string(*statement->expression) == "((2 * A) + b)");
+
+    // A letter without a value is an unknown name (R7). A and a are different variables,
+    // and the message suggests the one that has a value.
+    constexpr std::string_view case_hint = " (names are case-sensitive: did you mean ";
+    check_error("A*C", ErrorKind::Syntax, "Unknown name 'C'", 2, 3, context);
+    check_error("a", ErrorKind::Syntax,
+                std::string("Unknown name 'a'") + case_hint.data() + "'A'?)", 0, 1, context);
+    check_error("2*B", ErrorKind::Syntax,
+                std::string("Unknown name 'B'") + case_hint.data() + "'b'?)", 2, 3, context);
+    // The mark covers the unknown letters next to each other, up to a variable with a value.
+    check_error("Cbx", ErrorKind::Syntax, "Unknown name 'C'", 0, 1, context);
+    // A built-in name that differs only in case is suggested first: PI is P and I, and I
+    // has a value, but pi is the likely meaning.
+    check_error("PI", ErrorKind::Syntax,
+                std::string("Unknown name 'PI'") + case_hint.data() + "'pi'?)", 0, 2,
+                Context{.variables = {{'I', 1}}});
+    // R9: an unknown name is reported before a missing *, a known one is not.
+    check_error("2x", ErrorKind::Syntax, "Unknown name 'x'", 1, 2);
+    check_error("2x", ErrorKind::Syntax, "Missing an operator before 'x' (write * to multiply)", 1,
+                2, Context{.variables = {{'x', 1}}});
+
+    // parse() lets a variable through only if it has a value. A tree evaluated in another
+    // context, where the variable has none, is an error too, not a made-up value.
+    const Result<Statement> with_a = parse("A", context.variables);
+    REQUIRE(with_a.has_value());
+    const Result<double> without_a = evaluate(*with_a->expression, Context{});
+    REQUIRE_FALSE(without_a.has_value());
+    CHECK(without_a.error().message == "Unknown name 'A'");
+}
+
+TEST_CASE("A line can end with -> and a variable, to store its value (S8)") {
+    LineValue line = line_of("5->A");
+    CHECK(line.value == 5);
+    CHECK(line.store_into == 'A');
+    // The whole line is stored: -> comes after everything else.
+    line = line_of("1+2*3->b");
+    CHECK(line.value == 7);
+    CHECK(line.store_into == 'b');
+    // Spaces may come around -> (R2), and the variable need not have a value yet.
+    CHECK(line_of("  2 ^ 3  ->  x ").store_into == 'x');
+    CHECK_FALSE(line_of("1+2").store_into.has_value());
+    // The value is calculated with the old value. Storing is up to the caller (Session).
+    const Context context{.variables = {{'A', 5}}};
+    line = line_of("A+1->A", context);
+    CHECK(line.value == 6);
+    CHECK(line.store_into == 'A');
+    CHECK(context.variables.at('A') == 5);
+
+    // -> is one token, so - and > must be written together.
+    const Result<std::vector<Token>> tokens = tokenize("5->A");
+    REQUIRE(tokens.has_value());
+    REQUIRE(tokens->size() == 4);
+    CHECK((*tokens)[1].kind == TokenKind::Store);
+    CHECK((*tokens)[1].span.begin == 1);
+    CHECK((*tokens)[1].span.end == 3);
+    CHECK(tree_of("5--2") == "(5 - (-2))");  // two minus signs are not an arrow
+}
+
+TEST_CASE("Mistakes with -> are syntax errors (S8)") {
+    // Only a variable can be stored into (R8).
+    check_error("3->pi", ErrorKind::Syntax, "Cannot store into pi: it is a constant", 3, 5);
+    check_error("3->e", ErrorKind::Syntax, "Cannot store into e: it is a constant", 3, 4);
+    check_error("3->Ans", ErrorKind::Syntax, "Cannot store into Ans: it is always the last result",
+                3, 6);
+    check_error("3->sqrt", ErrorKind::Syntax, "Cannot store into sqrt: it is a function", 3, 7);
+    check_error("5->", ErrorKind::Syntax, "Missing a variable after '->', as in 5->A", 3, 3);
+    check_error("5->2", ErrorKind::Syntax, "Only a variable can come after '->', as in 5->A", 3, 4);
+    check_error("5->(A)", ErrorKind::Syntax, "Only a variable can come after '->', as in 5->A", 3,
+                4);
+    // One letter, and then the end of the line.
+    const std::string after_a =
+        "Nothing can come after '->A': a variable is one letter, and it ends the line";
+    check_error("5->AB", ErrorKind::Syntax, after_a, 4, 5);
+    check_error("1->A+1", ErrorKind::Syntax, after_a, 4, 6);
+    check_error("1->A->B", ErrorKind::Syntax, after_a, 4, 7);
+    // -> stores the value of the whole line, so it is never inside parentheses or a call.
+    const std::string at_end = "'->' can only come at the end of the line, as in (1+2)*3->A";
+    check_error("(1->A)", ErrorKind::Syntax, at_end, 2, 4);
+    check_error("sqrt(4->A)", ErrorKind::Syntax, at_end, 6, 8);
+    check_error("root(8->A, 3)", ErrorKind::Syntax, at_end, 6, 8);
+    // Something must come before it. (Session puts Ans in front of a line that starts with
+    // ->, see the next test.)
+    check_error("->A", ErrorKind::Syntax, "Missing a number before '->'", 0, 2);
+    check_error("1+->A", ErrorKind::Syntax, "Missing a number before '->'", 2, 4);
+    // > alone is not the arrow.
+    const std::string no_space =
+        "Unexpected character '>' (to store a value, write -> with no space, as in 5->A)";
+    check_error("5- >A", ErrorKind::Syntax, no_space, 3, 4);
+    check_error("5>A", ErrorKind::Syntax, no_space, 1, 2);
+    // An error in the expression is reported as usual; then there is nothing to store.
+    check_error("1/0->A", ErrorKind::DivideByZero, "Division by zero", 2, 3);
+}
+
+TEST_CASE("A line that starts with -> stores Ans (S7, step 9)") {
+    CHECK(needs_ans("->A"));
+    CHECK(needs_ans("  ->A"));  // spaces may come first (R2)
+    CHECK(with_ans("->A") == "Ans->A");
+    const LineValue line = line_of(with_ans("->A"), Context{.ans = 12});
+    CHECK(line.value == 12);
+    CHECK(line.store_into == 'A');
+    // A minus sign alone starts a negative number (S2), also before a store, and - with a
+    // space before > is not the arrow.
+    for (const std::string_view text : {"-", "-2->A", "- >A", "-->A"}) {
+        INFO("line: '" << text << "'");
+        CHECK_FALSE(needs_ans(text));
+    }
+}
+
 TEST_CASE("Values of the functions (N9-N13)") {
     // Exact where the result is a whole number: sqrt is correctly rounded (IEEE 754), and
     // cbrt and root take the whole number k when k^n is exactly x.
@@ -638,7 +784,7 @@ TEST_CASE("Nesting depth limit") {
     CHECK(error_of(minuses(kMaxNestingDepth + 1)).kind == ErrorKind::Limit);
 
     // Far beyond the limit: an error, not a crash. parse() skips the input length check.
-    const Result<NodePtr> very_deep = parse(std::string(100000, '('));
+    const Result<Statement> very_deep = parse(std::string(100000, '('), {});
     REQUIRE_FALSE(very_deep.has_value());
     CHECK(very_deep.error().kind == ErrorKind::Limit);
 
@@ -654,12 +800,12 @@ TEST_CASE("Nesting depth limit") {
     CHECK(calls_too_deep.span.begin == kMaxNestingDepth * 5 + 4);  // the '(' over the limit
     std::string very_deep_calls;
     for (int i = 0; i < 100000; ++i) very_deep_calls += "sqrt(";
-    const Result<NodePtr> deep_calls = parse(very_deep_calls);
+    const Result<Statement> deep_calls = parse(very_deep_calls, {});
     REQUIRE_FALSE(deep_calls.has_value());
     CHECK(deep_calls.error().kind == ErrorKind::Limit);
 
     // A very long run of letters is one error, not a crash.
-    const Result<NodePtr> letters = parse(std::string(100000, 'x'));
+    const Result<Statement> letters = parse(std::string(100000, 'x'), {});
     REQUIRE_FALSE(letters.has_value());
     CHECK(letters.error().span.end == 100000);
 }
@@ -681,7 +827,7 @@ TEST_CASE("Operator count limit") {
     CHECK(value_of(chain(kMaxOperators, "^1")) == 1);
     CHECK(error_of(chain(kMaxOperators + 1, "^1")).kind == ErrorKind::Limit);
     // Far beyond the limit: an error, not a crash. parse() skips the input length check.
-    const Result<NodePtr> very_long = parse(chain(100000, "^1"));
+    const Result<Statement> very_long = parse(chain(100000, "^1"), {});
     REQUIRE_FALSE(very_long.has_value());
     CHECK(very_long.error().kind == ErrorKind::Limit);
 }

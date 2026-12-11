@@ -3,6 +3,7 @@
 #include <cmath>
 #include <format>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "calc/expr/builtins.hpp"
@@ -153,7 +154,16 @@ Result<double> evaluate(const Node& node, const Context& context) {
         case NodeKind::Constant:
             return node.value;
         case NodeKind::Ans:
-            return context.ans;  // R10: the last result, or 0
+            return context.ans;     // R10: the last result, or 0
+        case NodeKind::Variable: {  // R11; parse() let it through only if it has a value
+            const auto found = context.variables.find(node.variable);
+            if (found == context.variables.end()) {
+                return fail(ErrorKind::Syntax,
+                            std::format("Unknown name '{}'", std::string(1, node.variable)),
+                            node.span);
+            }
+            return found->second;
+        }
         case NodeKind::Negate: {
             Result<double> operand = evaluate(*node.left, context);
             if (!operand) return operand;
@@ -210,16 +220,18 @@ Result<double> evaluate(const Node& node, const Context& context) {
     return fail(ErrorKind::Syntax, "Unknown node", node.span);  // not reached
 }
 
-Result<double> evaluate_text(std::string_view input, const Context& context) {
+Result<LineValue> evaluate_line(std::string_view input, const Context& context) {
     if (input.size() > kMaxInputLength) {
         return fail(ErrorKind::Limit,
                     std::format("Input is too long: {} characters (the limit is {})", input.size(),
                                 kMaxInputLength),
                     Span{kMaxInputLength, input.size()});
     }
-    Result<NodePtr> tree = parse(input);
-    if (!tree) return std::unexpected(tree.error());
-    return evaluate(**tree, context);
+    Result<Statement> statement = parse(input, context.variables);
+    if (!statement) return std::unexpected(statement.error());
+    Result<double> value = evaluate(*statement->expression, context);
+    if (!value) return std::unexpected(value.error());
+    return LineValue{*value, statement->store_into};
 }
 
 }  // namespace calc::expr

@@ -1,0 +1,49 @@
+# U9.1: -> stores the value of a line in a variable, which later lines use like a number.
+# A store shows its value, goes into the history and becomes Ans. 1+2->C stores the value
+# of the whole line, 3. A and a are different variables. :vars lists them, A to Z, then
+# a to z, and each keeps every bit of its value: 2/3->x, then x*3 is exactly 2.
+$ calc
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in '~/.local/share/calc/session.txt'.
+> :vars
+No variables yet. Store a value with ->, as in 5->A.
+> 5->A
+= 5
+> A^2
+= 25
+> 2->B
+= 2
+> A*B
+= 10
+> Ans
+= 10
+> 1+2->C
+= 3
+> A+1->A
+= 6
+> 0.5->a
+= 0.5
+> A*a
+= 3
+> 2/3->x
+= 0.6666666667
+> x*3
+= 2
+> :vars
+A = 6
+B = 2
+C = 3
+a = 0.5
+x = 0.6666666667
+> :history
+  1. 5->A = 5
+  2. A^2 = 25
+  3. 2->B = 2
+  4. A*B = 10
+  5. Ans = 10
+  6. 1+2->C = 3
+  7. A+1->A = 6
+  8. 0.5->a = 0.5
+  9. A*a = 3
+ 10. 2/3->x = 0.6666666667
+ 11. x*3 = 2

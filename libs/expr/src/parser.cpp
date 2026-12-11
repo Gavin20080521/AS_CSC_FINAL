@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <format>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -56,20 +57,46 @@ NodeKind binary_node_kind(TokenKind kind) {
     }
 }
 
+// Why `builtin` cannot be stored into (R8), such as "Cannot store into pi: it is a constant".
+std::string cannot_store_into(const BuiltinInfo& builtin) {
+    std::string_view reason = "it is a function";
+    if (builtin.id == Builtin::Ans) {
+        reason = "it is always the last result";
+    } else if (builtin.arguments == 0) {
+        reason = "it is a constant";
+    }
+    return std::format("Cannot store into {}: {}", builtin.name, reason);
+}
+
+// The same letter in the other case: 'A' for 'a', 'a' for 'A'.
+char other_case(char c) {
+    if (c >= 'a' && c <= 'z') return static_cast<char>(c - 'a' + 'A');
+    if (c >= 'A' && c <= 'Z') return static_cast<char>(c - 'A' + 'a');
+    return c;
+}
+
 class Parser {
   public:
-    Parser(std::string_view input, std::vector<Token> tokens)
-        : input_(input), tokens_(std::move(tokens)) {}
+    Parser(std::string_view input, std::vector<Token> tokens, const Variables& variables)
+        : input_(input), tokens_(std::move(tokens)), variables_(variables) {}
 
-    Result<NodePtr> parse_whole_input() {
+    // A whole line (S3, S8): an expression, then "->" and a variable if its value is to be
+    // stored, then the end of the line.
+    Result<Statement> parse_statement() {
         if (peek().kind == TokenKind::End) {
             return fail(ErrorKind::Syntax, "The input is empty", peek().span);
         }
-        Result<NodePtr> tree = parse_expression(0);
-        if (!tree) return tree;
+        Result<NodePtr> expression = parse_expression(0);
+        if (!expression) return std::unexpected(expression.error());
+        Statement statement{std::move(*expression), std::nullopt};
+        if (peek().kind == TokenKind::Store) {
+            Result<char> variable = parse_store_target();
+            if (!variable) return std::unexpected(variable.error());
+            statement.store_into = *variable;
+        }
         // S3: the expression must use up the whole input.
         if (peek().kind != TokenKind::End) return unexpected_after_operand();
-        return tree;
+        return statement;
     }
 
   private:
@@ -158,7 +185,8 @@ class Parser {
             case TokenKind::Slash:
             case TokenKind::Caret:
             case TokenKind::RParen:
-            case TokenKind::Comma:  // S5, e.g. "*2", "^2", "()" or "root(,3)"
+            case TokenKind::Comma:
+            case TokenKind::Store:  // S5, e.g. "*2", "^2", "()", "root(,3)" or "1+->A"
                 return fail(ErrorKind::Syntax,
                             std::format("Missing a number before '{}'", text_of(token)),
                             token.span);
@@ -166,13 +194,16 @@ class Parser {
         return fail(ErrorKind::Syntax, "Unexpected token", token.span);  // not reached
     }
 
-    // A name where an operand is expected: a constant such as pi, Ans, or a function call
-    // such as sqrt(2). Any other name is an error (R7).
+    // A name where an operand is expected: a constant such as pi, Ans, a function call such
+    // as sqrt(2), or a variable that has a value (R11). Any other name is an error (R7).
     Result<NodePtr> parse_name() {
         const std::size_t index = next_;
         const Token name = advance();
         const BuiltinInfo* builtin = find_builtin(text_of(name));
-        if (builtin == nullptr) return unknown_name(index);
+        if (builtin == nullptr) {
+            if (has_value(text_of(name))) return make_variable(text_of(name).front(), name.span);
+            return unknown_name(index);
+        }
         if (builtin->id == Builtin::Ans) return make_ans(name.span);  // R10
         if (builtin->arguments == 0) return make_constant(*builtin, name.span);
         return parse_call(name, *builtin);
@@ -233,8 +264,38 @@ class Parser {
         }
     }
 
-    // Called when a complete operand is followed by something that cannot come next.
-    Result<NodePtr> unexpected_after_operand() const {
+    // The rest of a line after its expression (S8): "->", then one variable, which ends the
+    // line. Returns the variable's letter.
+    Result<char> parse_store_target() {
+        advance();  // the ->
+        const Token name = peek();
+        if (name.kind == TokenKind::End) {
+            return fail(ErrorKind::Syntax, "Missing a variable after '->', as in 5->A", name.span);
+        }
+        if (name.kind != TokenKind::Name) {
+            return fail(ErrorKind::Syntax, "Only a variable can come after '->', as in 5->A",
+                        name.span);
+        }
+        advance();
+        const std::string_view letter = text_of(name);
+        if (const BuiltinInfo* builtin = find_builtin(letter)) {  // R8: 3->pi, 3->Ans
+            return fail(ErrorKind::Syntax, cannot_store_into(*builtin), name.span);
+        }
+        if (peek().kind != TokenKind::End) {  // such as "->AB", "->A+1" or "->A->B"
+            const Span rest{peek().span.begin, tokens_[tokens_.size() - 2].span.end};
+            return fail(ErrorKind::Syntax,
+                        std::format("Nothing can come after '->{}': a variable is one letter, "
+                                    "and it ends the line",
+                                    letter),
+                        rest);
+        }
+        // A name that is not built in is a single letter (R6), so it can be a variable.
+        return letter.front();
+    }
+
+    // Called when a complete operand is followed by something that cannot come next. Returns
+    // the error, which converts to a Result of any type.
+    std::unexpected<Error> unexpected_after_operand() const {
         const Token& token = peek();
         if (token.kind == TokenKind::RParen) {  // S4
             return fail(ErrorKind::Syntax, "Unmatched ')'", token.span);
@@ -244,10 +305,12 @@ class Parser {
                         "A ',' only separates the arguments of a function, as in root(8, 3)",
                         token.span);
         }
-        // An unknown name is the bigger mistake: it would be an error even with a * before it.
-        if (token.kind == TokenKind::Name && find_builtin(text_of(token)) == nullptr) {
-            return unknown_name(next_);
+        if (token.kind == TokenKind::Store) {  // S8, such as "(1->A)" or "sqrt(4->A)"
+            return fail(ErrorKind::Syntax,
+                        "'->' can only come at the end of the line, as in (1+2)*3->A", token.span);
         }
+        // An unknown name is the bigger mistake: it would be an error even with a * before it.
+        if (token.kind == TokenKind::Name && !is_known(token)) return unknown_name(next_);
         // A number, a name or '(' right after an operand, such as "1 2", "2pi" or "2(3+4)"
         // (R9, S3).
         return fail(
@@ -256,31 +319,48 @@ class Parser {
             token.span);
     }
 
-    // R7: tokens_[index] is a name that is not built in. The error marks it together with the
-    // unknown single letters right after it, such as the whole of "junk" (j, u, n and k by
-    // R6). If the whole run of letters, or those unknown letters, would be a built-in name if
-    // upper and lower case were not told apart, the message suggests that name: pi for "PI".
-    Result<NodePtr> unknown_name(std::size_t index) const {
+    // R7: tokens_[index] is a name that is neither built in nor a variable with a value. The
+    // error marks it together with the unknown single letters right after it, such as the
+    // whole of "junk" (j, u, n and k by R6). If the whole run of letters, or those unknown
+    // letters, would be a built-in name if upper and lower case were not told apart, the
+    // message suggests that name: pi for "PI". Otherwise, if the unknown name is one letter
+    // and the same letter in the other case has a value, it suggests that variable: A for "a".
+    std::unexpected<Error> unknown_name(std::size_t index) const {
         std::size_t first = index;  // the run of letters is tokens_[first] to tokens_[last]
         while (first > 0 && same_run(first - 1)) --first;
         std::size_t last = index;
         while (same_run(last)) ++last;
         std::size_t last_unknown = index;
-        while (last_unknown < last && find_builtin(text_of(tokens_[last_unknown + 1])) == nullptr) {
-            ++last_unknown;
-        }
+        while (last_unknown < last && !is_known(tokens_[last_unknown + 1])) ++last_unknown;
         const Span unknown{tokens_[index].span.begin, tokens_[last_unknown].span.end};
         const Span run{tokens_[first].span.begin, tokens_[last].span.end};
         for (const Span letters : {run, unknown}) {
             if (const BuiltinInfo* match = find_builtin_ignoring_case(text_of(letters))) {
-                return fail(ErrorKind::Syntax,
-                            std::format("Unknown name '{}' (names are case-sensitive: did you "
-                                        "mean '{}'?)",
-                                        text_of(letters), match->name),
-                            letters);
+                return did_you_mean(letters, match->name);
             }
         }
+        if (const std::string_view letter = text_of(unknown); letter.size() == 1) {
+            const char other = other_case(letter.front());
+            if (variables_.contains(other)) return did_you_mean(unknown, std::string(1, other));
+        }
         return fail(ErrorKind::Syntax, std::format("Unknown name '{}'", text_of(unknown)), unknown);
+    }
+
+    std::unexpected<Error> did_you_mean(Span letters, std::string_view suggestion) const {
+        return fail(ErrorKind::Syntax,
+                    std::format("Unknown name '{}' (names are case-sensitive: did you mean '{}'?)",
+                                text_of(letters), suggestion),
+                    letters);
+    }
+
+    // Whether `name` is a variable that has a value (R11). Only single letters can be.
+    bool has_value(std::string_view name) const {
+        return name.size() == 1 && variables_.contains(name.front());
+    }
+
+    // Whether a name token means something: a built-in name or a variable with a value.
+    bool is_known(const Token& name) const {
+        return find_builtin(text_of(name)) != nullptr || has_value(text_of(name));
     }
 
     // Whether tokens_[i] and tokens_[i + 1] are names with nothing between them: the lexer cut
@@ -317,18 +397,19 @@ class Parser {
 
     std::string_view input_;
     std::vector<Token> tokens_;
-    std::size_t next_ = 0;  // index of the next token to read
+    const Variables& variables_;  // the ones that have a value
+    std::size_t next_ = 0;        // index of the next token to read
     std::size_t depth_ = 0;
     std::size_t operator_count_ = 0;
 };
 
 }  // namespace
 
-Result<NodePtr> parse(std::string_view input) {
+Result<Statement> parse(std::string_view input, const Variables& variables) {
     Result<std::vector<Token>> tokens = tokenize(input);
     if (!tokens) return std::unexpected(tokens.error());
-    Parser parser(input, std::move(*tokens));
-    return parser.parse_whole_input();
+    Parser parser(input, std::move(*tokens), variables);
+    return parser.parse_statement();
 }
 
 }  // namespace calc::expr

@@ -269,12 +269,22 @@ void LineEditor::new_line() {
 
 LineEditor::Outcome LineEditor::press(const Key& key) {
     switch (key.kind) {
-        case Key::Kind::Character:
+        case Key::Kind::Character: {
             // S7, as on a TI-84: an operator typed on an empty line goes on from Ans, which
             // appears at once, so the line shows what will be calculated: * gives "Ans*".
-            if (text_.empty() && expr::needs_ans(key.text)) insert("Ans");
+            // The store arrow takes two keys: > typed after a - that is alone on the line
+            // gives "Ans->" (step 9). A line with anything else in it, even a space, is
+            // left as it is.
+            const bool only_a_start = text_.empty() || (text_ == "-" && cursor_ == 1);
+            if (only_a_start && expr::needs_ans(text_ + key.text)) {
+                const std::size_t typed = cursor_;  // the - typed before, if there is one
+                cursor_ = 0;
+                insert("Ans");
+                cursor_ += typed;
+            }
             insert(key.text);
             break;
+        }
         case Key::Kind::Tab:
             insert(" ");  // a space means the same between tokens (R2) and needs no tab stops
             break;

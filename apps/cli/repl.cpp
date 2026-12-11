@@ -29,16 +29,21 @@ constexpr std::string_view kHelp =
     "              root(x, n) is the n-th root of x; ln is to base e, log to base 10.\n"
     "              Angles are in radians or in degrees: see :mode below.\n"
     "  Constants:  pi  e\n"
+    "  Variables:  5->A stores 5 in A, and 1+2->A stores 3: -> ends the line.\n"
+    "              Then A can be used like a number, as in A^2; :vars lists them.\n"
+    "              A variable is one letter, A to Z or a to z (A and a differ), not e.\n"
     "  Ans:        the last result, or 0 if there is none yet.\n"
-    "              A line that starts with + * / or ^ goes on from it: *2 is Ans*2\n"
-    "              (in a terminal, Ans appears as soon as the operator is typed).\n"
-    "              -2 is still minus 2.\n"
+    "              A line that starts with + * / ^ or -> goes on from it: *2 is Ans*2,\n"
+    "              and ->A stores the last result in A. In a terminal, Ans appears as\n"
+    "              soon as the operator is typed. -2 is still minus 2.\n"
     "  Names are case-sensitive: pi, not PI. Write every multiplication with *, for\n"
     "  example 2*(3+4) and 2*pi.\n"
-    "Successful calculations are saved, and restored when the program starts again.\n"
+    "Successful calculations and the variables are saved, and restored when the\n"
+    "program starts again.\n"
     "Only one calc program at a time can save to a session file; others only calculate.\n"
     "Commands:\n"
     "  :history  list the calculations, oldest first\n"
+    "  :vars     list the variables and their values\n"
     "  :mode     show the angle mode; :mode rad and :mode deg change it, and it is saved\n"
     "  :help     show this help\n"
     "  :quit     exit (:q and the end of the input, Ctrl-D, also exit)\n"
@@ -73,6 +78,16 @@ std::string_view trim(std::string_view text) {
 // "1 calculation", "2 calculations"
 std::string calculations(std::size_t count) {
     return std::format("{} calculation{}", count, count == 1 ? "" : "s");
+}
+
+// "3 calculations and 2 variables"; without variables "3 calculations", and without
+// calculations "2 variables".
+std::string calculations_and_variables(std::size_t calculation_count, std::size_t variable_count) {
+    if (variable_count == 0) return calculations(calculation_count);
+    const std::string variables =
+        std::format("{} variable{}", variable_count, variable_count == 1 ? "" : "s");
+    if (calculation_count == 0) return variables;
+    return calculations(calculation_count) + " and " + variables;
 }
 
 // "RAD", "DEG": the angle mode as a TI-84 shows it in its status bar, shortened.
@@ -128,10 +143,18 @@ void print_session_status(std::ostream& out, const session::Session& session,
             "  :recover  to keep the {} from the file that passed the checks, plus this run's\n"
             "  :reset    to keep only this run's calculations\n"
             "Both first rename the file to '{}.damaged-N' (the first unused N), so it is kept.\n",
-            file, session.problem(), calculations(session.recoverable_count()), file);
-    } else if (session.restored_count() > 0) {
-        out << std::format("Restored {} from '{}' (:history lists them).\n",
-                           calculations(session.restored_count()), file);
+            file, session.problem(),
+            calculations_and_variables(session.recoverable_count(),
+                                       session.recoverable_variable_count()),
+            file);
+    } else if (session.restored_count() > 0 || !session.variables().empty()) {
+        const bool both = session.restored_count() > 0 && !session.variables().empty();
+        out << std::format(
+            "Restored {} from '{}' ({}).\n",
+            calculations_and_variables(session.restored_count(), session.variables().size()), file,
+            both                           ? ":history and :vars list them"
+            : session.restored_count() > 0 ? ":history lists them"
+                                           : ":vars lists them");
     } else if (!session.read_only()) {
         out << std::format("Calculations will be saved in '{}'.\n", file);
     }
@@ -168,6 +191,17 @@ void print_unsaved(std::ostream& out, const session::Session& session, std::stri
     } else {
         out << std::format("Not saved: {} from this run, because saving to '{}' failed.\n", count,
                            file);
+    }
+}
+
+// :vars lists the variables that have a value (R11), A to Z, then a to z.
+void print_variables(std::ostream& out, const session::Session& session) {
+    if (session.variables().empty()) {
+        out << "No variables yet. Store a value with ->, as in 5->A.\n";
+        return;
+    }
+    for (const auto& [name, value] : session.variables()) {
+        out << std::format("{} = {}\n", name, expr::format_for_display(value));
     }
 }
 
@@ -211,9 +245,11 @@ void recover_or_reset(std::ostream& out, session::Session& session, std::string_
         out << std::format("Error: {} did not work: {}.\n", command, backup.error());
         return;
     }
-    out << std::format("The damaged file is now '{}'.\nSaved {} in '{}'; saving is on again.\n",
-                       display_path(*backup, home), calculations(session.history().size()),
-                       display_path(session.path(), home));
+    out << std::format(
+        "The damaged file is now '{}'.\nSaved {} in '{}'; saving is on again.\n",
+        display_path(*backup, home),
+        calculations_and_variables(session.history().size(), session.variables().size()),
+        display_path(session.path(), home));
 }
 
 // :mode shows the angle mode; :mode rad and :mode deg change it.
@@ -252,6 +288,8 @@ bool run_command(std::ostream& out, session::Session& session, std::string_view 
         out << kHelp;
     } else if (command == ":history") {
         print_history(out, session);
+    } else if (command == ":vars") {
+        print_variables(out, session);
     } else if (command == ":recover" || command == ":reset") {
         recover_or_reset(out, session, command, home);
     } else {

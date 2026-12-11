@@ -232,6 +232,32 @@ TEST_CASE("Line editing: an operator typed on an empty line comes after Ans (S7)
     CHECK(editor.text() == "Ans/4*");
 }
 
+TEST_CASE("Line editing: -> typed on an empty line comes after Ans (step 9)") {
+    LineEditor editor;
+    press(editor, "-");
+    CHECK(editor.text() == "-");  // it may still start a negative number (S2)
+    press(editor, ">");
+    CHECK(editor.text() == "Ans->");
+    CHECK(editor.cursor() == 5);
+    press(editor, "A");
+    CHECK(editor.text() == "Ans->A");
+    // Only right after a - that is alone on the line, with the cursor after it.
+    for (const std::string& keys :
+         std::vector<std::string>{"-2->A", "--", " ->", "-" + kHome + ">"}) {
+        editor.new_line();
+        press(editor, keys);
+        CHECK(editor.text().find("Ans") == std::string::npos);
+    }
+    CHECK(editor.text() == ">-");  // the last one: > went before the -
+    // Once everything else is deleted, it works again.
+    editor.new_line();
+    press(editor, "-2" + kBackspace + ">");
+    CHECK(editor.text() == "Ans->");
+    // Enter gives the line as it is shown.
+    CHECK(press(editor, "B\r") == Outcome::Done);
+    CHECK(editor.line().text == "Ans->B");
+}
+
 TEST_CASE("Line editing: moving and deleting never split a character") {
     LineEditor editor;
     press(editor, "2*π（");  // 2, *, π (2 bytes), （ (3 bytes)

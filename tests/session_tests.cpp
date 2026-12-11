@@ -22,6 +22,7 @@
 
 using namespace calc::session;
 using calc::expr::AngleMode;
+using calc::expr::Variables;
 using calc::testing::read_file;
 using calc::testing::TempDir;
 using calc::testing::write_file;
@@ -58,6 +59,11 @@ struct DamageCase {
     std::size_t good_entries;  // entries on lines that still pass their own checks
 };
 
+// Whether `text` has `whole_line` as one of its lines (with its line break).
+bool contains_line(std::string_view text, std::string_view whole_line) {
+    return text.find(whole_line) != std::string_view::npos;
+}
+
 void check_damage(const std::vector<DamageCase>& cases) {
     for (const DamageCase& c : cases) {
         INFO("text: " << c.text);
@@ -79,11 +85,12 @@ TEST_CASE("CRC-32: the published check values") {
 
 TEST_CASE("Session file: the format") {
     const std::vector<Entry> two = {{"1+2*3", 7}, {"(1+2)*3", 9}};
-    CHECK(to_text(two, AngleMode::Radians) == kTwoEntries);
-    CHECK(to_text({}, AngleMode::Radians) == "calc-session 2\nend 0\n");
+    CHECK(to_text(two, AngleMode::Radians, {}) == kTwoEntries);
+    CHECK(to_text({}, AngleMode::Radians, {}) == "calc-session 2\nend 0\n");
     // A checksum always has 8 digits, with zeros in front when needed.
     const std::vector<Entry> one = {{"4+4", 8}};
-    CHECK(to_text(one, AngleMode::Radians) == "calc-session 2\nentry\t8\t4+4\t0010870c\nend 1\n");
+    CHECK(to_text(one, AngleMode::Radians, {}) ==
+          "calc-session 2\nentry\t8\t4+4\t0010870c\nend 1\n");
 
     const Parsed parsed = parse_text(kTwoEntries);
     CHECK_FALSE(parsed.problem.has_value());
@@ -99,7 +106,7 @@ TEST_CASE("Session file: results are read back exactly") {
         {"1e-300/1e10", 1e-300 / 1e10},  // a subnormal result (rule N5)
         {"2 *\t3", 6},                   // a tab inside the expression
     };
-    const std::string text = to_text(entries, AngleMode::Radians);
+    const std::string text = to_text(entries, AngleMode::Radians, {});
     CHECK(text.starts_with("calc-session 2\nentry\t0.30000000000000004\t0.1+0.2\t"));
     const Parsed parsed = parse_text(text);
     CHECK_FALSE(parsed.problem.has_value());
@@ -121,12 +128,13 @@ TEST_CASE("Session file: version 2 does not calculate again") {
 TEST_CASE("Session file: the angle mode line, written only for degrees") {
     const std::vector<Entry> one = {{"sin(30)", 0.5}};
     // Radians, the default, writes the file as before the angle mode existed.
-    CHECK(to_text(one, AngleMode::Radians) ==
+    CHECK(to_text(one, AngleMode::Radians, {}) ==
           "calc-session 2\nentry\t0.5\tsin(30)\t78bf7c8f\nend 1\n");
-    const std::string degrees = to_text(one, AngleMode::Degrees);
+    const std::string degrees = to_text(one, AngleMode::Degrees, {});
     CHECK(degrees ==
           "calc-session 2\nmode\tangle\tdeg\t22dbea6f\nentry\t0.5\tsin(30)\t78bf7c8f\nend 2\n");
-    CHECK(to_text({}, AngleMode::Degrees) == "calc-session 2\nmode\tangle\tdeg\t22dbea6f\nend 1\n");
+    CHECK(to_text({}, AngleMode::Degrees, {}) ==
+          "calc-session 2\nmode\tangle\tdeg\t22dbea6f\nend 1\n");
 
     Parsed parsed = parse_text(degrees);
     CHECK_FALSE(parsed.problem.has_value());
@@ -141,6 +149,53 @@ TEST_CASE("Session file: the angle mode line, written only for degrees") {
     CHECK_FALSE(parsed.problem.has_value());
     CHECK(parsed.angle_mode == AngleMode::Radians);
     CHECK(parsed.entries.size() == 1);
+}
+
+TEST_CASE("Session file: a var line for each variable that has a value") {
+    const std::vector<Entry> one = {{"5->A", 5}};
+    const Variables variables = {{'b', 0.5}, {'A', 5}};
+    const std::string text = to_text(one, AngleMode::Radians, variables);
+    // A to Z, then a to z, before the entries.
+    CHECK(text == "calc-session 2\n" + line("var\tA\t5") + line("var\tb\t0.5") +
+                      line("entry\t5\t5->A") + "end 3\n");
+    CHECK(line("var\tA\t7") == "var\tA\t7\t3741e304\n");  // the example in session_file.hpp
+    Parsed parsed = parse_text(text);
+    CHECK_FALSE(parsed.problem.has_value());
+    CHECK(parsed.variables == variables);
+    CHECK(parsed.entries == one);
+    // Values are read back exactly, and var lines may come anywhere between the first line
+    // and the last.
+    const Variables third = {{'x', 1.0 / 3}};
+    CHECK(parse_text(to_text({}, AngleMode::Degrees, third)).variables == third);
+    parsed =
+        parse_text("calc-session 2\n" + line("entry\t7\t1+2*3") + line("var\tx\t-2") + "end 2\n");
+    CHECK_FALSE(parsed.problem.has_value());
+    CHECK(parsed.variables == Variables{{'x', -2}});
+    // No variables: no var lines, so the file is as before variables existed.
+    CHECK(to_text(one, AngleMode::Radians, {}) ==
+          "calc-session 2\n" + line("entry\t5\t5->A") + "end 1\n");
+    CHECK(parse_text(kTwoEntries).variables.empty());
+}
+
+TEST_CASE("Session file: a wrong var line is damage, and the good ones are kept") {
+    const std::string a = line("var\tA\t5");
+    check_damage({
+        {"calc-session 2\n" + line("var\te\t5") + "end 1\n", "line 2: 'e' cannot be a variable", 0},
+        {"calc-session 2\n" + line("var\tAB\t5") + "end 1\n", "line 2: 'AB' cannot be a variable",
+         0},
+        {"calc-session 2\n" + line("var\t1\t5") + "end 1\n", "line 2: '1' cannot be a variable", 0},
+        {"calc-session 2\n" + line("var\tA") + "end 1\n",
+         "line 2: there is no tab between the variable and its value", 0},
+        {"calc-session 2\n" + line("var\tA\tfive") + "end 1\n",
+         "line 2: the value is not a valid number", 0},
+        {"calc-session 2\n" + a + line("var\tA\t6") + "end 2\n",
+         "line 3: the variable A is given twice", 0},
+    });
+    // For :recover: every var line that passes its own checks, the first one for a letter.
+    const Parsed parsed = parse_text("calc-session 2\n" + a + "var\tB\t2\t00000000\n" +
+                                     line("var\tA\t6") + line("var\tc\t3") + "end 4\n");
+    CHECK(parsed.problem == "line 3: the checksum does not match");
+    CHECK(parsed.variables == Variables{{'A', 5}, {'c', 3}});
 }
 
 TEST_CASE("Session file: a wrong mode line is damage, but a good one is still used") {
@@ -212,7 +267,9 @@ TEST_CASE("Session file: every kind of damage is found") {
         {"calc-session 2\nentry\t7\t1+2*3\nend 1\n", "line 2: the checksum does not match", 0},
         {"calc-session 2\nentry 7 1+2*3 742e6575\nend 1\n", "line 2: there is no checksum", 0},
         // The checksum matches, but calc never writes such a line.
-        {"calc-session 2\n" + line("var\tA\t5") + "end 1\n", "line 2: unknown line type 'var'", 0},
+        // (Functions come in step 15 of docs/05-development-plan.md.)
+        {"calc-session 2\n" + line("func\tY1\tx^2") + "end 1\n", "line 2: unknown line type 'func'",
+         0},
         {"calc-session 2\n" + line("entry") + "end 1\n",
          "line 2: there is no tab between the result and the expression", 0},
         {"calc-session 2\n" + line("entry\t7 1+2*3") + "end 1\n",
@@ -607,6 +664,82 @@ TEST_CASE("Session: while the file is damaged, Ans starts again from this run") 
     CHECK(recovered.ans() == 0);
     REQUIRE(recovered.recover().has_value());
     CHECK(recovered.ans() == 7);
+}
+
+TEST_CASE("Session: -> stores a variable, which later lines can use (S8, R11)") {
+    TempDir dir;
+    const fs::path file = dir.path() / "session.txt";
+    {
+        Session session = Session::open(file);
+        CHECK(session.variables().empty());
+        const Calculation stored = session.calculate("5->A");
+        CHECK(stored.input == "5->A");
+        CHECK(stored.value == 5);
+        CHECK(session.variables() == Variables{{'A', 5}});
+        CHECK(session.ans() == 5);  // a store is a calculation like any other
+        CHECK(session.calculate("A^2").value == 25);
+        CHECK(session.calculate("A+1->A").value == 6);  // the old value, then the new one
+        CHECK(session.variables() == Variables{{'A', 6}});
+
+        // An error changes nothing: no variable, no history, no Ans (U9.2).
+        const std::vector<Entry> before = session.history();
+        CHECK_FALSE(session.calculate("1/0->A").value.has_value());
+        CHECK_FALSE(session.calculate("1/0->B").value.has_value());
+        CHECK_FALSE(session.calculate("3->pi").value.has_value());
+        CHECK_FALSE(session.calculate("C").value.has_value());
+        CHECK(session.variables() == Variables{{'A', 6}});
+        CHECK(session.history() == before);
+        CHECK(session.ans() == 6);
+
+        // A line that starts with -> stores Ans (S7, A1 of step 9).
+        const Calculation from_ans = session.calculate("->b");
+        CHECK(from_ans.input == "Ans->b");
+        CHECK(from_ans.value == 6);
+        CHECK(session.variables() == Variables{{'A', 6}, {'b', 6}});
+        CHECK(session.history().back() == Entry{"Ans->b", 6});
+    }
+    // The variables are saved, and come back after a restart (U9.3).
+    CHECK(contains_line(read_file(file), line("var\tA\t6")));
+    Session restarted = Session::open(file);
+    CHECK(restarted.variables() == Variables{{'A', 6}, {'b', 6}});
+    CHECK(restarted.calculate("A*b").value == 36);
+}
+
+TEST_CASE("Session: a variable keeps every bit of its value, also after a restart") {
+    TempDir dir;
+    const fs::path file = dir.path() / "session.txt";
+    REQUIRE(Session::open(file).calculate("1/3->A").value == 1.0 / 3);
+    Session restarted = Session::open(file);
+    CHECK(restarted.variables().at('A') == 1.0 / 3);
+    CHECK(restarted.calculate("A*3").value == 1);  // 0.3333333333*3 would not be 1
+}
+
+TEST_CASE("Session: while the file is damaged, its variables wait for :recover") {
+    // A = 5 and B = 2, then an entry line with a wrong checksum.
+    const std::string text = "calc-session 2\n" + line("var\tA\t5") + line("var\tB\t2") +
+                             line("entry\t5\t5->A") + "entry\t2\t2->B\t00000000\n" + "end 4\n";
+    TempDir dir;
+    const fs::path file = dir.path() / "session.txt";
+    write_file(file, text);
+    Session session = Session::open(file);
+    REQUIRE(session.damaged());
+    CHECK(session.variables().empty());  // like the history: only this run's until :recover
+    CHECK(session.recoverable_variable_count() == 2);
+    CHECK_FALSE(session.calculate("A").value.has_value());
+    REQUIRE(session.calculate("7->B").value == 7);
+    REQUIRE(session.recover().has_value());
+    // The file's variables, but B has this run's value.
+    CHECK(session.variables() == Variables{{'A', 5}, {'B', 7}});
+    CHECK(Session::open(file).variables() == session.variables());
+
+    // :reset keeps only this run's variables.
+    TempDir other;
+    write_file(other.path() / "session.txt", text);
+    Session reset = Session::open(other.path() / "session.txt");
+    REQUIRE(reset.calculate("1->c").value == 1);
+    REQUIRE(reset.reset().has_value());
+    CHECK(reset.variables() == Variables{{'c', 1}});
+    CHECK(Session::open(other.path() / "session.txt").variables() == Variables{{'c', 1}});
 }
 
 TEST_CASE("Session: a temporary file left over from a crash does not matter") {

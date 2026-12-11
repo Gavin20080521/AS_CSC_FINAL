@@ -133,6 +133,11 @@ Result<std::vector<Token>> tokenize(std::string_view input) {
             pos += length;
             continue;
         }
+        if (input.substr(pos).starts_with(kStoreArrow)) {  // S8: before - is taken as minus
+            tokens.push_back(Token{TokenKind::Store, {pos, pos + kStoreArrow.size()}});
+            pos += kStoreArrow.size();
+            continue;
+        }
         if (const std::optional<TokenKind> kind = operator_kind(c)) {
             tokens.push_back(Token{*kind, {pos, pos + 1}});
             ++pos;
@@ -152,6 +157,12 @@ Result<std::vector<Token>> tokenize(std::string_view input) {
             return fail(ErrorKind::Syntax,
                         std::format("Unexpected control character (code {})",
                                     static_cast<int>(static_cast<unsigned char>(c))),
+                        {pos, end});
+        }
+        if (c == '>') {  // such as "5- >A": the arrow is one token, so - and > go together
+            return fail(ErrorKind::Syntax,
+                        "Unexpected character '>' (to store a value, write -> with no space, "
+                        "as in 5->A)",
                         {pos, end});
         }
         return fail(ErrorKind::Syntax, std::format("Unexpected character '{}'", c), {pos, end});

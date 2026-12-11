@@ -1,6 +1,7 @@
 # calc_expr: lexer, parser, syntax tree, evaluator, the built-in functions and constants
 # (trig.cpp: sin, cos, tan and their inverses in radians or degrees), Ans in front of a line
-# that starts with an operator (ans.cpp), and number <-> text conversions.
+# that starts with an operator (ans.cpp), the names that variables can have (variables.cpp),
+# and number <-> text conversions.
 # Depends only on the C++ standard library.
 add_library(calc_expr STATIC
     src/ans.cpp
@@ -12,6 +13,7 @@ add_library(calc_expr STATIC
     src/number.cpp
     src/parser.cpp
     src/trig.cpp
+    src/variables.cpp
 )
 target_include_directories(calc_expr PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_features(calc_expr PUBLIC cxx_std_23)

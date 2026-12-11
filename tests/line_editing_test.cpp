@@ -1,6 +1,6 @@
 // Runs the real calc in a pseudo-terminal and presses keys, as a person would in a terminal
-// window, to check line editing (docs/05-development-plan.md, step 4: U4.1 to U4.6, and
-// step 8: Ans in front of an operator typed on an empty line). A
+// window, to check line editing (docs/05-development-plan.md, step 4: U4.1 to U4.6; step 8:
+// Ans in front of an operator typed on an empty line; step 9: the same for ->). A
 // pseudo-terminal is what a terminal window gives a program, so calc sees a terminal and
 // turns line editing on. What calc writes goes into a model of an 80 x 24 screen
 // (screen.hpp); each check waits at most 10 seconds for the screen to show what it should.
@@ -13,6 +13,7 @@
 //   Run 7: U4.6, input from a pipe
 //   Run 8: output to a file
 //   Run 9: Ans appears as soon as an operator is typed on an empty line (S7)
+//   Run 10: U9.5, Ans appears as soon as -> is typed on an empty line
 //
 // Usage: line_editing_test <calc program> <scratch folder (deleted and created again)>
 // calc runs with HOME set to a folder inside the scratch folder, so the real session file
@@ -473,6 +474,29 @@ void run_ans(const fs::path& calc, const fs::path& home) {
     check_settings_restored(t, "afterwards the terminal settings are as before");
 }
 
+void run_store_ans(const fs::path& calc, const fs::path& home) {
+    std::cout << "Run 10: U9.5, -> typed on an empty line comes after Ans\n";
+    Terminal t({calc.string()}, home, "xterm");
+    expect(t, line_is(t, "", 0), "calc starts and shows the prompt");
+    t.type("3*4\r");
+    expect(t, shows_then_prompt(t, "= 12"), "3*4 gives = 12");
+    t.type("-");
+    expect(t, line_is(t, "-", 1), "- on the empty line stays -: it may start a negative number");
+    t.type(">");
+    expect(t, line_is(t, "Ans->", 5), "> right after it shows Ans-> at once");
+    t.type("A\r");
+    expect(t, shows_then_prompt(t, "= 12"), "Ans->A stores 12 and shows = 12");
+    t.type("A+1\r");
+    expect(t, shows_then_prompt(t, "= 13"), "A is 12 now: A+1 gives = 13");
+    t.type(kUp + kUp);
+    expect(t, line_is(t, "Ans->A", 6), "Up twice brings back Ans->A, as it was shown");
+    t.type(kCtrlC);
+    expect(t, line_is(t, "", 0), "Ctrl-C drops the recalled line");
+    t.type(":quit\r");
+    check(exited_normally(t.wait_exit()), ":quit ends calc normally");
+    check_settings_restored(t, "afterwards the terminal settings are as before");
+}
+
 void run_pipe(const fs::path& calc, const fs::path& home) {
     std::cout << "Run 7: U4.6, input from a pipe and output to the terminal\n";
     Terminal t({"/bin/sh", "-c", std::format("printf '1+1\\n' | {}", quote(calc))}, home, "xterm");
@@ -511,7 +535,7 @@ int main(int argc, char* argv[]) {
     const fs::path scratch = fs::absolute(argv[2]);
     fs::remove_all(scratch);
     for (const char* folder :
-         {"home", "home-paste", "home-dumb", "home-pipe", "home-file", "home-ans"}) {
+         {"home", "home-paste", "home-dumb", "home-pipe", "home-file", "home-ans", "home-store"}) {
         fs::create_directories(scratch / folder);
     }
 
@@ -524,6 +548,7 @@ int main(int argc, char* argv[]) {
     run_pipe(calc, scratch / "home-pipe");
     run_output_to_file(calc, scratch / "home-file", scratch / "out.txt");
     run_ans(calc, scratch / "home-ans");
+    run_store_ans(calc, scratch / "home-store");
 
     if (failures == 0) {
         std::cout << "All checks passed.\n";

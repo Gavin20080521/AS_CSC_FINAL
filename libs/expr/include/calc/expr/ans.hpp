@@ -6,12 +6,13 @@
 namespace calc::expr {
 
 // Rule S7 in docs/01-requirements.md: a line that starts with one of these operators means
-// Ans followed by the line, as on a TI-84, so "*2" is "Ans*2". A minus sign is not one of
-// them: "-2" is a negative number (S2).
+// Ans followed by the line, as on a TI-84, so "*2" is "Ans*2". So does a line that starts
+// with the store arrow -> (step 9): "->A" is "Ans->A", which stores the last result. A minus
+// sign on its own is not one of them: "-2" is a negative number (S2).
 inline constexpr std::string_view kOperatorsAfterAns = "+*/^";
 
-// True if the first character of `line` that is not a space or a tab is one of
-// kOperatorsAfterAns.
+// True if `line`, after any spaces or tabs at its start, starts with one of
+// kOperatorsAfterAns or with "->".
 bool needs_ans(std::string_view line);
 
 // "Ans" followed by `line` if needs_ans(line), and `line` itself otherwise. The Ans counts

@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "calc/expr/trig.hpp"
+#include "calc/expr/variables.hpp"
 
 namespace calc::session {
 
@@ -28,22 +29,26 @@ inline constexpr std::uintmax_t kMaxFileSize = 1 << 20;  // 1 MiB; a larger file
 // The text of a session file, version 2 (decision D14 in docs/02-architecture.md). For
 // example, with <TAB> for a tab:
 //
-//   calc-session 2                         format name and version
-//   mode<TAB>angle<TAB>deg<TAB>22dbea6f    the angle mode, only when it is degrees
-//   entry<TAB>7<TAB>1+2*3<TAB>742e6575     one line per entry: its type, the exact result,
-//   entry<TAB>9<TAB>(1+2)*3<TAB>8fd75cdc   the expression, and a checksum
-//   end 3                                  the number of lines between the first and this
-//                                          one, so that a file that was cut short is noticed
+//   calc-session 2                           format name and version
+//   mode<TAB>angle<TAB>deg<TAB>22dbea6f      the angle mode, only when it is degrees
+//   var<TAB>A<TAB>7<TAB>3741e304             one line per variable: its letter and value
+//   entry<TAB>7<TAB>1+2*3->A<TAB>19ac5e38    one line per entry: its type, the exact result,
+//   entry<TAB>9<TAB>(1+2)*3<TAB>8fd75cdc     the expression, and a checksum
+//   end 4                                    the number of lines between the first and this
+//                                            one, so that a file that was cut short is noticed
 //
-// Each line between the first and the last starts with its type ("mode" or "entry") and
-// ends with a tab and its checksum: the CRC-32 of everything before that tab, as 8
-// lowercase hexadecimal digits. Every line ends with '\n'. Results are written by
-// expr::format_exact, so reading them back gives exactly the same double.
+// Each line between the first and the last starts with its type ("mode", "var" or "entry")
+// and ends with a tab and its checksum: the CRC-32 of everything before that tab, as 8
+// lowercase hexadecimal digits. Every line ends with '\n'. Results and the values of
+// variables are written by expr::format_exact, so reading them back gives exactly the same
+// double.
 //
 // The mode line is left out when the angle mode is radians, the default, so a file without
 // one is in radians. The file of someone who never uses degrees is then the same as before
-// the angle mode existed, and older versions of calc can still read it.
-std::string to_text(std::span<const Entry> entries, expr::AngleMode angle_mode);
+// the angle mode existed, and older versions of calc can still read it. The same goes for
+// variables: there is a var line only for a variable that has a value, A to Z, then a to z.
+std::string to_text(std::span<const Entry> entries, expr::AngleMode angle_mode,
+                    const expr::Variables& variables);
 
 // The result of checking the text of a session file.
 struct Parsed {
@@ -54,6 +59,9 @@ struct Parsed {
     // is none. Set even when the text is not valid, so that a file damaged elsewhere does
     // not switch calc to radians without the user noticing.
     expr::AngleMode angle_mode = expr::AngleMode::Radians;
+    // Like `entries`: if the text is valid, all its variables; if not, the ones on var lines
+    // that passed their own checks (the first line for each letter).
+    expr::Variables variables;
     // The first problem found, such as "line 3: the checksum does not match". Nothing if
     // the whole text is valid.
     std::optional<std::string> problem;
@@ -63,9 +71,9 @@ struct Parsed {
 // lines, and each line on its own. Any problem makes the whole text invalid.
 //
 // Version 2: a line passes if its checksum matches, its type is known, and its fields are
-// valid. A second mode line is a problem too. The expressions are not evaluated, so the
-// check does not depend on how calc calculates (which angle mode, which values of
-// variables).
+// valid. A second mode line, or a second var line for the same letter, is a problem too.
+// The expressions are not evaluated, so the check does not depend on how calc calculates
+// (which angle mode, which values of variables).
 //
 // Version 1 ("calc-session 1", from before 2026-12-08) is still read: its lines are
 // "<result><TAB><expression>" with no type and no checksum, and each expression is

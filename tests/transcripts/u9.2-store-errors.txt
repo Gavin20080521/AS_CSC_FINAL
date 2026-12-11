@@ -1,0 +1,69 @@
+# U9.2: what cannot be stored, and errors, which change nothing. pi, e, Ans and the
+# functions cannot be stored into. 1/0->A is a division by zero, so A keeps its value. A
+# letter without a value is an unknown name; if the same letter in the other case has a
+# value, the message suggests it (R7). -> comes at the end of the line, followed by one
+# letter, and - and > are written together.
+$ calc
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in '~/.local/share/calc/session.txt'.
+> 5->A
+= 5
+> 3->pi
+Error: Cannot store into pi: it is a constant
+  3->pi
+     ^^
+> 1/0->A
+Error: Division by zero
+  1/0->A
+    ^
+> A
+= 5
+> C
+Error: Unknown name 'C'
+  C
+  ^
+> a
+Error: Unknown name 'a' (names are case-sensitive: did you mean 'A'?)
+  a
+  ^
+> 3->e
+Error: Cannot store into e: it is a constant
+  3->e
+     ^
+> 3->Ans
+Error: Cannot store into Ans: it is always the last result
+  3->Ans
+     ^^^
+> 3->sqrt
+Error: Cannot store into sqrt: it is a function
+  3->sqrt
+     ^^^^
+> 5->
+Error: Missing a variable after '->', as in 5->A
+  5->
+     ^
+> 5->2
+Error: Only a variable can come after '->', as in 5->A
+  5->2
+     ^
+> 5->AB
+Error: Nothing can come after '->A': a variable is one letter, and it ends the line
+  5->AB
+      ^
+> 1->A+1
+Error: Nothing can come after '->A': a variable is one letter, and it ends the line
+  1->A+1
+      ^^
+> (1->A)
+Error: '->' can only come at the end of the line, as in (1+2)*3->A
+  (1->A)
+    ^^
+> 5- >A
+Error: Unexpected character '>' (to store a value, write -> with no space, as in 5->A)
+  5- >A
+     ^
+> :vars
+A = 5
+> :history
+  1. 5->A = 5
+  2. A = 5

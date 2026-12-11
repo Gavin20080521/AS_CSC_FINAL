@@ -3,10 +3,12 @@
 #include <expected>
 #include <format>
 #include <optional>
+#include <string>
 #include <utility>
 
 #include "calc/expr/evaluator.hpp"
 #include "calc/expr/number.hpp"
+#include "calc/expr/variables.hpp"
 #include "calc/session/crc32.hpp"
 
 namespace calc::session {
@@ -16,12 +18,15 @@ constexpr std::string_view kHeader = "calc-session 2";
 constexpr std::string_view kVersion1Header = "calc-session 1";
 constexpr std::string_view kEntryType = "entry";
 constexpr std::string_view kModeType = "mode";
+constexpr std::string_view kVariableType = "var";
 constexpr std::string_view kAngleSetting = "angle";  // the setting that a mode line sets
 
-// What one line between the first and the last holds: an entry, or the angle mode.
+// What one line between the first and the last holds: an entry, the angle mode, or a
+// variable and its value.
 struct Line {
     std::optional<Entry> entry{};
     std::optional<expr::AngleMode> angle_mode{};
+    std::optional<std::pair<char, double>> variable{};
 };
 
 // The checksum of a line: the CRC-32 of the text before it, as 8 lowercase hex digits.
@@ -54,6 +59,21 @@ std::expected<expr::AngleMode, std::string> parse_mode_fields(std::string_view f
     return std::unexpected(std::format("unknown angle mode '{}'", value));
 }
 
+// "A<TAB>7": the fields of a var line, a variable's letter and its exact value.
+std::expected<std::pair<char, double>, std::string> parse_variable_fields(std::string_view fields) {
+    const std::size_t tab = fields.find('\t');
+    if (tab == std::string_view::npos) {
+        return std::unexpected("there is no tab between the variable and its value");
+    }
+    const std::string_view name = fields.substr(0, tab);
+    if (!expr::is_variable_name(name)) {
+        return std::unexpected(std::format("'{}' cannot be a variable", name));
+    }
+    const std::optional<double> value = expr::parse_exact(fields.substr(tab + 1));
+    if (!value) return std::unexpected("the value is not a valid number");
+    return std::pair{name.front(), *value};
+}
+
 // Checks one line of version 2: "<type><TAB><fields><TAB><checksum>". The checksum is
 // checked first: if it matches, the line is exactly as calc wrote it, so a damaged type or
 // field shows up as a wrong checksum.
@@ -79,7 +99,13 @@ std::expected<Line, std::string> parse_line(std::string_view line) {
         if (!mode) return std::unexpected(mode.error());
         return Line{.angle_mode = *mode};
     }
-    // New kinds of lines (variables, functions) will be new types. Until this program
+    if (type == kVariableType) {
+        std::expected<std::pair<char, double>, std::string> variable =
+            parse_variable_fields(fields);
+        if (!variable) return std::unexpected(variable.error());
+        return Line{.variable = *variable};
+    }
+    // New kinds of lines (functions, other modes) will be new types. Until this program
     // knows a type, a line of that type makes the file damaged: skipping it would drop it
     // from the file at the next save.
     return std::unexpected(std::format("unknown line type '{}'", type));
@@ -89,23 +115,31 @@ std::expected<Line, std::string> parse_line(std::string_view line) {
 // expression is evaluated again. Version 1 files hold only + - * / and parentheses, whose
 // results later versions of calc never change (docs/03-roadmap.md: the meaning of an input
 // that works never changes), so this check stays valid. They do not depend on the angle
-// mode or Ans either: version 1 files have no trigonometric functions and no Ans, so a new
-// session's Context{} will do. No Ans is added in front either (S7): calc never saved a line
-// that starts with an operator before Ans existed.
+// mode, Ans or variables either: version 1 files have no trigonometric functions, no Ans and
+// no variables, so a new session's Context{} will do. No Ans is added in front either (S7):
+// calc never saved a line that starts with an operator before Ans existed. Nor did it store
+// anything, so a line with -> cannot be from a version 1 file.
 std::expected<Line, std::string> parse_version1_line(std::string_view line) {
     std::expected<Entry, std::string> entry = parse_entry_fields(line);
     if (!entry) return std::unexpected(entry.error());
-    const expr::Result<double> value = expr::evaluate_text(entry->input, expr::Context{});
-    if (!value) return std::unexpected("the expression is not valid: " + value.error().message);
+    const expr::Result<expr::LineValue> calculated =
+        expr::evaluate_line(entry->input, expr::Context{});
+    if (!calculated) {
+        return std::unexpected("the expression is not valid: " + calculated.error().message);
+    }
+    if (calculated->store_into) return std::unexpected("a version 1 file cannot store a value");
     // Exact comparison on purpose: the file stores the exact result, so a difference even
     // in the last bit means that the line was changed.
-    if (*value != entry->value) return std::unexpected("the result does not match the expression");
+    if (calculated->value != entry->value) {
+        return std::unexpected("the result does not match the expression");
+    }
     return Line{.entry = std::move(*entry)};
 }
 
 }  // namespace
 
-std::string to_text(std::span<const Entry> entries, expr::AngleMode angle_mode) {
+std::string to_text(std::span<const Entry> entries, expr::AngleMode angle_mode,
+                    const expr::Variables& variables) {
     std::string text{kHeader};
     text += '\n';
     std::size_t count = 0;  // the lines between the first line and the 'end' line
@@ -115,6 +149,9 @@ std::string to_text(std::span<const Entry> entries, expr::AngleMode angle_mode) 
     };
     if (angle_mode == expr::AngleMode::Degrees) {  // radians, the default, is left out
         add_line(std::format("{}\t{}\tdeg", kModeType, kAngleSetting));
+    }
+    for (const auto& [name, value] : variables) {  // A to Z, then a to z
+        add_line(std::format("{}\t{}\t{}", kVariableType, name, expr::format_exact(value)));
     }
     for (const Entry& entry : entries) {
         add_line(
@@ -172,6 +209,13 @@ Parsed parse_text(std::string_view text) {
             note(std::format("line {}: {}", line_number, line.error()));
         } else if (line->entry) {
             parsed.entries.push_back(std::move(*line->entry));
+        } else if (line->variable) {
+            const auto [name, value] = *line->variable;
+            if (parsed.variables.contains(name)) {  // keep the first one, for :recover
+                note(std::format("line {}: the variable {} is given twice", line_number, name));
+            } else {
+                parsed.variables[name] = value;
+            }
         } else if (has_angle_mode) {  // two different modes, or the same one twice
             note(std::format("line {}: the angle mode is given twice", line_number));
         } else {

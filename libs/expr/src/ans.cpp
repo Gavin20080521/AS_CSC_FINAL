@@ -1,10 +1,14 @@
 #include "calc/expr/ans.hpp"
 
+#include "calc/expr/lexer.hpp"
+
 namespace calc::expr {
 
 bool needs_ans(std::string_view line) {
     const std::size_t first = line.find_first_not_of(" \t");  // spaces may come first (R2)
-    return first != std::string_view::npos && kOperatorsAfterAns.contains(line[first]);
+    if (first == std::string_view::npos) return false;
+    const std::string_view rest = line.substr(first);
+    return kOperatorsAfterAns.contains(rest.front()) || rest.starts_with(kStoreArrow);
 }
 
 std::string with_ans(std::string_view line) {
