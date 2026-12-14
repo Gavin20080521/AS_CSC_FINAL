@@ -258,6 +258,21 @@ TEST_CASE("Line editing: -> typed on an empty line comes after Ans (step 9)") {
     CHECK(editor.line().text == "Ans->B");
 }
 
+TEST_CASE("Line editing: > typed on an empty line comes after Ans (step 11)") {
+    LineEditor editor;
+    press(editor, ">");
+    CHECK(editor.text() == "Ans>");
+    CHECK(editor.cursor() == 4);
+    press(editor, "Frac");
+    CHECK(editor.text() == "Ans>Frac");
+    CHECK(press(editor, "\r") == Outcome::Done);
+    CHECK(editor.line().text == "Ans>Frac");
+    // Later in the line, > is only itself.
+    editor.new_line();
+    press(editor, "0.75>Frac");
+    CHECK(editor.text() == "0.75>Frac");
+}
+
 TEST_CASE("Line editing: moving and deleting never split a character") {
     LineEditor editor;
     press(editor, "2*π（");  // 2, *, π (2 bytes), （ (3 bytes)

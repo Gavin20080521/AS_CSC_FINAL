@@ -231,7 +231,7 @@ Result<LineValue> evaluate_line(std::string_view input, const Context& context) 
     if (!statement) return std::unexpected(statement.error());
     Result<double> value = evaluate(*statement->expression, context);
     if (!value) return std::unexpected(value.error());
-    return LineValue{*value, statement->store_into};
+    return LineValue{*value, statement->store_into, statement->as_fraction};
 }
 
 }  // namespace calc::expr

@@ -24,6 +24,12 @@ Or all three as one command: `cmake --workflow --preset debug`.
 GitHub Actions runs the same tests on every push: on Ubuntu and macOS, and on Ubuntu also
 with AddressSanitizer and UBSan.
 
+The tests must run with the computer awake. If it sleeps while they run (for example, when
+the lid of a laptop is closed), a test that waits for calc can fail: its time limit goes on
+counting during sleep. This happened to `line_editing` twice on 2026-12-12; the sleep log
+(`pmset -g log`) showed sleeps that started when those runs did and lasted as long. Run the
+tests again with the computer awake.
+
 ### Transcript tests
 
 A transcript test is a text file in `tests/transcripts/` that shows a few commands and
@@ -129,6 +135,9 @@ are marked 自动 (UN.1, UN.2, ... for step N):
 | U10.1 | The display modes: in SCI, `1234.5678` is `1.2345678e3`; in ENG, `12345` is `12.345e3`; in NORMAL FIX 2, `1/3` and `2/3` are `0.33` and `0.67`. Each `:mode` change shows 12345.678 in the new mode. Also: an exact half rounds away from zero on the shortest decimal (choice A1: in FIX 2 `1.005` is `1.01` and `0.125` is `0.13`; in FIX 0 `2.5` is `3` and `-2.5` is `-3`), rounding up can add a digit (`99.996` is `100.00`), `-0.001` is `0.00` with no sign, NORMAL changes to scientific notation below 0.0001 (`0.00002` is `2.00e-5`), FIX 9 shows at most 10 digits, zero is `0.000000000` in SCI FIX 9 and `0` in FLOAT, `:mode` lists both modes, and `:mode fix 10` and `:mode SCI` are errors | [u10.1-display-modes.txt](../tests/transcripts/u10.1-display-modes.txt); the unit tests in [display_tests.cpp](../tests/display_tests.cpp) also check 24 numbers in 8 modes, carries in ENG, the limits of NORMAL, `DBL_MAX` and subnormal numbers, and compare FLOAT (200,000 fixed random numbers) and FIX 2 (100,000) with `printf`: they agree except where A1 means to differ |
 | U10.3 | The display mode changes only what is shown: in FIX 2, `:history` and `:vars` show 2 decimals and `Ans*3` after `2/3` is `2.00`; back in FLOAT, `:history` shows `0.3333333333` again and `Ans*3` as `2`; in ENG, `:history` shows `333.3333333e-3`; the session file keeps every digit | [u10.3-history-in-modes.txt](../tests/transcripts/u10.3-history-in-modes.txt); the unit tests also check that `Session` calculates with the exact value in every mode |
 | U10.4 | The display mode is saved at once and restored: after `:mode sci`, a restart says `Display mode: SCI FLOAT`, and `:mode` shows SCI. The file gets a `notation` and a `decimals` line after the angle line, only when they are not NORMAL and FLOAT, so going back to NORMAL FLOAT and RAD leaves the file as it would be without the modes | [u10.4-display-mode-saved.txt](../tests/transcripts/u10.4-display-mode-saved.txt); the unit tests also check every kind of wrong `notation` or `decimals` line, that a damaged file keeps its display mode, and that a display mode that could not be saved is reported at the end |
+| U11.1 | Fractions: `0.75 >Frac`, `1/3+1/6 >Frac`, `0.1+0.2 >Frac`, `-1.25 >Frac` and `2 >Frac` give `3/4`, `1/2`, `3/10`, `-5/4` and `2`. Also: `>Frac` alone on a line shows `Ans` as a fraction, `1/3->A>Frac` stores the number in A and shows `1/3`, a fraction looks the same in FIX 2 while `pi >Frac` there is `3.14`, `:history` shows the lines that end with `>Frac` as fractions, and `0.75>frac` (which suggests `>Frac`), `0.75> Frac`, `(0.75>Frac)` and `0.75>Frac->A` are errors with the right mark | [u11.1-fractions.txt](../tests/transcripts/u11.1-fractions.txt); the unit tests in [fraction_tests.cpp](../tests/fraction_tests.cpp) also compare the search with trying every denominator from 1 to 9999 (on about 9,000 values), check that 100,000 random fractions a few rounding errors away are all found, and check signs, whole numbers and lowest terms; [expr_tests.cpp](../tests/expr_tests.cpp) checks where `>Frac` can and cannot be written; the `line_editing` test (run 11) checks that `>` typed on an empty line in a terminal shows `Ans>` at once |
+| U11.2 | calc's part: the limits of choices A1 and B1. `1/97 >Frac`, `1/997 >Frac` and `1/9973 >Frac` are fractions, `1/10007 >Frac` is `9.993004897e-5` and `pi >Frac` is `3.141592654`. Also: `1/9999` is a fraction but `1/10000` shows `0.0001`, `0.1234` is `617/5000`, `999999` is a whole number with 6 digits but `1000000/3` shows `333333.3333`, and `sqrt(2)`, `pi*86` and `1/3+100-100` show decimals | [u11.2-fraction-limits.txt](../tests/transcripts/u11.2-fraction-limits.txt); the unit tests also check each limit from both sides, results 0.9e-14 and 1.1e-14 of their size away from a fraction, the largest and smallest doubles, infinity and NaN |
+| U11.3 | `>Frac` changes only how a result is shown: after `0.75 >Frac`, `Ans*4` is 3; the session file keeps the line with `>Frac` and the number 0.75, in the same format as before step 11; after a restart, `:history` shows `3/4` again | [u11.3-ans-keeps-number.txt](../tests/transcripts/u11.3-ans-keeps-number.txt); the unit tests also check that `Session` marks only that calculation, that an error is not marked, and that `->A>Frac` stores the number |
 
 How the default session file is found is also checked without transcripts: `XDG_DATA_HOME`,
 a missing `HOME`, and a folder that cannot be created are in the `cli_smoke` test
@@ -138,7 +147,7 @@ folder as `~` are in the unit tests ([session_path_tests.cpp](../tests/session_p
 Line editing is also checked without a terminal: the unit tests in
 [line_editor_tests.cpp](../tests/line_editor_tests.cpp) send the bytes of keys to the editor and
 check the line, the cursor, and what a terminal would show, using a model of a terminal screen
-([screen.hpp](../tests/screen.hpp)). Besides U4.1–U4.6, U8.5 and U9.5, the `line_editing` test checks a paste
+([screen.hpp](../tests/screen.hpp)). Besides U4.1–U4.6, U8.5, U9.5 and the `>` of U11.1, the `line_editing` test checks a paste
 of 70 lines, that the terminal's settings are restored when calc is ended by SIGTERM or SIGHUP,
 and that there is no line editing with `TERM=dumb` or with the output going to a file.
 
@@ -257,6 +266,14 @@ Optional, like every TI-84 comparison since 2026-12-10; calc's side of it is aut
 | U10.2 | Whether a TI-84 shows the same digits as calc in each display mode, and how it rounds a half | A TI-84 Plus CE or the TIHub online emulator; write down which. On the MODE screen, REAL is selected; note whether MATHPRINT or CLASSIC is selected, and which of NORMAL / SCI / ENG and FLOAT / 0–9 are selected at the start | The keys are from memory and have not been checked; if a key does something else, write down what it did. To change a mode, press MODE, move to the item (NORMAL, SCI or ENG on the line that has them; FLOAT or a digit 0–9 on the line below it), press ENTER, then 2nd and MODE (QUIT). On the home screen, enter each of these and press ENTER: (1) In SCI and FLOAT: `1234.5678`. (2) In ENG: `12345`. (3) In NORMAL and 2: `1/3`, `2/3` and `1.005`. (4) In NORMAL and FLOAT: `0.0002`. At the end, set the modes back to what they were. Write down each result as the screen shows it | Only recorded. calc gives `1.2345678e3`, `12.345e3`, `0.33`, `0.67`, `1.01` and `0.0002` (U10.1 above). Not checked: the same digits, with `E` in place of `e`, except perhaps (4): a search summary of a TI knowledge base article says that in NORMAL a TI-84 uses scientific notation below 0.001, which would show `2E-4` |
 
 Optional, like every TI-84 comparison since 2026-12-10; calc's side of it is automated (U10.1 above). It can be done now, later with the TI-84 comparison table of step 14, or not at all.
+
+### Step 11
+
+| ID | Purpose | Starting condition | Steps | Expected result |
+|---|---|---|---|---|
+| U11.2 (TI-84 part) | Whether a TI-84's ►Frac finds the same fractions as calc, and where it gives up | A TI-84 Plus CE or the TIHub online emulator; write down which. On the MODE screen, REAL, NORMAL and FLOAT are selected; note whether MATHPRINT or CLASSIC is selected, and, if the MODE screen has them, the FRACTION TYPE and ANSWERS settings | The keys are from memory and have not been checked; if a key does something else, write down what it did. ►Frac is item 1 of the MATH menu: press MATH, then ENTER. On the home screen, enter each of these and press ENTER: (1) `1/97►Frac`. (2) `1/997►Frac`. (3) `1/9973►Frac`. (4) `1/10007►Frac`. (5) `π►Frac` (π is 2nd and ^). Write down each result as the screen shows it | Only recorded. calc gives `1/97`, `1/997`, `1/9973`, `9.993004897e-5` and `3.141592654` (U11.2 above). Not checked: the TI-83 Plus manual says that ►Frac gives the decimal when the denominator would have more than three digits, which would give decimals for (2) and (3) too; an article on the TI-84 Plus CE says that its fraction display allows denominators up to 9999. If the TI-84 differs, calc's limits are three constants in `fraction.hpp` |
+
+Optional, like every TI-84 comparison since 2026-12-10; calc's side of it is automated (U11.2 above). It can be done now, later with the TI-84 comparison table of step 14, or not at all.
 
 ## Results
 

@@ -603,9 +603,9 @@ TEST_CASE("Mistakes with -> are syntax errors (S8)") {
     check_error("5->2", ErrorKind::Syntax, "Only a variable can come after '->', as in 5->A", 3, 4);
     check_error("5->(A)", ErrorKind::Syntax, "Only a variable can come after '->', as in 5->A", 3,
                 4);
-    // One letter, and then the end of the line.
+    // One letter, and then the end of the line, or >Frac (step 11).
     const std::string after_a =
-        "Nothing can come after '->A': a variable is one letter, and it ends the line";
+        "Nothing can come after '->A' except >Frac: a variable is one letter";
     check_error("5->AB", ErrorKind::Syntax, after_a, 4, 5);
     check_error("1->A+1", ErrorKind::Syntax, after_a, 4, 6);
     check_error("1->A->B", ErrorKind::Syntax, after_a, 4, 7);
@@ -620,7 +620,8 @@ TEST_CASE("Mistakes with -> are syntax errors (S8)") {
     check_error("1+->A", ErrorKind::Syntax, "Missing a number before '->'", 2, 4);
     // > alone is not the arrow.
     const std::string no_space =
-        "Unexpected character '>' (to store a value, write -> with no space, as in 5->A)";
+        "Unexpected character '>' (write -> or >Frac with no space inside, as in 5->A or "
+        "0.75>Frac)";
     check_error("5- >A", ErrorKind::Syntax, no_space, 3, 4);
     check_error("5>A", ErrorKind::Syntax, no_space, 1, 2);
     // An error in the expression is reported as usual; then there is nothing to store.
@@ -640,6 +641,78 @@ TEST_CASE("A line that starts with -> stores Ans (S7, step 9)") {
         INFO("line: '" << text << "'");
         CHECK_FALSE(needs_ans(text));
     }
+}
+
+TEST_CASE(">Frac at the end of a line shows the value as a fraction (step 11)") {
+    // One token, written with no space inside and in this case.
+    const Result<std::vector<Token>> tokens = tokenize("0.75>Frac");
+    REQUIRE(tokens);
+    REQUIRE(tokens->size() == 3);
+    CHECK((*tokens)[1].kind == TokenKind::ToFraction);
+    CHECK((*tokens)[1].span.begin == 4);
+    CHECK((*tokens)[1].span.end == 9);
+    // The value is the same: only as_fraction says how to show it.
+    const LineValue fraction = line_of("0.75>Frac");
+    CHECK(fraction.value == 0.75);
+    CHECK(fraction.as_fraction);
+    CHECK_FALSE(fraction.store_into);
+    CHECK_FALSE(line_of("0.75").as_fraction);
+    CHECK(line_of(" 1/3+1/6 >Frac\t").as_fraction);   // spaces and tabs around it (R2)
+    CHECK(tree_of("1+2*3>Frac") == "(1 + (2 * 3))");  // after the whole expression
+    // After -> and a variable: the value is stored, and shown as a fraction.
+    const LineValue stored = line_of("1/3->A>Frac");
+    CHECK(stored.value == 1.0 / 3);
+    CHECK(stored.store_into == 'A');
+    CHECK(stored.as_fraction);
+}
+
+TEST_CASE("Mistakes with >Frac are syntax errors (step 11)") {
+    // Names are case-sensitive (R7), and so is >Frac.
+    check_error("0.75>frac", ErrorKind::Syntax,
+                "Unknown name '>frac' (names are case-sensitive: did you mean '>Frac'?)", 4, 9);
+    check_error("0.75>FRAC", ErrorKind::Syntax,
+                "Unknown name '>FRAC' (names are case-sensitive: did you mean '>Frac'?)", 4, 9);
+    // It is one token, so nothing can come between > and Frac.
+    const std::string no_space =
+        "Unexpected character '>' (write -> or >Frac with no space inside, as in 5->A or "
+        "0.75>Frac)";
+    check_error("0.75> Frac", ErrorKind::Syntax, no_space, 4, 5);
+    check_error("0.75>Fr", ErrorKind::Syntax, no_space, 4, 5);
+    check_error("0.75>", ErrorKind::Syntax, no_space, 4, 5);
+    check_error("1>2", ErrorKind::Syntax, no_space, 1, 2);  // not a comparison
+    // It shows the value of the whole line, so it is never inside parentheses or a call.
+    const std::string at_end = "'>Frac' can only come at the end of the line, as in 1/4+1/2>Frac";
+    check_error("(0.75>Frac)", ErrorKind::Syntax, at_end, 5, 10);
+    check_error("sqrt(0.25>Frac)", ErrorKind::Syntax, at_end, 9, 14);
+    check_error("root(8>Frac, 3)", ErrorKind::Syntax, at_end, 6, 11);
+    // And nothing comes after it: -> comes before it.
+    const std::string after = "Nothing can come after '>Frac': it ends the line, as in 1/3->A>Frac";
+    check_error("0.75>Frac+1", ErrorKind::Syntax, after, 9, 11);
+    check_error("0.75>Frac->A", ErrorKind::Syntax, after, 9, 12);
+    check_error("0.75>Frac>Frac", ErrorKind::Syntax, after, 9, 14);
+    check_error("0.75>Frac 2", ErrorKind::Syntax, after, 10, 11);
+    check_error("1->A>Frac+1", ErrorKind::Syntax, after, 9, 11);
+    // Something must come before it. (Session puts Ans in front of a line that starts with
+    // >, see the next test.)
+    check_error(">Frac", ErrorKind::Syntax, "Missing a number before '>Frac'", 0, 5);
+    check_error("1+>Frac", ErrorKind::Syntax, "Missing a number before '>Frac'", 2, 7);
+    // An error in the expression is reported as usual.
+    check_error("1/0>Frac", ErrorKind::DivideByZero, "Division by zero", 2, 3);
+}
+
+TEST_CASE("A line that starts with > shows Ans as a fraction (S7, step 11)") {
+    CHECK(needs_ans(">Frac"));
+    CHECK(needs_ans("  >Frac"));  // spaces may come first (R2)
+    CHECK(needs_ans(">"));        // so > typed on an empty line shows Ans> at once
+    CHECK(with_ans(">Frac") == "Ans>Frac");
+    CHECK(with_ans("->A>Frac") == "Ans->A>Frac");
+    const LineValue line = line_of(with_ans(">Frac"), Context{.ans = 0.75});
+    CHECK(line.value == 0.75);
+    CHECK(line.as_fraction);
+    CHECK_FALSE(needs_ans("0.75>Frac"));
+    // A > that is not >Frac is an error after Ans too, at the same place in the line.
+    check_error(with_ans(">frac"), ErrorKind::Syntax,
+                "Unknown name '>frac' (names are case-sensitive: did you mean '>Frac'?)", 3, 8);
 }
 
 TEST_CASE("Values of the functions (N9-N13)") {

@@ -178,7 +178,7 @@ Calculation Session::calculate(std::string_view line) {
     const expr::Context context{.angle_mode = angle_mode_, .ans = ans(), .variables = variables_};
     const expr::Result<expr::LineValue> result = expr::evaluate_line(input, context);
     if (!result) {  // an error changes nothing: no variable, no history
-        return Calculation{input, std::unexpected(result.error()), std::nullopt};
+        return Calculation{input, std::unexpected(result.error()), std::nullopt, false};
     }
 
     // S8: the value is stored only now that the whole line has worked, so "1/0->A" keeps A.
@@ -186,7 +186,7 @@ Calculation Session::calculate(std::string_view line) {
     history_.push_back(Entry{input, result->value});
     drop_oldest(history_);
     ++unsaved_count_;
-    Calculation calculation{input, result->value, std::nullopt};
+    Calculation calculation{input, result->value, std::nullopt, result->as_fraction};
     if (saving()) {
         if (std::expected<void, std::string> saved = save(); !saved) {
             calculation.save_error = saved.error();

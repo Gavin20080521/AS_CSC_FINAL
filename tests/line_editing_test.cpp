@@ -1,9 +1,11 @@
 // Runs the real calc in a pseudo-terminal and presses keys, as a person would in a terminal
 // window, to check line editing (docs/05-development-plan.md, step 4: U4.1 to U4.6; step 8:
-// Ans in front of an operator typed on an empty line; step 9: the same for ->). A
-// pseudo-terminal is what a terminal window gives a program, so calc sees a terminal and
-// turns line editing on. What calc writes goes into a model of an 80 x 24 screen
-// (screen.hpp); each check waits at most 10 seconds for the screen to show what it should.
+// Ans in front of an operator typed on an empty line; step 9: the same for ->; step 11: the
+// same for >). A pseudo-terminal is what a terminal window gives a program, so calc sees a
+// terminal and turns line editing on. What calc writes goes into a model of an 80 x 24
+// screen (screen.hpp); each check waits at most 10 seconds for the screen to show what it
+// should. Those seconds go on while the computer sleeps, so a check that is waiting when the
+// computer goes to sleep fails.
 //
 //   Run 1: U4.1, U4.2 and U4.4 (Ctrl-C, Ctrl-D, the terminal afterwards)
 //   Run 2: U4.3 (the restored calculations) and U4.5 (a line wider than the window)
@@ -14,6 +16,7 @@
 //   Run 8: output to a file
 //   Run 9: Ans appears as soon as an operator is typed on an empty line (S7)
 //   Run 10: U9.5, Ans appears as soon as -> is typed on an empty line
+//   Run 11: Ans appears as soon as > is typed on an empty line (step 11)
 //
 // Usage: line_editing_test <calc program> <scratch folder (deleted and created again)>
 // calc runs with HOME set to a folder inside the scratch folder, so the real session file
@@ -497,6 +500,27 @@ void run_store_ans(const fs::path& calc, const fs::path& home) {
     check_settings_restored(t, "afterwards the terminal settings are as before");
 }
 
+void run_fraction_ans(const fs::path& calc, const fs::path& home) {
+    std::cout << "Run 11: > typed on an empty line comes after Ans (step 11)\n";
+    Terminal t({calc.string()}, home, "xterm");
+    expect(t, line_is(t, "", 0), "calc starts and shows the prompt");
+    t.type("0.75\r");
+    expect(t, shows_then_prompt(t, "= 0.75"), "0.75 gives = 0.75");
+    t.type(">");
+    expect(t, line_is(t, "Ans>", 4), "> on the empty line shows Ans> at once");
+    t.type("Frac\r");
+    expect(t, shows_then_prompt(t, "= 3/4"), "Ans>Frac gives = 3/4");
+    t.type("Ans*8\r");
+    expect(t, shows_then_prompt(t, "= 6"), "Ans is still the number 0.75: Ans*8 gives = 6");
+    t.type(kUp + kUp);
+    expect(t, line_is(t, "Ans>Frac", 8), "Up twice brings back Ans>Frac, as it was shown");
+    t.type(kCtrlC);
+    expect(t, line_is(t, "", 0), "Ctrl-C drops the recalled line");
+    t.type(":quit\r");
+    check(exited_normally(t.wait_exit()), ":quit ends calc normally");
+    check_settings_restored(t, "afterwards the terminal settings are as before");
+}
+
 void run_pipe(const fs::path& calc, const fs::path& home) {
     std::cout << "Run 7: U4.6, input from a pipe and output to the terminal\n";
     Terminal t({"/bin/sh", "-c", std::format("printf '1+1\\n' | {}", quote(calc))}, home, "xterm");
@@ -534,8 +558,8 @@ int main(int argc, char* argv[]) {
     const fs::path calc = fs::absolute(argv[1]);
     const fs::path scratch = fs::absolute(argv[2]);
     fs::remove_all(scratch);
-    for (const char* folder :
-         {"home", "home-paste", "home-dumb", "home-pipe", "home-file", "home-ans", "home-store"}) {
+    for (const char* folder : {"home", "home-paste", "home-dumb", "home-pipe", "home-file",
+                               "home-ans", "home-store", "home-fraction"}) {
         fs::create_directories(scratch / folder);
     }
 
@@ -549,6 +573,7 @@ int main(int argc, char* argv[]) {
     run_output_to_file(calc, scratch / "home-file", scratch / "out.txt");
     run_ans(calc, scratch / "home-ans");
     run_store_ans(calc, scratch / "home-store");
+    run_fraction_ans(calc, scratch / "home-fraction");
 
     if (failures == 0) {
         std::cout << "All checks passed.\n";

@@ -25,6 +25,9 @@ struct Calculation {
     std::string input;
     expr::Result<double> value;             // the result, or why the input is not valid
     std::optional<std::string> save_error;  // set if the result could not be saved
+    // True if the line ends with >Frac (step 11): the result is to be shown as a fraction.
+    // The value is the same either way, and so are Ans and the history.
+    bool as_fraction = false;
 };
 
 // The history of one session, its modes (the angle mode and the display mode) and its

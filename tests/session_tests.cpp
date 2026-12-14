@@ -857,6 +857,42 @@ TEST_CASE("Session: -> stores a variable, which later lines can use (S8, R11)") 
     CHECK(restarted.calculate("A*b").value == 36);
 }
 
+TEST_CASE("Session: >Frac changes only how the result is shown (step 11)") {
+    TempDir dir;
+    const fs::path file = dir.path() / "session.txt";
+    {
+        Session session = Session::open(file);
+        const Calculation fraction = session.calculate("0.75>Frac");
+        CHECK(fraction.input == "0.75>Frac");
+        CHECK(fraction.value == 0.75);
+        CHECK(fraction.as_fraction);
+        CHECK_FALSE(session.calculate("1+1").as_fraction);
+        // Ans is the number itself (U11.3).
+        CHECK(session.calculate("0.75>Frac").value == 0.75);
+        CHECK(session.ans() == 0.75);
+        CHECK(session.calculate("Ans*4").value == 3);
+        // A line that starts with > shows Ans as a fraction (S7).
+        const Calculation from_ans = session.calculate(">Frac");
+        CHECK(from_ans.input == "Ans>Frac");
+        CHECK(from_ans.value == 3);
+        CHECK(from_ans.as_fraction);
+        // With -> as well, the variable gets the number.
+        CHECK(session.calculate("1/3->A>Frac").as_fraction);
+        CHECK(session.variables() == Variables{{'A', 1.0 / 3}});
+        // An error is not a result at all.
+        const Calculation error = session.calculate("1/0>Frac");
+        CHECK_FALSE(error.value.has_value());
+        CHECK_FALSE(error.as_fraction);
+        // The history keeps the line, >Frac and all, and the number.
+        CHECK(session.history().back() == Entry{"1/3->A>Frac", 1.0 / 3});
+    }
+    // So does the file, in the same format as before step 11.
+    const std::string text = read_file(file);
+    CHECK(contains_line(text, line("entry\t0.75\t0.75>Frac")));
+    CHECK(contains_line(text, line("entry\t3\tAns>Frac")));
+    CHECK(Session::open(file).ans() == 1.0 / 3);
+}
+
 TEST_CASE("Session: a variable keeps every bit of its value, also after a restart") {
     TempDir dir;
     const fs::path file = dir.path() / "session.txt";

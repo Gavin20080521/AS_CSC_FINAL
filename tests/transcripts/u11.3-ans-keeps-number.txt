@@ -1,0 +1,24 @@
+# U11.3: >Frac changes only how one result is shown. Ans is still the number, so Ans*4 after
+# 0.75 >Frac is 3, and the session file keeps the line and the number, as for any other
+# calculation. After a restart, :history shows the line with >Frac as a fraction again.
+$ calc --session u11.txt
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in 'u11.txt'.
+> 0.75 >Frac
+= 3/4
+> Ans*4
+= 3
+> :quit
+$ cat u11.txt
+calc-session 2
+entry	0.75	0.75 >Frac	547d476f
+entry	3	Ans*4	3a457bf2
+end 2
+$ calc --session u11.txt
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Restored 2 calculations from 'u11.txt' (:history lists them).
+> :history
+  1. 0.75 >Frac = 3/4
+  2. Ans*4 = 3
+> Ans
+= 3

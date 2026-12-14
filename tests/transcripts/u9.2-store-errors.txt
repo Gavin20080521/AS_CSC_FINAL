@@ -2,7 +2,7 @@
 # functions cannot be stored into. 1/0->A is a division by zero, so A keeps its value. A
 # letter without a value is an unknown name; if the same letter in the other case has a
 # value, the message suggests it (R7). -> comes at the end of the line, followed by one
-# letter, and - and > are written together.
+# letter (and only >Frac after that, step 11), and - and > are written together.
 $ calc
 Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
 Calculations will be saved in '~/.local/share/calc/session.txt'.
@@ -47,11 +47,11 @@ Error: Only a variable can come after '->', as in 5->A
   5->2
      ^
 > 5->AB
-Error: Nothing can come after '->A': a variable is one letter, and it ends the line
+Error: Nothing can come after '->A' except >Frac: a variable is one letter
   5->AB
       ^
 > 1->A+1
-Error: Nothing can come after '->A': a variable is one letter, and it ends the line
+Error: Nothing can come after '->A' except >Frac: a variable is one letter
   1->A+1
       ^^
 > (1->A)
@@ -59,7 +59,7 @@ Error: '->' can only come at the end of the line, as in (1+2)*3->A
   (1->A)
     ^^
 > 5- >A
-Error: Unexpected character '>' (to store a value, write -> with no space, as in 5->A)
+Error: Unexpected character '>' (write -> or >Frac with no space inside, as in 5->A or 0.75>Frac)
   5- >A
      ^
 > :vars

@@ -81,18 +81,29 @@ class Parser {
         : input_(input), tokens_(std::move(tokens)), variables_(variables) {}
 
     // A whole line (S3, S8): an expression, then "->" and a variable if its value is to be
-    // stored, then the end of the line.
+    // stored, then >Frac if it is to be shown as a fraction (step 11), then the end of the line.
     Result<Statement> parse_statement() {
         if (peek().kind == TokenKind::End) {
             return fail(ErrorKind::Syntax, "The input is empty", peek().span);
         }
         Result<NodePtr> expression = parse_expression(0);
         if (!expression) return std::unexpected(expression.error());
-        Statement statement{std::move(*expression), std::nullopt};
+        Statement statement{std::move(*expression), std::nullopt, false};
         if (peek().kind == TokenKind::Store) {
             Result<char> variable = parse_store_target();
             if (!variable) return std::unexpected(variable.error());
             statement.store_into = *variable;
+        }
+        if (peek().kind == TokenKind::ToFraction) {
+            advance();
+            if (peek().kind != TokenKind::End) {  // such as ">Frac+1" or ">Frac->A"
+                return fail(ErrorKind::Syntax,
+                            std::format("Nothing can come after '{}': it ends the line, as in "
+                                        "1/3->A>Frac",
+                                        kToFraction),
+                            rest_of_line());
+            }
+            statement.as_fraction = true;
         }
         // S3: the expression must use up the whole input.
         if (peek().kind != TokenKind::End) return unexpected_after_operand();
@@ -113,6 +124,11 @@ class Parser {
         return input_.substr(span.begin, span.end - span.begin);
     }
     std::string_view text_of(const Token& token) const { return text_of(token.span); }
+
+    // From the next token to the last one before End: what is left of the line.
+    Span rest_of_line() const {
+        return Span{peek().span.begin, tokens_[tokens_.size() - 2].span.end};
+    }
 
     // Parses an expression whose infix operators bind at least as tightly as `min_power`.
     Result<NodePtr> parse_expression(int min_power) {
@@ -186,7 +202,8 @@ class Parser {
             case TokenKind::Caret:
             case TokenKind::RParen:
             case TokenKind::Comma:
-            case TokenKind::Store:  // S5, e.g. "*2", "^2", "()", "root(,3)" or "1+->A"
+            case TokenKind::Store:       // S5, e.g. "*2", "^2", "()", "root(,3)" or "1+->A"
+            case TokenKind::ToFraction:  // such as "1+>Frac"
                 return fail(ErrorKind::Syntax,
                             std::format("Missing a number before '{}'", text_of(token)),
                             token.span);
@@ -264,8 +281,8 @@ class Parser {
         }
     }
 
-    // The rest of a line after its expression (S8): "->", then one variable, which ends the
-    // line. Returns the variable's letter.
+    // The rest of a line after its expression (S8): "->", then one variable. Only >Frac can
+    // come after the variable (step 11). Returns the variable's letter.
     Result<char> parse_store_target() {
         advance();  // the ->
         const Token name = peek();
@@ -281,13 +298,13 @@ class Parser {
         if (const BuiltinInfo* builtin = find_builtin(letter)) {  // R8: 3->pi, 3->Ans
             return fail(ErrorKind::Syntax, cannot_store_into(*builtin), name.span);
         }
-        if (peek().kind != TokenKind::End) {  // such as "->AB", "->A+1" or "->A->B"
-            const Span rest{peek().span.begin, tokens_[tokens_.size() - 2].span.end};
+        // Such as "->AB", "->A+1" or "->A->B"
+        if (peek().kind != TokenKind::End && peek().kind != TokenKind::ToFraction) {
             return fail(ErrorKind::Syntax,
-                        std::format("Nothing can come after '->{}': a variable is one letter, "
-                                    "and it ends the line",
-                                    letter),
-                        rest);
+                        std::format("Nothing can come after '->{}' except {}: a variable is one "
+                                    "letter",
+                                    letter, kToFraction),
+                        rest_of_line());
         }
         // A name that is not built in is a single letter (R6), so it can be a variable.
         return letter.front();
@@ -308,6 +325,12 @@ class Parser {
         if (token.kind == TokenKind::Store) {  // S8, such as "(1->A)" or "sqrt(4->A)"
             return fail(ErrorKind::Syntax,
                         "'->' can only come at the end of the line, as in (1+2)*3->A", token.span);
+        }
+        if (token.kind == TokenKind::ToFraction) {  // step 11, such as "(0.75>Frac)"
+            return fail(ErrorKind::Syntax,
+                        std::format("'{}' can only come at the end of the line, as in 1/4+1/2{}",
+                                    kToFraction, kToFraction),
+                        token.span);
         }
         // An unknown name is the bigger mistake: it would be an error even with a * before it.
         if (token.kind == TokenKind::Name && !is_known(token)) return unknown_name(next_);

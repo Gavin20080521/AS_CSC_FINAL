@@ -4,9 +4,9 @@ A command-line calculator written in C++23. It started as an AS Computer Science
 project in November 2026; the goal now is simply a good calculator, built in stages toward a
 TI-84-style graphing calculator (see `docs/03-roadmap.md`).
 
-**Current state (2026-12-11): the first runnable loop, line editing, powers, built-in
-functions and constants, trigonometric functions with an angle mode, `Ans`, variables, and
-display modes.**
+**Current state (2026-12-12): the first runnable loop, line editing, powers, built-in
+functions and constants, trigonometric functions with an angle mode, `Ans`, variables,
+display modes, and fractions (`>Frac`).**
 The program reads expressions, evaluates them or explains what is wrong, and keeps going
 after an error. Successful calculations are saved in one session file for each user and
 restored the next time the program starts, a damaged save file is never overwritten, and
@@ -15,9 +15,9 @@ folder. In a terminal, the line can be edited with the arrow keys, and Up brings
 earlier lines.
 Powers (`^`), the functions `sqrt`, `cbrt`, `root`, `abs`, `exp`, `ln` and `log`, the
 trigonometric functions in radians or degrees, the constants `pi` and `e`, `Ans` (the last
-result), variables (`5->A` stores 5 in `A`) and display modes (`:mode sci`, `:mode fix 2`)
-are the first parts of stage 1, a scientific home screen; the rest (fractions, implicit
-multiplication, closing parentheses for you, Unicode input) is planned in
+result), variables (`5->A` stores 5 in `A`), display modes (`:mode sci`, `:mode fix 2`) and
+fractions (`0.75>Frac` shows `3/4`) are the first parts of stage 1, a scientific home screen;
+the rest (implicit multiplication, closing parentheses for you, Unicode input) is planned in
 `docs/05-development-plan.md`.
 
 ## Requirements
@@ -257,6 +257,15 @@ in the terminal, add `--session calc-session.txt`, as F5 does.
   the session file): in FIX 2, `1.005` is `1.01` and `0.125` is `0.13`. The mode changes only
   what is shown, in results, `:history` and `:vars`: `Ans`, the variables and the session
   file keep the full values. The display mode is saved, like the angle mode.
+- Fractions, like the TI-84's ►Frac: `>Frac` at the end of a line shows its result as a
+  fraction. `0.75>Frac` shows `3/4`, `0.1+0.2>Frac` shows `3/10` and `2>Frac` shows `2`. A
+  fraction has a numerator of at most 6 digits and a denominator of at most 4, and must
+  match the result to about 14 significant digits; with no such fraction, the number is
+  shown as usual, so `pi>Frac` shows `3.141592654`. It changes only how this one result is
+  shown: `Ans`, the variables and the session file keep the number, and `:history` shows
+  the line as a fraction again. `1/3->A>Frac` stores 1/3 in `A` and shows `1/3`, and
+  `>Frac` alone on a line shows `Ans` as a fraction. Type `>Frac` with no space inside and
+  with a capital F; the `►` character is not accepted yet.
 - Names are case-sensitive: `PI` is an error, and the message suggests `pi`; `ans` suggests
   `Ans`, and `a` suggests `A` when only `A` has a value. Letters written together are split
   into the longest built-in names, as on a TI-84: `pie` is `pi` and `e`, and `exp` is the

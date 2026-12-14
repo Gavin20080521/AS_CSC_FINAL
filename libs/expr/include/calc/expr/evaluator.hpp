@@ -24,11 +24,12 @@ struct Context {
 // global settings: the same tree with the same context always gives the same result.
 Result<double> evaluate(const Node& node, const Context& context);
 
-// What one line gave: its value, and the variable to store it in if the line ends with "->"
-// and a variable (S8).
+// What one line gave: its value, the variable to store it in if "->" and a variable come
+// after the expression (S8), and whether the line ends with >Frac (step 11).
 struct LineValue {
     double value = 0;
     std::optional<char> store_into;
+    bool as_fraction = false;  // show the value as a fraction; the value itself is the same
 };
 
 // The whole pipeline for one line: check the length, parse, then evaluate. Nothing is

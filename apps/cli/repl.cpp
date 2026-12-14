@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "calc/expr/display.hpp"
+#include "calc/expr/fraction.hpp"
 #include "calc/expr/limits.hpp"
 #include "calc/expr/trig.hpp"
 #include "session_path.hpp"
@@ -30,13 +31,20 @@ constexpr std::string_view kHelp =
     "              root(x, n) is the n-th root of x; ln is to base e, log to base 10.\n"
     "              Angles are in radians or in degrees: see :mode below.\n"
     "  Constants:  pi  e\n"
-    "  Variables:  5->A stores 5 in A, and 1+2->A stores 3: -> ends the line.\n"
+    "  Variables:  5->A stores 5 in A, and 1+2->A stores 3: -> and the variable end\n"
+    "              the line, unless >Frac follows (see Fractions).\n"
     "              Then A can be used like a number, as in A^2; :vars lists them.\n"
     "              A variable is one letter, A to Z or a to z (A and a differ), not e.\n"
+    "  Fractions:  0.75>Frac shows 3/4: >Frac at the end of a line shows the result\n"
+    "              as a fraction, and 1/3->A>Frac stores 1/3 in A and shows 1/3.\n"
+    "              Ans and the variables keep the number itself. With no fraction\n"
+    "              close enough (a numerator of up to 6 digits, a denominator of up\n"
+    "              to 4), the number is shown as usual, as for pi>Frac.\n"
     "  Ans:        the last result, or 0 if there is none yet.\n"
-    "              A line that starts with + * / ^ or -> goes on from it: *2 is Ans*2,\n"
-    "              and ->A stores the last result in A. In a terminal, Ans appears as\n"
-    "              soon as the operator is typed. -2 is still minus 2.\n"
+    "              A line that starts with + * / ^ -> or > goes on from it:\n"
+    "              *2 is Ans*2, ->A stores the last result in A, and >Frac shows it\n"
+    "              as a fraction. In a terminal, Ans appears as soon as the operator\n"
+    "              is typed. -2 is still minus 2.\n"
     "  Names are case-sensitive: pi, not PI. Write every multiplication with *, for\n"
     "  example 2*(3+4) and 2*pi.\n"
     "Successful calculations and the variables are saved, and restored when the\n"
@@ -230,7 +238,15 @@ void print_unsaved(std::ostream& out, const session::Session& session, std::stri
     }
 }
 
-// :vars lists the variables that have a value (R11), A to Z, then a to z.
+// How a result is shown: as a fraction if its line ends with >Frac (step 11), and otherwise
+// in the display mode.
+std::string result_text(double value, bool as_fraction, const session::Session& session) {
+    return as_fraction ? expr::format_as_fraction(value, session.display_mode())
+                       : expr::format_for_display(value, session.display_mode());
+}
+
+// :vars lists the variables that have a value (R11), A to Z, then a to z. Always as numbers:
+// >Frac changes only how the result of its own line is shown.
 void print_variables(std::ostream& out, const session::Session& session) {
     if (session.variables().empty()) {
         out << "No variables yet. Store a value with ->, as in 5->A.\n";
@@ -249,8 +265,9 @@ void print_history(std::ostream& out, const session::Session& session) {
     }
     std::size_t number = 0;
     for (const session::Entry& entry : session.history()) {
+        const bool as_fraction = expr::ends_with_to_fraction(entry.input);
         out << std::format("{:>3}. {} = {}\n", ++number, entry.input,
-                           expr::format_for_display(entry.value, session.display_mode()));
+                           result_text(entry.value, as_fraction, session));
     }
 }
 
@@ -452,7 +469,7 @@ int run_repl(LineSource& lines, std::ostream& out, session::Session& session,
             print_error(out, calculation.input, calculation.value.error());  // keep reading
             continue;
         }
-        out << "= " << expr::format_for_display(*calculation.value, session.display_mode()) << '\n';
+        out << "= " << result_text(*calculation.value, calculation.as_fraction, session) << '\n';
         if (calculation.save_error) {
             out << std::format("Warning: not saved: {}.\n", *calculation.save_error);
         }

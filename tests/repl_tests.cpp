@@ -224,6 +224,37 @@ TEST_CASE("REPL: variables, -> and :vars (R11, S8)") {
     CHECK(contains(help, "->A stores the last result in A"));
 }
 
+TEST_CASE("REPL: >Frac shows a result as a fraction (step 11)") {
+    const TempDir dir;
+    const std::filesystem::path file = dir.path() / "session.txt";
+    const std::string first =
+        run("0.75>Frac\nAns*4\n1/3->A>Frac\n:vars\npi>Frac\n>Frac\n:mode fix 2\n0.75>Frac\n2/3\n"
+            "pi>Frac\n:history\n",
+            file);
+    // A fraction if there is one close enough, and otherwise the number as usual. Ans and
+    // the variables keep the number (U11.3).
+    CHECK(contains(first, "= 3/4\n= 3\n= 1/3\nA = 0.3333333333\n= 3.141592654\n= 3.141592654\n"));
+    // In FIX 2, a fraction looks the same, and a number with no fraction has 2 decimals.
+    CHECK(contains(first, "= 3/4\n= 0.67\n= 3.14\n"));
+    // :history shows a line with >Frac as a fraction again, and the rest in the mode of now.
+    CHECK(contains(first,
+                   "  1. 0.75>Frac = 3/4\n  2. Ans*4 = 3.00\n  3. 1/3->A>Frac = 1/3\n"
+                   "  4. pi>Frac = 3.14\n  5. Ans>Frac = 3.14\n"));
+    // After a restart too: the history keeps each line with its >Frac.
+    CHECK(contains(run(":history\n", file), "  1. 0.75>Frac = 3/4\n"));
+
+    const std::string errors = run("0.75>frac\n(0.75>Frac)\n");
+    CHECK(contains(errors,
+                   "Error: Unknown name '>frac' (names are case-sensitive: did you mean "
+                   "'>Frac'?)\n  0.75>frac\n      ^^^^^\n"));
+    CHECK(contains(errors,
+                   "Error: '>Frac' can only come at the end of the line, as in 1/4+1/2>Frac\n"
+                   "  (0.75>Frac)\n       ^^^^^\n"));
+    const std::string help = run(":help\n");
+    CHECK(contains(help, "0.75>Frac shows 3/4"));
+    CHECK(contains(help, "and >Frac shows it"));
+}
+
 TEST_CASE("REPL: a damaged file's variables are counted, and come back with :recover") {
     const TempDir dir;
     const std::filesystem::path file = dir.path() / "session.txt";

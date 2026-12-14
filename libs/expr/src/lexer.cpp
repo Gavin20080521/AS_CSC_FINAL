@@ -1,11 +1,14 @@
 #include "calc/expr/lexer.hpp"
 
+#include <algorithm>
 #include <cfloat>
 #include <cmath>
 #include <cstddef>
+#include <expected>
 #include <format>
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include "calc/expr/builtins.hpp"
 #include "decimal.hpp"
@@ -17,6 +20,11 @@ bool is_space(char c) { return c == ' ' || c == '\t'; }
 bool is_letter(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
 bool is_ascii(char c) { return static_cast<unsigned char>(c) < 0x80; }
 bool is_control(char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7f; }
+char to_lower(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
+
+bool same_ignoring_case(std::string_view a, std::string_view b) {
+    return std::ranges::equal(a, b, [](char x, char y) { return to_lower(x) == to_lower(y); });
+}
 
 std::optional<TokenKind> operator_kind(char c) {
     switch (c) {
@@ -102,6 +110,25 @@ Result<Token> read_number(std::string_view input, std::size_t begin) {
     return Token{TokenKind::Number, {begin, pos}, value};
 }
 
+// The error for a '>' at `pos` that does not start ">Frac", as in "0.75>frac", "0.75 > Frac",
+// "5- >A" or "5>3".
+std::unexpected<Error> unexpected_greater_than(std::string_view input, std::size_t pos) {
+    // As for names (R7): ">frac" or ">FRAC" is >Frac with letters in the wrong case.
+    const std::string_view letters = input.substr(pos + 1, kToFraction.size() - 1);
+    if (same_ignoring_case(letters, kToFraction.substr(1))) {
+        return fail(ErrorKind::Syntax,
+                    std::format("Unknown name '>{}' (names are case-sensitive: did you mean "
+                                "'{}'?)",
+                                letters, kToFraction),
+                    {pos, pos + 1 + letters.size()});
+    }
+    // The arrow and >Frac are each one token, so "- >" and "> Frac" are not them.
+    return fail(ErrorKind::Syntax,
+                "Unexpected character '>' (write -> or >Frac with no space inside, as in 5->A "
+                "or 0.75>Frac)",
+                {pos, pos + 1});
+}
+
 }  // namespace
 
 Result<std::vector<Token>> tokenize(std::string_view input) {
@@ -138,6 +165,11 @@ Result<std::vector<Token>> tokenize(std::string_view input) {
             pos += kStoreArrow.size();
             continue;
         }
+        if (input.substr(pos).starts_with(kToFraction)) {  // step 11
+            tokens.push_back(Token{TokenKind::ToFraction, {pos, pos + kToFraction.size()}});
+            pos += kToFraction.size();
+            continue;
+        }
         if (const std::optional<TokenKind> kind = operator_kind(c)) {
             tokens.push_back(Token{*kind, {pos, pos + 1}});
             ++pos;
@@ -159,12 +191,7 @@ Result<std::vector<Token>> tokenize(std::string_view input) {
                                     static_cast<int>(static_cast<unsigned char>(c))),
                         {pos, end});
         }
-        if (c == '>') {  // such as "5- >A": the arrow is one token, so - and > go together
-            return fail(ErrorKind::Syntax,
-                        "Unexpected character '>' (to store a value, write -> with no space, "
-                        "as in 5->A)",
-                        {pos, end});
-        }
+        if (c == '>') return unexpected_greater_than(input, pos);
         return fail(ErrorKind::Syntax, std::format("Unexpected character '{}'", c), {pos, end});
     }
     tokens.push_back(Token{TokenKind::End, {input.size(), input.size()}});

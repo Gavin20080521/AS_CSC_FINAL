@@ -271,10 +271,10 @@ LineEditor::Outcome LineEditor::press(const Key& key) {
     switch (key.kind) {
         case Key::Kind::Character: {
             // S7, as on a TI-84: an operator typed on an empty line goes on from Ans, which
-            // appears at once, so the line shows what will be calculated: * gives "Ans*".
-            // The store arrow takes two keys: > typed after a - that is alone on the line
-            // gives "Ans->" (step 9). A line with anything else in it, even a space, is
-            // left as it is.
+            // appears at once, so the line shows what will be calculated: * gives "Ans*",
+            // and > gives "Ans>", the start of "Ans>Frac" (step 11). The store arrow takes
+            // two keys: > typed after a - that is alone on the line gives "Ans->" (step 9).
+            // A line with anything else in it, even a space, is left as it is.
             const bool only_a_start = text_.empty() || (text_ == "-" && cursor_ == 1);
             if (only_a_start && expr::needs_ans(text_ + key.text)) {
                 const std::size_t typed = cursor_;  // the - typed before, if there is one
