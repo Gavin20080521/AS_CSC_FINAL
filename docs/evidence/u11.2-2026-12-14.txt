@@ -1,0 +1,40 @@
+U11.2, the TI-84 part, on 2026-12-14, compared with calc at commit a94482c. calc's side of
+the check is automated (tests/transcripts/u11.2-fraction-limits.txt) and passed at that
+commit, locally and in CI.
+
+The check was done on the TIHub online emulator of a TI-84 Plus CE, which the steps in
+docs/tests.md (Step 11) allow: OS 5.3.0.0037, MATHPRINT, with NORMAL, FLOAT and AUTO shown on
+the MODE screen. The user pasted the report below into the chat. It does not say who operated
+the emulator, by hand or with a tool. Claude Code did not see the emulator: this record rests
+on the report. The report says that the keys were checked: after the expression, MATH, then
+1, then ENTER, so ►Frac is item 1 of the MATH menu, as the steps say. It cites the TI-84 Plus
+CE guide for this; Claude Code did not open that page.
+
+The report as pasted, word for word. In short, in English: it was tested on the TIHub
+emulator of a TI-84 Plus CE (OS 5.3.0.0037, MATHPRINT, NORMAL, FLOAT, AUTO); the keys were
+checked (MATH, 1, ENTER); the table lists each input and what the screen showed; all five
+agree with calc's results; on the screen the first three are stacked fractions, and the
+exponent of the fourth is shown with a small capital ᴇ; the test covers TIHub's MATHPRINT
+mode.
+
+已在 **TIHub 的 TI-84 Plus CE 模拟器**上实测。模拟器显示 OS `5.3.0.0037`，使用 **MATHPRINT** 模式，`MODE` 中显示 `NORMAL`、`FLOAT`、`AUTO`。[TIHub 模拟器](https://tihub.org/calc_classic)
+
+按键已核实：输入算式后按 `MATH` → `1` → `ENTER`。`►Frac` 确实是 `MATH` 菜单的第 1 项。[TI-84 Plus CE 官方手册](https://education.ti.com/html/eguides/graphing/84PlusCE/EN/content/eg_gsguide/m_keyboard_basics/kb_math_menus.HTML)
+
+| 输入 | 屏幕结果 |
+|---|---:|
+| `1/97►Frac` | \(\frac{1}{97}\) |
+| `1/997►Frac` | \(\frac{1}{997}\) |
+| `1/9973►Frac` | \(\frac{1}{9973}\) |
+| `1/10007►Frac` | `9.993004897ᴇ-5` |
+| `π►Frac` | `3.141592654` |
+
+五项都与你程序给出的结果一致。显示上，前三项是上下堆叠的分数，第四项的指数标记显示为小号大写 `ᴇ`。本次实测覆盖 TIHub 的 MATHPRINT 模式。
+
+Compared with calc at a94482c, which gives 1/97, 1/997, 1/9973, 9.993004897e-5 and
+3.141592654: the emulator gave the same five results, with ᴇ for e and the fractions
+stacked. So on this emulator ►Frac shows a denominator of 4 digits (1/9973) and gives the
+decimal for 1/10007, as calc does with choice A1 (a denominator of at most 9999), and not the
+3-digit limit that the TI-83 Plus manual describes. Every numerator here was 1, so the
+6-digit limit on the numerator (choice B1) was not compared. Only MATHPRINT was tried, not
+CLASSIC.
