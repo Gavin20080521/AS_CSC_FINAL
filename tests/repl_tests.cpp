@@ -8,6 +8,8 @@
 #include <string>
 #include <string_view>
 
+#include "calc/expr/utf8.hpp"
+#include "line_editor.hpp"
 #include "repl.hpp"
 #include "test_files.hpp"
 
@@ -63,6 +65,26 @@ TEST_CASE("REPL: errors do not stop the loop") {
     CHECK(contains(out, "Error: The expression is incomplete\n  1+\n    ^\n"));
     CHECK(contains(out, "Error: Overflow: the result is too large\n  1e308*10\n  ^^^^^^^^\n"));
     CHECK(contains(out, "= 4\n"));
+}
+
+// A new Terminal window on macOS is 80 columns wide; a longer line would be broken in the
+// middle of a word.
+TEST_CASE("REPL: every line of :help fits in 80 columns") {
+    const std::string out = run(":help\n");
+    const std::size_t start = out.find("Type an expression and press Enter");
+    REQUIRE(start != std::string::npos);
+
+    std::istringstream help(out.substr(start));
+    for (std::string line; std::getline(help, line);) {
+        int columns = 0;
+        for (std::size_t i = 0; i < line.size();) {
+            const expr::Utf8Char c = expr::decode_utf8(line, i);
+            columns += cli::char_width(c.code_point);
+            i += c.length;
+        }
+        INFO(line);
+        CHECK(columns <= 80);
+    }
 }
 
 TEST_CASE("REPL: commands and blank lines") {

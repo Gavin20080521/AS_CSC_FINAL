@@ -4,7 +4,7 @@
 # come before >Frac; A gets the number. A fraction looks the same in every display mode, and
 # :history shows the lines with >Frac as fractions again. Also four mistakes.
 $ calc --session u11.txt
-Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculator. Type an expression such as (1+2)*3, or :help.
 Calculations will be saved in 'u11.txt'.
 > 0.75 >Frac
 = 3/4

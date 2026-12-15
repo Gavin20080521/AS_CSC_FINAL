@@ -4,22 +4,27 @@ A command-line calculator written in C++23. It started as an AS Computer Science
 project in November 2026; the goal now is simply a good calculator, built in stages toward a
 TI-84-style graphing calculator (see `docs/03-roadmap.md`).
 
-**Current state (2026-12-12): the first runnable loop, line editing, powers, built-in
-functions and constants, trigonometric functions with an angle mode, `Ans`, variables,
-display modes, and fractions (`>Frac`).**
-The program reads expressions, evaluates them or explains what is wrong, and keeps going
-after an error. Successful calculations are saved in one session file for each user and
-restored the next time the program starts, a damaged save file is never overwritten, and
-only one program at a time can save to a file. `calc` can be installed so that it runs in any
-folder. In a terminal, the line can be edited with the arrow keys, and Up brings back
-earlier lines.
-Powers (`^`), the functions `sqrt`, `cbrt`, `root`, `abs`, `exp`, `ln` and `log`, the
-trigonometric functions in radians or degrees, the constants `pi` and `e`, `Ans` (the last
-result), variables (`5->A` stores 5 in `A`), display modes (`:mode sci`, `:mode fix 2`),
-fractions (`0.75>Frac` shows `3/4`), implicit multiplication (`2pi`, `2(3+4)`), closing
-parentheses for you (`2*(3+4` is 14) and the symbols `π √ × ÷ − → ►` are stage 1, a
-scientific home screen; its acceptance (step 14) and what comes next are planned in
-`docs/05-development-plan.md`.
+**What it does now** (2026-12-15): stage 1, a scientific calculator for the terminal.
+
+- Arithmetic, powers, parentheses and numbers such as `2.5e-3`, worked out in the order that
+  mathematics uses: `2^3^2` is 512 and `-2^2` is -4.
+- `sqrt`, `cbrt`, `root`, `abs`, `exp`, `ln`, `log`, the trigonometric functions and their
+  inverses in radians or degrees, and the constants `pi` and `e`.
+- `Ans`, the last result, and variables: `5->A` stores 5 in `A`.
+- Results as decimals, in scientific or engineering notation, with a fixed number of
+  decimals, or as fractions: `0.75>Frac` shows `3/4`.
+- Typing as on a TI-84: `2pi` and `2(3+4)` multiply, a `)` missing at the end is added, and a
+  line that starts with `*` goes on from `Ans`. The symbols `π √ × ÷ − → ►` work too.
+- In a terminal, the arrow keys edit the line, and Up brings back earlier lines.
+- An error says what is wrong and marks the place, and the program keeps going.
+- The calculations and variables are saved and come back the next time. A damaged save file
+  is noticed and never overwritten.
+
+`:help` in the program lists all of this. The results have been compared with a TI-84 Plus CE
+emulator ([the comparison](docs/tests.md#comparison-with-a-ti-84-u141); the differences are
+[below](#differences-from-a-ti-84)). One part of stage 1 is still to do: a trial by someone
+who has never used the program. After that comes complex numbers or graphs, whichever is
+chosen (`docs/05-development-plan.md`).
 
 ## Requirements
 
@@ -30,13 +35,24 @@ scientific home screen; its acceptance (step 14) and what comes next are planned
   the project on Ubuntu (GCC 15.2) and macOS (Apple clang 21), and runs AddressSanitizer and
   UBSan on Ubuntu; all three jobs passed for commit a856d67 on 2026-12-04.
 - CMake 3.25 or newer.
+- Git, to download the code.
 - Network access the first time you configure: CMake downloads the Catch2 test framework
   (v3.16.1). To build only the program without network access, add `-DBUILD_TESTING=OFF` to
   the configure command.
 
+On a Mac, `xcode-select --install` installs the compiler and Git, and CMake comes from
+[cmake.org](https://cmake.org/download/) or, with Homebrew, from `brew install cmake`.
+
 ## Build, test and run
 
-From the repository root:
+Download the code and go into its folder. Every command below is run there:
+
+```bash
+git clone https://github.com/Gavin20080521/AS_CSC_FINAL.git
+cd AS_CSC_FINAL
+```
+
+Then build the program, run its tests and start it:
 
 ```bash
 cmake --preset debug
@@ -72,7 +88,7 @@ Example, with the input piped in from a file instead of typed:
 
 ```text
 $ printf '1+2*3\n1+2 junk\n1/0\n(1+2)*3\n' | build/debug/apps/cli/calc
-Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculator. Type an expression such as (1+2)*3, or :help.
 Calculations will be saved in '~/.local/share/calc/session.txt'.
 = 7
 Error: Unknown name 'junk'
@@ -92,7 +108,7 @@ like the same input typed in a terminal:
 
 ```text
 $ printf '1+2*3\n1/0\n' | build/debug/apps/cli/calc --echo
-Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculator. Type an expression such as (1+2)*3, or :help.
 Calculations will be saved in '~/.local/share/calc/session.txt'.
 > 1+2*3
 = 7
@@ -290,6 +306,26 @@ in the terminal, add `--session calc-session.txt`, as F5 does.
   the message says which ASCII character to write. Numbers are ASCII only: write `2e-3`, not
   `2e−3`.
 
+## Differences from a TI-84
+
+On purpose, calc does not copy a TI-84 everywhere: where the two disagree, mathematics comes
+first, and an input that is probably a mistake is an error instead of a number.
+
+| Input | calc | TI-84 Plus CE |
+|---|---|---|
+| `2^3^2` | 512, from the right as in mathematics | 64 in CLASSIC mode, 512 in MATHPRINT |
+| `0^0` | 1 | an error |
+| `(-8)^(1/3)` | an error that suggests `cbrt(-8)` and `root(-8, 3)` | -2 |
+| `root(8, 2.5)` | an error: the root must be a whole number | 2.29739671 |
+| `-2` at the start of a line | always minus 2 | `Ans-2` with the subtraction key |
+| `C`, with nothing stored in it | an error, which shows a typing mistake | 0 |
+| `A2` and `2e` | errors that say how to write it: `A*2`, `2*e` | `A*2`, `2*e` |
+| `0.0002` | `0.0002`; scientific notation starts below 0.0001 | 2ᴇ-4; it starts below 0.001 |
+| `10^100` | `1e100`; numbers go up to about 1.8e308 | an error; they go up to about 1ᴇ100 |
+
+The [whole comparison](docs/tests.md#comparison-with-a-ti-84-u141) has 116 entries, and says
+how it was done: on an emulator, not a real calculator.
+
 ## Limits
 
 - At most 1000 bytes in one line, counting the `Ans` that a line starting with an operator
@@ -321,8 +357,10 @@ in the terminal, add `--session calc-session.txt`, as F5 does.
   that read like terminal sessions) and the record of the checks done by hand.
 - `docs/01-requirements.md` to `docs/04-first-loop.md`: planning and design notes, in Chinese.
   The stages are in `docs/03-roadmap.md`.
-- `docs/05-development-plan.md`: the next 20 steps, each with concrete goals and a user test,
-  in Chinese.
+- `docs/05-development-plan.md`: 20 steps for stages 1 and 3, each with concrete goals and
+  checks, in Chinese.
+- `docs/06-classmate-trial.md` and `docs/06-trial-tasks.md`: how to run a trial with someone
+  who has never used calc, and the tasks, in Chinese.
 - `docs/00-course-plan.md`: the original course requirements, kept as a record. They no longer
   shape the plan.
 

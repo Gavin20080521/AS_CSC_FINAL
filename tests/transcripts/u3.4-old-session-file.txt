@@ -3,7 +3,7 @@
 # the README move it to the new place, where calc finds it without --session.
 $ printf 'calc-session 1\n7\t1+2*3\n9\t(1+2)*3\nend 2\n' > calc-session.txt
 $ calc --session calc-session.txt
-Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculator. Type an expression such as (1+2)*3, or :help.
 Restored 2 calculations from 'calc-session.txt' (:history lists them).
 > :history
   1. 1+2*3 = 7
@@ -12,7 +12,7 @@ Restored 2 calculations from 'calc-session.txt' (:history lists them).
 $ mkdir -p ~/.local/share/calc && mv -n calc-session.txt ~/.local/share/calc/session.txt
 $ rm -f calc-session.txt.lock
 $ calc
-Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculator. Type an expression such as (1+2)*3, or :help.
 Restored 2 calculations from '~/.local/share/calc/session.txt' (:history lists them).
 > :history
   1. 1+2*3 = 7

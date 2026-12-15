@@ -2,7 +2,7 @@
 # is on the argument that is wrong, or on the whole call when only x and n together are
 # wrong, as in root(-16, 4).
 $ calc
-Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculator. Type an expression such as (1+2)*3, or :help.
 Calculations will be saved in '~/.local/share/calc/session.txt'.
 > sqrt(-1)
 Error: A negative number has no real square root

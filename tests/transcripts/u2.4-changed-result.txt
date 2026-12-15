@@ -4,7 +4,7 @@
 # :recover keeps every line except line 3.
 $ printf 'calc-session 1\n7\t1+2*3\n9\t(1+2)*3\nend 2\n' > u2.txt
 $ calc --session u2.txt
-Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculator. Type an expression such as (1+2)*3, or :help.
 Restored 2 calculations from 'u2.txt' (:history lists them).
 > 4*4
 = 16
@@ -17,7 +17,7 @@ entry	8	(1+2)*3	8fd75cdc
 entry	16	4*4	3f04c2e5
 end 3
 $ calc --session u2-changed.txt
-Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculator. Type an expression such as (1+2)*3, or :help.
 Warning: the session file 'u2-changed.txt' cannot be used (line 3: the checksum does not match).
 It has not been changed, and this run's calculations will not be saved until you type:
   :recover  to keep the 2 calculations from the file that passed the checks, plus this run's

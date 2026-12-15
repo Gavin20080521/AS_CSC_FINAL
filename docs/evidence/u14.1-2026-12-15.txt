@@ -1,0 +1,181 @@
+U14.1: the same 116 entries in calc and on a TI-84 Plus CE (Step 14)
+
+Date:      2026-12-15
+Done by:   Claude Code (an AI), not by a person. It ran a script in the Claude desktop app's
+           browser that clicked the page's own on-screen calculator keys, then read each
+           entry and each result on the calculator's screen. At first some keys were clicked
+           too fast and got lost, which showed in the entry line; those entries were
+           repeated more slowly. Every entry below is as the screen showed it.
+TI-84:     the TIHub online emulator, https://tihub.org/calc_classic: "TI-84 Plus CE",
+           OS 5.3.0.0037. Not a real calculator: whether the emulator behaves exactly like
+           one was not checked. After the page loaded ("RAM Cleared") the MODE screen had
+           MATHPRINT, NORMAL, FLOAT, RADIAN, REAL, n/d and AUTO selected. CLASSIC was then
+           selected; the other settings stayed, except where a heading says otherwise.
+           DEGREE was still selected for the entries about Ans, variables and what can be
+           left out, where the angle does not matter; the screens show it.
+calc:      commit cfa0548 with the new first line and :help text of step 14, which change no
+           result. calc's column is copied by a script from
+           tests/transcripts/u14.1-ti84-comparison.txt, which ctest checks.
+Screens:   u14.1-2026-12-15.png in this folder: copies of the emulator's screen, in gray.
+           The labels above them were added by the script.
+
+Signs:     the TI-84 writes the negation key as a short raised minus, here ⁻, the
+           subtraction key as -, and the exponent as ᴇ, where calc writes e.
+Same:      "same" means the same digits, or an error on both. Errors have different texts.
+
+116 entries: 101 the same, 15 different. Every difference is on purpose: the reasons are in
+docs/tests.md, "Comparison with a TI-84 (U14.1)". No bug was found.
+
+Arithmetic and powers
+  calc                    shows                           TI-84               shows
+  1+2*3                   7                               1+2*3               7                         same
+  (1+2)*3                 9                               (1+2)*3             9                         same
+  1/3                     0.3333333333                    1/3                 0.3333333333              same
+  2/3                     0.6666666667                    2/3                 0.6666666667              same
+  10^10                   1e10                            10^10               1ᴇ10                      same
+  12345678901             1.23456789e10                   12345678901         1.23456789ᴇ10             same
+  10^99                   1e99                            10^99               1ᴇ99                      same
+  10^100                  1e100                           10^100              ERROR: OVERFLOW           DIFFERENT
+  10^400                  Error: Overflow: the result...  10^400              ERROR: OVERFLOW           same
+  10^-400                 0                               10^⁻400             0                         same
+  1/0                     Error: Division by zero         1/0                 ERROR: DIVIDE BY 0        same
+  0^-1                    Error: Division by zero         0^⁻1                ERROR: DIVIDE BY 0        same
+  0^0                     1                               0^0                 ERROR: DOMAIN             DIFFERENT
+  2^3^2                   512                             2^3^2               64                        DIFFERENT
+  -2^2                    -4                              ⁻2^2                ⁻4                        same
+  2^-3                    0.125                           2^⁻3                0.125                     same
+  (-2)^3                  -8                              (⁻2)^3              ⁻8                        same
+  (-8)^(2/2)              -8                              (⁻8)^(2/2)          ⁻8                        same
+  (-8)^(1/3)              Error: A negative number ca...  (⁻8)^(1/3)          ⁻2                        DIFFERENT
+
+Functions and constants
+  calc                    shows                           TI-84               shows
+  sqrt(16)                4                               √(16)               4                         same
+  cbrt(-8)                -2                              ³√(⁻8)              ⁻2                        same
+  root(81, 4)             3                               4ˣ√81               3                         same
+  root(8, 2.5)            Error: root(x, n) needs a w...  2.5ˣ√8              2.29739671                DIFFERENT
+  abs(-3.5)               3.5                             abs(⁻3.5)           3.5                       same
+  ln(e)                   1                               ln(e)               1                         same
+  log(1000)               3                               log(1000)           3                         same
+  exp(1)                  2.718281828                     e^(1)               2.718281828               same
+  pi                      3.141592654                     π                   3.141592654               same
+  sqrt(-1)                Error: A negative number ha...  √(⁻1)               ERROR: NONREAL ANSWERS    same
+  ln(0)                   Error: ln(x) needs x greate...  ln(0)               ERROR: DOMAIN             same
+  log(-1)                 Error: log(x) needs x great...  log(⁻1)             ERROR: NONREAL ANSWERS    same
+  root(-16, 4)            Error: root(x, n) with a ne...  4ˣ√⁻16              ERROR: NONREAL ANSWERS    same
+
+Trigonometry, RADIAN
+  calc                    shows                           TI-84               shows
+  sin(pi)                 0                               sin(π)              0                         same
+  cos(pi/2)               0                               cos(π/2)            0                         same
+  sin(pi/6)               0.5                             sin(π/6)            0.5                       same
+  tan(pi/2)               Error: tan(x) is undefined ...  tan(π/2)            ERROR: DOMAIN             same
+
+Trigonometry, DEGREE
+  calc                    shows                           TI-84               shows
+  sin(30)                 0.5                             sin(30)             0.5                       same
+  cos(90)                 0                               cos(90)             0                         same
+  sin(180)                0                               sin(180)            0                         same
+  tan(45)                 1                               tan(45)             1                         same
+  asin(1)                 90                              sin⁻¹(1)            90                        same
+  asin(0.5)               30                              sin⁻¹(.5)           30                        same
+  acos(-1)                180                             cos⁻¹(⁻1)           180                       same
+  atan(1)                 45                              tan⁻¹(1)            45                        same
+  tan(90)                 Error: tan(x) is undefined ...  tan(90)             ERROR: DOMAIN             same
+  asin(2)                 Error: asin(x) needs x from...  sin⁻¹(2)            ERROR: DOMAIN             same
+
+Ans
+  calc                    shows                           TI-84               shows
+  Ans                     0                               Ans                 0                         same
+  3*4                     12                              3*4                 12                        same
+  *2                      24                              Ans*2               24                        same
+  -2                      -2                              ⁻2                  ⁻2                        same
+  -2                      -2                              Ans-2               ⁻4                        DIFFERENT
+  7                       7                               7                   7                         same
+  1/0                     Error: Division by zero         1/0                 ERROR: DIVIDE BY 0        same
+  Ans                     7                               Ans                 7                         same
+
+Variables
+  calc                    shows                           TI-84               shows
+  5->A                    5                               5→A                 5                         same
+  A^2                     25                              A²                  25                        same
+  ->B                     25                              Ans→B               25                        same
+  C                       Error: Unknown name 'C'         C                   0                         DIFFERENT
+  1/0->A                  Error: Division by zero         1/0→A               ERROR: DIVIDE BY 0        same
+  A                       5                               A                   5                         same
+
+Leaving out the * (with 5 in A and 25 in B)
+  calc                    shows                           TI-84               shows
+  A2                      Error: Missing an operator ...  A2                  10                        DIFFERENT
+  AB                      125                             AB                  125                       same
+  2e                      Error: Incomplete exponent ...  2e                  5.436563657               DIFFERENT
+  2pi                     6.283185307                     2π                  6.283185307               same
+  2->X                    2                               2→X                 2                         same
+  1/2X                    1                               1/2X                1                         same
+  6/2(1+2)                9                               6/2(1+2)            9                         same
+  2^3(2)                  16                              2^3(2)              16                        same
+  (1+2)3                  9                               (1+2)3              9                         same
+  X(3)                    6                               X(3)                6                         same
+  1/2pi                   1.570796327                     1/2π                1.570796327               same
+
+Leaving out the )
+  calc                    shows                           TI-84               shows
+  2(3+4                   14                              2(3+4               14                        same
+  sqrt(16                 4                               √(16                4                         same
+  (1/3>Frac               1/3                             (1/3►Frac           1/3                       same
+  2(3+4->C                14                              2(3+4→C             14                        same
+
+Fractions
+  calc                    shows                           TI-84               shows
+  0.75>Frac               3/4                             .75►Frac            3/4                       same
+  0.1234>Frac             617/5000                        .1234►Frac          617/5000                  same
+  1/9973>Frac             1/9973                          1/9973►Frac         1/9973                    same
+  1/10007>Frac            9.993004897e-5                  1/10007►Frac        9.993004897ᴇ⁻5            same
+  999998/7>Frac           999998/7                        999998/7►Frac       999998/7                  same
+  1000000/7>Frac          142857.1429                     1000000/7►Frac      142857.1429               same
+  2>Frac                  2                               2►Frac              2                         same
+  pi>Frac                 3.141592654                     π►Frac              3.141592654               same
+  0.1+0.2>Frac            3/10                            .1+.2►Frac          3/10                      same
+  1/3+100-100>Frac        0.3333333333                    1/3+100-100►Frac    1/3                       DIFFERENT
+  sqrt(2)>Frac            1.414213562                     √(2)►Frac           1.414213562               same
+  0.75                    0.75                            .75                 0.75                      same
+  >Frac                   3/4                             Ans►Frac            3/4                       same
+  *4                      3                               Ans*4               3                         same
+
+Display modes
+  calc                    shows                           TI-84               shows
+  (NORMAL FLOAT)
+  0.001                   0.001                           .001                0.001                     same
+  0.0009                  0.0009                          .0009               9ᴇ⁻4                      DIFFERENT
+  0.0002                  0.0002                          .0002               2ᴇ⁻4                      DIFFERENT
+  0.00001                 1e-5                            .00001              1ᴇ⁻5                      same
+  (NORMAL FIX 2)
+  1/3                     0.33                            1/3                 0.33                      same
+  2/3                     0.67                            2/3                 0.67                      same
+  1.005                   1.01                            1.005               1.01                      same
+  0.125                   0.13                            .125                0.13                      same
+  99.996                  100.00                          99.996              100.00                    same
+  -0.001                  0.00                            ⁻.001               ⁻0.00                     DIFFERENT
+  0.00002                 2.00e-5                         .00002              2.00ᴇ⁻5                   same
+  0                       0.00                            0                   0.00                      same
+  10^10                   1.00e10                         10^10               1.00ᴇ10                   same
+  12345.678               12345.68                        12345.678           12345.68                  same
+  (NORMAL FIX 0)
+  2.5                     3                               2.5                 3                         same
+  -2.5                    -3                              ⁻2.5                ⁻3                        same
+  3.5                     4                               3.5                 4                         same
+  (NORMAL FIX 9)
+  12345.678               12345.67800                     12345.678           12345.67800               same
+  1/3                     0.333333333                     1/3                 0.333333333               same
+  (SCI FIX 2)
+  1234.5678               1.23e3                          1234.5678           1.23ᴇ3                    same
+  0                       0.00                            0                   0.00ᴇ0                    DIFFERENT
+  (SCI FLOAT)
+  1234.5678               1.2345678e3                     1234.5678           1.2345678ᴇ3               same
+  0                       0                               0                   0ᴇ0                       DIFFERENT
+  (ENG FLOAT)
+  12345                   12.345e3                        12345               12.345ᴇ3                  same
+  0.00012345              123.45e-6                       .00012345           123.45ᴇ⁻6                 same
+  (ENG FIX 2)
+  12345                   12.35e3                         12345               12.35ᴇ3                   same
+  0.00012345              123.45e-6                       .00012345           123.45ᴇ⁻6                 same

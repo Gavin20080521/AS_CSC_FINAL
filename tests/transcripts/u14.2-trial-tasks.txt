@@ -1,0 +1,43 @@
+# U14.2: one way to do each task of the classmate's trial (docs/06-trial-tasks.md), in order.
+# The trial itself needs a person; this checks that every task can be done and that the
+# answers in docs/06-classmate-trial.md are right. The last task starts calc again.
+$ calc
+Calculator. Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in '~/.local/share/calc/session.txt'.
+> sqrt(5^2+12^2)
+= 13
+> :mode deg
+Angle mode: DEG (degrees).
+> sin(30)
+= 0.5
+> 3.7->r
+= 3.7
+> pi*r^2
+= 43.00840343
+> 2pi*r
+= 23.24778564
+> 0.375>Frac
+= 3/8
+> (12.5+7.9)*3.6
+= 73.44
+> (12.5+7.8)*3.6
+= 73.08
+> 1.5e11/3e8
+= 500
+> /60
+= 8.333333333
+$ calc
+Calculator. Type an expression such as (1+2)*3, or :help.
+Restored 10 calculations and 1 variable from '~/.local/share/calc/session.txt' (:history and :vars list them).
+Angle mode: DEG (degrees).
+> :history
+  1. sqrt(5^2+12^2) = 13
+  2. sin(30) = 0.5
+  3. 3.7->r = 3.7
+  4. pi*r^2 = 43.00840343
+  5. 2pi*r = 23.24778564
+  6. 0.375>Frac = 3/8
+  7. (12.5+7.9)*3.6 = 73.44
+  8. (12.5+7.8)*3.6 = 73.08
+  9. 1.5e11/3e8 = 500
+ 10. Ans/60 = 8.333333333

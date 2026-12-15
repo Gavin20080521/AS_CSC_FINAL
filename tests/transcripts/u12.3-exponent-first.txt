@@ -4,7 +4,7 @@
 # exp(...) or E, and with a space, 2 e is 2 times e. A number right after a name is an
 # error too: A2 is not A times 2.
 $ calc
-Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculator. Type an expression such as (1+2)*3, or :help.
 Calculations will be saved in '~/.local/share/calc/session.txt'.
 > 2pi
 = 6.283185307

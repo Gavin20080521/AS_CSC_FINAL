@@ -3,7 +3,7 @@
 # line_editing test checks that, run 10). A line that starts with - and a number is still
 # a negative number, also before ->.
 $ calc
-Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculator. Type an expression such as (1+2)*3, or :help.
 Calculations will be saved in '~/.local/share/calc/session.txt'.
 > 3*4
 = 12

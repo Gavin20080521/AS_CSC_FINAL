@@ -1,6 +1,6 @@
 # L2: the whole input must be one expression; ^ marks the part that is wrong.
 $ calc
-Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculator. Type an expression such as (1+2)*3, or :help.
 Calculations will be saved in '~/.local/share/calc/session.txt'.
 > 1+2 junk
 Error: Unknown name 'junk'

@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.25)
 
 project(calc
     VERSION 0.1.0
-    DESCRIPTION "Arithmetic calculator: the first runnable loop"
+    DESCRIPTION "Scientific calculator for the command line"
     LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 23)

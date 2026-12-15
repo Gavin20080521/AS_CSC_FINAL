@@ -4,7 +4,7 @@
 # 1.005 in FIX 2 is 1.01; rounding up can add a digit; FIX 9 still shows at most 10 digits;
 # NORMAL changes to scientific notation below 0.0001; zero has no sign; and two mistakes.
 $ calc --session u10.txt
-Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculator. Type an expression such as (1+2)*3, or :help.
 Calculations will be saved in 'u10.txt'.
 > :mode sci
 Display mode: SCI FLOAT (12345.678 is shown as 1.2345678e4).

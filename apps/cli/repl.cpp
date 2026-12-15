@@ -19,13 +19,12 @@
 namespace calc::cli {
 namespace {
 
-constexpr std::string_view kBanner =
-    "Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.\n";
+constexpr std::string_view kBanner = "Calculator. Type an expression such as (1+2)*3, or :help.\n";
 
 constexpr std::string_view kHelp =
     "Type an expression and press Enter, for example (1+2)*3 or 2*sqrt(2).\n"
-    "  Numbers:    12  1.5  .5  2.5e-3   (an e right after a number always starts an "
-    "exponent)\n"
+    "  Numbers:    12  1.5  .5  2.5e-3. An e right after a number always starts an\n"
+    "              exponent: 2e3 is 2000.\n"
     "  Operators:  + - * / ^ and parentheses. ^ is done first and from the right, so\n"
     "              2^3^2 is 2^(3^2) and -2^2 is -(2^2); then * and /; then + and -.\n"
     "              Each ) missing at the end of a line is added, as on a TI-84:\n"
@@ -43,7 +42,8 @@ constexpr std::string_view kHelp =
     "  Variables:  5->A stores 5 in A, and 1+2->A stores 3: -> and the variable end\n"
     "              the line, unless >Frac follows (see Fractions).\n"
     "              Then A can be used like a number, as in A^2; :vars lists them.\n"
-    "              A variable is one letter, A to Z or a to z (A and a differ), not e.\n"
+    "              A variable is one letter, A to Z or a to z, except e. A and a are\n"
+    "              two variables.\n"
     "  Fractions:  0.75>Frac shows 3/4: >Frac at the end of a line shows the result\n"
     "              as a fraction, and 1/3->A>Frac stores 1/3 in A and shows 1/3.\n"
     "              Ans and the variables keep the number itself. With no fraction\n"
@@ -60,7 +60,8 @@ constexpr std::string_view kHelp =
     "  Names are case-sensitive: pi, not PI.\n"
     "Successful calculations and the variables are saved, and restored when the\n"
     "program starts again.\n"
-    "Only one calc program at a time can save to a session file; others only calculate.\n"
+    "Only one calc program at a time can save to a session file; any other one only\n"
+    "calculates.\n"
     "Commands:\n"
     "  :history  list the calculations, oldest first\n"
     "  :vars     list the variables and their values\n"
@@ -74,7 +75,7 @@ constexpr std::string_view kHelp =
     "  :reset    keep only this run's calculations, and start saving again\n"
     "Keys in a terminal:\n"
     "  Left, Right          move the cursor\n"
-    "  Home, End            go to the start or the end of the line (also Ctrl-A, Ctrl-E)\n"
+    "  Home, End            go to the start or end of the line (also Ctrl-A, Ctrl-E)\n"
     "  Backspace, Delete    delete the character before or under the cursor\n"
     "  Up, Down             go through earlier lines: the restored calculations, then\n"
     "                       every line typed in this run, errors too\n"

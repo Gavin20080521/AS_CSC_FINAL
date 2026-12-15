@@ -1,7 +1,7 @@
 # U7.3: tan is undefined at the odd multiples of 90 degrees and of pi/2 (N16), and asin
 # and acos need x from -1 to 1 (N17). The mark is on the argument.
 $ calc --session u7.txt
-Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculator. Type an expression such as (1+2)*3, or :help.
 Calculations will be saved in 'u7.txt'.
 > :mode deg
 Angle mode: DEG (degrees).

@@ -3,13 +3,13 @@
 # decimals, only when they are not NORMAL and FLOAT, so going back to NORMAL FLOAT (and to
 # radians) leaves the file as it would be without the modes.
 $ calc --session u10.txt
-Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculator. Type an expression such as (1+2)*3, or :help.
 Calculations will be saved in 'u10.txt'.
 > :mode sci
 Display mode: SCI FLOAT (12345.678 is shown as 1.2345678e4).
 > :quit
 $ calc --session u10.txt
-Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculator. Type an expression such as (1+2)*3, or :help.
 Calculations will be saved in 'u10.txt'.
 Display mode: SCI FLOAT (12345.678 is shown as 1.2345678e4).
 > :mode
@@ -32,7 +32,7 @@ mode	decimals	2	1684620f
 entry	12345.678	12345.678	6df987e1
 end 4
 $ calc --session u10.txt
-Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculator. Type an expression such as (1+2)*3, or :help.
 Restored 1 calculation from 'u10.txt' (:history lists them).
 Angle mode: DEG (degrees).
 Display mode: SCI FIX 2 (12345.678 is shown as 1.23e4).

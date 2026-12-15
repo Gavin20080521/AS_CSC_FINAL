@@ -2,7 +2,7 @@
 # locked. ls shows that there is no u1dir.damaged-1 and no u1dir.lock.
 $ mkdir u1dir
 $ calc --session u1dir
-Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculator. Type an expression such as (1+2)*3, or :help.
 Warning: 'u1dir' is a folder, not a regular file, so it cannot be the session file.
 This program can calculate, but it will not save anything. To save, start calc again with --session and a file name.
 > 1+1

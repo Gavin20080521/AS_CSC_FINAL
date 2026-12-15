@@ -3,7 +3,7 @@
 # one that starts with * does (S7). Typing them with the keys of a Mac is the user's check
 # (docs/tests.md); here they come from a pipe.
 $ calc
-Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculator. Type an expression such as (1+2)*3, or :help.
 Calculations will be saved in '~/.local/share/calc/session.txt'.
 > 2π
 = 6.283185307

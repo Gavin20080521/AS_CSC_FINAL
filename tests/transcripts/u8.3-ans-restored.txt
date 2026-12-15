@@ -1,7 +1,7 @@
 # U8.3: Ans is the result of the newest calculation in the history, so after a restart it
 # is the last result of the run before.
 $ calc
-Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculator. Type an expression such as (1+2)*3, or :help.
 Calculations will be saved in '~/.local/share/calc/session.txt'.
 > 3*4
 = 12
@@ -9,7 +9,7 @@ Calculations will be saved in '~/.local/share/calc/session.txt'.
 = 24
 > :quit
 $ calc
-Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculator. Type an expression such as (1+2)*3, or :help.
 Restored 2 calculations from '~/.local/share/calc/session.txt' (:history lists them).
 > Ans
 = 24

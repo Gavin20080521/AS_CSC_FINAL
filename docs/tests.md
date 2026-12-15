@@ -40,7 +40,7 @@ exactly what the file shows. To see how the program behaves in a check, read the
 ```text
 # L1: precedence and parentheses. * and / are done before + and -.
 $ calc
-Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculator. Type an expression such as (1+2)*3, or :help.
 Calculations will be saved in '~/.local/share/calc/session.txt'.
 > 1+2*3
 = 7
@@ -144,6 +144,8 @@ are marked 自动 (UN.1, UN.2, ... for step N):
 | U13.3 | calc's part: `2π` is `6.283185307`, `√(16)` is `4`, `9÷3` is `3`, `2×3` is `6` and `5→A` is `5`. Also: `A−7`, `0.75►Frac`, `×2` (which is `Ans×2`), and the errors of `√16` and `5→`, which quote the symbol; `:history` keeps the symbols as they were typed | [u13.3-symbols.txt](../tests/transcripts/u13.3-symbols.txt); the `line_editing` test (run 12) types the bytes of `2π`, `√(16)` and `9÷3` in a pseudo-terminal; the unit tests check the value, syntax tree and errors of each symbol, and that `exπ` is `e*x*π` |
 | U13.4 | Left moves over a whole `π`, and Backspace deletes it whole | The unit tests in [line_editor_tests.cpp](../tests/line_editor_tests.cpp), for all 7 symbols, with Left, Right, Backspace and Delete; the `line_editing` test (run 12) with `2π+5` in a pseudo-terminal |
 | U13.5 | Any other character that is not ASCII is an error, with the mark right under it: `2☃3`, and `☃` after `π`, which takes 2 bytes but 1 column. Also: a full-width `（` takes 2 columns, gets `^^`, and the message says to write `(` | [u13.5-other-characters.txt](../tests/transcripts/u13.5-other-characters.txt); the unit tests also check Chinese characters, `·`, `–`, `²`, other full-width characters, bytes that are not UTF-8, and C1 control characters |
+| U14.1 | calc's side of the [comparison with a TI-84](#comparison-with-a-ti-84-u141): 116 entries that cover every feature of stage 1 | [u14.1-ti84-comparison.txt](../tests/transcripts/u14.1-ti84-comparison.txt) |
+| U14.2 | Every task of the classmate's trial can be done in calc, and the answers given to the observer are right. The trial itself needs a person (Step 14 below) | [u14.2-trial-tasks.txt](../tests/transcripts/u14.2-trial-tasks.txt) |
 
 How the default session file is found is also checked without transcripts: `XDG_DATA_HOME`,
 a missing `HOME`, and a folder that cannot be created are in the `cli_smoke` test
@@ -255,7 +257,7 @@ This needs a real calculator or an emulator; calc's side of it is automated (U7.
 |---|---|---|---|---|
 | U8.2 | Whether a TI-84 puts `Ans` in front of an operator pressed first on a line, and what its subtraction key does there | A TI-84 Plus CE or the TIHub online emulator; write down which. On the MODE screen, REAL is selected; note whether MATHPRINT or CLASSIC is selected | The keys are from memory and have not been checked; if a key does something else, write down what it did. On the home screen, enter each of these and press ENTER; for (2) and (4), also write down what the line shows before ENTER. (1) 3, ×, 4. (2) × first, then 2. (3) `(-)` (the negation key), then 2. (4) − first (the subtraction key), then 2 | Only recorded. From memory, not checked: 12, 24, −2 and −4, with (2) showing `Ans*2` and (4) showing `Ans-2`. calc gives 12, 24 and −2 for the same three lines (U8.5 above), and −2 again for (4): its `-2` is minus 2 on purpose (rule S2 in docs/01-requirements.md) |
 
-Optional, like every TI-84 comparison since 2026-12-10; calc's side of it is automated (U8.1 and U8.5 above). It can be done now, later with the TI-84 comparison table of step 14, or not at all.
+Optional, like every TI-84 comparison since 2026-12-10; calc's side of it is automated (U8.1 and U8.5 above). It was done on an emulator on 2026-12-15, with U14.1 (see Results).
 
 ### Step 9
 
@@ -263,7 +265,7 @@ Optional, like every TI-84 comparison since 2026-12-10; calc's side of it is aut
 |---|---|---|---|---|
 | U9.4 | How a TI-84 stores a number in a variable, and what STO→ does first on a line | A TI-84 Plus CE or the TIHub online emulator; write down which. On the MODE screen, REAL is selected; note whether MATHPRINT or CLASSIC is selected | The keys are from memory and have not been checked; if a key does something else, write down what it did. On the home screen, enter each of these and press ENTER: (1) 5, STO→ (the line shows `→`), then ALPHA and MATH (`A`). (2) ALPHA and MATH (`A`), then x². (3) On an empty line, STO→ first: write down what the line shows; then ALPHA and APPS (`B`) | Only recorded. From memory, not checked: (1) 5, (2) 25, and (3) the line shows `Ans→`, and ENTER stores the last result, 25, in B. calc writes `->` for `→`: `5->A` and `A^2` give 5 and 25 (U9.1 above), and `->B` on an empty line stores `Ans` (U9.5 above) |
 
-Optional, like every TI-84 comparison since 2026-12-10; calc's side of it is automated (U9.1 and U9.5 above). It can be done now, later with the TI-84 comparison table of step 14, or not at all.
+Optional, like every TI-84 comparison since 2026-12-10; calc's side of it is automated (U9.1 and U9.5 above). It was done on an emulator on 2026-12-15, with U14.1 (see Results).
 
 ### Step 10
 
@@ -271,7 +273,7 @@ Optional, like every TI-84 comparison since 2026-12-10; calc's side of it is aut
 |---|---|---|---|---|
 | U10.2 | Whether a TI-84 shows the same digits as calc in each display mode, and how it rounds a half | A TI-84 Plus CE or the TIHub online emulator; write down which. On the MODE screen, REAL is selected; note whether MATHPRINT or CLASSIC is selected, and which of NORMAL / SCI / ENG and FLOAT / 0–9 are selected at the start | The keys are from memory and have not been checked; if a key does something else, write down what it did. To change a mode, press MODE, move to the item (NORMAL, SCI or ENG on the line that has them; FLOAT or a digit 0–9 on the line below it), press ENTER, then 2nd and MODE (QUIT). On the home screen, enter each of these and press ENTER: (1) In SCI and FLOAT: `1234.5678`. (2) In ENG: `12345`. (3) In NORMAL and 2: `1/3`, `2/3` and `1.005`. (4) In NORMAL and FLOAT: `0.0002`. At the end, set the modes back to what they were. Write down each result as the screen shows it | Only recorded. calc gives `1.2345678e3`, `12.345e3`, `0.33`, `0.67`, `1.01` and `0.0002` (U10.1 above). Not checked: the same digits, with `E` in place of `e`, except perhaps (4): a search summary of a TI knowledge base article says that in NORMAL a TI-84 uses scientific notation below 0.001, which would show `2E-4` |
 
-Optional, like every TI-84 comparison since 2026-12-10; calc's side of it is automated (U10.1 above). It can be done now, later with the TI-84 comparison table of step 14, or not at all.
+Optional, like every TI-84 comparison since 2026-12-10; calc's side of it is automated (U10.1 above). It was done on an emulator on 2026-12-15, with U14.1 (see Results).
 
 ### Step 11
 
@@ -287,7 +289,7 @@ Optional, like every TI-84 comparison since 2026-12-10; calc's side of it is aut
 |---|---|---|---|---|
 | U12.1 (TI-84 part) | Whether a TI-84 does a left-out `*` the way calc does: at the same level as × and ÷, from the left | A TI-84 Plus CE or the TIHub online emulator; write down which, and whether MATHPRINT or CLASSIC is selected on the MODE screen | The keys are from memory and have not been checked; if a key does something else, write down what it did. Store 2 in X: press 2, STO→, X,T,θ,n, then ENTER. Then enter each of these and press ENTER: (1) `1/2X`, with the ÷ key. (2) `6/2(1+2)`. (3) `2^3(2)`: in MATHPRINT, press the right arrow once after the 3, so that `(2)` is not in the exponent. (4) `(1+2)3`. (5) `X(3)`. Write down each result as the screen shows it | Only recorded. calc gives 1, 9, 16, 9 and 6 (U12.2 above), which is what the TI-84 Plus guidebook describes: it evaluates 1÷2X as (1÷2)X. If (1) gives 0.25 and (2) gives 1, the TI-84 does the left-out `*` first (choice B), and the rule can be changed |
 
-Optional, like every TI-84 comparison since 2026-12-10; calc's side of it is automated (U12.2 above). It can be done now, later with the TI-84 comparison table of step 14, or not at all.
+Optional, like every TI-84 comparison since 2026-12-10; calc's side of it is automated (U12.2 above). It was done on an emulator on 2026-12-15, with U14.1 (see Results).
 
 ### Step 13
 
@@ -296,7 +298,67 @@ Optional, like every TI-84 comparison since 2026-12-10; calc's side of it is aut
 | U13.2 (TI-84 part) | Whether a TI-84 closes parentheses where calc does | A TI-84 Plus CE or the TIHub online emulator; write down which. CLASSIC selected on the MODE screen if it has it: in MATHPRINT, √ may be a template with no parentheses (from memory, not checked) | The keys are from memory and have not been checked; if a key does something else, write down what it did. On the home screen, enter each of these without the closing `)` and press ENTER: (1) `2(3+4`. (2) `√(16`: √( is 2nd and x². (3) `(1/3►Frac`, with the ÷ key; ►Frac is MATH, then ENTER. Write down each result as the screen shows it | Only recorded. calc gives 14, 4 and 1/3 (U13.1 above). The TI-84 Plus guidebook says that open parentheses are closed at the end of an expression, and also before a store or display-conversion instruction; that ►Frac is one of these is a guess, which (3) checks |
 | U13.3 (keys and paste) | Whether the symbols can be typed and pasted in the user's own terminal | calc built from the step 13 commit (installed again if the installed one is used); a Mac with the ABC or U.S. keyboard layout. Write down which terminal and which keyboard layout | (1) Type `2`, then Option-P (π), then Enter. (2) Option-V (√), then `(16)`, Enter. (3) `9`, Option-/ (÷), `3`, Enter. (4) Copy `2×3` from this file, paste it, Enter. (5) Copy `5→A`, paste it, Enter. Then type `2π+1` and move over the π with Left, and delete it with Backspace | 6.283185307, 4, 3, 6 and 5 (calc's side is automated: U13.3 and U13.4 above). Anything that does not work or feels wrong, tell the AI |
 
-U13.2 is optional, like every TI-84 comparison since 2026-12-10; calc's side of it is automated (U13.1 above). It can be done now, later with the TI-84 comparison table of step 14, or not at all. U13.3 does not hold step 13 either (development plan §1): it checks how calc feels to use, like U4.7.
+U13.2 is optional, like every TI-84 comparison since 2026-12-10; calc's side of it is automated (U13.1 above). It was done on an emulator on 2026-12-15, with U14.1 (see Results). U13.3 does not hold step 13 either (development plan §1): it checks how calc feels to use, like U4.7.
+
+### Step 14
+
+| ID | Purpose | Starting condition | Steps | Expected result |
+|---|---|---|---|---|
+| U14.2 | Where someone who has never used calc gets stuck | A classmate who has never used calc and agrees to take part; a Mac with the latest calc installed | As [06-classmate-trial.md](06-classmate-trial.md) says (in Chinese): the classmate does the 7 tasks of [06-trial-tasks.md](06-trial-tasks.md) in 15–20 minutes, without hints. If the classmate agrees, macOS's `script` records the keys, calc's answers and the times; the observer writes down only what the classmate says and expects | Recorded: which tasks were finished, where the classmate got stuck, and what they said, without a name. The 1–3 problems that hurt most are then fixed, each with a regression test |
+
+### Comparison with a TI-84 (U14.1)
+
+On 2026-12-15, 116 entries that cover every feature of stage 1 were typed in calc and on an
+emulator of a TI-84 Plus CE. 101 of them gave the same digits, or an error on both. The other
+15 differ on purpose, for the reasons below; no bug was found. If a result of calc's changes,
+change these tables too: ctest checks calc's side
+([u14.1-ti84-comparison.txt](../tests/transcripts/u14.1-ti84-comparison.txt)).
+
+The emulator is the online one at TIHub, in CLASSIC. How it was done, every entry as its
+screen showed it, and the screens themselves are in the evidence
+([entries](evidence/u14.1-2026-12-15.txt), [screens](evidence/u14.1-2026-12-15.png)). The keys
+that the steps above describe "from memory" were used (with 1 instead of ENTER for ►Frac) and
+did what is described there. For powers, a real TI-84 Plus CE gave the same results as the
+emulator (U5.2 and U5.3); nothing else in the tables was checked on a real one.
+
+**Different on purpose.** Letters such as N8 are rules in
+[01-requirements.md](01-requirements.md), D18 and D19 are in
+[02-architecture.md](02-architecture.md), and decision 4 is in the
+[development plan](05-development-plan.md): where a TI-84 and mathematics disagree, calc
+follows mathematics.
+
+| Typed in calc | calc shows | The TI-84 shows | Why |
+|---|---|---|---|
+| `2^3^2` | `512` | 64; 512 in MATHPRINT (U5.2) | Powers are done from the right, as in mathematics (decision 4) |
+| `0^0` | `1` | ERROR: DOMAIN | The usual convention in mathematics (N8) |
+| `(-8)^(1/3)` | An error that suggests `cbrt(-8)` and `root(-8, 3)` | ⁻2 | The exponent is the double 0.3333333333333333, not 1/3, and calc does not guess the fraction that was meant (N7) |
+| `root(8, 2.5)` | An error: `root(x, n)` needs a whole number n | 2.29739671, for 2.5ˣ√8 | The "2.5th root" is written `8^(1/2.5)` (N10) |
+| `10^100` | `1e100` | ERROR: OVERFLOW | A double goes up to about 1.8e308, the TI-84 to just under 1ᴇ100 (N4) |
+| `-2` after the result -2 | `-2` | ⁻4: the subtraction key, first on a line, gives `Ans-2`. The negation key gives ⁻2 | A keyboard has one key for both, and `-2` is read as minus 2 (S2) |
+| `C`, with nothing stored in it | An error: unknown name | 0 | An error shows a mistyped name at once (R11) |
+| `A2`, with 5 in A | An error that says to write `*` | 10 | In writing, A2 looks like A₂ or A² (R9, decision 4) |
+| `2e` | An error that says to write `2*e` | 5.436563657 | An e right after a number starts an exponent, as in `2e3`; the TI-84 has a separate key for that (R4) |
+| `1/3+100-100>Frac` | `0.3333333333` | 1/3 | The subtraction lost digits: the result is 1.4e-14 of its size away from 1/3. calc accepts at most 1e-14, so that numbers such as `sin(293)` are not shown as fractions (D19) |
+| `0.0009` and `0.0002`, in NORMAL FLOAT | `0.0009` and `0.0002` | 9ᴇ⁻4 and 2ᴇ⁻4 | calc changes to scientific notation below 0.0001, the TI-84 below 0.001. calc kept the limit it had before step 10 (D18) |
+| `-0.001` in FIX 2 | `0.00` | ⁻0.00 | Zero has no sign (N6) |
+| `0` in SCI, with FLOAT and with FIX 2 | `0` and `0.00` | 0ᴇ0 and 0.00ᴇ0 | Zero needs no exponent (01 document §3.1) |
+
+**The same on both.** Each entry is followed by its result, as calc writes it: the TI-84
+writes the exponent as ᴇ instead of e, ►Frac, → and √( for `>Frac`, `->` and `sqrt(`, and puts
+`Ans` in front of the entries that start with `*`, `->` and `>Frac`, as calc does.
+
+| Feature | Entries |
+|---|---|
+| Arithmetic and powers | `1+2*3` 7, `(1+2)*3` 9, `1/3` 0.3333333333, `2/3` 0.6666666667, `10^10` 1e10, `12345678901` 1.23456789e10, `10^99` 1e99, `10^-400` 0, `-2^2` -4, `2^-3` 0.125, `(-2)^3` -8, `(-8)^(2/2)` -8; an error on both: `10^400`, `1/0`, `0^-1` |
+| Functions and constants | `sqrt(16)` 4, `cbrt(-8)` -2, `root(81, 4)` 3, `abs(-3.5)` 3.5, `ln(e)` 1, `log(1000)` 3, `exp(1)` 2.718281828, `pi` 3.141592654; an error on both: `sqrt(-1)`, `ln(0)`, `log(-1)`, `root(-16, 4)` |
+| Trigonometry, RADIAN | `sin(pi)` 0, `cos(pi/2)` 0, `sin(pi/6)` 0.5; an error on both: `tan(pi/2)` |
+| Trigonometry, DEGREE | `sin(30)` 0.5, `cos(90)` 0, `sin(180)` 0, `tan(45)` 1, `asin(1)` 90, `asin(0.5)` 30, `acos(-1)` 180, `atan(1)` 45; an error on both: `tan(90)`, `asin(2)` |
+| Ans | `Ans` 0, `3*4` 12, `*2` 24, `-2` -2, `7` 7, `Ans` 7; an error on both: `1/0` |
+| Variables | `5->A` 5, `A^2` 25, `->B` 25, `A` 5; an error on both: `1/0->A` |
+| Leaving out the * | `AB` 125, `2pi` 6.283185307, `2->X` 2, `1/2X` 1, `6/2(1+2)` 9, `2^3(2)` 16, `(1+2)3` 9, `X(3)` 6, `1/2pi` 1.570796327 |
+| Leaving out the ) | `2(3+4` 14, `sqrt(16` 4, `(1/3>Frac` 1/3, `2(3+4->C` 14 |
+| Fractions | `0.75>Frac` 3/4, `0.1234>Frac` 617/5000, `1/9973>Frac` 1/9973, `1/10007>Frac` 9.993004897e-5, `999998/7>Frac` 999998/7, `1000000/7>Frac` 142857.1429, `2>Frac` 2, `pi>Frac` 3.141592654, `0.1+0.2>Frac` 3/10, `sqrt(2)>Frac` 1.414213562, `0.75` 0.75, `>Frac` 3/4, `*4` 3 |
+| Display modes | NORMAL FLOAT: `0.001` 0.001, `0.00001` 1e-5; NORMAL FIX 2: `1/3` 0.33, `2/3` 0.67, `1.005` 1.01, `0.125` 0.13, `99.996` 100.00, `0.00002` 2.00e-5, `0` 0.00, `10^10` 1.00e10, `12345.678` 12345.68; NORMAL FIX 0: `2.5` 3, `-2.5` -3, `3.5` 4; NORMAL FIX 9: `12345.678` 12345.67800, `1/3` 0.333333333; SCI FIX 2: `1234.5678` 1.23e3; SCI FLOAT: `1234.5678` 1.2345678e3; ENG FLOAT: `12345` 12.345e3, `0.00012345` 123.45e-6; ENG FIX 2: `12345` 12.35e3, `0.00012345` 123.45e-6 |
 
 ## Results
 
@@ -315,3 +377,9 @@ observed.
 | U6.2 | 2026-12-09 | df229ab | Done by the user on the TIHub online emulator of a TI-84 Plus CE, not on a real calculator as Steps say, with MATHPRINT and REAL selected: `√(16)` gave 4, `³√(-8)` gave -2, `4 ˣ√ 81` gave 3, `abs(-3.5)` gave 3.5, `ln(e)` gave 1, `log(1000)` gave 3 and `e^(1)` gave 2.718281828, the same as calc (U6.1). The reply does not say whether the keys in Steps worked as described, so they are still unchecked; whether the emulator behaves exactly like a real TI-84 Plus CE was not checked. Claude Code did not see the emulator: this record rests on the user's reply | Pass, on an emulator | [The user's reply](evidence/u6.2-2026-12-09.txt) |
 | U7.4 (TI-84 part) | 2026-12-10 | af9efc6 | Done by the user on the TIHub online emulator of a TI-84 Plus CE, which Steps allow, with MATHPRINT and REAL selected and RADIAN at the start. In RADIAN, `sin(π)` gave 0, `cos(π/2)` gave 0 and `tan(π/2)` gave `ERROR: DOMAIN`; in DEGREE, `tan(90)` and `sin⁻¹(2)` gave `ERROR: DOMAIN`. These are calc's results too: 0, 0 and three domain errors (U7.3, U7.4). The user reported that every key worked as Steps describe. Claude Code did not see the emulator: this record rests on the user's reply | Pass: recorded, on an emulator | [The user's reply](evidence/u7.4-2026-12-10.txt) |
 | U11.2 (TI-84 part) | 2026-12-14 | a94482c | Reported in a message that the user pasted; it does not say who operated the emulator, by hand or with a tool. On the TIHub online emulator of a TI-84 Plus CE (OS 5.3.0.0037), which Steps allow, in MATHPRINT with NORMAL, FLOAT and AUTO on the MODE screen: `1/97►Frac`, `1/997►Frac` and `1/9973►Frac` gave the fractions 1/97, 1/997 and 1/9973 (stacked on the screen), `1/10007►Frac` gave `9.993004897ᴇ-5` and `π►Frac` gave `3.141592654`, the same as calc (U11.2 above). The report says that the keys were checked: MATH, then 1, then ENTER. So on this emulator ►Frac allows a denominator of 4 digits, as calc does (choice A1), not the 3 digits of the TI-83 Plus manual; every numerator was 1, so the numerator limit was not compared. Claude Code did not see the emulator: this record rests on the report | Pass: recorded, on an emulator | [The pasted report](evidence/u11.2-2026-12-14.txt) |
+| U8.2 | 2026-12-15 | cfa0548 | Done by Claude Code with U14.1, on the TIHub online emulator of a TI-84 Plus CE (OS 5.3.0.0037), which Steps allow, in CLASSIC with REAL. `3*4` gave 12. × first on a line showed `Ans*` at once, and `Ans*2` gave 24. The negation key, then 2, gave ⁻2. The subtraction key first showed `Ans-` at once, and `Ans-2` gave ⁻4. So what was written from memory was right, and calc's `-2`, which is always minus 2, is an intended difference (rule S2) | Pass: recorded, on an emulator | [Entries](evidence/u14.1-2026-12-15.txt), [screens](evidence/u14.1-2026-12-15.png) |
+| U9.4 | 2026-12-15 | cfa0548 | Done by Claude Code with U14.1, on the TIHub online emulator of a TI-84 Plus CE (OS 5.3.0.0037), which Steps allow, in CLASSIC with REAL. `5→A` gave 5 and `A²` gave 25. STO→ first on an empty line showed `Ans→`, and `Ans→B` gave 25, as in calc. Also: `C`, with nothing stored in it, gave 0, where calc reports an unknown name on purpose (rule R11); and after the error of `1/0→A`, A was still 5, as in calc | Pass: recorded, on an emulator | [Entries](evidence/u14.1-2026-12-15.txt), [screens](evidence/u14.1-2026-12-15.png) |
+| U10.2 | 2026-12-15 | cfa0548 | Done by Claude Code with U14.1, on the TIHub online emulator of a TI-84 Plus CE (OS 5.3.0.0037), which Steps allow, in CLASSIC with REAL. In SCI FLOAT, `1234.5678` gave 1.2345678ᴇ3; in ENG FLOAT, `12345` gave 12.345ᴇ3; in NORMAL FIX 2, `1/3`, `2/3` and `1.005` gave 0.33, 0.67 and 1.01: the same digits as calc. In NORMAL FLOAT, `.0002` gave 2ᴇ⁻4 where calc shows `0.0002`; `.001` gave 0.001 and `.0009` gave 9ᴇ⁻4, so the TI-84 changes to scientific notation below 0.001, and calc, on purpose, below 0.0001 (D18) | Pass: recorded, on an emulator | [Entries](evidence/u14.1-2026-12-15.txt), [screens](evidence/u14.1-2026-12-15.png) |
+| U12.1 (TI-84 part) | 2026-12-15 | cfa0548 | Done by Claude Code with U14.1, on the TIHub online emulator of a TI-84 Plus CE (OS 5.3.0.0037), which Steps allow, in CLASSIC with REAL. With 2 in X, `1/2X` gave 1, `6/2(1+2)` gave 9, `2^3(2)` gave 16, `(1+2)3` gave 9 and `X(3)` gave 6, the same as calc (U12.2): a left-out `*` is done at the level of × and ÷, from the left (choice A), as the guidebook says. Also: with 5 in A, `A2` gave 10, where calc reports an error on purpose (rule R9) | Pass: recorded, on an emulator | [Entries](evidence/u14.1-2026-12-15.txt), [screens](evidence/u14.1-2026-12-15.png) |
+| U13.2 (TI-84 part) | 2026-12-15 | cfa0548 | Done by Claude Code with U14.1, on the TIHub online emulator of a TI-84 Plus CE (OS 5.3.0.0037), which Steps allow, in CLASSIC with REAL. `2(3+4` gave 14, `√(16` gave 4 and `(1/3►Frac` gave 1/3, the same as calc (U13.1), so the TI-84 adds the missing `)` before ►Frac too; `2(3+4→C` gave 14 | Pass: recorded, on an emulator | [Entries](evidence/u14.1-2026-12-15.txt), [screens](evidence/u14.1-2026-12-15.png) |
+| U14.1 | 2026-12-15 | cfa0548 | Done by Claude Code on the same emulator. 116 entries: 101 the same, 15 different, all on purpose ([the tables](#comparison-with-a-ti-84-u141)); no bug was found. New in this comparison: after an error `Ans` keeps its value on both; a new calculator starts with `Ans` = 0, RADIAN, NORMAL and FLOAT, as calc does; `999998/7►Frac` is a fraction and `1000000/7►Frac` a decimal, so the TI-84 also stops at 6 digits in the numerator (U11.2 had not checked that). Also on that day, 20,000 random expressions were calculated by calc and by a Python program that Claude Code wrote for this: 17,953 results and 2,047 errors, and no disagreement. That program was temporary and is not in the repository | Pass, on an emulator | [Entries](evidence/u14.1-2026-12-15.txt), [screens](evidence/u14.1-2026-12-15.png) |

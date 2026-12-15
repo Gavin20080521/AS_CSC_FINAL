@@ -1,7 +1,7 @@
 # U9.3: variables are saved, one var line each in the session file, and come back after a
 # restart with every bit of their value: 1/3->B, then B*3 is exactly 1.
 $ calc
-Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculator. Type an expression such as (1+2)*3, or :help.
 Calculations will be saved in '~/.local/share/calc/session.txt'.
 > 5->A
 = 5
@@ -12,7 +12,7 @@ $ grep '^var' .local/share/calc/session.txt | tr '\t' ' '
 var A 5 d94f8228
 var B 0.3333333333333333 3d6f4386
 $ calc
-Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculator. Type an expression such as (1+2)*3, or :help.
 Restored 2 calculations and 2 variables from '~/.local/share/calc/session.txt' (:history and :vars list them).
 > A
 = 5

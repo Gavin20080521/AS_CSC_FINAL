@@ -3,7 +3,7 @@
 # renamed file is the cut file, unchanged; cat shows the new u2-cut.txt.
 $ printf 'calc-session 1\n7\t1+2*3\n9\t(1+2)*3\nend 2\n' > u2.txt
 $ calc --session u2.txt
-Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculator. Type an expression such as (1+2)*3, or :help.
 Restored 2 calculations from 'u2.txt' (:history lists them).
 > 4*4
 = 16
@@ -11,7 +11,7 @@ Restored 2 calculations from 'u2.txt' (:history lists them).
 $ head -c 40 u2.txt > u2-cut.txt
 $ cp u2-cut.txt u2-cut-copy.txt
 $ calc --session u2-cut.txt
-Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculator. Type an expression such as (1+2)*3, or :help.
 Warning: the session file 'u2-cut.txt' cannot be used (the last line has no line break, so the file may have been cut short).
 It has not been changed, and this run's calculations will not be saved until you type:
   :recover  to keep the 1 calculation from the file that passed the checks, plus this run's

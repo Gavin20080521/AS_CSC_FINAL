@@ -1,0 +1,322 @@
+# U14.1: calc's side of the comparison with a TI-84 Plus CE in docs/tests.md (Step 14), one
+# calc run for each group there. The same lines were typed on a TI-84 Plus CE emulator; what
+# it showed is in docs/evidence/u14.1-2026-12-15.txt. When a result here changes, change the
+# tables in docs/tests.md too.
+$ calc --session arithmetic.txt
+Calculator. Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in 'arithmetic.txt'.
+> 1+2*3
+= 7
+> (1+2)*3
+= 9
+> 1/3
+= 0.3333333333
+> 2/3
+= 0.6666666667
+> 10^10
+= 1e10
+> 12345678901
+= 1.23456789e10
+> 10^99
+= 1e99
+> 10^100
+= 1e100
+> 10^400
+Error: Overflow: the result is too large
+  10^400
+  ^^^^^^
+> 10^-400
+= 0
+> 1/0
+Error: Division by zero
+  1/0
+    ^
+> 0^-1
+Error: Division by zero
+  0^-1
+  ^^^^
+> 0^0
+= 1
+> 2^3^2
+= 512
+> -2^2
+= -4
+> 2^-3
+= 0.125
+> (-2)^3
+= -8
+> (-8)^(2/2)
+= -8
+> (-8)^(1/3)
+Error: A negative number can only be raised to a whole-number power (for a root, use cbrt(-8) or root(-8, 3))
+  (-8)^(1/3)
+  ^^^^^^^^^^
+$ calc --session functions.txt
+Calculator. Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in 'functions.txt'.
+> sqrt(16)
+= 4
+> cbrt(-8)
+= -2
+> root(81, 4)
+= 3
+> root(8, 2.5)
+Error: root(x, n) needs a whole number n of at least 1
+  root(8, 2.5)
+          ^^^
+> abs(-3.5)
+= 3.5
+> ln(e)
+= 1
+> log(1000)
+= 3
+> exp(1)
+= 2.718281828
+> pi
+= 3.141592654
+> sqrt(-1)
+Error: A negative number has no real square root
+  sqrt(-1)
+       ^^
+> ln(0)
+Error: ln(x) needs x greater than 0
+  ln(0)
+     ^
+> log(-1)
+Error: log(x) needs x greater than 0
+  log(-1)
+      ^^
+> root(-16, 4)
+Error: root(x, n) with a negative x needs an odd n
+  root(-16, 4)
+  ^^^^^^^^^^^^
+$ calc --session radians.txt
+Calculator. Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in 'radians.txt'.
+> sin(pi)
+= 0
+> cos(pi/2)
+= 0
+> sin(pi/6)
+= 0.5
+> tan(pi/2)
+Error: tan(x) is undefined when x is an odd multiple of pi/2
+  tan(pi/2)
+      ^^^^
+$ calc --session degrees.txt
+Calculator. Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in 'degrees.txt'.
+> :mode deg
+Angle mode: DEG (degrees).
+> sin(30)
+= 0.5
+> cos(90)
+= 0
+> sin(180)
+= 0
+> tan(45)
+= 1
+> asin(1)
+= 90
+> asin(0.5)
+= 30
+> acos(-1)
+= 180
+> atan(1)
+= 45
+> tan(90)
+Error: tan(x) is undefined when x is an odd multiple of 90 degrees
+  tan(90)
+      ^^
+> asin(2)
+Error: asin(x) needs x from -1 to 1
+  asin(2)
+       ^
+$ calc --session ans.txt
+Calculator. Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in 'ans.txt'.
+> Ans
+= 0
+> 3*4
+= 12
+> *2
+= 24
+> -2
+= -2
+> -2
+= -2
+> 7
+= 7
+> 1/0
+Error: Division by zero
+  1/0
+    ^
+> Ans
+= 7
+$ calc --session variables.txt
+Calculator. Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in 'variables.txt'.
+> 5->A
+= 5
+> A^2
+= 25
+> ->B
+= 25
+> C
+Error: Unknown name 'C'
+  C
+  ^
+> 1/0->A
+Error: Division by zero
+  1/0->A
+    ^
+> A
+= 5
+$ calc --session multiplication.txt
+Calculator. Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in 'multiplication.txt'.
+> 5->A
+= 5
+> 25->B
+= 25
+> A2
+Error: Missing an operator before '2' (write * to multiply)
+  A2
+   ^
+> AB
+= 125
+> 2e
+Error: Incomplete exponent in '2e': write digits after the e, as in 2e5 (2 times the constant e is 2*e)
+  2e
+  ^^
+> 2pi
+= 6.283185307
+> 2->X
+= 2
+> 1/2X
+= 1
+> 6/2(1+2)
+= 9
+> 2^3(2)
+= 16
+> (1+2)3
+= 9
+> X(3)
+= 6
+> 1/2pi
+= 1.570796327
+$ calc --session parentheses.txt
+Calculator. Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in 'parentheses.txt'.
+> 2(3+4
+= 14
+> sqrt(16
+= 4
+> (1/3>Frac
+= 1/3
+> 2(3+4->C
+= 14
+$ calc --session fractions.txt
+Calculator. Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in 'fractions.txt'.
+> 0.75>Frac
+= 3/4
+> 0.1234>Frac
+= 617/5000
+> 1/9973>Frac
+= 1/9973
+> 1/10007>Frac
+= 9.993004897e-5
+> 999998/7>Frac
+= 999998/7
+> 1000000/7>Frac
+= 142857.1429
+> 2>Frac
+= 2
+> pi>Frac
+= 3.141592654
+> 0.1+0.2>Frac
+= 3/10
+> 1/3+100-100>Frac
+= 0.3333333333
+> sqrt(2)>Frac
+= 1.414213562
+> 0.75
+= 0.75
+> >Frac
+= 3/4
+> *4
+= 3
+$ calc --session display.txt
+Calculator. Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in 'display.txt'.
+> 0.001
+= 0.001
+> 0.0009
+= 0.0009
+> 0.0002
+= 0.0002
+> 0.00001
+= 1e-5
+> :mode fix 2
+Display mode: NORMAL FIX 2 (12345.678 is shown as 12345.68).
+> 1/3
+= 0.33
+> 2/3
+= 0.67
+> 1.005
+= 1.01
+> 0.125
+= 0.13
+> 99.996
+= 100.00
+> -0.001
+= 0.00
+> 0.00002
+= 2.00e-5
+> 0
+= 0.00
+> 10^10
+= 1.00e10
+> 12345.678
+= 12345.68
+> :mode fix 0
+Display mode: NORMAL FIX 0 (12345.678 is shown as 12346).
+> 2.5
+= 3
+> -2.5
+= -3
+> 3.5
+= 4
+> :mode fix 9
+Display mode: NORMAL FIX 9 (12345.678 is shown as 12345.67800).
+> 12345.678
+= 12345.67800
+> 1/3
+= 0.333333333
+> :mode sci
+Display mode: SCI FIX 9 (12345.678 is shown as 1.234567800e4).
+> :mode fix 2
+Display mode: SCI FIX 2 (12345.678 is shown as 1.23e4).
+> 1234.5678
+= 1.23e3
+> 0
+= 0.00
+> :mode float
+Display mode: SCI FLOAT (12345.678 is shown as 1.2345678e4).
+> 1234.5678
+= 1.2345678e3
+> 0
+= 0
+> :mode eng
+Display mode: ENG FLOAT (12345.678 is shown as 12.345678e3).
+> 12345
+= 12.345e3
+> 0.00012345
+= 123.45e-6
+> :mode fix 2
+Display mode: ENG FIX 2 (12345.678 is shown as 12.35e3).
+> 12345
+= 12.35e3
+> 0.00012345
+= 123.45e-6

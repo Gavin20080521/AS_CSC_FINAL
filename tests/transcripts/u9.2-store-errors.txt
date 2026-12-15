@@ -4,7 +4,7 @@
 # value, the message suggests it (R7). -> comes at the end of the line, followed by one
 # letter (and only >Frac after that, step 11), and - and > are written together.
 $ calc
-Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculator. Type an expression such as (1+2)*3, or :help.
 Calculations will be saved in '~/.local/share/calc/session.txt'.
 > 5->A
 = 5

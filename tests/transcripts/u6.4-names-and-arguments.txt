@@ -2,7 +2,7 @@
 # takes an exact number of arguments (S6); and an e right after a number still starts an
 # exponent (R4), so 2 times e is written 2*e.
 $ calc
-Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculator. Type an expression such as (1+2)*3, or :help.
 Calculations will be saved in '~/.local/share/calc/session.txt'.
 > PI
 Error: Unknown name 'PI' (names are case-sensitive: did you mean 'pi'?)

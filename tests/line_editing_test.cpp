@@ -560,7 +560,7 @@ void run_pipe(const fs::path& calc, const fs::path& home) {
     Terminal t({"/bin/sh", "-c", std::format("printf '1+1\\n' | {}", quote(calc))}, home, "xterm");
     check(exited_normally(t.wait_exit()), "calc ends at the end of the input");
     const std::string expected =
-        "Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.\r\n"
+        "Calculator. Type an expression such as (1+2)*3, or :help.\r\n"
         "Calculations will be saved in '~/.local/share/calc/session.txt'.\r\n"
         "= 2\r\n";
     check(t.output() == expected, "U4.6: the output is as before: no prompt, no escape sequences");

@@ -3,7 +3,7 @@
 $ printf 'calc-session 1\n7\t1+2*3\n8\t(1+2)*3\nend 2\n' > l10.txt
 $ cp l10.txt l10-copy.txt
 $ calc --session l10.txt
-Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculator. Type an expression such as (1+2)*3, or :help.
 Warning: the session file 'l10.txt' cannot be used (line 3: the result does not match the expression).
 It has not been changed, and this run's calculations will not be saved until you type:
   :recover  to keep the 1 calculation from the file that passed the checks, plus this run's

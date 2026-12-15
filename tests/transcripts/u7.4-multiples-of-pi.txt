@@ -3,7 +3,7 @@
 # sin(pi) and cos(pi/2) are 0. Digits of pi typed by hand are a different number, so the
 # last sine is small but not 0. The TI-84's part of U7.4 is in docs/tests.md.
 $ calc --session u7.txt
-Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculator. Type an expression such as (1+2)*3, or :help.
 Calculations will be saved in 'u7.txt'.
 > :mode rad
 Angle mode: RAD (radians).
