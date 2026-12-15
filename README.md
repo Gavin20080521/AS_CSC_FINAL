@@ -16,9 +16,10 @@ earlier lines.
 Powers (`^`), the functions `sqrt`, `cbrt`, `root`, `abs`, `exp`, `ln` and `log`, the
 trigonometric functions in radians or degrees, the constants `pi` and `e`, `Ans` (the last
 result), variables (`5->A` stores 5 in `A`), display modes (`:mode sci`, `:mode fix 2`),
-fractions (`0.75>Frac` shows `3/4`) and implicit multiplication (`2pi`, `2(3+4)`) are the first
-parts of stage 1, a scientific home screen; the rest (closing parentheses for you, Unicode
-input) is planned in `docs/05-development-plan.md`.
+fractions (`0.75>Frac` shows `3/4`), implicit multiplication (`2pi`, `2(3+4)`), closing
+parentheses for you (`2*(3+4` is 14) and the symbols `π √ × ÷ − → ►` are stage 1, a
+scientific home screen; its acceptance (step 14) and what comes next are planned in
+`docs/05-development-plan.md`.
 
 ## Requirements
 
@@ -221,6 +222,10 @@ in the terminal, add `--session calc-session.txt`, as F5 does.
   first and from the right, as in mathematics: `2^3^2` is `2^(3^2)` = 512, and `-2^2` is
   `-(2^2)` = -4. An exponent can start with a minus sign: `2^-3` = 0.125. Then `*` and `/`
   are done, then `+` and `-`.
+- Each `)` missing at the end is added, as on a TI-84: `2*(3+4` is `2*(3+4)` = 14 and
+  `sqrt(16` is 4, and `:history` shows the line with the `)`. They go where the expression
+  ends, which is before `->` and `>Frac` when the line has them: `(1/3->A` stores 1/3. A `)`
+  too many is still an error: `(1+2))`.
 - Functions: `sqrt(x)`, `cbrt(x)` (the cube root), `root(x, n)` (the n-th root, for a whole
   number n of at least 1), `abs(x)`, `exp(x)`, `ln(x)` (to base e) and `log(x)` (to base 10).
   The arguments go in parentheses, separated by commas: `sqrt(2)`, `root(8, 3)`. A root that
@@ -246,8 +251,8 @@ in the terminal, add `--session calc-session.txt`, as F5 does.
   `->B` means `Ans->B`, and in a terminal `Ans->` appears as soon as `->` is typed on an
   empty line. A variable keeps its full value, not the 10 digits shown, and is saved with
   the history. A letter that was never stored is an unknown name, and when an error stops a
-  line, nothing is stored. `:vars` lists the variables. The TI-84's `→` is not accepted yet:
-  type `->`.
+  line, nothing is stored. `:vars` lists the variables. The TI-84's `→` works too:
+  `5→A`.
 - Display modes, as on a TI-84's MODE screen: `:mode sci` shows results in scientific
   notation (`12345.678` as `1.2345678e4`), `:mode eng` in engineering notation, with an
   exponent that is a multiple of 3 (`12.345678e3`), and `:mode normal` the usual way again.
@@ -265,7 +270,7 @@ in the terminal, add `--session calc-session.txt`, as F5 does.
   shown: `Ans`, the variables and the session file keep the number, and `:history` shows
   the line as a fraction again. `1/3->A>Frac` stores 1/3 in `A` and shows `1/3`, and
   `>Frac` alone on a line shows `Ans` as a fraction. Type `>Frac` with no space inside and
-  with a capital F; the `►` character is not accepted yet.
+  with a capital F, or `►Frac`, as on a TI-84.
 - Names are case-sensitive: `PI` is an error, and the message suggests `pi`; `ans` suggests
   `Ans`, and `a` suggests `A` when only `A` has a value. Letters written together are split
   into the longest built-in names, as on a TI-84: `pie` is `pi` and `e`, and `exp` is the
@@ -275,12 +280,21 @@ in the terminal, add `--session calc-session.txt`, as F5 does.
   is done like a written one, at the same level as `*` and `/` and from the left, as on a
   TI-84: `1/2pi` is `(1/2)*pi`, so write `1/(2pi)` for 1 over 2π. An `e` right after a number
   still starts an exponent: `2e3` is 2000, and `2e` is an error (write `2*e`).
-- ASCII characters only.
+- Besides ASCII, seven symbols, which mean what their ASCII text means: `π` (`pi`), `√`
+  (`sqrt`, so `√(16)` is 4), `×` (`*`), `÷` (`/`), `−` (the minus sign U+2212, `-`), `→`
+  (`->`) and `►` (as in `►Frac`). They can be typed or pasted; on a Mac with the ABC or U.S.
+  layout, Option-P types π, Option-V √ and Option-/ ÷. `:history` keeps them as typed. A line
+  that starts with `×`, `÷`, `→` or `►` goes on from `Ans`, as one that starts with `*` does.
+  Any other character that is not ASCII is an error that names it, such as `☃`; for a
+  full-width character typed with a Chinese, Japanese or Korean input method, such as `（`,
+  the message says which ASCII character to write. Numbers are ASCII only: write `2e-3`, not
+  `2e−3`.
 
 ## Limits
 
-- At most 1000 characters in one line, counting the `Ans` that a line starting with an
-  operator gets in front.
+- At most 1000 bytes in one line, counting the `Ans` that a line starting with an operator
+  gets in front and the `)` added at the end. `π`, `×` and `÷` take 2 bytes each, the other
+  four symbols 3; the error message still says "characters".
 - At most 64 levels of parentheses (function calls included) and minus signs.
 - At most 256 operators in one expression.
 - At most 100 calculations in the history; the oldest is dropped. A session file larger than

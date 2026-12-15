@@ -1,0 +1,23 @@
+# U13.5: any other character that is not ASCII is an error, and the ^ is right under it
+# (R1, step 13): the snowman, also after π (2 bytes but 1 column), and a full-width
+# parenthesis (2 columns), whose message says how to write it. A mistake after π is marked
+# in the right place too.
+$ calc
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in '~/.local/share/calc/session.txt'.
+> 2☃3
+Error: Unexpected character '☃' (besides ASCII, only π √ × ÷ − → ► are accepted)
+  2☃3
+   ^
+> π+☃
+Error: Unexpected character '☃' (besides ASCII, only π √ × ÷ − → ► are accepted)
+  π+☃
+    ^
+> 2*（3+4）
+Error: Unexpected character '（' (a full-width character: write '(' instead)
+  2*（3+4）
+    ^^
+> 2π+
+Error: The expression is incomplete
+  2π+
+     ^

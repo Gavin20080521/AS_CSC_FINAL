@@ -20,8 +20,9 @@ namespace calc::session {
 // What Session::calculate did with one line of input.
 struct Calculation {
     // The line as calculated: Ans followed by the line if it starts with an operator (S7),
-    // such as "Ans*2" for "*2", and otherwise the line itself. The span of an error is a
-    // place in this text.
+    // such as "Ans*2" for "*2", with a ')' for each '(' left open at the end of its
+    // expression (S4, step 13), such as "2*(3+4)" for "2*(3+4", and otherwise the line
+    // itself. The history keeps this text. The span of an error is a place in it.
     std::string input;
     expr::Result<double> value;             // the result, or why the input is not valid
     std::optional<std::string> save_error;  // set if the result could not be saved
@@ -51,11 +52,12 @@ class Session {
     // (see not_a_file()).
     static Session open(std::filesystem::path path);
 
-    // Evaluates `line`, with Ans in front of it if it starts with an operator (S7), angles in
-    // angle_mode(), Ans equal to ans() and the values of variables(). If that succeeds: stores
-    // the result if the line ends with "->" and a variable (S8), adds the line to the history
-    // as it was calculated, such as "Ans*2" for "*2" (dropping the oldest entry beyond
-    // kMaxHistory), and saves if saving() is true. An error changes nothing.
+    // Evaluates `line`, with Ans in front of it if it starts with an operator (S7) and the ')'
+    // it leaves open added (S4), angles in angle_mode(), Ans equal to ans() and the values of
+    // variables(). If that succeeds: stores the result if the line ends with "->" and a
+    // variable (S8), adds the line to the history as it was calculated, such as "Ans*2" for
+    // "*2" (dropping the oldest entry beyond kMaxHistory), and saves if saving() is true. An
+    // error changes nothing.
     Calculation calculate(std::string_view line);
 
     // The value of Ans (R10): the result of the newest entry in history(), or 0 if the

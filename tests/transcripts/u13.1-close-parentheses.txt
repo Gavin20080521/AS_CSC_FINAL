@@ -1,0 +1,41 @@
+# U13.1: a ) missing at the end of a line is added before calculating, as on a TI-84 (S4,
+# step 13), and the history keeps the line with it. A ) too many is still an error. The )
+# go at the end of the expression, which is before -> or >Frac. A line with a parenthesis
+# after -> is wrong anyway and stays as it is. An error shows the line as calculated.
+$ calc
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in '~/.local/share/calc/session.txt'.
+> 2*(3+4
+= 14
+> sqrt(16
+= 4
+> (1+2))
+Error: Unmatched ')'
+  (1+2))
+       ^
+> :history
+  1. 2*(3+4) = 14
+  2. sqrt(16) = 4
+> 2(3+4->A
+= 14
+> A
+= 14
+> (1/3>Frac
+= 1/3
+> ((1+2
+= 3
+> (1->A)
+Error: '->' can only come at the end of the line, as in (1+2)*3->A
+  (1->A)
+    ^^
+> (1+
+Error: Missing a number before ')'
+  (1+)
+     ^
+> :history
+  1. 2*(3+4) = 14
+  2. sqrt(16) = 4
+  3. 2(3+4)->A = 14
+  4. A = 14
+  5. (1/3)>Frac = 1/3
+  6. ((1+2)) = 3

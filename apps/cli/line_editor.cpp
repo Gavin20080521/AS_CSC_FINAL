@@ -6,8 +6,15 @@
 #include <span>
 
 #include "calc/expr/ans.hpp"
+#include "calc/expr/utf8.hpp"
 
 namespace calc::cli {
+
+using expr::decode_utf8;
+using expr::is_continuation_byte;
+using expr::utf8_length;
+using expr::Utf8Char;
+
 namespace {
 
 // Escape sequences longer than this are dropped whole: no key needs more than a few bytes.
@@ -53,9 +60,6 @@ bool in_ranges(std::span<const Range> ranges, char32_t c) {
         ranges, [c](const Range& range) { return c >= range.first && c <= range.last; });
 }
 
-// The second, third or fourth byte of a UTF-8 character (binary 10xxxxxx).
-bool is_continuation(char byte) { return (static_cast<unsigned char>(byte) & 0xC0) == 0x80; }
-
 Key key(Key::Kind kind) { return Key{kind, ""}; }
 
 // The key for ESC [ <parameters> <final byte>, or for ESC O <final byte> (no parameters).
@@ -93,35 +97,6 @@ std::optional<Key> sequence_key(std::string_view parameters, char final_byte) {
 
 // ---- Characters ----
 
-std::size_t utf8_length(unsigned char first_byte) {
-    if (first_byte < 0x80) return 1;
-    if (first_byte >= 0xC2 && first_byte <= 0xDF) return 2;
-    if (first_byte >= 0xE0 && first_byte <= 0xEF) return 3;
-    if (first_byte >= 0xF0 && first_byte <= 0xF4) return 4;
-    return 0;  // a continuation byte, or a byte that UTF-8 never uses
-}
-
-Utf8Char decode_utf8(std::string_view text, std::size_t i) {
-    constexpr Utf8Char kInvalid{0xFFFD, 1};
-    const auto first = static_cast<unsigned char>(text[i]);
-    const std::size_t length = utf8_length(first);
-    if (length == 0 || i + length > text.size()) return kInvalid;
-    if (length == 1) return {first, 1};
-    // The first byte holds the top 5, 4 or 3 bits of the code point; each other byte, 6 more.
-    auto code_point = static_cast<char32_t>(first & (0x7Fu >> length));
-    for (std::size_t k = 1; k < length; ++k) {
-        if (!is_continuation(text[i + k])) return kInvalid;
-        code_point = (code_point << 6) | (static_cast<unsigned char>(text[i + k]) & 0x3Fu);
-    }
-    // A longer form than the code point needs (such as E0 80 80 for U+0000), a UTF-16
-    // surrogate, or a code point beyond U+10FFFF: not valid.
-    if ((length == 3 && code_point < 0x800) || (length == 4 && code_point < 0x10000) ||
-        (code_point >= 0xD800 && code_point <= 0xDFFF) || code_point > 0x10FFFF) {
-        return kInvalid;
-    }
-    return {code_point, length};
-}
-
 int char_width(char32_t c) {
     if (in_ranges(kZeroWidth, c)) return 0;
     if (in_ranges(kWide, c)) return 2;
@@ -143,7 +118,7 @@ std::size_t previous_boundary(std::string_view text, std::size_t i) {
     while (i > 0) {
         do {
             --i;
-        } while (i > 0 && is_continuation(text[i]));  // back to the first byte of a character
+        } while (i > 0 && is_continuation_byte(text[i]));  // back to the first byte of a character
         // A zero-width mark belongs to the character before it: keep going back.
         if (char_width(decode_utf8(text, i).code_point) != 0) break;
     }
@@ -193,7 +168,7 @@ std::optional<Key> KeyDecoder::add(char byte) {
             if (b >= 0x40 && b <= 0x7E) return sequence_key({}, byte);
             return ground(b);
         case State::Utf8: {
-            if (!is_continuation(byte)) {  // the character was cut short: it is dropped
+            if (!is_continuation_byte(byte)) {  // the character was cut short: it is dropped
                 state_ = State::Ground;
                 return ground(b);
             }

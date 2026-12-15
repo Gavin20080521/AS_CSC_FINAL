@@ -41,9 +41,10 @@ std::string format_fraction(Fraction fraction);
 // every display mode; if there is none, the value as format_for_display shows it in `mode`.
 std::string format_as_fraction(double value, DisplayMode mode = {});
 
-// True if `line` ends with >Frac, not counting spaces and tabs after it. For a line that was
-// calculated, that is exactly when its result is shown as a fraction, since >Frac can only be
-// the last thing on a line. :history uses it: the history keeps only each line and its value.
+// True if the last token of `line` is >Frac, written >Frac or ►Frac (step 13): spaces and tabs
+// after it do not count. For a line that was calculated, that is exactly when its result is
+// shown as a fraction, since >Frac can only be the last thing on a line. :history uses it:
+// the history keeps only each line and its value.
 bool ends_with_to_fraction(std::string_view line);
 
 }  // namespace calc::expr

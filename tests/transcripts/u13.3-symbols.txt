@@ -1,0 +1,40 @@
+# U13.3: the symbols π √ × ÷ − → ► mean what pi sqrt * / - -> > mean (R1, step 13), and
+# the history keeps them as they were typed. A line that starts with × goes on from Ans, as
+# one that starts with * does (S7). Typing them with the keys of a Mac is the user's check
+# (docs/tests.md); here they come from a pipe.
+$ calc
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in '~/.local/share/calc/session.txt'.
+> 2π
+= 6.283185307
+> √(16)
+= 4
+> 9÷3
+= 3
+> 2×3
+= 6
+> 5→A
+= 5
+> A−7
+= -2
+> 0.75►Frac
+= 3/4
+> ×2
+= 1.5
+> √16
+Error: Missing '(' after sqrt, as in sqrt(2)
+  √16
+  ^
+> 5→
+Error: Missing a variable after '→', as in 5→A
+  5→
+    ^
+> :history
+  1. 2π = 6.283185307
+  2. √(16) = 4
+  3. 9÷3 = 3
+  4. 2×3 = 6
+  5. 5→A = 5
+  6. A−7 = -2
+  7. 0.75►Frac = 3/4
+  8. Ans×2 = 1.5

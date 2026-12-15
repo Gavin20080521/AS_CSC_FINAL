@@ -5,6 +5,7 @@
 #include <cfloat>
 #include <cmath>
 #include <cstddef>
+#include <format>
 #include <limits>
 #include <numbers>
 #include <optional>
@@ -21,6 +22,7 @@
 #include "calc/expr/lexer.hpp"
 #include "calc/expr/limits.hpp"
 #include "calc/expr/number.hpp"
+#include "calc/expr/parentheses.hpp"
 #include "calc/expr/parser.hpp"
 #include "calc/expr/variables.hpp"
 
@@ -177,6 +179,8 @@ TEST_CASE("Incomplete expressions are rejected (S4, S5)") {
     check_error("1+", ErrorKind::Syntax, "The expression is incomplete", 2, 2);
     check_error("-", ErrorKind::Syntax, "The expression is incomplete", 1, 1);
     check_error("(", ErrorKind::Syntax, "The expression is incomplete", 1, 1);
+    // The parser wants every ')'. At the prompt, (1+2 is 3 (step 13), but only because Session
+    // adds the ')' first (close_parentheses).
     check_error("(1+2", ErrorKind::Syntax, "Missing ')' to close this '('", 0, 1);
     check_error("((1+2)", ErrorKind::Syntax, "Missing ')' to close this '('", 0, 1);
     // At the prompt, *2 goes on from Ans (S7), but only because Session adds Ans in front.
@@ -189,13 +193,43 @@ TEST_CASE("Incomplete expressions are rejected (S4, S5)") {
 }
 
 TEST_CASE("Characters outside the grammar are rejected (R1)") {
-    check_error(
-        "2\xC3\x97"
-        "3",
-        ErrorKind::Syntax, "Only ASCII characters are accepted (use * to multiply and / to divide)",
-        1, 3);
     check_error("1$", ErrorKind::Syntax, "Unexpected character '$'", 1, 2);
     check_error("1\x01", ErrorKind::Syntax, "Unexpected control character (code 1)", 1, 2);
+
+    // Besides ASCII, only the symbols π √ × ÷ − → ► are accepted (step 13). The error marks
+    // the one character that is not, such as the snowman of U13.5 (3 bytes in UTF-8).
+    const auto unexpected = [](std::string_view character) {
+        return std::format(
+            "Unexpected character '{}' (besides ASCII, only π √ × ÷ − → ► are accepted)",
+            character);
+    };
+    check_error("2☃3", ErrorKind::Syntax, unexpected("☃"), 1, 4);
+    check_error("2☃☃3", ErrorKind::Syntax, unexpected("☃"), 1, 4);  // only the first one
+    check_error("π+☃", ErrorKind::Syntax, unexpected("☃"), 3, 6);
+    check_error("2·3", ErrorKind::Syntax, unexpected("·"), 1, 3);  // the middle dot, U+00B7
+    check_error("1–2", ErrorKind::Syntax, unexpected("–"), 1,
+                4);  // the en dash, U+2013 (Option and - on a Mac): not the minus sign
+    check_error("2²", ErrorKind::Syntax, unexpected("²"), 1, 3);
+    check_error("2中3", ErrorKind::Syntax, unexpected("中"), 1, 4);
+    // A full-width form, as Chinese input methods type it, is a wide copy of an ASCII
+    // character: the message names that character.
+    check_error("2*（3+4）", ErrorKind::Syntax,
+                "Unexpected character '（' (a full-width character: write '(' instead)", 2, 5);
+    check_error("１+1", ErrorKind::Syntax,
+                "Unexpected character '１' (a full-width character: write '1' instead)", 0, 3);
+    check_error("root(8，3)", ErrorKind::Syntax,
+                "Unexpected character '，' (a full-width character: write ',' instead)", 6, 9);
+    // Bytes that are not UTF-8, and control characters, are not copied into the message.
+    check_error(
+        "2\xFF"
+        "3",
+        ErrorKind::Syntax, "Unexpected byte (code 255): not a UTF-8 character", 1, 2);
+    check_error(
+        "2\xE2\x98"
+        "3",
+        ErrorKind::Syntax, "Unexpected byte (code 226): not a UTF-8 character", 1,
+        2);  // a character cut short
+    check_error("2\xC2\x85", ErrorKind::Syntax, "Unexpected control character (code 133)", 1, 3);
 }
 
 TEST_CASE("Division by zero is an error, pointing at the divisor (N3)") {
@@ -804,6 +838,132 @@ TEST_CASE("Two operands with nothing between them are multiplied (R9, step 12)")
     const LineValue fraction = line_of("1/2X>Frac", context);
     CHECK(fraction.value == 1);
     CHECK(fraction.as_fraction);
+}
+
+TEST_CASE("The symbols π √ × ÷ − → ► mean what their ASCII text means (R1, step 13)") {
+    // U13.3: what the symbols calculate.
+    CHECK(value_of("2π") == value_of("2pi"));
+    CHECK(value_of("√(16)") == 4);
+    CHECK(value_of("9÷3") == 3);
+    CHECK(value_of("2×3") == 6);
+    const LineValue stored = line_of("5→A");
+    CHECK(stored.value == 5);
+    CHECK(stored.store_into == 'A');
+
+    // Each symbol is the same token as its ASCII text, so the rules are the same.
+    CHECK(tree_of("2×3÷4−1") == "(((2 * 3) / 4) - 1)");
+    CHECK(tree_of("−2^2") == "(-(2 ^ 2))");  // S2
+    CHECK(tree_of("2^−1") == "(2 ^ (-1))");
+    CHECK(tree_of("1/2π") == "((1 / 2) * pi)");  // R9, as for 1/2pi
+    CHECK(tree_of("2√(9)π") == "((2 * sqrt(9)) * pi)");
+    CHECK(tree_of("π(2)") == "(pi * 2)");
+    CHECK(value_of("1÷3→A►Frac") == 1.0 / 3);
+    const LineValue fraction = line_of("1÷3→A►Frac");
+    CHECK(fraction.store_into == 'A');
+    CHECK(fraction.as_fraction);
+    CHECK(line_of("0.75►Frac").as_fraction);
+    // π and √ are names of their own (R6): exπ is e, x and π, not exp.
+    CHECK(names_in("2πr") == Names{"π", "r"});
+    CHECK(names_in("exπ") == Names{"e", "x", "π"});
+    CHECK(value_of("exπ", Context{.variables = {{'x', 2}}}) ==
+          std::numbers::e * 2 * std::numbers::pi);
+
+    // The errors are the same too. They mark the symbol and quote it as it was typed.
+    check_error("π2", ErrorKind::Syntax, "Missing an operator before '2' (write * to multiply)", 2,
+                3);
+    check_error("2+×3", ErrorKind::Syntax, "Missing a number before '×'", 2, 4);
+    check_error("√16", ErrorKind::Syntax, "Missing '(' after sqrt, as in sqrt(2)", 0, 3);
+    check_error("3→π", ErrorKind::Syntax, "Cannot store into pi: it is a constant", 4, 6);
+    check_error("5→", ErrorKind::Syntax, "Missing a variable after '→', as in 5→A", 4, 4);
+    check_error("5→2", ErrorKind::Syntax, "Only a variable can come after '→', as in 5→A", 4, 5);
+    check_error("5→AB", ErrorKind::Syntax,
+                "Nothing can come after '→A' except >Frac: a variable is one letter", 5, 6);
+    check_error("(1→A)", ErrorKind::Syntax,
+                "'→' can only come at the end of the line, as in (1+2)*3→A", 2, 5);
+    check_error("(0.75►Frac)", ErrorKind::Syntax,
+                "'►Frac' can only come at the end of the line, as in 1/4+1/2►Frac", 5, 12);
+    check_error("0.75►Frac+1", ErrorKind::Syntax,
+                "Nothing can come after '►Frac': it ends the line, as in 1/3->A>Frac", 11, 13);
+    // ► only starts ►Frac, as > only starts >Frac (step 11).
+    const std::string_view lone_arrow =
+        "Unexpected character '►' (write ►Frac with no space inside, as in 0.75►Frac)";
+    check_error("0.75►", ErrorKind::Syntax, lone_arrow, 4, 7);
+    check_error("0.75► Frac", ErrorKind::Syntax, lone_arrow, 4, 7);
+    check_error("0.75►frac", ErrorKind::Syntax,
+                "Unknown name '►frac' (names are case-sensitive: did you mean '►Frac'?)", 4, 11);
+    // A symbol is a token of its own, never part of a longer one: not of a number (R4), and
+    // − is not the - of ->.
+    check_error("2e−3", ErrorKind::Syntax,
+                "Incomplete exponent in '2e': write digits after the e, as in 2e5 (the sign of an "
+                "exponent is written + or -, as in 2e-3)",
+                0, 2);
+    check_error("5−>A", ErrorKind::Syntax,
+                "Unexpected character '>' (write -> or >Frac with no space inside, as in 5->A or "
+                "0.75>Frac)",
+                4, 5);
+}
+
+TEST_CASE("A line that starts with a symbol for an operator goes on from Ans (S7, step 13)") {
+    CHECK(with_ans("×2") == "Ans×2");
+    CHECK(with_ans("÷4") == "Ans÷4");
+    CHECK(with_ans("→A") == "Ans→A");
+    CHECK(with_ans("►Frac") == "Ans►Frac");
+    CHECK(with_ans("  ×2") == "Ans  ×2");  // spaces may come first (R2)
+    CHECK(value_of(with_ans("×2"), Context{.ans = 13}) == 26);
+    // − is the minus sign: −2 is minus 2, as -2 is (S2).
+    for (const std::string_view line : {"−2", "π", "√(4)", "2×3"}) {
+        CAPTURE(line);
+        CHECK_FALSE(needs_ans(line));
+        CHECK(with_ans(line) == line);
+    }
+}
+
+TEST_CASE("A '(' left open is closed at the end of its expression (S4, step 13)") {
+    // U13.1: the ')' missing at the end of a line are added, as on a TI-84.
+    CHECK(close_parentheses("2*(3+4") == "2*(3+4)");
+    CHECK(close_parentheses("sqrt(16") == "sqrt(16)");
+    CHECK(value_of(close_parentheses("2*(3+4")) == 14);
+    CHECK(value_of(close_parentheses("sqrt(16")) == 4);
+    // As many as are open, function calls too. U13.2: 2(3+4 and √(16, as typed on a TI-84.
+    CHECK(close_parentheses("((1+2") == "((1+2))");
+    CHECK(close_parentheses("sqrt(sqrt(16") == "sqrt(sqrt(16))");
+    CHECK(close_parentheses("root(8, 3") == "root(8, 3)");
+    CHECK(close_parentheses("(1+2)*(3") == "(1+2)*(3)");
+    CHECK(close_parentheses("2(3+4") == "2(3+4)");
+    CHECK(close_parentheses("√(16") == "√(16)");
+    // The expression ends before -> or >Frac, as on a TI-84, so they go there: right after
+    // its last token.
+    CHECK(close_parentheses("2(3+4->A") == "2(3+4)->A");
+    CHECK(close_parentheses("(1/3>Frac") == "(1/3)>Frac");
+    CHECK(close_parentheses("(1/3->A>Frac") == "(1/3)->A>Frac");
+    CHECK(close_parentheses("(1÷3→A►Frac") == "(1÷3)→A►Frac");
+    CHECK(close_parentheses("(1+2 ->A") == "(1+2) ->A");
+    CHECK(close_parentheses("(1+2  ") == "(1+2)  ");
+    const LineValue stored = line_of(close_parentheses("2(3+4->A"));
+    CHECK(stored.value == 14);
+    CHECK(stored.store_into == 'A');
+    // An expression that is not complete stays so; the error marks the ')' added.
+    CHECK(close_parentheses("(") == "()");
+    check_error(close_parentheses("(1+"), ErrorKind::Syntax, "Missing a number before ')'", 3, 4);
+    check_error(close_parentheses("sqrt("), ErrorKind::Syntax,
+                "Missing an argument: sqrt takes 1, as in sqrt(2)", 5, 6);
+
+    // A line that is wrong anyway stays as it is, so that the error says why: a ')' too many,
+    // a parenthesis after -> or >Frac, or an error from the lexer.
+    for (const std::string_view line : {"(1+2))", "1+2)", "1)+(2", "(1->A)", "sqrt(4->A)", "(1->(A",
+                                        "(0.75>Frac)", "(2e", "(2☃", "1+2", "(1+2)", "", "   "}) {
+        CAPTURE(line);
+        CHECK(close_parentheses(line) == line);
+    }
+    check_error(close_parentheses("(1->A)"), ErrorKind::Syntax,
+                "'->' can only come at the end of the line, as in (1+2)*3->A", 2, 4);
+
+    // The ')' added count toward the length limit, like the Ans of S7.
+    const std::string spaces(kMaxInputLength - 4, ' ');
+    REQUIRE(("((1" + spaces).size() == kMaxInputLength - 1);
+    CHECK(close_parentheses("((1" + spaces) == "((1))" + spaces);
+    check_error(close_parentheses("((1" + spaces), ErrorKind::Limit,
+                "Input is too long: 1001 characters (the limit is 1000)", 1000, 1001);
 }
 
 TEST_CASE("Values of the functions (N9-N13)") {

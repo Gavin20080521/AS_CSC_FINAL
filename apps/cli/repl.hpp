@@ -22,7 +22,8 @@ struct InputLine {
 std::optional<InputLine> read_line(std::istream& in, std::size_t limit);
 
 // The two lines printed under an error message: the input, and ^ marks under the part of
-// it that the error is about. Tabs are copied so that the marks line up in a terminal.
+// it that the error is about, one for each column it takes on the screen (char_width in
+// line_editor.hpp). Tabs are copied so that the marks line up in a terminal.
 std::string error_marker(std::string_view input, expr::Span span);
 
 // Where the loop gets its lines: from a stream such as a file or a pipe (read_line), or from

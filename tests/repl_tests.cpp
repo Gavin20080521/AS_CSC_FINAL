@@ -148,6 +148,10 @@ TEST_CASE("error_marker points at the error") {
                             {1, 3}) ==
           "  2\xC3\x97"
           "3\n   ^\n");
+    // Columns, not bytes (step 13): π takes 2 bytes and 1 column, 中 3 bytes and 2 columns.
+    CHECK(cli::error_marker("π+☃", {3, 6}) == "  π+☃\n    ^\n");
+    CHECK(cli::error_marker("2中3", {1, 4}) == "  2中3\n   ^^\n");
+    CHECK(cli::error_marker("中+", {4, 4}) == "  中+\n     ^\n");
 }
 
 TEST_CASE("REPL: the history is saved and restored after a restart") {

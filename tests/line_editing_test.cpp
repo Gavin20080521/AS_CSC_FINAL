@@ -60,6 +60,7 @@ constexpr int kRows = 24;
 const std::string kUp = "\x1b[A";
 const std::string kDown = "\x1b[B";
 const std::string kLeft = "\x1b[D";
+const std::string kRight = "\x1b[C";
 const std::string kEnd = "\x1b[F";
 const std::string kDelete = "\x1b[3~";
 const std::string kBackspace = "\x7f";
@@ -312,16 +313,18 @@ void run_1(const fs::path& calc, const fs::path& home) {
     t.type("\r");
     expect(t, shows_then_prompt(t, "= -5"), "U4.1: 1-2*3 gives = -5");
 
-    t.type("2*(3+4\r");
-    expect(t, shows_then_prompt(t, "Error: Missing ')' to close this '('"),
-           "U4.2: 2*(3+4 reports the missing )");
+    // Since step 13, a missing ) at the end is added (S4), so 2*(3+4 is no error any more:
+    // 2*(3+ is, as 2*(3+) is incomplete.
+    t.type("2*(3+\r");
+    expect(t, shows_then_prompt(t, "Error: Missing a number before ')'"),
+           "U4.2: 2*(3+ reports what is missing");
     t.type(kUp);
-    expect(t, line_is(t, "2*(3+4", 6), "U4.2: Up brings back 2*(3+4");
+    expect(t, line_is(t, "2*(3+", 5), "U4.2: Up brings back 2*(3+");
     t.type(kLeft + kLeft + kLeft);
-    expect(t, line_is(t, "2*(3+4", 3), "U4.2: Left 3 times");
+    expect(t, line_is(t, "2*(3+", 2), "U4.2: Left 3 times");
     t.type(kEnd);
-    expect(t, line_is(t, "2*(3+4", 6), "U4.2: End goes to the end of the line");
-    t.type(")\r");
+    expect(t, line_is(t, "2*(3+", 5), "U4.2: End goes to the end of the line");
+    t.type("4)\r");
     expect(t, shows_then_prompt(t, "= 14"), "U4.2: 2*(3+4) gives = 14");
 
     t.type("12345");
@@ -334,8 +337,8 @@ void run_1(const fs::path& calc, const fs::path& home) {
           "U4.4: the dropped line was not calculated");
     t.type(kUp + kUp + kUp);
     expect(
-        t, line_is(t, "2*(3+4", 6),
-        "Up goes back through 6*7 and 2*(3+4) to 2*(3+4: errors are kept, the dropped line is not");
+        t, line_is(t, "2*(3+", 5),
+        "Up goes back through 6*7 and 2*(3+4) to 2*(3+: errors are kept, the dropped line is not");
     t.type(kCtrlC);
     expect(t, line_is(t, "", 0), "Ctrl-C drops the recalled line");
     t.type(kCtrlD);
@@ -521,6 +524,37 @@ void run_fraction_ans(const fs::path& calc, const fs::path& home) {
     check_settings_restored(t, "afterwards the terminal settings are as before");
 }
 
+// U13.3 and U13.4 (step 13): the bytes that a Mac sends for Option-P, Option-V and Option-/,
+// which type π, √ and ÷; a symbol is moved over and deleted whole.
+void run_symbols(const fs::path& calc, const fs::path& home) {
+    std::cout << "Run 12: U13.3 and U13.4, symbols such as π\n";
+    Terminal t({calc.string()}, home, "xterm");
+    expect(t, line_is(t, "", 0), "calc starts and shows the prompt");
+    t.type("2π\r");
+    expect(t, shows_then_prompt(t, "= 6.283185307"), "U13.3: 2π gives = 6.283185307");
+    t.type("√(16)\r");
+    expect(t, shows_then_prompt(t, "= 4"), "U13.3: √(16) gives = 4");
+    t.type("9÷3\r");
+    expect(t, shows_then_prompt(t, "= 3"), "U13.3: 9÷3 gives = 3");
+    t.type("2π+5");  // π takes 1 column, so the cursor is in column 4 of the line
+    expect(t, line_is(t, "2π+5", 4), "U13.4: 2π+5 is typed");
+    t.type(kLeft + kLeft);
+    expect(t, line_is(t, "2π+5", 2), "U13.4: Left twice puts the cursor on the +");
+    t.type(kLeft);
+    expect(t, line_is(t, "2π+5", 1), "U13.4: Left once more moves over the whole π");
+    t.type(kRight + kBackspace);
+    expect(t, line_is(t, "2+5", 1), "U13.4: Right, then Backspace deletes the whole π");
+    t.type("\r");
+    expect(t, shows_then_prompt(t, "= 7"), "U13.4: 2+5 gives = 7");
+    t.type("×");
+    expect(t, line_is(t, "Ans×", 4), "× on the empty line shows Ans× at once (S7)");
+    t.type("2\r");
+    expect(t, shows_then_prompt(t, "= 14"), "Ans×2 gives = 14");
+    t.type(":quit\r");
+    check(exited_normally(t.wait_exit()), ":quit ends calc normally");
+    check_settings_restored(t, "afterwards the terminal settings are as before");
+}
+
 void run_pipe(const fs::path& calc, const fs::path& home) {
     std::cout << "Run 7: U4.6, input from a pipe and output to the terminal\n";
     Terminal t({"/bin/sh", "-c", std::format("printf '1+1\\n' | {}", quote(calc))}, home, "xterm");
@@ -559,7 +593,7 @@ int main(int argc, char* argv[]) {
     const fs::path scratch = fs::absolute(argv[2]);
     fs::remove_all(scratch);
     for (const char* folder : {"home", "home-paste", "home-dumb", "home-pipe", "home-file",
-                               "home-ans", "home-store", "home-fraction"}) {
+                               "home-ans", "home-store", "home-fraction", "home-symbols"}) {
         fs::create_directories(scratch / folder);
     }
 
@@ -574,6 +608,7 @@ int main(int argc, char* argv[]) {
     run_ans(calc, scratch / "home-ans");
     run_store_ans(calc, scratch / "home-store");
     run_fraction_ans(calc, scratch / "home-fraction");
+    run_symbols(calc, scratch / "home-symbols");
 
     if (failures == 0) {
         std::cout << "All checks passed.\n";

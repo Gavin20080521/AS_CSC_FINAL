@@ -12,6 +12,8 @@
 #include "calc/expr/fraction.hpp"
 #include "calc/expr/limits.hpp"
 #include "calc/expr/trig.hpp"
+#include "calc/expr/utf8.hpp"
+#include "line_editor.hpp"
 #include "session_path.hpp"
 
 namespace calc::cli {
@@ -26,6 +28,8 @@ constexpr std::string_view kHelp =
     "exponent)\n"
     "  Operators:  + - * / ^ and parentheses. ^ is done first and from the right, so\n"
     "              2^3^2 is 2^(3^2) and -2^2 is -(2^2); then * and /; then + and -.\n"
+    "              Each ) missing at the end of a line is added, as on a TI-84:\n"
+    "              2*(3+4 is 2*(3+4). So is each one missing before -> or >Frac.\n"
     "              The * can be left out, as in 2pi, 2(3+4), (1+2)(3+4), (1+2)3 and\n"
     "              AB, but not before a number after a number or a name: 2 3 and A2\n"
     "              are errors. It is done like a written *, so 1/2pi is (1/2)*pi, as\n"
@@ -46,10 +50,13 @@ constexpr std::string_view kHelp =
     "              close enough (a numerator of up to 6 digits, a denominator of up\n"
     "              to 4), the number is shown as usual, as for pi>Frac.\n"
     "  Ans:        the last result, or 0 if there is none yet.\n"
-    "              A line that starts with + * / ^ -> or > goes on from it:\n"
-    "              *2 is Ans*2, ->A stores the last result in A, and >Frac shows it\n"
-    "              as a fraction. In a terminal, Ans appears as soon as the operator\n"
-    "              is typed. -2 is still minus 2.\n"
+    "              A line that starts with + * / ^ -> or > (or × ÷ → ►) goes on\n"
+    "              from it: *2 is Ans*2, ->A stores the last result in A,\n"
+    "              and >Frac shows it as a fraction. In a terminal, Ans appears\n"
+    "              as soon as the operator is typed. -2 is still minus 2.\n"
+    "  Symbols:    π √( × ÷ − → ►Frac can be typed or pasted instead of\n"
+    "              pi sqrt( * / - -> >Frac, as in 2π, √(16), 9÷3 and 5→A. On a Mac,\n"
+    "              Option-P types π, Option-V √ and Option-/ ÷.\n"
     "  Names are case-sensitive: pi, not PI.\n"
     "Successful calculations and the variables are saved, and restored when the\n"
     "program starts again.\n"
@@ -423,14 +430,25 @@ std::optional<InputLine> read_line(std::istream& in, std::size_t limit) {
 std::string error_marker(std::string_view input, expr::Span span) {
     const std::size_t begin = std::min(span.begin, input.size());
     const std::size_t end = std::clamp(span.end, begin, input.size());
+    // Count columns, not bytes: π takes 2 bytes but 1 column, and 中 takes 2 columns
+    // (char_width). Before the part marked, each character becomes as many spaces as it is
+    // wide, except a tab, which stays a tab so that it lines up with the tab above it. The
+    // part itself gets a ^ for each column, and at least one.
     std::string marks = "  ";
-    for (std::size_t i = 0; i < begin; ++i) marks += input[i] == '\t' ? '\t' : ' ';
-    // One mark per character: UTF-8 continuation bytes (binary 10xxxxxx) are not counted.
-    std::size_t width = 0;
-    for (std::size_t i = begin; i < end; ++i) {
-        if ((static_cast<unsigned char>(input[i]) & 0xC0) != 0x80) ++width;
+    int width = 0;
+    for (std::size_t i = 0; i < end;) {
+        const expr::Utf8Char c = expr::decode_utf8(input, i);
+        const int columns = char_width(c.code_point);
+        if (i >= begin) {
+            width += columns;
+        } else if (input[i] == '\t') {
+            marks += '\t';
+        } else {
+            marks.append(static_cast<std::size_t>(columns), ' ');
+        }
+        i += c.length;
     }
-    marks.append(std::max<std::size_t>(width, 1), '^');
+    marks.append(static_cast<std::size_t>(std::max(width, 1)), '^');
     return std::format("  {}\n{}\n", input, marks);
 }
 

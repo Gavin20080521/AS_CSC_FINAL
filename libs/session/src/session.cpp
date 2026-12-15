@@ -12,6 +12,7 @@
 
 #include "calc/expr/ans.hpp"
 #include "calc/expr/evaluator.hpp"
+#include "calc/expr/parentheses.hpp"
 
 namespace calc::session {
 namespace {
@@ -174,7 +175,8 @@ Session Session::open(std::filesystem::path path) {
 }
 
 Calculation Session::calculate(std::string_view line) {
-    const std::string input = expr::with_ans(line);  // S7: "*2" is calculated as "Ans*2"
+    // S7 and S4, as on a TI-84: "*2" is calculated as "Ans*2", and "2*(3+4" as "2*(3+4)".
+    const std::string input = expr::close_parentheses(expr::with_ans(line));
     const expr::Context context{.angle_mode = angle_mode_, .ans = ans(), .variables = variables_};
     const expr::Result<expr::LineValue> result = expr::evaluate_line(input, context);
     if (!result) {  // an error changes nothing: no variable, no history

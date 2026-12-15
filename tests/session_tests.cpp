@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <format>
+#include <numbers>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -786,6 +787,42 @@ TEST_CASE("Session: Ans is the last result, and a line that starts with an opera
     Session restarted = Session::open(file);
     CHECK(restarted.ans() == 4);
     CHECK(restarted.calculate("+1").value == 5);
+}
+
+TEST_CASE("Session: a ')' missing at the end of a line is added before calculating (S4)") {
+    TempDir dir;
+    const fs::path file = dir.path() / "session.txt";
+    const std::vector<Entry> expected = {{"2*(3+4)", 14}, {"Ans*(1+1)", 28}};
+    {
+        Session session = Session::open(file);
+        const Calculation closed = session.calculate("2*(3+4");  // U13.1
+        CHECK(closed.input == "2*(3+4)");
+        CHECK(closed.value == 14);
+        CHECK(session.calculate("*(1+1").input == "Ans*(1+1)");  // Ans first (S7), then the )
+
+        // An error shows the line as calculated: its span is a place in that text.
+        const Calculation incomplete = session.calculate("(1+");
+        CHECK(incomplete.input == "(1+)");
+        REQUIRE_FALSE(incomplete.value.has_value());
+        CHECK(incomplete.value.error().span.begin == 3);
+        CHECK_FALSE(session.calculate("(1+2))").value.has_value());  // a ) too many
+        CHECK(session.history() == expected);
+    }
+    CHECK(Session::open(file).history() == expected);  // the file has the lines as calculated
+}
+
+TEST_CASE("Session: symbols such as π stay in the history as typed (R1, step 13)") {
+    TempDir dir;
+    const fs::path file = dir.path() / "session.txt";
+    {
+        Session session = Session::open(file);
+        CHECK(session.calculate("2π").input == "2π");
+        CHECK(session.calculate("×2").input == "Ans×2");    // S7
+        CHECK(session.calculate("√(16").input == "√(16)");  // S4
+    }
+    const std::vector<Entry> expected = {
+        {"2π", 2 * std::numbers::pi}, {"Ans×2", 4 * std::numbers::pi}, {"√(16)", 4}};
+    CHECK(Session::open(file).history() == expected);
 }
 
 TEST_CASE("Session: Ans keeps every bit of the result, also after a restart") {

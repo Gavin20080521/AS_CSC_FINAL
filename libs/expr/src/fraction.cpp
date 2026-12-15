@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <format>
 #include <utility>
+#include <vector>
 
 #include "calc/expr/lexer.hpp"
 
@@ -66,8 +67,10 @@ std::string format_as_fraction(double value, DisplayMode mode) {
 }
 
 bool ends_with_to_fraction(std::string_view line) {
-    const std::size_t last = line.find_last_not_of(" \t");
-    return last != std::string_view::npos && line.substr(0, last + 1).ends_with(kToFraction);
+    // The token before End, so that ►Frac counts too (step 13), and spaces after it do not.
+    const Result<std::vector<Token>> tokens = tokenize(line);
+    return tokens && tokens->size() >= 2 &&
+           (*tokens)[tokens->size() - 2].kind == TokenKind::ToFraction;
 }
 
 }  // namespace calc::expr

@@ -95,12 +95,12 @@ class Parser {
             statement.store_into = *variable;
         }
         if (peek().kind == TokenKind::ToFraction) {
-            advance();
+            const Token fraction = advance();
             if (peek().kind != TokenKind::End) {  // such as ">Frac+1" or ">Frac->A"
                 return fail(ErrorKind::Syntax,
                             std::format("Nothing can come after '{}': it ends the line, as in "
                                         "1/3->A>Frac",
-                                        kToFraction),
+                                        text_of(fraction)),
                             rest_of_line());
             }
             statement.as_fraction = true;
@@ -305,16 +305,21 @@ class Parser {
     }
 
     // The rest of a line after its expression (S8): "->", then one variable. Only >Frac can
-    // come after the variable (step 11). Returns the variable's letter.
+    // come after the variable (step 11). Returns the variable's letter. The messages write
+    // the arrow as it was typed: -> or the symbol → (step 13).
     Result<char> parse_store_target() {
-        advance();  // the ->
+        const std::string_view arrow = text_of(advance());
         const Token name = peek();
         if (name.kind == TokenKind::End) {
-            return fail(ErrorKind::Syntax, "Missing a variable after '->', as in 5->A", name.span);
+            return fail(ErrorKind::Syntax,
+                        std::format("Missing a variable after '{}', as in 5{}A", arrow, arrow),
+                        name.span);
         }
         if (name.kind != TokenKind::Name) {
-            return fail(ErrorKind::Syntax, "Only a variable can come after '->', as in 5->A",
-                        name.span);
+            return fail(
+                ErrorKind::Syntax,
+                std::format("Only a variable can come after '{}', as in 5{}A", arrow, arrow),
+                name.span);
         }
         advance();
         const std::string_view letter = text_of(name);
@@ -324,9 +329,9 @@ class Parser {
         // Such as "->AB", "->A+1" or "->A->B"
         if (peek().kind != TokenKind::End && peek().kind != TokenKind::ToFraction) {
             return fail(ErrorKind::Syntax,
-                        std::format("Nothing can come after '->{}' except {}: a variable is one "
+                        std::format("Nothing can come after '{}{}' except {}: a variable is one "
                                     "letter",
-                                    letter, kToFraction),
+                                    arrow, letter, kToFraction),
                         rest_of_line());
         }
         // A name that is not built in is a single letter (R6), so it can be a variable.
@@ -345,14 +350,17 @@ class Parser {
                         "A ',' only separates the arguments of a function, as in root(8, 3)",
                         token.span);
         }
+        // The messages write -> and >Frac as they were typed, maybe as → and ►Frac (step 13).
         if (token.kind == TokenKind::Store) {  // S8, such as "(1->A)" or "sqrt(4->A)"
             return fail(ErrorKind::Syntax,
-                        "'->' can only come at the end of the line, as in (1+2)*3->A", token.span);
+                        std::format("'{}' can only come at the end of the line, as in (1+2)*3{}A",
+                                    text_of(token), text_of(token)),
+                        token.span);
         }
         if (token.kind == TokenKind::ToFraction) {  // step 11, such as "(0.75>Frac)"
             return fail(ErrorKind::Syntax,
                         std::format("'{}' can only come at the end of the line, as in 1/4+1/2{}",
-                                    kToFraction, kToFraction),
+                                    text_of(token), text_of(token)),
                         token.span);
         }
         // What is left is a number right after a number or a name, such as "1 2" or "A2": a *

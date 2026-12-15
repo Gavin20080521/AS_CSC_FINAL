@@ -38,7 +38,8 @@ struct BuiltinInfo {
 // Every built-in name, in no particular order.
 std::span<const BuiltinInfo> builtins();
 
-// The built-in named exactly `name`, or nullptr if there is none.
+// The built-in named exactly `name`, or nullptr if there is none. The symbols π and √ name
+// pi and sqrt (R1, step 13).
 const BuiltinInfo* find_builtin(std::string_view name);
 
 // The built-in with the longest name that `text` starts with, with the same upper and lower

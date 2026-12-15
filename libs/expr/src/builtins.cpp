@@ -2,6 +2,8 @@
 
 #include <numbers>
 
+#include "calc/expr/lexer.hpp"
+
 namespace calc::expr {
 namespace {
 
@@ -42,6 +44,10 @@ bool equal_ignoring_case(std::string_view a, std::string_view b) {
 std::span<const BuiltinInfo> builtins() { return kBuiltins; }
 
 const BuiltinInfo* find_builtin(std::string_view name) {
+    // The symbols π and √ are the names pi and sqrt (R1, step 13).
+    if (const Symbol* symbol = starting_symbol(name); symbol != nullptr && symbol->text == name) {
+        name = symbol->ascii;
+    }
     for (const BuiltinInfo& builtin : kBuiltins) {
         if (builtin.name == name) return &builtin;
     }

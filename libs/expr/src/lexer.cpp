@@ -11,6 +11,7 @@
 #include <string_view>
 
 #include "calc/expr/builtins.hpp"
+#include "calc/expr/utf8.hpp"
 #include "decimal.hpp"
 
 namespace calc::expr {
@@ -90,7 +91,10 @@ Result<Token> read_number(std::string_view input, std::size_t begin) {
             // meant: by the constant e, by the function exp, or by the variable E.
             if (pos == e + 1) {
                 const std::string_view number = input.substr(begin, e - begin);
-                if (input.substr(e).starts_with("exp")) {
+                const Symbol* after = starting_symbol(input.substr(pos));
+                if (after != nullptr && after->ascii == "-") {  // − (U+2212), as in 2e−3
+                    message += " (the sign of an exponent is written + or -, as in 2e-3)";
+                } else if (input.substr(e).starts_with("exp")) {
                     message += std::format(" ({} times exp(...) is {}*exp(...))", number, number);
                 } else if (input[e] == 'e') {
                     message += std::format(" ({} times the constant e is {}*e)", number, number);
@@ -118,26 +122,95 @@ Result<Token> read_number(std::string_view input, std::size_t begin) {
     return Token{TokenKind::Number, {begin, pos}, value};
 }
 
-// The error for a '>' at `pos` that does not start ">Frac", as in "0.75>frac", "0.75 > Frac",
-// "5- >A" or "5>3".
-std::unexpected<Error> unexpected_greater_than(std::string_view input, std::size_t pos) {
+// The error for a '>' or '►' at `pos` that does not start ">Frac" or "►Frac", as in
+// "0.75>frac", "0.75 > Frac", "5- >A", "5>3" or "0.75►". `arrow` is the one typed.
+std::unexpected<Error> unexpected_arrow(std::string_view input, std::size_t pos,
+                                        std::string_view arrow) {
     // As for names (R7): ">frac" or ">FRAC" is >Frac with letters in the wrong case.
-    const std::string_view letters = input.substr(pos + 1, kToFraction.size() - 1);
-    if (same_ignoring_case(letters, kToFraction.substr(1))) {
+    const std::string_view frac = kToFraction.substr(1);  // "Frac"
+    const std::string_view letters = input.substr(pos + arrow.size(), frac.size());
+    if (same_ignoring_case(letters, frac)) {
         return fail(ErrorKind::Syntax,
-                    std::format("Unknown name '>{}' (names are case-sensitive: did you mean "
-                                "'{}'?)",
-                                letters, kToFraction),
-                    {pos, pos + 1 + letters.size()});
+                    std::format("Unknown name '{}{}' (names are case-sensitive: did you mean "
+                                "'{}{}'?)",
+                                arrow, letters, arrow, frac),
+                    {pos, pos + arrow.size() + letters.size()});
     }
     // The arrow and >Frac are each one token, so "- >" and "> Frac" are not them.
+    if (arrow == ">") {
+        return fail(ErrorKind::Syntax,
+                    "Unexpected character '>' (write -> or >Frac with no space inside, as in "
+                    "5->A or 0.75>Frac)",
+                    {pos, pos + 1});
+    }
     return fail(ErrorKind::Syntax,
-                "Unexpected character '>' (write -> or >Frac with no space inside, as in 5->A "
-                "or 0.75>Frac)",
-                {pos, pos + 1});
+                std::format("Unexpected character '{}' (write {}Frac with no space inside, as "
+                            "in 0.75{}Frac)",
+                            arrow, arrow, arrow),
+                {pos, pos + arrow.size()});
+}
+
+// The token for `symbol` at input[pos] (R1, step 13): the same kind as for its ASCII text,
+// with a span over the symbol. ► only starts ►Frac, as > only starts >Frac.
+Result<Token> symbol_token(std::string_view input, std::size_t pos, const Symbol& symbol) {
+    const std::size_t end = pos + symbol.text.size();
+    if (symbol.ascii == kStoreArrow) return Token{TokenKind::Store, {pos, end}};  // →
+    if (symbol.ascii == kToFraction.substr(0, 1)) {                               // ►
+        const std::string_view frac = kToFraction.substr(1);
+        if (!input.substr(end).starts_with(frac)) return unexpected_arrow(input, pos, symbol.text);
+        return Token{TokenKind::ToFraction, {pos, end + frac.size()}};
+    }
+    if (is_letter(symbol.ascii.front())) return Token{TokenKind::Name, {pos, end}};  // π, √
+    return Token{*operator_kind(symbol.ascii.front()), {pos, end}};                  // ×, ÷, −
+}
+
+// "π √ × ÷ − → ►": the symbols that calc accepts besides ASCII, for error messages.
+std::string symbol_list() {
+    std::string list;
+    for (const Symbol& symbol : kSymbols) {
+        if (!list.empty()) list += ' ';
+        list += symbol.text;
+    }
+    return list;
+}
+
+// R1: the error for the character at `pos`, which is not ASCII and not in kSymbols. It marks
+// that one character, such as the snowman in "2☃3".
+std::unexpected<Error> unexpected_character(std::string_view input, std::size_t pos) {
+    const Utf8Char c = decode_utf8(input, pos);
+    const Span span{pos, pos + c.length};
+    if (c.length == 1) {  // not valid UTF-8: the message does not repeat the byte
+        return fail(ErrorKind::Syntax,
+                    std::format("Unexpected byte (code {}): not a UTF-8 character",
+                                static_cast<int>(static_cast<unsigned char>(input[pos]))),
+                    span);
+    }
+    if (c.code_point < 0xA0) {  // a control character, U+0080 to U+009F
+        return fail(ErrorKind::Syntax,
+                    std::format("Unexpected control character (code {})",
+                                static_cast<unsigned>(c.code_point)),
+                    span);
+    }
+    std::string message = std::format("Unexpected character '{}'", input.substr(pos, c.length));
+    // The full-width forms U+FF01 to U+FF5E, which input methods for Chinese, Japanese and
+    // Korean type, are wide copies of the ASCII characters ! to ~: U+FF08 is (.
+    if (c.code_point >= 0xFF01 && c.code_point <= 0xFF5E) {
+        message += std::format(" (a full-width character: write '{}' instead)",
+                               static_cast<char>(c.code_point - 0xFEE0));
+    } else {
+        message += std::format(" (besides ASCII, only {} are accepted)", symbol_list());
+    }
+    return fail(ErrorKind::Syntax, message, span);
 }
 
 }  // namespace
+
+const Symbol* starting_symbol(std::string_view text) {
+    for (const Symbol& symbol : kSymbols) {
+        if (text.starts_with(symbol.text)) return &symbol;
+    }
+    return nullptr;
+}
 
 Result<std::vector<Token>> tokenize(std::string_view input) {
     std::vector<Token> tokens;
@@ -183,15 +256,17 @@ Result<std::vector<Token>> tokenize(std::string_view input) {
             ++pos;
             continue;
         }
+        if (const Symbol* symbol = starting_symbol(input.substr(pos))) {  // R1, step 13
+            const Result<Token> token = symbol_token(input, pos, *symbol);
+            if (!token) return std::unexpected(token.error());
+            tokens.push_back(*token);
+            pos = token->span.end;
+            continue;
+        }
 
         // Everything else is an error.
-        std::size_t end = pos + 1;
-        if (!is_ascii(c)) {  // R1: point at the whole run of non-ASCII bytes
-            while (end < input.size() && !is_ascii(input[end])) ++end;
-            return fail(ErrorKind::Syntax,
-                        "Only ASCII characters are accepted (use * to multiply and / to divide)",
-                        {pos, end});
-        }
+        if (!is_ascii(c)) return unexpected_character(input, pos);  // R1
+        const std::size_t end = pos + 1;
         if (c == '.') return fail(ErrorKind::Syntax, "A number cannot be just '.'", {pos, end});
         if (is_control(c)) {
             return fail(ErrorKind::Syntax,
@@ -199,7 +274,7 @@ Result<std::vector<Token>> tokenize(std::string_view input) {
                                     static_cast<int>(static_cast<unsigned char>(c))),
                         {pos, end});
         }
-        if (c == '>') return unexpected_greater_than(input, pos);
+        if (c == '>') return unexpected_arrow(input, pos, ">");
         return fail(ErrorKind::Syntax, std::format("Unexpected character '{}'", c), {pos, end});
     }
     tokens.push_back(Token{TokenKind::End, {input.size(), input.size()}});

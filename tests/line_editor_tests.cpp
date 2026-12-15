@@ -10,6 +10,7 @@
 #include <string_view>
 #include <vector>
 
+#include "calc/expr/lexer.hpp"
 #include "line_editor.hpp"
 #include "screen.hpp"
 
@@ -191,6 +192,37 @@ TEST_CASE("Line editing: typing, moving and deleting") {
     CHECK(editor.cursor() == 4);
     press(editor, "\t1");  // Tab types a space
     CHECK(editor.text() == "12*3 1");
+}
+
+TEST_CASE("Line editing: a symbol is moved over and deleted whole (U13.4)") {
+    for (const calc::expr::Symbol& symbol : calc::expr::kSymbols) {
+        const std::string text(symbol.text);
+        CAPTURE(text);
+        LineEditor editor;
+        press(editor, "2" + text + "+1");
+        press(editor, kLeft + kLeft);  // before the +
+        CHECK(editor.cursor() == 1 + text.size());
+        press(editor, kLeft);  // one key moves over the whole symbol
+        CHECK(editor.cursor() == 1);
+        press(editor, kRight + kBackspace);  // and one key deletes it
+        CHECK(editor.text() == "2+1");
+        CHECK(editor.cursor() == 1);
+        press(editor, text + kLeft + kDelete);  // typed again, then deleted with Delete
+        CHECK(editor.text() == "2+1");
+        CHECK(editor.cursor() == 1);
+    }
+}
+
+TEST_CASE("Line editing: the symbols × ÷ → ► typed on an empty line come after Ans (S7)") {
+    for (const std::string symbol : {"×", "÷", "→", "►"}) {
+        LineEditor editor;
+        press(editor, symbol);
+        CHECK(editor.text() == "Ans" + symbol);
+        CHECK(editor.cursor() == editor.text().size());
+    }
+    LineEditor editor;
+    press(editor, "−2");  // the minus sign starts a negative number, as - does (S2)
+    CHECK(editor.text() == "−2");
 }
 
 TEST_CASE("Line editing: an operator typed on an empty line comes after Ans (S7)") {

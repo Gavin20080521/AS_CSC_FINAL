@@ -87,7 +87,7 @@ are marked 自动 (UN.1, UN.2, ... for step N):
 | L1 | Precedence and parentheses | [l1-precedence.txt](../tests/transcripts/l1-precedence.txt) |
 | L2 | Whole input must be one expression | [l2-unexpected-text.txt](../tests/transcripts/l2-unexpected-text.txt) |
 | L3 | Division by zero | [l3-division-by-zero.txt](../tests/transcripts/l3-division-by-zero.txt) |
-| L4 | Incomplete expressions | [l4-incomplete.txt](../tests/transcripts/l4-incomplete.txt) |
+| L4 | Incomplete expressions. Since step 13 a `(` left open is closed, so `(1+2` is 3 and `(1+` is shown as `(1+)` | [l4-incomplete.txt](../tests/transcripts/l4-incomplete.txt) |
 | L5 | Overflow and out-of-range numbers | [l5-overflow.txt](../tests/transcripts/l5-overflow.txt) |
 | L6 | Continue after an error | [l6-continue-after-error.txt](../tests/transcripts/l6-continue-after-error.txt) |
 | L7 | Input length limit | [l7-input-length.txt](../tests/transcripts/l7-input-length.txt) |
@@ -106,7 +106,7 @@ are marked 自动 (UN.1, UN.2, ... for step N):
 | U3.3 | `--session` still chooses another file | [u3.3-session-option.txt](../tests/transcripts/u3.3-session-option.txt) |
 | U3.4 | An old `calc-session.txt` is not moved and can still be used; the README's two commands move it | [u3.4-old-session-file.txt](../tests/transcripts/u3.4-old-session-file.txt) |
 | U4.1 | Up brings back the last line; Left moves the cursor onto a character, which is then replaced | The `line_editing` test ([line_editing_test.cpp](../tests/line_editing_test.cpp)): runs calc in a pseudo-terminal, sends the bytes that a terminal sends for each key, and checks the screen |
-| U4.2 | End goes to the end of a recalled line (the test presses Left 3 times first), where `)` is added | The `line_editing` test |
+| U4.2 | End goes to the end of a recalled line (the test presses Left 3 times first), where the rest is added. Since step 13 a missing `)` is added anyway, so the test types `2*(3+` (an error), then adds `4)` and gets `= 14` | The `line_editing` test |
 | U4.3 | After a restart, Up shows the calculations of the last run, newest first | The `line_editing` test |
 | U4.4 | Ctrl-C drops the line and calc goes on; Ctrl-D on an empty line exits; the terminal's settings are then as before calc started, and it echoes what is typed | The `line_editing` test |
 | U4.5 | A line wider than the window (60 `1+` and a `1`, at 80 columns): the cursor is in the right place after every key; deleting a `+1` in the middle gives `= 60` | The `line_editing` test |
@@ -140,6 +140,10 @@ are marked 自动 (UN.1, UN.2, ... for step N):
 | U11.3 | `>Frac` changes only how a result is shown: after `0.75 >Frac`, `Ans*4` is 3; the session file keeps the line with `>Frac` and the number 0.75, in the same format as before step 11; after a restart, `:history` shows `3/4` again | [u11.3-ans-keeps-number.txt](../tests/transcripts/u11.3-ans-keeps-number.txt); the unit tests also check that `Session` marks only that calculation, that an error is not marked, and that `->A>Frac` stores the number |
 | U12.2 | Where the `*` is left out, it is done like a written `*`, at the same level as `*` and `/` and from the left, as on a TI-84 (choice A): with 2 in X, `1/2X` is 1, `6/2(1+2)` is 9, `2^3(2)` is 16, `(1+2)3` is 9 and `X(3)` is 6. Also: `1/2pi` is `1.570796327` and `1/(2pi)` is `0.1591549431` | [u12.2-like-a-ti84.txt](../tests/transcripts/u12.2-like-a-ti84.txt); the unit tests also check the syntax tree of each (`1/2X` is `((1 / 2) * X)`), every place where the `*` can or cannot be left out, spaces, `->` and `>Frac` on such a line, and that a left-out `*` counts as one of the 256 operators |
 | U12.3 | R4 still comes first: `2pi` is `6.283185307` and `2e3` is `2000`, but `2e` is an incomplete exponent, and `2 3` is an error. Also: `2 e`, with a space, is 2 times e; `2exp(1)` and `2E` are incomplete exponents whose messages say to write `2*exp(...)` and `2*E`, and `2 exp(1)` works; with 5 in A, `2A` is 10 but `A2` is an error | [u12.3-exponent-first.txt](../tests/transcripts/u12.3-exponent-first.txt) |
+| U13.1 | A `)` left out at the end is added: `2*(3+4` is 14, `sqrt(16` is 4, and `:history` shows `2*(3+4)` and `sqrt(16)`; `(1+2))`, with a `)` too many, is an error. Also: the `)` go before `->` and `>Frac` (`2(3+4->A` stores 14, `(1/3>Frac` is `1/3`), `(1->A)` is still an error, and `(1+` is shown as `(1+)` with the mark under the added `)` | [u13.1-close-parentheses.txt](../tests/transcripts/u13.1-close-parentheses.txt); the unit tests also check every case that is or is not closed, that the added `)` count toward the limit of 1000 bytes, and that `Session` keeps the closed line in the history and the session file |
+| U13.3 | calc's part: `2π` is `6.283185307`, `√(16)` is `4`, `9÷3` is `3`, `2×3` is `6` and `5→A` is `5`. Also: `A−7`, `0.75►Frac`, `×2` (which is `Ans×2`), and the errors of `√16` and `5→`, which quote the symbol; `:history` keeps the symbols as they were typed | [u13.3-symbols.txt](../tests/transcripts/u13.3-symbols.txt); the `line_editing` test (run 12) types the bytes of `2π`, `√(16)` and `9÷3` in a pseudo-terminal; the unit tests check the value, syntax tree and errors of each symbol, and that `exπ` is `e*x*π` |
+| U13.4 | Left moves over a whole `π`, and Backspace deletes it whole | The unit tests in [line_editor_tests.cpp](../tests/line_editor_tests.cpp), for all 7 symbols, with Left, Right, Backspace and Delete; the `line_editing` test (run 12) with `2π+5` in a pseudo-terminal |
+| U13.5 | Any other character that is not ASCII is an error, with the mark right under it: `2☃3`, and `☃` after `π`, which takes 2 bytes but 1 column. Also: a full-width `（` takes 2 columns, gets `^^`, and the message says to write `(` | [u13.5-other-characters.txt](../tests/transcripts/u13.5-other-characters.txt); the unit tests also check Chinese characters, `·`, `–`, `²`, other full-width characters, bytes that are not UTF-8, and C1 control characters |
 
 How the default session file is found is also checked without transcripts: `XDG_DATA_HOME`,
 a missing `HOME`, and a folder that cannot be created are in the `cli_smoke` test
@@ -149,7 +153,7 @@ folder as `~` are in the unit tests ([session_path_tests.cpp](../tests/session_p
 Line editing is also checked without a terminal: the unit tests in
 [line_editor_tests.cpp](../tests/line_editor_tests.cpp) send the bytes of keys to the editor and
 check the line, the cursor, and what a terminal would show, using a model of a terminal screen
-([screen.hpp](../tests/screen.hpp)). Besides U4.1–U4.6, U8.5, U9.5 and the `>` of U11.1, the `line_editing` test checks a paste
+([screen.hpp](../tests/screen.hpp)). Besides U4.1–U4.6, U8.5, U9.5, the `>` of U11.1 and U13.3–U13.4, the `line_editing` test checks a paste
 of 70 lines, that the terminal's settings are restored when calc is ended by SIGTERM or SIGHUP,
 and that there is no line editing with `TERM=dumb` or with the output going to a file.
 
@@ -284,6 +288,15 @@ Optional, like every TI-84 comparison since 2026-12-10; calc's side of it is aut
 | U12.1 (TI-84 part) | Whether a TI-84 does a left-out `*` the way calc does: at the same level as × and ÷, from the left | A TI-84 Plus CE or the TIHub online emulator; write down which, and whether MATHPRINT or CLASSIC is selected on the MODE screen | The keys are from memory and have not been checked; if a key does something else, write down what it did. Store 2 in X: press 2, STO→, X,T,θ,n, then ENTER. Then enter each of these and press ENTER: (1) `1/2X`, with the ÷ key. (2) `6/2(1+2)`. (3) `2^3(2)`: in MATHPRINT, press the right arrow once after the 3, so that `(2)` is not in the exponent. (4) `(1+2)3`. (5) `X(3)`. Write down each result as the screen shows it | Only recorded. calc gives 1, 9, 16, 9 and 6 (U12.2 above), which is what the TI-84 Plus guidebook describes: it evaluates 1÷2X as (1÷2)X. If (1) gives 0.25 and (2) gives 1, the TI-84 does the left-out `*` first (choice B), and the rule can be changed |
 
 Optional, like every TI-84 comparison since 2026-12-10; calc's side of it is automated (U12.2 above). It can be done now, later with the TI-84 comparison table of step 14, or not at all.
+
+### Step 13
+
+| ID | Purpose | Starting condition | Steps | Expected result |
+|---|---|---|---|---|
+| U13.2 (TI-84 part) | Whether a TI-84 closes parentheses where calc does | A TI-84 Plus CE or the TIHub online emulator; write down which. CLASSIC selected on the MODE screen if it has it: in MATHPRINT, √ may be a template with no parentheses (from memory, not checked) | The keys are from memory and have not been checked; if a key does something else, write down what it did. On the home screen, enter each of these without the closing `)` and press ENTER: (1) `2(3+4`. (2) `√(16`: √( is 2nd and x². (3) `(1/3►Frac`, with the ÷ key; ►Frac is MATH, then ENTER. Write down each result as the screen shows it | Only recorded. calc gives 14, 4 and 1/3 (U13.1 above). The TI-84 Plus guidebook says that open parentheses are closed at the end of an expression, and also before a store or display-conversion instruction; that ►Frac is one of these is a guess, which (3) checks |
+| U13.3 (keys and paste) | Whether the symbols can be typed and pasted in the user's own terminal | calc built from the step 13 commit (installed again if the installed one is used); a Mac with the ABC or U.S. keyboard layout. Write down which terminal and which keyboard layout | (1) Type `2`, then Option-P (π), then Enter. (2) Option-V (√), then `(16)`, Enter. (3) `9`, Option-/ (÷), `3`, Enter. (4) Copy `2×3` from this file, paste it, Enter. (5) Copy `5→A`, paste it, Enter. Then type `2π+1` and move over the π with Left, and delete it with Backspace | 6.283185307, 4, 3, 6 and 5 (calc's side is automated: U13.3 and U13.4 above). Anything that does not work or feels wrong, tell the AI |
+
+U13.2 is optional, like every TI-84 comparison since 2026-12-10; calc's side of it is automated (U13.1 above). It can be done now, later with the TI-84 comparison table of step 14, or not at all. U13.3 does not hold step 13 either (development plan §1): it checks how calc feels to use, like U4.7.
 
 ## Results
 

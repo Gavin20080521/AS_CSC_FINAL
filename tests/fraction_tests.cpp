@@ -216,6 +216,8 @@ TEST_CASE("Fraction: the lines in the history that end with >Frac") {
     CHECK(ends_with_to_fraction("1/3->A>Frac"));
     CHECK(ends_with_to_fraction("Ans>Frac"));
     CHECK(ends_with_to_fraction("1/3+1/6 >Frac \t"));
+    CHECK(ends_with_to_fraction("0.75►Frac"));  // step 13
+    CHECK(ends_with_to_fraction("1÷3→A►Frac"));
     CHECK_FALSE(ends_with_to_fraction("0.75"));
     CHECK_FALSE(ends_with_to_fraction("Ans*4"));
     CHECK_FALSE(ends_with_to_fraction("0.75>frac"));

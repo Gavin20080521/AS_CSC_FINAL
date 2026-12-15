@@ -14,8 +14,10 @@ add_library(calc_expr STATIC
     src/fraction.cpp
     src/lexer.cpp
     src/number.cpp
+    src/parentheses.cpp
     src/parser.cpp
     src/trig.cpp
+    src/utf8.cpp
     src/variables.cpp
 )
 target_include_directories(calc_expr PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)

@@ -19,6 +19,7 @@
 #include <string_view>
 #include <vector>
 
+#include "calc/expr/utf8.hpp"
 #include "line_editor.hpp"
 
 namespace calc::testing {
@@ -111,13 +112,13 @@ class Screen {
             default:
                 break;
         }
-        const std::size_t length = cli::utf8_length(first);
+        const std::size_t length = expr::utf8_length(first);
         if (first < 0x20 || first == 0x7F || length == 0) {
             error(s.substr(0, 1));
             return 1;
         }
         if (s.size() < length) return 0;
-        const cli::Utf8Char c = cli::decode_utf8(s, 0);
+        const expr::Utf8Char c = expr::decode_utf8(s, 0);
         if (c.length != length) {
             error(s.substr(0, 1));
             return 1;
