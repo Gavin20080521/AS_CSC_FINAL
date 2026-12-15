@@ -23,8 +23,8 @@ TI-84-style graphing calculator (see `docs/03-roadmap.md`).
 `:help` in the program lists all of this. The results have been compared with a TI-84 Plus CE
 emulator ([the comparison](docs/tests.md#comparison-with-a-ti-84-u141); the differences are
 [below](#differences-from-a-ti-84)). One part of stage 1 is still to do: a trial by someone
-who has never used the program. After that comes complex numbers or graphs, whichever is
-chosen (`docs/05-development-plan.md`).
+who has never used the program. Functions, tables and graphs (stage 3) come next; complex
+numbers (stage 2) come later (`docs/05-development-plan.md`).
 
 ## Requirements
 
