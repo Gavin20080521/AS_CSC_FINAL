@@ -1,0 +1,67 @@
+U14.4: the README followed from a fresh clone (Step 14)
+
+Date:      2026-12-15
+Commit:    2ec8dd9, cloned from GitHub
+Done by:   Claude Code (an AI), with a script that ran the README's commands in order and
+           printed each command and its output. Long output is cut to its last lines.
+Computer:  a Mac with macOS 27.0, Apple clang 21.0.0, CMake 4.4.3 and Git 2.54.0 already
+           installed. So the part of the README about getting the compiler and CMake was
+           not tried.
+Home:      HOME was a new, empty folder, so nothing came from the developer's own settings,
+           installed calc or session file.
+Keys:      calc was not used by hand here. One of the 58 tests that ctest ran in the clone
+           is line_editing, which types in calc through a terminal.
+
+## Build, test and run
+$ git clone https://github.com/Gavin20080521/AS_CSC_FINAL.git
+Cloning into 'AS_CSC_FINAL'...
+[exit status 0]
+$ git log --oneline -1
+2ec8dd9 Compare stage 1 with a TI-84 and prepare the classmate trial
+[exit status 0]
+$ cmake --preset debug
+-- Configuring done (1.6s)
+-- Generating done (0.1s)
+-- Build files have been written to: <temporary folder>/u14.4/work/AS_CSC_FINAL/build/debug
+[exit status 0]
+$ cmake --build --preset debug
+[100%] Built target transcript_test
+[exit status 0]
+$ ctest --preset debug
+100% tests passed out of 58
+
+Total Test time (real) =   5.52 sec
+[exit status 0]
+
+## The README's examples: the command, then whether every line is as the README shows it
+$ printf '1+2*3\n1+2 junk\n1/0\n(1+2)*3\n' | build/debug/apps/cli/calc
+[same as in the README]
+$ printf '1+2*3\n1/0\n' | build/debug/apps/cli/calc --echo
+[same as in the README]
+
+## Install
+$ cmake --preset release
+-- Build files have been written to: <temporary folder>/u14.4/work/AS_CSC_FINAL/build/release
+[exit status 0]
+$ cmake --build --preset release
+[100%] Built target transcript_test
+[exit status 0]
+$ cmake --install build/release --prefix ~/.local
+-- Install configuration: "Release"
+-- Installing: <temporary folder>/u14.4/home/.local/bin/calc
+[exit status 0]
+(The README's PATH line is put at the end of ~/.zshrc, and each command below is run by a new
+interactive zsh, as in a new terminal window.)
+export PATH="$HOME/.local/bin:$PATH"
+$ command -v calc
+<temporary folder>/u14.4/home/.local/bin/calc
+$ printf '6*7\n:quit\n' | calc
+Calculator. Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in '~/.local/share/calc/session.txt'.
+= 42
+$ printf ':history\n:quit\n' | calc
+Calculator. Type an expression such as (1+2)*3, or :help.
+Restored 1 calculation from '~/.local/share/calc/session.txt' (:history lists them).
+  1. 6*7 = 42
+$ ls -A ~/elsewhere | wc -l
+       0
