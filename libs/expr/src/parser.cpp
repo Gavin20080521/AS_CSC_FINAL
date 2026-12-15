@@ -136,19 +136,42 @@ class Parser {
         if (!left) return left;
         while (true) {
             const Token op = peek();
-            const std::optional<BindingPower> power = infix_binding_power(op.kind);
+            // R9 (step 12): where the * is left out, as in 2pi, it binds exactly like a written
+            // *, so 1/2A is (1/2)*A, as on a TI-84 (decision 6).
+            const bool implicit = multiplies_implicitly();
+            const std::optional<BindingPower> power =
+                infix_binding_power(implicit ? TokenKind::Star : op.kind);
             // Stop at anything that is not an infix operator, and at operators that bind
             // more loosely than the caller allows: the caller will handle those.
             if (!power || power->left < min_power) break;
-            advance();
+            if (!implicit) advance();  // a left-out * has no token to skip
+            // A left-out * counts as an operator too. If it is one too many, the error marks
+            // the operand after it, such as the B of AB.
             if (Result<void> counted = count_operator(op); !counted) {
                 return std::unexpected(counted.error());
             }
             Result<NodePtr> right = parse_expression(power->right);
             if (!right) return right;
-            left = make_binary(binary_node_kind(op.kind), std::move(*left), std::move(*right));
+            const NodeKind kind = implicit ? NodeKind::Multiply : binary_node_kind(op.kind);
+            left = make_binary(kind, std::move(*left), std::move(*right));
         }
         return left;
+    }
+
+    // R9 (step 12): whether the next token starts an operand that multiplies the operand just
+    // read, with no * between them. A name or '(' always does, as in 2pi, AB, 2sqrt(9),
+    // 2(3+4) and A(3); a number only right after ')', as in (1+2)3. A number right after a
+    // number or a name does not: "2 3" and "A2" stay errors (unexpected_after_operand()).
+    bool multiplies_implicitly() const {
+        switch (peek().kind) {
+            case TokenKind::Name:
+            case TokenKind::LParen:
+                return true;
+            case TokenKind::Number:  // called after an operand, so a token has been read
+                return next_ > 0 && tokens_[next_ - 1].kind == TokenKind::RParen;
+            default:
+                return false;
+        }
     }
 
     // Parses what can start an expression: a number, a name (a constant or a function call),
@@ -332,10 +355,9 @@ class Parser {
                                     kToFraction, kToFraction),
                         token.span);
         }
-        // An unknown name is the bigger mistake: it would be an error even with a * before it.
-        if (token.kind == TokenKind::Name && !is_known(token)) return unknown_name(next_);
-        // A number, a name or '(' right after an operand, such as "1 2", "2pi" or "2(3+4)"
-        // (R9, S3).
+        // What is left is a number right after a number or a name, such as "1 2" or "A2": a *
+        // can be left out only before a name or '(', or after ')' (R9, S3). A name or '(' never
+        // gets here: parse_expression() takes it as a left-out *.
         return fail(
             ErrorKind::Syntax,
             std::format("Missing an operator before '{}' (write * to multiply)", text_of(token)),

@@ -1,4 +1,4 @@
-// Tests for calc_expr: rules R1-R11, S1-S8 and N1-N13 in docs/01-requirements.md, section 3.
+// Tests for calc_expr: rules R1-R11, S1-S9 and N1-N13 in docs/01-requirements.md, section 3.
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -164,17 +164,11 @@ TEST_CASE("Malformed numbers (R5)") {
                 "Missing an operator before '000' (write * to multiply)", 2, 5);
 }
 
-TEST_CASE("The whole input must be one expression (S3, R9)") {
+TEST_CASE("The whole input must be one expression (S3)") {
     check_error("1+2 junk", ErrorKind::Syntax, "Unknown name 'junk'", 4, 8);
     check_error("1 2", ErrorKind::Syntax, "Missing an operator before '2' (write * to multiply)", 2,
                 3);
-    check_error("(1+2)3", ErrorKind::Syntax, "Missing an operator before '3' (write * to multiply)",
-                5, 6);
-    check_error("2(3+4)", ErrorKind::Syntax, "Missing an operator before '(' (write * to multiply)",
-                1, 2);
     check_error("2x", ErrorKind::Syntax, "Unknown name 'x'", 1, 2);
-    check_error("2pi", ErrorKind::Syntax, "Missing an operator before 'pi' (write * to multiply)",
-                1, 3);
     check_error("1+2)", ErrorKind::Syntax, "Unmatched ')'", 3, 4);
 }
 
@@ -362,8 +356,9 @@ TEST_CASE("The constants pi and e (R8)") {
     CHECK(tree_of("2*pi") == "(2 * pi)");
     CHECK(tree_of("-pi^2") == "(-(pi ^ 2))");
     CHECK(tree_of("e^2") == "(e ^ 2)");
-    // R4 still comes first: 2e is an incomplete exponent, never 2 times e. When the e is a
-    // lone small e, the message says how to write 2 times e.
+    // R4 still comes first, also before a left-out * (R9): 2e is an incomplete exponent,
+    // never 2 times e. When no sign follows the e, the message says how to write the
+    // multiplication: by the constant e, by exp or by the variable E.
     check_error("2e", ErrorKind::Syntax,
                 "Incomplete exponent in '2e': write digits after the e, as in 2e5 (2 times the "
                 "constant e is 2*e)",
@@ -373,11 +368,17 @@ TEST_CASE("The constants pi and e (R8)") {
                 "the constant e is 1.5*e)",
                 0, 4);
     check_error("2exp(1)", ErrorKind::Syntax,
+                "Incomplete exponent in '2e': write digits after the e, as in 2e5 (2 times "
+                "exp(...) is 2*exp(...))",
+                0, 2);
+    check_error("2ex", ErrorKind::Syntax,
                 "Incomplete exponent in '2e': write digits after the e, as in 2e5 (2 times the "
                 "constant e is 2*e)",
                 0, 2);
     check_error("2E", ErrorKind::Syntax,
-                "Incomplete exponent in '2E': write digits after the e, as in 2e5", 0, 2);
+                "Incomplete exponent in '2E': write digits after the e, as in 2e5 (2 times the "
+                "variable E is 2*E)",
+                0, 2, Context{.variables = {{'E', 1}}});
     check_error("2e+", ErrorKind::Syntax,
                 "Incomplete exponent in '2e+': write digits after the e, as in 2e5", 0, 3);
 }
@@ -399,9 +400,8 @@ TEST_CASE("Ans is the number in the context: the last result (R10)") {
     CHECK(value_of("Ans*3", Context{.ans = 2.0 / 3}) == 2);
     // The angle mode does not change Ans; it only matters to the functions.
     CHECK(value_of("sin(Ans)", Context{.angle_mode = AngleMode::Degrees, .ans = 30}) == 0.5);
-    // Ans takes no arguments, like pi.
-    check_error("Ans(2)", ErrorKind::Syntax, "Missing an operator before '(' (write * to multiply)",
-                3, 4);
+    // Ans takes no arguments, like pi: Ans(2) is Ans times 2 (R9).
+    CHECK(value_of("Ans(2)", Context{.ans = 13}) == 26);
 }
 
 TEST_CASE("A line that starts with an operator goes on from Ans (S7)") {
@@ -459,12 +459,9 @@ TEST_CASE("Mistakes in a function call are syntax errors (S6)") {
     check_error("sqrt(4))", ErrorKind::Syntax, "Unmatched ')'", 7, 8);
     check_error("root(,3)", ErrorKind::Syntax, "Missing a number before ','", 5, 6);
     check_error("root(8,)", ErrorKind::Syntax, "Missing a number before ')'", 7, 8);
-    check_error("sqrt(4)pi", ErrorKind::Syntax,
-                "Missing an operator before 'pi' (write * to multiply)", 7, 9);
-    check_error("pi(2)", ErrorKind::Syntax, "Missing an operator before '(' (write * to multiply)",
-                2, 3);
-    check_error("pie", ErrorKind::Syntax, "Missing an operator before 'e' (write * to multiply)", 2,
-                3);
+    // sqrt(4)pi, pi(2) and pie are not mistakes: they multiply (R9).
+    check_error("sqrt(4)2 2", ErrorKind::Syntax,
+                "Missing an operator before '2' (write * to multiply)", 9, 10);
     // A comma only separates arguments.
     check_error("1,5", ErrorKind::Syntax,
                 "A ',' only separates the arguments of a function, as in root(8, 3)", 1, 2);
@@ -550,10 +547,9 @@ TEST_CASE("A variable is the number that the context has for it (R11)") {
     check_error("PI", ErrorKind::Syntax,
                 std::string("Unknown name 'PI'") + case_hint.data() + "'pi'?)", 0, 2,
                 Context{.variables = {{'I', 1}}});
-    // R9: an unknown name is reported before a missing *, a known one is not.
+    // R9: 2x is 2 times x when x has a value, and an unknown name when it has none.
     check_error("2x", ErrorKind::Syntax, "Unknown name 'x'", 1, 2);
-    check_error("2x", ErrorKind::Syntax, "Missing an operator before 'x' (write * to multiply)", 1,
-                2, Context{.variables = {{'x', 1}}});
+    CHECK(value_of("2x", Context{.variables = {{'x', 1.5}}}) == 3);
 
     // parse() lets a variable through only if it has a value. A tree evaluated in another
     // context, where the variable has none, is an error too, not a made-up value.
@@ -713,6 +709,101 @@ TEST_CASE("A line that starts with > shows Ans as a fraction (S7, step 11)") {
     // A > that is not >Frac is an error after Ans too, at the same place in the line.
     check_error(with_ans(">frac"), ErrorKind::Syntax,
                 "Unknown name '>frac' (names are case-sensitive: did you mean '>Frac'?)", 3, 8);
+}
+
+TEST_CASE("Two operands with nothing between them are multiplied (R9, step 12)") {
+    const Context context{.variables = {{'A', 3}, {'B', 5}, {'X', 2}}};
+    const auto tree = [&](std::string_view text) {
+        const Result<Statement> statement = parse(text, context.variables);
+        INFO("input: " << text);
+        if (!statement) FAIL("unexpected error: " << statement.error().message);
+        return to_string(*statement->expression);
+    };
+    const auto value = [&](std::string_view text) { return value_of(text, context); };
+
+    // U12.2: it binds like * and /, from the left, as on a TI-84 (decision 6). So 1/2X is
+    // (1/2)*X, not 1/(2*X).
+    CHECK(value("1/2X") == 1);
+    CHECK(value("6/2(1+2)") == 9);
+    CHECK(value("2^3(2)") == 16);
+    CHECK(value("(1+2)3") == 9);
+    CHECK(value("X(3)") == 6);
+    CHECK(tree("1/2X") == "((1 / 2) * X)");
+    CHECK(tree("6/2(1+2)") == "((6 / 2) * (1 + 2))");
+    CHECK(tree("2^3(2)") == "((2 ^ 3) * 2)");
+    CHECK(tree("1/2pi") == "((1 / 2) * pi)");
+    CHECK(tree("1/(2pi)") == "(1 / (2 * pi))");
+    CHECK(tree("A/BX") == "((A / B) * X)");
+    CHECK(tree("2AB") == "((2 * A) * B)");
+    CHECK(tree("2A^2") == "(2 * (A ^ 2))");  // ^ binds tighter
+    CHECK(tree("-2A") == "((-2) * A)");      // like -2*A
+    CHECK(tree("1+2A") == "(1 + (2 * A))");  // + binds looser
+    CHECK(tree("2^-3A") == "((2 ^ (-3)) * A)");
+
+    // Before a name or '(': after a number, a name or ')'.
+    CHECK(tree("2pi") == "(2 * pi)");
+    CHECK(tree("2A") == "(2 * A)");
+    CHECK(tree("2sqrt(9)") == "(2 * sqrt(9))");
+    CHECK(tree("2Ans") == "(2 * Ans)");
+    CHECK(tree("2(3+4)") == "(2 * (3 + 4))");
+    CHECK(tree("AB") == "(A * B)");
+    CHECK(tree("pie") == "(pi * e)");
+    CHECK(tree("Asqrt(9)") == "(A * sqrt(9))");
+    CHECK(tree("A(3)") == "(A * 3)");
+    CHECK(tree("pi(2)") == "(pi * 2)");
+    CHECK(tree("Ans(2)") == "(Ans * 2)");
+    CHECK(tree("(1+2)A") == "((1 + 2) * A)");
+    CHECK(tree("sqrt(4)pi") == "(sqrt(4) * pi)");
+    CHECK(tree("(1+2)(3+4)") == "((1 + 2) * (3 + 4))");
+    CHECK(tree("sqrt(4)(9)") == "(sqrt(4) * 9)");
+    // Before a number: only after ')'.
+    CHECK(tree("(1+2)3") == "((1 + 2) * 3)");
+    CHECK(tree("sqrt(4)2") == "(sqrt(4) * 2)");
+    CHECK(tree("2^(1)3") == "((2 ^ 1) * 3)");
+    CHECK(value("2pi") == 2 * std::numbers::pi);
+    CHECK(format_for_display(value("2pi")) == "6.283185307");
+    CHECK(value("2sqrt(9)") == 6);
+    CHECK(value("(1+2)(3+4)") == 21);
+    CHECK(value("AB") == 15);
+    // A number right after a number or a name is a mistake (S3): "A2" looks more like A
+    // with an index or a power than A times 2.
+    check_error("2 3", ErrorKind::Syntax, "Missing an operator before '3' (write * to multiply)", 2,
+                3, context);
+    check_error("A2", ErrorKind::Syntax, "Missing an operator before '2' (write * to multiply)", 1,
+                2, context);
+    check_error("pi2", ErrorKind::Syntax, "Missing an operator before '2' (write * to multiply)", 2,
+                3, context);
+    check_error("Ans2", ErrorKind::Syntax, "Missing an operator before '2' (write * to multiply)",
+                3, 4, context);
+    check_error("(1+2)3 4", ErrorKind::Syntax,
+                "Missing an operator before '4' (write * to multiply)", 7, 8, context);
+
+    // Spaces only separate tokens (R2). R4 is about an e right after a number, so 2 e with a
+    // space is 2 times e, while 2e3 is still 2000.
+    CHECK(tree("2 pi") == "(2 * pi)");
+    CHECK(tree("(1+2) 3") == "((1 + 2) * 3)");
+    CHECK(tree("A B") == "(A * B)");
+    CHECK(tree("2 e") == "(2 * e)");
+    CHECK(tree("2 exp(1)") == "(2 * exp(1))");
+    CHECK(value("2e3") == 2000);
+    CHECK(value("2E3") == 2000);
+    // A - after an operand is always a minus, never a left-out * before a negative number.
+    CHECK(tree("2-3") == "(2 - 3)");
+    CHECK(tree("2(-3)") == "(2 * (-3))");
+
+    // An unknown name is still reported as one (R7), and a function still needs its '(' (S6).
+    check_error("2y", ErrorKind::Syntax, "Unknown name 'y'", 1, 2, context);
+    check_error("2Ajunk", ErrorKind::Syntax, "Unknown name 'junk'", 2, 6, context);
+    check_error("2sqrt 9", ErrorKind::Syntax, "Missing '(' after sqrt, as in sqrt(2)", 1, 5,
+                context);
+
+    // With -> and >Frac (S8, S9).
+    const LineValue stored = line_of("2A->B", context);
+    CHECK(stored.value == 6);
+    CHECK(stored.store_into == 'B');
+    const LineValue fraction = line_of("1/2X>Frac", context);
+    CHECK(fraction.value == 1);
+    CHECK(fraction.as_fraction);
 }
 
 TEST_CASE("Values of the functions (N9-N13)") {
@@ -878,6 +969,18 @@ TEST_CASE("Nesting depth limit") {
     REQUIRE_FALSE(deep_calls.has_value());
     CHECK(deep_calls.error().kind == ErrorKind::Limit);
 
+    // A left-out * before '(' counts like a written one: 2(2(1)) has two levels (R9).
+    const auto times_nested = [](std::size_t depth) {
+        std::string text;
+        for (std::size_t i = 0; i < depth; ++i) text += "2(";
+        return text + "1" + std::string(depth, ')');
+    };
+    CHECK(value_of(times_nested(kMaxNestingDepth)) ==
+          std::ldexp(1.0, static_cast<int>(kMaxNestingDepth)));
+    const Error times_too_deep = error_of(times_nested(kMaxNestingDepth + 1));
+    CHECK(times_too_deep.kind == ErrorKind::Limit);
+    CHECK(times_too_deep.span.begin == kMaxNestingDepth * 2 + 1);  // the '(' over the limit
+
     // A very long run of letters is one error, not a crash.
     const Result<Statement> letters = parse(std::string(100000, 'x'), {});
     REQUIRE_FALSE(letters.has_value());
@@ -904,6 +1007,18 @@ TEST_CASE("Operator count limit") {
     const Result<Statement> very_long = parse(chain(100000, "^1"), {});
     REQUIRE_FALSE(very_long.has_value());
     CHECK(very_long.error().kind == ErrorKind::Limit);
+
+    // A left-out * counts too (R9): AAA has two. The error marks the operand after the one
+    // that is too many.
+    const Context ones{.variables = {{'A', 1}}};
+    CHECK(value_of(std::string(kMaxOperators + 1, 'A'), ones) == 1);
+    const Error too_many_left_out = error_of(std::string(kMaxOperators + 2, 'A'), ones);
+    CHECK(too_many_left_out.kind == ErrorKind::Limit);
+    CHECK(too_many_left_out.span.begin == kMaxOperators + 1);
+    CHECK(too_many_left_out.span.end == kMaxOperators + 2);
+    const Result<Statement> very_long_left_out = parse(std::string(100000, 'A'), ones.variables);
+    REQUIRE_FALSE(very_long_left_out.has_value());
+    CHECK(very_long_left_out.error().kind == ErrorKind::Limit);
 }
 
 TEST_CASE("Exact format reads back as exactly the same double") {

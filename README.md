@@ -15,10 +15,10 @@ folder. In a terminal, the line can be edited with the arrow keys, and Up brings
 earlier lines.
 Powers (`^`), the functions `sqrt`, `cbrt`, `root`, `abs`, `exp`, `ln` and `log`, the
 trigonometric functions in radians or degrees, the constants `pi` and `e`, `Ans` (the last
-result), variables (`5->A` stores 5 in `A`), display modes (`:mode sci`, `:mode fix 2`) and
-fractions (`0.75>Frac` shows `3/4`) are the first parts of stage 1, a scientific home screen;
-the rest (implicit multiplication, closing parentheses for you, Unicode input) is planned in
-`docs/05-development-plan.md`.
+result), variables (`5->A` stores 5 in `A`), display modes (`:mode sci`, `:mode fix 2`),
+fractions (`0.75>Frac` shows `3/4`) and implicit multiplication (`2pi`, `2(3+4)`) are the first
+parts of stage 1, a scientific home screen; the rest (closing parentheses for you, Unicode
+input) is planned in `docs/05-development-plan.md`.
 
 ## Requirements
 
@@ -269,9 +269,12 @@ in the terminal, add `--session calc-session.txt`, as F5 does.
 - Names are case-sensitive: `PI` is an error, and the message suggests `pi`; `ans` suggests
   `Ans`, and `a` suggests `A` when only `A` has a value. Letters written together are split
   into the longest built-in names, as on a TI-84: `pie` is `pi` and `e`, and `exp` is the
-  function `exp`; any other letter is a variable on its own, so `AB` is `A` and `B`.
-- Every multiplication needs `*`: write `2*(3+4)`, `2*pi` and `2*A`, not `2(3+4)`, `2pi` or
-  `2A`.
+  function `exp`; any other letter is a variable on its own, so `AB` is `A` times `B`.
+- The `*` can be left out, as in `2pi`, `2(3+4)`, `(1+2)(3+4)`, `(1+2)3` and `AB`, but not
+  before a number that follows a number or a name: `2 3` and `A2` are errors. A left-out `*`
+  is done like a written one, at the same level as `*` and `/` and from the left, as on a
+  TI-84: `1/2pi` is `(1/2)*pi`, so write `1/(2pi)` for 1 over 2π. An `e` right after a number
+  still starts an exponent: `2e3` is 2000, and `2e` is an error (write `2*e`).
 - ASCII characters only.
 
 ## Limits

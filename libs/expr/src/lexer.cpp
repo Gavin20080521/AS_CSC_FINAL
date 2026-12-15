@@ -85,10 +85,18 @@ Result<Token> read_number(std::string_view input, std::size_t begin) {
             std::string message =
                 std::format("Incomplete exponent in '{}': write digits after the e, as in 2e5",
                             input.substr(begin, pos - begin));
-            // R8: 2e is never 2 times the constant e, so say how to write that.
-            if (input[e] == 'e' && pos == e + 1) {
+            // R4 comes before the left-out * (R9): 2e is never 2 times the constant e (R8). When
+            // no sign follows the e, say how to write the multiplication that was likely
+            // meant: by the constant e, by the function exp, or by the variable E.
+            if (pos == e + 1) {
                 const std::string_view number = input.substr(begin, e - begin);
-                message += std::format(" ({} times the constant e is {}*e)", number, number);
+                if (input.substr(e).starts_with("exp")) {
+                    message += std::format(" ({} times exp(...) is {}*exp(...))", number, number);
+                } else if (input[e] == 'e') {
+                    message += std::format(" ({} times the constant e is {}*e)", number, number);
+                } else {
+                    message += std::format(" ({} times the variable E is {}*E)", number, number);
+                }
             }
             return fail(ErrorKind::Syntax, message, {begin, pos});
         }

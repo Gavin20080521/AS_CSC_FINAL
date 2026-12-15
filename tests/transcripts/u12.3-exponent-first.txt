@@ -1,0 +1,44 @@
+# U12.3: 2pi is 2 times pi, but R4 still comes first: an e right after a number starts an
+# exponent, so 2e3 is 2000 and 2e is an incomplete exponent, never 2 times e. The * is never
+# left out between two numbers: 2 3 is an error. The messages say how to write 2 times e,
+# exp(...) or E, and with a space, 2 e is 2 times e. A number right after a name is an
+# error too: A2 is not A times 2.
+$ calc
+Calculator (first runnable loop). Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in '~/.local/share/calc/session.txt'.
+> 2pi
+= 6.283185307
+> 2e3
+= 2000
+> 2e
+Error: Incomplete exponent in '2e': write digits after the e, as in 2e5 (2 times the constant e is 2*e)
+  2e
+  ^^
+> 2 3
+Error: Missing an operator before '3' (write * to multiply)
+  2 3
+    ^
+> 2 e
+= 5.436563657
+> 2exp(1)
+Error: Incomplete exponent in '2e': write digits after the e, as in 2e5 (2 times exp(...) is 2*exp(...))
+  2exp(1)
+  ^^
+> 2 exp(1)
+= 5.436563657
+> 3->E
+= 3
+> 2E
+Error: Incomplete exponent in '2E': write digits after the e, as in 2e5 (2 times the variable E is 2*E)
+  2E
+  ^^
+> 2*E
+= 6
+> 5->A
+= 5
+> 2A
+= 10
+> A2
+Error: Missing an operator before '2' (write * to multiply)
+  A2
+   ^
