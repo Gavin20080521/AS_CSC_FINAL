@@ -681,7 +681,7 @@ Y1, x = 4   --used_by-->   Y2, x = 3   --used_by-->   nullptr (the line itself)
 
 用到真实文件的测试，都在系统临时目录里建一个新文件夹（[tests/test_files.hpp](../tests/test_files.hpp) 的 `TempDir`），测试结束时删掉；`cli_smoke`、`two_programs` 和 `line_editing` 分别在 `build/<预设>/tests/cli_smoke/`、`build/<预设>/tests/two_programs/` 和 `build/<预设>/tests/line_editing/` 里运行，每个 transcript 测试在 `build/<预设>/tests/transcripts/<文件名>/` 里运行。transcript 测试、`cli_smoke` 和 `line_editing` 把 `HOME` 设成它们自己的文件夹，并清除 `XDG_DATA_HOME`；`two_programs` 和单元测试总是指定存档的路径。所以没有一个测试会读写你真正的存档。
 
-CTest 里的测试：`unit_tests`（整个 Catch2 测试程序）、`two_programs`、`line_editing`、`cli_smoke`，以及每个 transcript 文件一个测试（`transcript:<文件名>`）。没有用 Catch2 的 `catch_discover_tests` 把每个测试用例单独登记，原因见 §6。
+CTest 里的测试：`unit_tests`（整个 Catch2 测试程序）、`two_programs`、`line_editing`、`cli_smoke`，以及每个 transcript 文件一个测试（`transcript.<文件名>`）。没有用 Catch2 的 `catch_discover_tests` 把每个测试用例单独登记，原因见 §6。
 
 为了确认测试真的会失败，2026-12-03 临时把 `* /` 的绑定力改成和 `+ -` 一样，重新构建后有 4 个测试失败，改回后全部通过。同一天对存档做了三次同样的检查：保存时不管是否暂停；去掉重新计算后的比较；`:recover` 不先改名备份。每一次 `unit_tests` 和 `cli_smoke` 都失败，改回后全部通过。
 

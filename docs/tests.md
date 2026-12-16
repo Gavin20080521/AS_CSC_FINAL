@@ -34,7 +34,7 @@ tests again with the computer awake.
 
 A transcript test is a text file in `tests/transcripts/` that shows a few commands and
 everything a terminal shows for them, as if they had been typed by hand. CTest runs one test
-per file, named `transcript:<file name>`: it runs the commands and checks that they print
+per file, named `transcript.<file name>`: it runs the commands and checks that they print
 exactly what the file shows. To see how the program behaves in a check, read the file.
 
 ```text
