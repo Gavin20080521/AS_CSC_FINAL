@@ -146,6 +146,10 @@ are marked 自动 (UN.1, UN.2, ... for step N):
 | U13.5 | Any other character that is not ASCII is an error, with the mark right under it: `2☃3`, and `☃` after `π`, which takes 2 bytes but 1 column. Also: a full-width `（` takes 2 columns, gets `^^`, and the message says to write `(` | [u13.5-other-characters.txt](../tests/transcripts/u13.5-other-characters.txt); the unit tests also check Chinese characters, `·`, `–`, `²`, other full-width characters, bytes that are not UTF-8, and C1 control characters |
 | U14.1 | calc's side of the [comparison with a TI-84](#comparison-with-a-ti-84-u141): 116 entries that cover every feature of stage 1 | [u14.1-ti84-comparison.txt](../tests/transcripts/u14.1-ti84-comparison.txt) |
 | U14.2 | Every task of the classmate's trial can be done in calc, and the answers given to the observer are right. The trial itself needs a person (Step 14 below) | [u14.2-trial-tasks.txt](../tests/transcripts/u14.2-trial-tasks.txt) |
+| U15.1 | Functions: after `Y1=x^2-2`, `Y1(2)`, `Y1(-3)` and `Y1(3)` are 2, 7 and 7, and `Y2=2Y1` means 2 times Y1(x), so `Y2(3)` is 14. Also: with 5 in `x`, `Y1(x+1)` is 34 and `x` is still 5; `Y1(Y1(3))` is 47; `Y7=A*x` uses the A of the moment (6 with 3 in A, 8 with 4); `y1 = X^2 - 2` is the same function; a missing `)` is added; `Y3=` deletes Y3; `:funcs` lists Y1 to Y9, then Y0; a definition changes neither `Ans` nor `:history` | [u15.1-functions.txt](../tests/transcripts/u15.1-functions.txt); the unit tests in [functions_tests.cpp](../tests/functions_tests.cpp) also check which lines are definitions, the syntax tree of many texts, and that a function takes the angle mode, `Ans` and the other functions of the moment when it is used |
+| U15.2 | Mistakes with functions: `Y3=x^^2` marks the place and changes nothing; `Y4=Y4(x)+1`, and Y5 and Y6 that use each other, are reported when they are used, not calculated without end; with `Y3=1/x`, `Y3(0)` is a division by zero `in Y3 with x = 0`, marked in the definition, also when Y2 uses Y3. Also: a mistake in the argument is marked in the line; `Y3` alone, `Y3()`, `Y3(1, 2)`, `Y8(1)` and `Y8=` with no Y8, `Y10=x`, `Sin(x)` and `->` in a function, `5->Y7`, `A=5` and `Y1(x)=x^2` are errors that say why; names without a value are listed in a note | [u15.2-function-errors.txt](../tests/transcripts/u15.2-function-errors.txt); the unit tests also check the limits of 10000 uses and 1000 levels exactly, a circle of three functions, and that FIX does not round the x in a message |
+| U15.3 | Functions are saved at once, one `func` line each, after the variables and before the calculations, and come back after a restart, and so does a change: with a new Y1, `Y2(3)` is 6 and no longer 14 | [u15.3-functions-restored.txt](../tests/transcripts/u15.3-functions-restored.txt); the unit tests also check 7 kinds of wrong `func` lines, that a damaged file's functions wait for `:recover` (where this run's win), and the message at the end about functions that are not saved |
+| U15.4 | calc's side of the [comparison of functions with a TI-84](#functions-on-a-ti-84-u154): 17 entries | [u15.4-ti84-functions.txt](../tests/transcripts/u15.4-ti84-functions.txt) |
 
 How the default session file is found is also checked without transcripts: `XDG_DATA_HOME`,
 a missing `HOME`, and a folder that cannot be created are in the `cli_smoke` test
@@ -309,6 +313,14 @@ U13.2 is optional, like every TI-84 comparison since 2026-12-10; calc's side of 
 
 U14.4 is done again after the fixes that follow the trial, and before the course submission (development plan §4).
 
+### Step 15
+
+| ID | Purpose | Starting condition | Steps | Expected result |
+|---|---|---|---|---|
+| U15.4 (TI-84 part) | Whether the functions of a TI-84 work the way calc's do | A TI-84 Plus CE or the TIHub online emulator; write down which. CLASSIC selected on the MODE screen | Press Y= and type Y₁=X²−2, Y₂=2Y₁(X), Y₃=2Y₁, Y₄=Y₄(X)+1, Y₅=1/X and Y₇=AX: X is the X,T,θ,n key, and Y₁ is VARS, right arrow, 1 (Function), 1. On the home screen, enter the lines of the [table](#functions-on-a-ti-84-u154) in order, and write down each result as the screen shows it | Only recorded. calc's side is automated (U15.4 above) |
+
+Optional, like every TI-84 comparison since 2026-12-10. It was done on an emulator on 2026-12-15 (see Results).
+
 ### Comparison with a TI-84 (U14.1)
 
 On 2026-12-15, 116 entries that cover every feature of stage 1 were typed in calc and on an
@@ -363,6 +375,27 @@ writes the exponent as ᴇ instead of e, ►Frac, → and √( for `>Frac`, `->`
 | Fractions | `0.75>Frac` 3/4, `0.1234>Frac` 617/5000, `1/9973>Frac` 1/9973, `1/10007>Frac` 9.993004897e-5, `999998/7>Frac` 999998/7, `1000000/7>Frac` 142857.1429, `2>Frac` 2, `pi>Frac` 3.141592654, `0.1+0.2>Frac` 3/10, `sqrt(2)>Frac` 1.414213562, `0.75` 0.75, `>Frac` 3/4, `*4` 3 |
 | Display modes | NORMAL FLOAT: `0.001` 0.001, `0.00001` 1e-5; NORMAL FIX 2: `1/3` 0.33, `2/3` 0.67, `1.005` 1.01, `0.125` 0.13, `99.996` 100.00, `0.00002` 2.00e-5, `0` 0.00, `10^10` 1.00e10, `12345.678` 12345.68; NORMAL FIX 0: `2.5` 3, `-2.5` -3, `3.5` 4; NORMAL FIX 9: `12345.678` 12345.67800, `1/3` 0.333333333; SCI FIX 2: `1234.5678` 1.23e3; SCI FLOAT: `1234.5678` 1.2345678e3; ENG FLOAT: `12345` 12.345e3, `0.00012345` 123.45e-6; ENG FIX 2: `12345` 12.35e3, `0.00012345` 123.45e-6 |
 
+### Functions on a TI-84 (U15.4)
+
+On 2026-12-15 the same functions were typed on the emulator's Y= screen and in calc: `Y1=X^2-2`
+(typed as X² on the TI-84), `Y2=2Y1(X)`, `Y3=2Y1`, `Y4=Y4(X)+1`, `Y5=1/X` and `Y7=AX`; `Y6` was
+left empty. Then 17 lines were entered in both. 16 gave the same digits, or an error on both,
+and one differs on purpose; no bug was found. ctest checks calc's side
+([u15.4-ti84-functions.txt](../tests/transcripts/u15.4-ti84-functions.txt)); if a result of
+calc's changes, change this table too. Every entry as the emulator's screen showed it is in the
+evidence ([entries](evidence/u15.4-2026-12-15.txt), [screens](evidence/u15.4-2026-12-15.png)).
+
+| Typed in calc, in this order | calc shows | The TI-84 shows | What it checks |
+|---|---|---|---|
+| `Y1(2)`, `5->X`, `Y1(2)`, `X` | 2, 5, 2, 5 | 2, 5, 2, 5 | A function uses the number in its parentheses, not the variable X, and leaves X alone |
+| `Y1` | An error that shows the definition and says to write `Y1(2)` | 23, which is `Y1(5)` | **Different on purpose** (choice C1): the TI-84 uses the number stored last in X, which the line does not show |
+| `Y2(2)`, `Y3(2)` | 4, 4 | 4, 4 | In another function, `Y1` alone means `Y1(X)` |
+| `2Y1(3`, `Y1(3)^2`, `Y1(2)Y1(3` | 14, 49, 14 | 14, 49, 14 | A function is an operand like any other: a left-out `*`, a power, a missing `)` |
+| `Y4(1)` | An error: circular reference | ERROR: ILLEGAL NEST | A function that uses itself can be defined on both; using it is an error |
+| `Y5(0)` | An error: division by zero | ERROR: DIVIDE BY 0 | An error inside a function |
+| `Y6(2)` | An error: not defined | ERROR: INVALID | A function that is not defined |
+| `3->A`, `Y7(2)`, `4->A`, `Y7(2)` | 3, 6, 4, 8 | 3, 6, 4, 8 | Another variable has the value of the moment when the function is used |
+
 ## Results
 
 Fill in one row each time a check is done by hand. Do not write a result that was not
@@ -387,3 +420,4 @@ observed.
 | U13.2 (TI-84 part) | 2026-12-15 | cfa0548 | Done by Claude Code with U14.1, on the TIHub online emulator of a TI-84 Plus CE (OS 5.3.0.0037), which Steps allow, in CLASSIC with REAL. `2(3+4` gave 14, `√(16` gave 4 and `(1/3►Frac` gave 1/3, the same as calc (U13.1), so the TI-84 adds the missing `)` before ►Frac too; `2(3+4→C` gave 14 | Pass: recorded, on an emulator | [Entries](evidence/u14.1-2026-12-15.txt), [screens](evidence/u14.1-2026-12-15.png) |
 | U14.1 | 2026-12-15 | cfa0548 | Done by Claude Code on the same emulator. 116 entries: 101 the same, 15 different, all on purpose ([the tables](#comparison-with-a-ti-84-u141)); no bug was found. New in this comparison: after an error `Ans` keeps its value on both; a new calculator starts with `Ans` = 0, RADIAN, NORMAL and FLOAT, as calc does; `999998/7►Frac` is a fraction and `1000000/7►Frac` a decimal, so the TI-84 also stops at 6 digits in the numerator (U11.2 had not checked that). Also on that day, 20,000 random expressions were calculated by calc and by a Python program that Claude Code wrote for this: 17,953 results and 2,047 errors, and no disagreement. That program was temporary and is not in the repository | Pass, on an emulator | [Entries](evidence/u14.1-2026-12-15.txt), [screens](evidence/u14.1-2026-12-15.png) |
 | U14.4 | 2026-12-15 | 2ec8dd9 | Done by Claude Code from a new clone of the GitHub repository, with an empty home folder, on a Mac that already had the compiler, CMake and Git: the README's part about getting them was not tried. All 58 tests passed; both examples printed exactly what the README shows; calc was installed in `~/.local/bin` of that home folder and found through the README's PATH line; started again in another folder, calc listed `6*7 = 42`, and nothing was written in that folder | Pass | [Commands and output](evidence/u14.4-2026-12-15.txt) |
+| U15.4 (TI-84 part) | 2026-12-15 | The commit that adds this row | Done by Claude Code on the TIHub online emulator of a TI-84 Plus CE, which Steps allow, in CLASSIC with REAL and RADIAN. 17 entries: 16 the same as in calc; `Y1` alone gave 23 with 5 in X, where calc reports an error on purpose (choice C1; [the table](#functions-on-a-ti-84-u154)). In the first run some keys were lost, which showed on the screen, and three entries were typed again | Pass: recorded, on an emulator | [Entries](evidence/u15.4-2026-12-15.txt), [screens](evidence/u15.4-2026-12-15.png) |

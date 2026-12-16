@@ -9,7 +9,8 @@ namespace calc::expr {
 
 enum class TokenKind {
     Number,
-    Name,  // a built-in name such as pi or sqrt, or a single letter (rule R6)
+    Name,      // a built-in name such as pi or sqrt, or a single letter (rule R6)
+    Function,  // Y1 to Y9 or Y0, with Y or y (rule R12): always 2 bytes, the letter and the digit
     Plus,
     Minus,
     Star,
@@ -58,7 +59,7 @@ struct Token {
     double value = 0;  // only used when kind == TokenKind::Number
 };
 
-// Splits one line of input into tokens, following rules R1-R6 and S8 in
+// Splits one line of input into tokens, following rules R1-R6, R12 and S8 in
 // docs/01-requirements.md, section 3.1, and >Frac (step 11). On success the last token is
 // always End. On failure, returns the first error found. Spans are byte ranges, so a
 // symbol such as π takes 2 bytes of the input.

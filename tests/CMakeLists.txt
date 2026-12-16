@@ -15,6 +15,7 @@ add_executable(calc_tests
     display_tests.cpp
     expr_tests.cpp
     fraction_tests.cpp
+    functions_tests.cpp
     line_editor_tests.cpp
     repl_tests.cpp
     session_path_tests.cpp

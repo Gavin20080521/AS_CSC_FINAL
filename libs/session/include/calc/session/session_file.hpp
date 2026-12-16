@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "calc/expr/display.hpp"
+#include "calc/expr/functions.hpp"
 #include "calc/expr/trig.hpp"
 #include "calc/expr/variables.hpp"
 
@@ -35,24 +36,27 @@ inline constexpr std::uintmax_t kMaxFileSize = 1 << 20;  // 1 MiB; a larger file
 //   mode<TAB>notation<TAB>sci<TAB>56d6d339   the display mode, only when it is not NORMAL
 //   mode<TAB>decimals<TAB>2<TAB>1684620f     FLOAT: here SCI and FIX 2 (step 10)
 //   var<TAB>A<TAB>7<TAB>3741e304             one line per variable: its letter and value
+//   func<TAB>1<TAB>x^2-2<TAB>8239759f        one line per function (step 15): here Y1=x^2-2
 //   entry<TAB>7<TAB>1+2*3->A<TAB>19ac5e38    one line per entry: its type, the exact result,
 //   entry<TAB>9<TAB>(1+2)*3<TAB>8fd75cdc     the expression, and a checksum
-//   end 4                                    the number of lines between the first and this
+//   end 7                                    the number of lines between the first and this
 //                                            one, so that a file that was cut short is noticed
 //
-// Each line between the first and the last starts with its type ("mode", "var" or "entry")
-// and ends with a tab and its checksum: the CRC-32 of everything before that tab, as 8
-// lowercase hexadecimal digits. Every line ends with '\n'. Results and the values of
+// Each line between the first and the last starts with its type ("mode", "var", "func" or
+// "entry") and ends with a tab and its checksum: the CRC-32 of everything before that tab, as
+// 8 lowercase hexadecimal digits. Every line ends with '\n'. Results and the values of
 // variables are written by expr::format_exact, so reading them back gives exactly the same
 // double.
 //
 // A mode line is left out when its setting has the default value: radians, NORMAL, FLOAT. So
 // a file without mode lines is in radians and NORMAL FLOAT, and the file of someone who never
 // changes a mode is the same as before the modes existed; older versions of calc can still
-// read it. The same goes for variables: there is a var line only for a variable that has a
-// value, A to Z, then a to z.
+// read it. The same goes for variables and functions: there is a var line only for a variable
+// that has a value, A to Z, then a to z, and a func line only for a function that is defined,
+// Y1 to Y9, then Y0.
 std::string to_text(std::span<const Entry> entries, expr::AngleMode angle_mode,
-                    expr::DisplayMode display_mode, const expr::Variables& variables);
+                    expr::DisplayMode display_mode, const expr::Variables& variables,
+                    const expr::Functions& functions);
 
 // The result of checking the text of a session file.
 struct Parsed {
@@ -70,6 +74,8 @@ struct Parsed {
     // Like `entries`: if the text is valid, all its variables; if not, the ones on var lines
     // that passed their own checks (the first line for each letter).
     expr::Variables variables;
+    // The same for the functions on func lines.
+    expr::Functions functions;
     // The first problem found, such as "line 3: the checksum does not match". Nothing if
     // the whole text is valid.
     std::optional<std::string> problem;
@@ -79,10 +85,11 @@ struct Parsed {
 // lines, and each line on its own. Any problem makes the whole text invalid.
 //
 // Version 2: a line passes if its checksum matches, its type is known, and its fields are
-// valid. A second mode line for the same setting, or a second var line for the same letter,
-// is a problem too.
-// The expressions are not evaluated, so the check does not depend on how calc calculates
-// (which angle mode, which values of variables).
+// valid. A second mode line for the same setting, a second var line for the same letter, or a
+// second func line for the same function is a problem too.
+// The expressions of the entries are not evaluated, and the text of a function only has to be
+// one that calc accepts. So the check does not depend on how calc calculates (which angle
+// mode, which values of variables).
 //
 // Version 1 ("calc-session 1", from before 2026-12-08) is still read: its lines are
 // "<result><TAB><expression>" with no type and no checksum, and each expression is

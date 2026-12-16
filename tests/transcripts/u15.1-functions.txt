@@ -1,0 +1,87 @@
+# U15.1: functions of x, as on the Y= screen of a TI-84. Y1=x^2-2 defines Y1, and Y1(2) is its
+# value for x = 2. In another function, Y1 alone is Y1(x). x and X are the same there, and so
+# are Y1 and y1 (B1). Using a function does not change the variable x. Other variables are read
+# when the function is used. Y3= deletes Y3, and :funcs lists the functions. A definition is
+# not a calculation: the history does not have it, and Ans stays the same.
+$ calc
+Calculator. Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in '~/.local/share/calc/session.txt'.
+> :funcs
+No functions yet. Define one with =, as in Y1=x^2-2.
+> Y1=x^2-2
+Y1 = x^2-2
+> Y1(2)
+= 2
+> Y1(-3)
+= 7
+> Y1(3)
+= 7
+> Y2=2*Y1(x)
+Y2 = 2*Y1(x)
+> Y2(2)
+= 4
+> Y2=2Y1
+Y2 = 2Y1
+> Y2(3)
+= 14
+> 5->x
+= 5
+> Y1(x+1)
+= 34
+> x
+= 5
+> Y1(2)+Y2(3)
+= 16
+> 2Y1(3)-Y1(Y1(3))
+= -33
+> Y3=1/x
+Y3 = 1/x
+> Y3(8)>Frac
+= 1/8
+> Y3=
+Deleted: Y3 = 1/x
+> Y7=A*x
+Y7 = A*x
+Note: A is not defined yet.
+> 3->A
+= 3
+> Y7(2)
+= 6
+> 4->A
+= 4
+> Y7(2)
+= 8
+> y1 = X^2 - 2
+Y1 = X^2 - 2
+> y1(2)
+= 2
+> Y0=sqrt(x+1
+Y0 = sqrt(x+1)
+> Ans
+= 2
+> Y0(8
+= 3
+> :funcs
+Y1 = X^2 - 2
+Y2 = 2Y1
+Y7 = A*x
+Y0 = sqrt(x+1)
+> :history
+  1. Y1(2) = 2
+  2. Y1(-3) = 7
+  3. Y1(3) = 7
+  4. Y2(2) = 4
+  5. Y2(3) = 14
+  6. 5->x = 5
+  7. Y1(x+1) = 34
+  8. x = 5
+  9. Y1(2)+Y2(3) = 16
+ 10. 2Y1(3)-Y1(Y1(3)) = -33
+ 11. Y3(8)>Frac = 1/8
+ 12. 3->A = 3
+ 13. Y7(2) = 6
+ 14. 4->A = 4
+ 15. Y7(2) = 8
+ 16. y1(2) = 2
+ 17. Ans = 2
+ 18. Y0(8) = 3

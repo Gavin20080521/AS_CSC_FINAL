@@ -24,6 +24,8 @@
 using namespace calc::session;
 using calc::expr::AngleMode;
 using calc::expr::DisplayMode;
+using calc::expr::Function;
+using calc::expr::Functions;
 using calc::expr::Notation;
 using calc::expr::Variables;
 using calc::testing::read_file;
@@ -55,6 +57,29 @@ const std::string kVersion1Damaged = "calc-session 1\n7\t1+2*3\n8\t(1+2)*3\nend 
 
 // One line of version 2 with the right checksum: `body`, a tab, the checksum, a line break.
 std::string line(std::string_view body) { return std::format("{}\t{:08x}\n", body, crc32(body)); }
+
+// The function whose text is `text`, which must be valid.
+Function function(std::string_view text) {
+    calc::expr::Result<Function> result = calc::expr::make_function(text);
+    INFO("text: " << text);
+    REQUIRE(result.has_value());
+    return std::move(*result);
+}
+
+// The functions with these digits and texts, and the other way round: the digit and the text
+// of each function, in the order of Functions (Y1 to Y9, then Y0). Two functions with the same
+// text are the same function, so tests compare these.
+using Texts = std::vector<std::pair<char, std::string>>;
+Functions functions_of(const Texts& definitions) {
+    Functions all;
+    for (const auto& [digit, text] : definitions) all[digit] = function(text);
+    return all;
+}
+Texts texts(const Functions& functions) {
+    Texts all;
+    for (const auto& [digit, f] : functions) all.emplace_back(digit, f.text);
+    return all;
+}
 
 struct DamageCase {
     std::string text;
@@ -88,11 +113,11 @@ TEST_CASE("CRC-32: the published check values") {
 
 TEST_CASE("Session file: the format") {
     const std::vector<Entry> two = {{"1+2*3", 7}, {"(1+2)*3", 9}};
-    CHECK(to_text(two, AngleMode::Radians, {}, {}) == kTwoEntries);
-    CHECK(to_text({}, AngleMode::Radians, {}, {}) == "calc-session 2\nend 0\n");
+    CHECK(to_text(two, AngleMode::Radians, {}, {}, {}) == kTwoEntries);
+    CHECK(to_text({}, AngleMode::Radians, {}, {}, {}) == "calc-session 2\nend 0\n");
     // A checksum always has 8 digits, with zeros in front when needed.
     const std::vector<Entry> one = {{"4+4", 8}};
-    CHECK(to_text(one, AngleMode::Radians, {}, {}) ==
+    CHECK(to_text(one, AngleMode::Radians, {}, {}, {}) ==
           "calc-session 2\nentry\t8\t4+4\t0010870c\nend 1\n");
 
     const Parsed parsed = parse_text(kTwoEntries);
@@ -109,7 +134,7 @@ TEST_CASE("Session file: results are read back exactly") {
         {"1e-300/1e10", 1e-300 / 1e10},  // a subnormal result (rule N5)
         {"2 *\t3", 6},                   // a tab inside the expression
     };
-    const std::string text = to_text(entries, AngleMode::Radians, {}, {});
+    const std::string text = to_text(entries, AngleMode::Radians, {}, {}, {});
     CHECK(text.starts_with("calc-session 2\nentry\t0.30000000000000004\t0.1+0.2\t"));
     const Parsed parsed = parse_text(text);
     CHECK_FALSE(parsed.problem.has_value());
@@ -131,12 +156,12 @@ TEST_CASE("Session file: version 2 does not calculate again") {
 TEST_CASE("Session file: the angle mode line, written only for degrees") {
     const std::vector<Entry> one = {{"sin(30)", 0.5}};
     // Radians, the default, writes the file as before the angle mode existed.
-    CHECK(to_text(one, AngleMode::Radians, {}, {}) ==
+    CHECK(to_text(one, AngleMode::Radians, {}, {}, {}) ==
           "calc-session 2\nentry\t0.5\tsin(30)\t78bf7c8f\nend 1\n");
-    const std::string degrees = to_text(one, AngleMode::Degrees, {}, {});
+    const std::string degrees = to_text(one, AngleMode::Degrees, {}, {}, {});
     CHECK(degrees ==
           "calc-session 2\nmode\tangle\tdeg\t22dbea6f\nentry\t0.5\tsin(30)\t78bf7c8f\nend 2\n");
-    CHECK(to_text({}, AngleMode::Degrees, {}, {}) ==
+    CHECK(to_text({}, AngleMode::Degrees, {}, {}, {}) ==
           "calc-session 2\nmode\tangle\tdeg\t22dbea6f\nend 1\n");
 
     Parsed parsed = parse_text(degrees);
@@ -157,16 +182,16 @@ TEST_CASE("Session file: the angle mode line, written only for degrees") {
 TEST_CASE("Session file: display mode lines, written only when not NORMAL FLOAT (step 10)") {
     const std::vector<Entry> one = {{"1/3", 1.0 / 3}};
     // NORMAL FLOAT, the default, writes the file as before the display modes existed.
-    CHECK(to_text(one, AngleMode::Radians, {}, {}) ==
+    CHECK(to_text(one, AngleMode::Radians, {}, {}, {}) ==
           "calc-session 2\nentry\t0.3333333333333333\t1/3\ta39eff79\nend 1\n");
     const DisplayMode sci_fix2{.notation = Notation::Scientific, .fix = 2};
-    const std::string text = to_text(one, AngleMode::Degrees, sci_fix2, {});
+    const std::string text = to_text(one, AngleMode::Degrees, sci_fix2, {}, {});
     CHECK(text ==
           "calc-session 2\nmode\tangle\tdeg\t22dbea6f\nmode\tnotation\tsci\t56d6d339\n"
           "mode\tdecimals\t2\t1684620f\nentry\t0.3333333333333333\t1/3\ta39eff79\nend 4\n");
-    CHECK(to_text({}, AngleMode::Radians, {.notation = Notation::Engineering}, {}) ==
+    CHECK(to_text({}, AngleMode::Radians, {.notation = Notation::Engineering}, {}, {}) ==
           "calc-session 2\nmode\tnotation\teng\t1c6b5fb1\nend 1\n");
-    CHECK(to_text({}, AngleMode::Radians, {.fix = 0}, {}) ==
+    CHECK(to_text({}, AngleMode::Radians, {.fix = 0}, {}, {}) ==
           "calc-session 2\nmode\tdecimals\t0\tf88a0323\nend 1\n");
 
     const Parsed parsed = parse_text(text);
@@ -227,7 +252,7 @@ TEST_CASE("Session file: a wrong display mode line is damage, but a good one is 
 TEST_CASE("Session file: a var line for each variable that has a value") {
     const std::vector<Entry> one = {{"5->A", 5}};
     const Variables variables = {{'b', 0.5}, {'A', 5}};
-    const std::string text = to_text(one, AngleMode::Radians, {}, variables);
+    const std::string text = to_text(one, AngleMode::Radians, {}, variables, {});
     // A to Z, then a to z, before the entries.
     CHECK(text == "calc-session 2\n" + line("var\tA\t5") + line("var\tb\t0.5") +
                       line("entry\t5\t5->A") + "end 3\n");
@@ -239,13 +264,13 @@ TEST_CASE("Session file: a var line for each variable that has a value") {
     // Values are read back exactly, and var lines may come anywhere between the first line
     // and the last.
     const Variables third = {{'x', 1.0 / 3}};
-    CHECK(parse_text(to_text({}, AngleMode::Degrees, {}, third)).variables == third);
+    CHECK(parse_text(to_text({}, AngleMode::Degrees, {}, third, {})).variables == third);
     parsed =
         parse_text("calc-session 2\n" + line("entry\t7\t1+2*3") + line("var\tx\t-2") + "end 2\n");
     CHECK_FALSE(parsed.problem.has_value());
     CHECK(parsed.variables == Variables{{'x', -2}});
     // No variables: no var lines, so the file is as before variables existed.
-    CHECK(to_text(one, AngleMode::Radians, {}, {}) ==
+    CHECK(to_text(one, AngleMode::Radians, {}, {}, {}) ==
           "calc-session 2\n" + line("entry\t5\t5->A") + "end 1\n");
     CHECK(parse_text(kTwoEntries).variables.empty());
 }
@@ -269,6 +294,56 @@ TEST_CASE("Session file: a wrong var line is damage, and the good ones are kept"
                                      line("var\tA\t6") + line("var\tc\t3") + "end 4\n");
     CHECK(parsed.problem == "line 3: the checksum does not match");
     CHECK(parsed.variables == Variables{{'A', 5}, {'c', 3}});
+}
+
+TEST_CASE("Session file: a func line for each function that is defined (step 15)") {
+    const std::vector<Entry> one = {{"Y1(2)", 2}};
+    const Variables variables = {{'A', 7}};
+    const Functions functions = functions_of({{'0', "πx"}, {'2', "2 Y1\t+ A"}, {'1', "x^2-2"}});
+    const std::string text = to_text(one, AngleMode::Radians, {}, variables, functions);
+    // Y1 to Y9, then Y0, after the variables and before the entries. The text of a function is
+    // written as it was typed, also with a tab or a symbol in it.
+    CHECK(text == "calc-session 2\n" + line("var\tA\t7") + line("func\t1\tx^2-2") +
+                      line("func\t2\t2 Y1\t+ A") + line("func\t0\tπx") + line("entry\t2\tY1(2)") +
+                      "end 5\n");
+    // The example in session_file.hpp.
+    CHECK(line("func\t1\tx^2-2") == "func\t1\tx^2-2\t8239759f\n");
+    const Parsed parsed = parse_text(text);
+    CHECK_FALSE(parsed.problem.has_value());
+    CHECK(texts(parsed.functions) == texts(functions));
+    CHECK(parsed.variables == variables);
+    CHECK(parsed.entries == one);
+    // No functions: no func lines, so the file is as before functions existed.
+    CHECK(to_text(one, AngleMode::Radians, {}, {}, {}) ==
+          "calc-session 2\n" + line("entry\t2\tY1(2)") + "end 1\n");
+    CHECK(parse_text(kTwoEntries).functions.empty());
+    // The names in a function need no value: the file is fine whatever else is in it.
+    CHECK_FALSE(parse_text("calc-session 2\n" + line("func\t3\tB*Y9") + "end 1\n").problem);
+}
+
+TEST_CASE("Session file: a wrong func line is damage, and the good ones are kept (step 15)") {
+    const std::string y1 = line("func\t1\tx^2");
+    check_damage({
+        {"calc-session 2\n" + line("func\tY1\tx^2") + "end 1\n",
+         "line 2: 'Y1' is not the number of a function", 0},
+        {"calc-session 2\n" + line("func\t10\tx^2") + "end 1\n",
+         "line 2: '10' is not the number of a function", 0},
+        {"calc-session 2\n" + line("func\t\tx^2") + "end 1\n",
+         "line 2: '' is not the number of a function", 0},
+        {"calc-session 2\n" + line("func\t1") + "end 1\n",
+         "line 2: there is no tab between the function and its text", 0},
+        {"calc-session 2\n" + line("func\t1\t") + "end 1\n",
+         "line 2: the function is not valid: The expression is incomplete", 0},
+        {"calc-session 2\n" + line("func\t1\tx^^2") + "end 1\n",
+         "line 2: the function is not valid: Missing a number before '^'", 0},
+        {"calc-session 2\n" + y1 + line("func\t1\tx") + "end 2\n",
+         "line 3: the function Y1 is given twice", 0},
+    });
+    // For :recover: every func line that passes its own checks, the first one for a function.
+    const Parsed parsed = parse_text("calc-session 2\n" + y1 + "func\t2\t2x\t00000000\n" +
+                                     line("func\t1\tx") + line("func\t0\tx+1") + "end 4\n");
+    CHECK(parsed.problem == "line 3: the checksum does not match");
+    CHECK(texts(parsed.functions) == Texts{{'1', "x^2"}, {'0', "x+1"}});
 }
 
 TEST_CASE("Session file: a wrong mode line is damage, but a good one is still used") {
@@ -340,9 +415,9 @@ TEST_CASE("Session file: every kind of damage is found") {
         {"calc-session 2\nentry\t7\t1+2*3\nend 1\n", "line 2: the checksum does not match", 0},
         {"calc-session 2\nentry 7 1+2*3 742e6575\nend 1\n", "line 2: there is no checksum", 0},
         // The checksum matches, but calc never writes such a line.
-        // (Functions come in step 15 of docs/05-development-plan.md.)
-        {"calc-session 2\n" + line("func\tY1\tx^2") + "end 1\n", "line 2: unknown line type 'func'",
-         0},
+        // (The window of a graph comes in step 17 of docs/05-development-plan.md.)
+        {"calc-session 2\n" + line("window\t-10\t10") + "end 1\n",
+         "line 2: unknown line type 'window'", 0},
         {"calc-session 2\n" + line("entry") + "end 1\n",
          "line 2: there is no tab between the result and the expression", 0},
         {"calc-session 2\n" + line("entry\t7 1+2*3") + "end 1\n",
@@ -965,6 +1040,103 @@ TEST_CASE("Session: while the file is damaged, its variables wait for :recover")
     REQUIRE(reset.reset().has_value());
     CHECK(reset.variables() == Variables{{'c', 1}});
     CHECK(Session::open(other.path() / "session.txt").variables() == Variables{{'c', 1}});
+}
+
+TEST_CASE("Session: functions are saved at once, and restored (step 15)") {
+    TempDir dir;
+    const fs::path file = dir.path() / "session.txt";
+    {
+        Session session = Session::open(file);
+        CHECK(session.functions().empty());
+        REQUIRE(session.calculate("3->A").value == 3);
+        CHECK_FALSE(session.set_function('1', function("x^2-2")).has_value());
+        CHECK(contains_line(read_file(file), line("func\t1\tx^2-2")));
+        // Not a calculation: Ans and the history stay as they were.
+        CHECK(session.ans() == 3);
+        CHECK(session.history().size() == 1);
+        CHECK(session.unsaved_functions().empty());
+
+        CHECK(session.calculate("Y1(A)").value == 7);
+        CHECK(session.history().back() == Entry{"Y1(A)", 7});
+        CHECK_FALSE(session.set_function('1', function("x+A")).has_value());  // a new Y1
+        CHECK(session.calculate("Y1(1)").value == 4);
+        CHECK(session.calculate("10->A").value == 10);
+        CHECK(session.calculate("Y1(1)").value == 11);       // A is read when Y1 is used
+        CHECK(session.variables() == Variables{{'A', 10}});  // using a function changes no variable
+
+        CHECK_FALSE(session.set_function('2', function("2Y1")).has_value());
+        CHECK_FALSE(session.set_function('3', function("x")).has_value());
+        CHECK_FALSE(session.delete_function('3').has_value());
+        CHECK_FALSE(contains_line(read_file(file), line("func\t3\tx")));
+    }
+    Session restarted = Session::open(file);
+    CHECK_FALSE(restarted.damaged());
+    CHECK(texts(restarted.functions()) == Texts{{'1', "x+A"}, {'2', "2Y1"}});
+    CHECK(restarted.unsaved_functions().empty());
+    CHECK(restarted.calculate("Y2(1)").value == 22);
+}
+
+TEST_CASE("Session: functions that are not saved are known (step 15)") {
+    TempDir dir;
+    const fs::path file = dir.path() / "session.txt";
+    Session first = Session::open(file);
+    REQUIRE_FALSE(first.set_function('1', function("x")).has_value());
+    REQUIRE_FALSE(first.set_function('2', function("2x")).has_value());
+    Session second = Session::open(file);  // read-only: the first one holds the lock
+    REQUIRE(second.read_only());
+    const std::string before = read_file(file);
+    CHECK_FALSE(second.set_function('0', function("x+1")).has_value());  // not even tried
+    CHECK_FALSE(second.set_function('2', function("3x")).has_value());
+    CHECK_FALSE(second.delete_function('1').has_value());
+    CHECK(second.calculate("Y0(Y2(2))").value == 7);  // used in this run all the same
+    CHECK(second.unsaved_functions() == std::vector<char>{'1', '2', '0'});
+    CHECK(read_file(file) == before);
+    // Back to what is in the file: nothing is unsaved any more.
+    CHECK_FALSE(second.set_function('1', function("x")).has_value());
+    CHECK_FALSE(second.set_function('2', function("2x")).has_value());
+    CHECK_FALSE(second.delete_function('0').has_value());
+    CHECK(second.unsaved_functions().empty());
+
+    // A save that fails is reported.
+    TempDir other;
+    fs::create_directory(other.path() / "session.txt.tmp");  // the temporary file cannot be made
+    Session failing = Session::open(other.path() / "session.txt");
+    REQUIRE(failing.saving());
+    const std::optional<std::string> error = failing.set_function('1', function("x"));
+    REQUIRE(error.has_value());
+    CHECK(error->starts_with("cannot create '"));
+    CHECK(failing.unsaved_functions() == std::vector<char>{'1'});
+}
+
+TEST_CASE("Session: while the file is damaged, its functions wait for :recover (step 15)") {
+    const std::string text = "calc-session 2\n" + line("func\t1\tx^2") + line("func\t2\t2x") +
+                             "entry\t2\t1+1\t00000000\n" + "end 3\n";
+    TempDir dir;
+    const fs::path file = dir.path() / "session.txt";
+    write_file(file, text);
+    Session session = Session::open(file);
+    REQUIRE(session.damaged());
+    CHECK(session.functions().empty());
+    CHECK(session.recoverable_function_count() == 2);
+    CHECK_FALSE(session.calculate("Y1(2)").value.has_value());
+    CHECK_FALSE(session.set_function('2', function("3x")).has_value());
+    CHECK(read_file(file) == text);  // not changed
+    CHECK(session.unsaved_functions() == std::vector<char>{'2'});
+    REQUIRE(session.recover().has_value());
+    // The file's functions, but Y2 is this run's.
+    CHECK(texts(session.functions()) == Texts{{'1', "x^2"}, {'2', "3x"}});
+    CHECK(session.recoverable_function_count() == 0);
+    CHECK(session.unsaved_functions().empty());
+    CHECK(texts(Session::open(file).functions()) == texts(session.functions()));
+
+    // :reset keeps only this run's functions.
+    TempDir other;
+    write_file(other.path() / "session.txt", text);
+    Session reset = Session::open(other.path() / "session.txt");
+    REQUIRE_FALSE(reset.set_function('0', function("x")).has_value());
+    REQUIRE(reset.reset().has_value());
+    CHECK(texts(reset.functions()) == Texts{{'0', "x"}});
+    CHECK(texts(Session::open(other.path() / "session.txt").functions()) == Texts{{'0', "x"}});
 }
 
 TEST_CASE("Session: a temporary file left over from a crash does not matter") {

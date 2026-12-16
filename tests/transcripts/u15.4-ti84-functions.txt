@@ -1,0 +1,62 @@
+# U15.4: calc's side of the comparison of functions with a TI-84 Plus CE in docs/tests.md
+# (Step 15). The same functions and lines were typed on a TI-84 Plus CE emulator; what it
+# showed is in docs/evidence/u15.4-2026-12-15.txt. When a result here changes, change the table
+# in docs/tests.md too.
+$ calc
+Calculator. Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in '~/.local/share/calc/session.txt'.
+> Y1=X^2-2
+Y1 = X^2-2
+> Y2=2Y1(X)
+Y2 = 2Y1(X)
+> Y3=2Y1
+Y3 = 2Y1
+> Y4=Y4(X)+1
+Y4 = Y4(X)+1
+> Y5=1/X
+Y5 = 1/X
+> Y7=AX
+Y7 = AX
+Note: A is not defined yet.
+> Y1(2)
+= 2
+> 5->X
+= 5
+> Y1(2)
+= 2
+> X
+= 5
+> Y1
+Error: Y1 = X^2-2 is a function: write Y1(2) for its value at x = 2
+  Y1
+  ^^
+> Y2(2)
+= 4
+> Y3(2)
+= 4
+> 2Y1(3
+= 14
+> Y1(3)^2
+= 49
+> Y1(2)Y1(3
+= 14
+> Y4(1)
+Error: Circular reference: Y4 uses itself, in Y4 with x = 1
+  Y4 = Y4(X)+1
+       ^^^^^
+> Y5(0)
+Error: Division by zero, in Y5 with x = 0
+  Y5 = 1/X
+         ^
+> Y6(2)
+Error: Y6 is not defined (define it first, as in Y6=x^2)
+  Y6(2)
+  ^^
+> 3->A
+= 3
+> Y7(2)
+= 6
+> 4->A
+= 4
+> Y7(2)
+= 8

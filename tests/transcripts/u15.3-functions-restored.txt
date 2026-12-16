@@ -1,0 +1,50 @@
+# U15.3: functions are saved at once, one func line each in the session file, after the
+# variables and before the calculations, and come back after a restart. So does a change:
+# with a new Y1, Y2(3) is 6 and no longer 14.
+$ calc
+Calculator. Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in '~/.local/share/calc/session.txt'.
+> Y1=x^2-2
+Y1 = x^2-2
+> Y2=2Y1
+Y2 = 2Y1
+> Y2(3)
+= 14
+> 3->A
+= 3
+> Y7=A*x
+Y7 = A*x
+> Y0=x
+Y0 = x
+> Y0=
+Deleted: Y0 = x
+> :quit
+$ grep -v '^calc' .local/share/calc/session.txt | tr '\t' ' '
+var A 3 302c271d
+func 1 x^2-2 8239759f
+func 2 2Y1 66d65c57
+func 7 A*x f393d62f
+entry 14 Y2(3) d7cff323
+entry 3 3->A d31d9e65
+end 6
+$ calc
+Calculator. Type an expression such as (1+2)*3, or :help.
+Restored 2 calculations, 1 variable and 3 functions from '~/.local/share/calc/session.txt' (:history, :vars and :funcs list them).
+> :funcs
+Y1 = x^2-2
+Y2 = 2Y1
+Y7 = A*x
+> Y2(2)
+= 4
+> Y7(2)
+= 6
+> Y1=x
+Y1 = x
+> Y2(3)
+= 6
+> :quit
+$ calc
+Calculator. Type an expression such as (1+2)*3, or :help.
+Restored 5 calculations, 1 variable and 3 functions from '~/.local/share/calc/session.txt' (:history, :vars and :funcs list them).
+> Y2(3)
+= 6

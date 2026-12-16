@@ -9,6 +9,7 @@
 
 #include "calc/expr/display.hpp"
 #include "calc/expr/evaluator.hpp"
+#include "calc/expr/functions.hpp"
 #include "calc/expr/number.hpp"
 #include "calc/expr/variables.hpp"
 #include "calc/session/crc32.hpp"
@@ -21,6 +22,7 @@ constexpr std::string_view kVersion1Header = "calc-session 1";
 constexpr std::string_view kEntryType = "entry";
 constexpr std::string_view kModeType = "mode";
 constexpr std::string_view kVariableType = "var";
+constexpr std::string_view kFunctionType = "func";
 // The settings that a mode line can set, and their names in the file.
 enum class Setting { Angle, Notation, Decimals };
 constexpr std::string_view kAngleSetting = "angle";        // rad or deg
@@ -35,12 +37,13 @@ struct ModeLine {
     std::optional<int> fix{};  // for Setting::Decimals: FIX n, or empty for FLOAT
 };
 
-// What one line between the first and the last holds: an entry, a mode setting, or a
-// variable and its value.
+// What one line between the first and the last holds: an entry, a mode setting, a variable and
+// its value, or a function and its digit.
 struct Line {
     std::optional<Entry> entry{};
     std::optional<ModeLine> mode{};
     std::optional<std::pair<char, double>> variable{};
+    std::optional<std::pair<char, expr::Function>> function{};
 };
 
 // The checksum of a line: the CRC-32 of the text before it, as 8 lowercase hex digits.
@@ -140,6 +143,25 @@ std::expected<std::pair<char, double>, std::string> parse_variable_fields(std::s
     return std::pair{name.front(), *value};
 }
 
+// "1<TAB>x^2-2": the fields of a func line, the digit of a function's name and its text. As
+// after the = of a definition, the text must be one that calc accepts (S11).
+std::expected<std::pair<char, expr::Function>, std::string> parse_function_fields(
+    std::string_view fields) {
+    const std::size_t tab = fields.find('\t');
+    if (tab == std::string_view::npos) {
+        return std::unexpected("there is no tab between the function and its text");
+    }
+    const std::string_view digit = fields.substr(0, tab);
+    if (digit.size() != 1 || digit[0] < '0' || digit[0] > '9') {
+        return std::unexpected(std::format("'{}' is not the number of a function", digit));
+    }
+    expr::Result<expr::Function> function = expr::make_function(fields.substr(tab + 1));
+    if (!function) {
+        return std::unexpected("the function is not valid: " + function.error().message);
+    }
+    return std::pair{digit[0], std::move(*function)};
+}
+
 // Checks one line of version 2: "<type><TAB><fields><TAB><checksum>". The checksum is
 // checked first: if it matches, the line is exactly as calc wrote it, so a damaged type or
 // field shows up as a wrong checksum.
@@ -171,9 +193,15 @@ std::expected<Line, std::string> parse_line(std::string_view line) {
         if (!variable) return std::unexpected(variable.error());
         return Line{.variable = *variable};
     }
-    // New kinds of lines (functions, other modes) will be new types. Until this program
-    // knows a type, a line of that type makes the file damaged: skipping it would drop it
-    // from the file at the next save.
+    if (type == kFunctionType) {
+        std::expected<std::pair<char, expr::Function>, std::string> function =
+            parse_function_fields(fields);
+        if (!function) return std::unexpected(function.error());
+        return Line{.function = std::move(*function)};
+    }
+    // New kinds of lines (the window of a graph, other modes) will be new types. Until this
+    // program knows a type, a line of that type makes the file damaged: skipping it would drop
+    // it from the file at the next save.
     return std::unexpected(std::format("unknown line type '{}'", type));
 }
 
@@ -181,8 +209,8 @@ std::expected<Line, std::string> parse_line(std::string_view line) {
 // expression is evaluated again. Version 1 files hold only + - * / and parentheses, whose
 // results later versions of calc never change (docs/03-roadmap.md: the meaning of an input
 // that works never changes), so this check stays valid. They do not depend on the angle
-// mode, Ans or variables either: version 1 files have no trigonometric functions, no Ans and
-// no variables, so a new session's Context{} will do. No Ans is added in front either (S7):
+// mode, Ans, variables or functions either: version 1 files have no trigonometric functions and
+// none of the others, so a new session's Context{} will do. No Ans is added in front either (S7):
 // calc never saved a line that starts with an operator before Ans existed. Nor did it store
 // anything, so a line with -> cannot be from a version 1 file.
 std::expected<Line, std::string> parse_version1_line(std::string_view line) {
@@ -205,7 +233,8 @@ std::expected<Line, std::string> parse_version1_line(std::string_view line) {
 }  // namespace
 
 std::string to_text(std::span<const Entry> entries, expr::AngleMode angle_mode,
-                    expr::DisplayMode display_mode, const expr::Variables& variables) {
+                    expr::DisplayMode display_mode, const expr::Variables& variables,
+                    const expr::Functions& functions) {
     std::string text{kHeader};
     text += '\n';
     std::size_t count = 0;  // the lines between the first line and the 'end' line
@@ -226,6 +255,9 @@ std::string to_text(std::span<const Entry> entries, expr::AngleMode angle_mode,
     }
     for (const auto& [name, value] : variables) {  // A to Z, then a to z
         add_line(std::format("{}\t{}\t{}", kVariableType, name, expr::format_exact(value)));
+    }
+    for (const auto& [digit, function] : functions) {  // Y1 to Y9, then Y0
+        add_line(std::format("{}\t{}\t{}", kFunctionType, digit, function.text));
     }
     for (const Entry& entry : entries) {
         add_line(
@@ -289,6 +321,14 @@ Parsed parse_text(std::string_view text) {
                 note(std::format("line {}: the variable {} is given twice", line_number, name));
             } else {
                 parsed.variables[name] = value;
+            }
+        } else if (line->function) {
+            auto& [digit, function] = *line->function;
+            if (parsed.functions.contains(digit)) {  // keep the first one, as for a variable
+                note(std::format("line {}: the function {} is given twice", line_number,
+                                 expr::function_name(digit)));
+            } else {
+                parsed.functions[digit] = std::move(function);
             }
         } else {  // a mode line
             const ModeLine& mode = *line->mode;

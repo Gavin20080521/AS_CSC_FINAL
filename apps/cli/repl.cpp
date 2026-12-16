@@ -1,16 +1,20 @@
 #include "repl.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <format>
 #include <istream>
 #include <optional>
 #include <ostream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "calc/expr/display.hpp"
 #include "calc/expr/fraction.hpp"
+#include "calc/expr/functions.hpp"
 #include "calc/expr/limits.hpp"
+#include "calc/expr/parentheses.hpp"
 #include "calc/expr/trig.hpp"
 #include "calc/expr/utf8.hpp"
 #include "line_editor.hpp"
@@ -44,6 +48,11 @@ constexpr std::string_view kHelp =
     "              Then A can be used like a number, as in A^2; :vars lists them.\n"
     "              A variable is one letter, A to Z or a to z, except e. A and a are\n"
     "              two variables.\n"
+    "  Y1 to Y0:   ten functions of x that you define, as on the Y= screen of a\n"
+    "              TI-84: Y1 to Y9 and Y0. Y1=x^2-2 defines Y1; then Y1(3) is 7.\n"
+    "              Y1= deletes it, and :funcs lists them all. One function can use\n"
+    "              another: in Y2=2Y1, Y1 means Y1(x). y1 is Y1, and X is x. Any\n"
+    "              other letter is a variable, with its value when Y1 is used.\n"
     "  Fractions:  0.75>Frac shows 3/4: >Frac at the end of a line shows the result\n"
     "              as a fraction, and 1/3->A>Frac stores 1/3 in A and shows 1/3.\n"
     "              Ans and the variables keep the number itself. With no fraction\n"
@@ -58,13 +67,14 @@ constexpr std::string_view kHelp =
     "              pi sqrt( * / - -> >Frac, as in 2π, √(16), 9÷3 and 5→A. On a Mac,\n"
     "              Option-P types π, Option-V √ and Option-/ ÷.\n"
     "  Names are case-sensitive: pi, not PI.\n"
-    "Successful calculations and the variables are saved, and restored when the\n"
-    "program starts again.\n"
+    "Successful calculations, the variables and the functions are saved, and restored\n"
+    "when the program starts again.\n"
     "Only one calc program at a time can save to a session file; any other one only\n"
     "calculates.\n"
     "Commands:\n"
     "  :history  list the calculations, oldest first\n"
     "  :vars     list the variables and their values\n"
+    "  :funcs    list the functions Y1 to Y9 and Y0\n"
     "  :mode     show the modes and how to change them: the angle unit (rad, deg),\n"
     "            how results are written (normal, sci, eng) and their decimals\n"
     "            (float, fix 0 to fix 9), as in :mode sci. Changes are saved.\n"
@@ -98,19 +108,46 @@ std::string_view trim(std::string_view text) {
     return text;
 }
 
-// "1 calculation", "2 calculations"
-std::string calculations(std::size_t count) {
-    return std::format("{} calculation{}", count, count == 1 ? "" : "s");
+// "a", "a and b", "a, b and c"
+std::string join_with_and(const std::vector<std::string>& parts) {
+    std::string text;
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        if (i > 0) text += i + 1 == parts.size() ? " and " : ", ";
+        text += parts[i];
+    }
+    return text;
 }
 
-// "3 calculations and 2 variables"; without variables "3 calculations", and without
-// calculations "2 variables".
-std::string calculations_and_variables(std::size_t calculation_count, std::size_t variable_count) {
-    if (variable_count == 0) return calculations(calculation_count);
-    const std::string variables =
-        std::format("{} variable{}", variable_count, variable_count == 1 ? "" : "s");
-    if (calculation_count == 0) return variables;
-    return calculations(calculation_count) + " and " + variables;
+// "1 calculation", "2 calculations"
+std::string counted(std::size_t count, std::string_view thing) {
+    return std::format("{} {}{}", count, thing, count == 1 ? "" : "s");
+}
+
+// How much there is of what a session file holds.
+struct Contents {
+    std::size_t calculations = 0;
+    std::size_t variables = 0;
+    std::size_t functions = 0;
+};
+
+// "3 calculations, 2 variables and 1 function". Leaves out what there is none of, unless
+// there is nothing at all: "0 calculations".
+std::string contents_text(const Contents& contents) {
+    std::vector<std::string> parts;
+    if (contents.calculations > 0) parts.push_back(counted(contents.calculations, "calculation"));
+    if (contents.variables > 0) parts.push_back(counted(contents.variables, "variable"));
+    if (contents.functions > 0) parts.push_back(counted(contents.functions, "function"));
+    if (parts.empty()) return counted(0, "calculation");
+    return join_with_and(parts);
+}
+
+// The commands that list it: ":history lists them", ":history and :vars list them".
+std::string commands_that_list(const Contents& contents) {
+    std::vector<std::string> commands;
+    if (contents.calculations > 0) commands.emplace_back(":history");
+    if (contents.variables > 0) commands.emplace_back(":vars");
+    if (contents.functions > 0) commands.emplace_back(":funcs");
+    return join_with_and(commands) + (commands.size() == 1 ? " lists them" : " list them");
 }
 
 // "RAD", "DEG": the angle mode as a TI-84 shows it in its status bar, shortened.
@@ -140,18 +177,25 @@ std::string display_mode_line(expr::DisplayMode mode) {
                        expr::format_for_display(12345.678, mode));
 }
 
-// "a", "a and b", "a, b and c"
-std::string join_with_and(const std::vector<std::string>& parts) {
-    std::string text;
-    for (std::size_t i = 0; i < parts.size(); ++i) {
-        if (i > 0) text += i + 1 == parts.size() ? " and " : ", ";
-        text += parts[i];
+// An error in `input`, with a mark under the place it is about. If the mistake is not in the
+// input itself but in a function that it uses (N18), the message says in which one and for
+// which x, and the mark is under the place in the definition of that function.
+void print_error(std::ostream& out, std::string_view input, const expr::Error& error,
+                 const session::Session& session) {
+    if (!error.in_function) {
+        out << "Error: " << error.message << '\n' << error_marker(input, error.span);
+        return;
     }
-    return text;
-}
-
-void print_error(std::ostream& out, std::string_view input, const expr::Error& error) {
-    out << "Error: " << error.message << '\n' << error_marker(input, error.span);
+    const auto& [digit, x] = *error.in_function;
+    // x in the notation in use, but never rounded by FIX: an x of 0.004 that is shown as 0.00
+    // would not explain the error.
+    const expr::DisplayMode mode{.notation = session.display_mode().notation};
+    const expr::Function& function = session.functions().at(digit);
+    const std::string definition = expr::definition_text(digit, function);
+    const std::size_t text_begin = definition.size() - function.text.size();
+    out << std::format("Error: {}, in {} with x = {}\n", error.message, expr::function_name(digit),
+                       expr::format_for_display(x, mode))
+        << error_marker(definition, {text_begin + error.span.begin, text_begin + error.span.end});
 }
 
 // Printed once at the start: whether this program can save, and what was in the file.
@@ -193,17 +237,15 @@ void print_session_status(std::ostream& out, const session::Session& session,
             "  :reset    to keep only this run's calculations\n"
             "Both first rename the file to '{}.damaged-N' (the first unused N), so it is kept.\n",
             file, session.problem(),
-            calculations_and_variables(session.recoverable_count(),
-                                       session.recoverable_variable_count()),
+            contents_text({session.recoverable_count(), session.recoverable_variable_count(),
+                           session.recoverable_function_count()}),
             file);
-    } else if (session.restored_count() > 0 || !session.variables().empty()) {
-        const bool both = session.restored_count() > 0 && !session.variables().empty();
-        out << std::format(
-            "Restored {} from '{}' ({}).\n",
-            calculations_and_variables(session.restored_count(), session.variables().size()), file,
-            both                           ? ":history and :vars list them"
-            : session.restored_count() > 0 ? ":history lists them"
-                                           : ":vars lists them");
+    } else if (session.restored_count() > 0 || !session.variables().empty() ||
+               !session.functions().empty()) {
+        const Contents restored{session.restored_count(), session.variables().size(),
+                                session.functions().size()};
+        out << std::format("Restored {} from '{}' ({}).\n", contents_text(restored), file,
+                           commands_that_list(restored));
     } else if (!session.read_only()) {
         out << std::format("Calculations will be saved in '{}'.\n", file);
     }
@@ -216,10 +258,18 @@ void print_session_status(std::ostream& out, const session::Session& session,
     }
 }
 
-// Printed at the end if some of this run's calculations, or its modes, are not in the file.
+// Printed at the end if some of this run's calculations, its functions or its modes are not in
+// the file.
 void print_unsaved(std::ostream& out, const session::Session& session, std::string_view home) {
     std::vector<std::string> parts;  // what is not saved, such as "the angle mode (DEG)"
-    if (session.unsaved_count() > 0) parts.push_back(calculations(session.unsaved_count()));
+    if (session.unsaved_count() > 0) {
+        parts.push_back(counted(session.unsaved_count(), "calculation"));
+    }
+    for (const char digit : session.unsaved_functions()) {
+        const bool deleted = !session.functions().contains(digit);
+        parts.push_back(std::format("{} {}", deleted ? "the deletion of" : "the function",
+                                    expr::function_name(digit)));
+    }
     if (session.angle_mode_unsaved()) {
         parts.push_back(
             std::format("the angle mode ({})", angle_mode_short_name(session.angle_mode())));
@@ -270,6 +320,17 @@ void print_variables(std::ostream& out, const session::Session& session) {
     }
 }
 
+// :funcs lists the functions that are defined (R12), Y1 to Y9, then Y0.
+void print_functions(std::ostream& out, const session::Session& session) {
+    if (session.functions().empty()) {
+        out << "No functions yet. Define one with =, as in Y1=x^2-2.\n";
+        return;
+    }
+    for (const auto& [digit, function] : session.functions()) {
+        out << expr::definition_text(digit, function) << '\n';
+    }
+}
+
 void print_history(std::ostream& out, const session::Session& session) {
     if (session.history().empty()) {
         out << "No calculations yet.\n";
@@ -311,11 +372,11 @@ void recover_or_reset(std::ostream& out, session::Session& session, std::string_
         out << std::format("Error: {} did not work: {}.\n", command, backup.error());
         return;
     }
-    out << std::format(
-        "The damaged file is now '{}'.\nSaved {} in '{}'; saving is on again.\n",
-        display_path(*backup, home),
-        calculations_and_variables(session.history().size(), session.variables().size()),
-        display_path(session.path(), home));
+    out << std::format("The damaged file is now '{}'.\nSaved {} in '{}'; saving is on again.\n",
+                       display_path(*backup, home),
+                       contents_text({session.history().size(), session.variables().size(),
+                                      session.functions().size()}),
+                       display_path(session.path(), home));
 }
 
 // :mode with nothing after it: the modes, and how to change them.
@@ -382,6 +443,47 @@ void mode_command(std::ostream& out, session::Session& session, std::string_view
     if (save_error) out << std::format("Warning: not saved: {}.\n", *save_error);
 }
 
+// A line such as "Y1=x^2-2", which defines a function, or "Y1=", which deletes it (S10). Neither
+// is a calculation: Ans and the history stay the same. `definition` is what find_definition()
+// found in `line`.
+void define_or_delete(std::ostream& out, session::Session& session, std::string_view line,
+                      const expr::DefinitionLine& definition) {
+    const char digit = definition.digit;
+    std::optional<std::string> save_error;
+    if (definition.text.empty()) {
+        const auto found = session.functions().find(digit);
+        if (found == session.functions().end()) {
+            out << std::format("Error: {} is not defined, so there is nothing to delete.\n",
+                               expr::function_name(digit));
+            return;
+        }
+        out << std::format("Deleted: {}\n", expr::definition_text(digit, found->second));
+        save_error = session.delete_function(digit);
+    } else {
+        // The ')' missing at the end are added, as in a line to calculate (S4).
+        const std::string text = expr::close_parentheses(definition.text);
+        expr::Result<expr::Function> function = expr::make_function(text);
+        if (!function) {  // a function that was defined before stays as it was
+            expr::Error error = function.error();
+            error.span.begin += definition.text_begin;
+            error.span.end += definition.text_begin;
+            const std::string input = std::string(line.substr(0, definition.text_begin)) + text;
+            print_error(out, input, error, session);
+            return;
+        }
+        out << expr::definition_text(digit, *function) << '\n';
+        save_error = session.set_function(digit, std::move(*function));
+        // They can be defined later, but a name may also be a typing mistake, as in sn(x).
+        const std::vector<std::string> undefined = expr::undefined_names(
+            *session.functions().at(digit).body, session.variables(), session.functions());
+        if (!undefined.empty()) {
+            out << std::format("Note: {} {} not defined yet.\n", join_with_and(undefined),
+                               undefined.size() == 1 ? "is" : "are");
+        }
+    }
+    if (save_error) out << std::format("Warning: not saved: {}.\n", *save_error);
+}
+
 // Returns false when the loop should stop.
 bool run_command(std::ostream& out, session::Session& session, std::string_view command,
                  std::string_view home) {
@@ -397,6 +499,8 @@ bool run_command(std::ostream& out, session::Session& session, std::string_view 
         print_history(out, session);
     } else if (command == ":vars") {
         print_variables(out, session);
+    } else if (command == ":funcs") {
+        print_functions(out, session);
     } else if (command == ":recover" || command == ":reset") {
         recover_or_reset(out, session, command, home);
     } else {
@@ -484,12 +588,16 @@ int run_repl(LineSource& lines, std::ostream& out, session::Session& session,
             if (!run_command(out, session, text, options.home)) break;
             continue;
         }
+        if (const auto definition = expr::find_definition(text)) {
+            define_or_delete(out, session, text, *definition);
+            continue;
+        }
         // Evaluates, with Ans in front if the line starts with an operator (S7), adds a
         // success to the history and saves it; errors change nothing.
         const session::Calculation calculation = session.calculate(text);
         if (!calculation.value) {
             // The error marks a place in the line as calculated, such as "Ans*" for "*".
-            print_error(out, calculation.input, calculation.value.error());  // keep reading
+            print_error(out, calculation.input, calculation.value.error(), session);
             continue;
         }
         out << "= " << result_text(*calculation.value, calculation.as_fraction, session) << '\n';

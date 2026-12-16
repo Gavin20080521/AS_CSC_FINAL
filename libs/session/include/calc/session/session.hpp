@@ -10,6 +10,7 @@
 
 #include "calc/expr/display.hpp"
 #include "calc/expr/error.hpp"
+#include "calc/expr/functions.hpp"
 #include "calc/expr/trig.hpp"
 #include "calc/expr/variables.hpp"
 #include "calc/session/file_lock.hpp"
@@ -31,9 +32,9 @@ struct Calculation {
     bool as_fraction = false;
 };
 
-// The history of one session, its modes (the angle mode and the display mode) and its
-// variables, kept in memory and saved to a file after every successful calculation and every
-// change of a mode (docs/01-requirements.md, section 3.7).
+// The history of one session, its modes (the angle mode and the display mode), its variables
+// and its functions, kept in memory and saved to a file after every successful calculation and
+// every change of a mode or a function (docs/01-requirements.md, section 3.7).
 //
 // Only one program at a time may write a session file. open() first takes the lock on
 // "<file>.lock" and keeps it until the Session is destroyed. A Session that cannot get the
@@ -53,8 +54,8 @@ class Session {
     static Session open(std::filesystem::path path);
 
     // Evaluates `line`, with Ans in front of it if it starts with an operator (S7) and the ')'
-    // it leaves open added (S4), angles in angle_mode(), Ans equal to ans() and the values of
-    // variables(). If that succeeds: stores the result if the line ends with "->" and a
+    // it leaves open added (S4), angles in angle_mode(), Ans equal to ans(), and variables()
+    // and functions(). If that succeeds: stores the result if the line ends with "->" and a
     // variable (S8), adds the line to the history as it was calculated, such as "Ans*2" for
     // "*2" (dropping the oldest entry beyond kMaxHistory), and saves if saving() is true. An
     // error changes nothing.
@@ -88,6 +89,19 @@ class Session {
     // the ones stored since. While the file is damaged, only the ones stored in this run.
     const expr::Variables& variables() const { return variables_; }
 
+    // The functions that are defined (R12), Y1 to Y9, then Y0: the ones in the file, with the
+    // changes made since. While the file is damaged, only the ones defined in this run.
+    const expr::Functions& functions() const { return functions_; }
+    // Defines the function Y1 to Y9 or Y0 that `digit` names, or replaces it. Like a mode, it
+    // is saved if saving() is true and the file has a different one. Not a calculation: Ans and
+    // the history stay the same. Returns why saving failed, if it did.
+    std::optional<std::string> set_function(char digit, expr::Function function);
+    // Deletes a function, and saves that in the same way.
+    std::optional<std::string> delete_function(char digit);
+    // The digits of the functions that are not the same in the file: defined, changed or
+    // deleted, but not saved.
+    std::vector<char> unsaved_functions() const;
+
     const std::filesystem::path& path() const { return path_; }
     // Oldest first. While the file is damaged, only this run's calculations.
     const std::vector<Entry>& history() const { return history_; }
@@ -116,16 +130,17 @@ class Session {
     // Why the file cannot be used, for example "line 3: the checksum does not match".
     // Empty when the file is not damaged.
     const std::string& problem() const { return problem_; }
-    // How many entries, and how many variables, in that file passed their own checks.
+    // How many entries, variables and functions in that file passed their own checks.
     std::size_t recoverable_count() const { return recoverable_.size(); }
     std::size_t recoverable_variable_count() const { return recoverable_variables_.size(); }
+    std::size_t recoverable_function_count() const { return recoverable_functions_.size(); }
 
     // Only while the file is damaged and this program holds the lock. Both first rename the
     // damaged file to "<file>.damaged-N", with the smallest N that is not used yet, then
-    // save and resume saving. recover() keeps the good entries and variables from the damaged
-    // file, followed by this run's (a variable stored in this run keeps this run's value);
-    // reset() keeps only this run's. Return the new name of the damaged file, or why it did
-    // not work. Neither renames anything that is not a regular file at that moment.
+    // save and resume saving. recover() keeps the good entries, variables and functions from
+    // the damaged file, followed by this run's (a variable or a function that both have is this
+    // run's); reset() keeps only this run's. Return the new name of the damaged file, or why it
+    // did not work. Neither renames anything that is not a regular file at that moment.
     std::expected<std::filesystem::path, std::string> recover();
     std::expected<std::filesystem::path, std::string> reset();
 
@@ -133,9 +148,9 @@ class Session {
     Session() = default;  // use open()
 
     std::expected<void, std::string> save();
-    std::optional<std::string> save_modes();
+    std::optional<std::string> save_changes();
     std::expected<std::filesystem::path, std::string> move_damaged_file_and_save(
-        std::vector<Entry> entries, expr::Variables variables);
+        std::vector<Entry> entries, expr::Variables variables, expr::Functions functions);
 
     std::filesystem::path path_;
     std::optional<std::string> not_a_file_;  // what the path is, if not a regular file
@@ -149,10 +164,13 @@ class Session {
     expr::DisplayMode display_mode_{};
     expr::DisplayMode saved_display_mode_{};  // the one in the file
     expr::Variables variables_;
+    expr::Functions functions_;
+    expr::Functions saved_functions_;  // the ones in the file
     bool damaged_ = false;
     std::string problem_;
     std::vector<Entry> recoverable_;         // the good entries of the damaged file
     expr::Variables recoverable_variables_;  // and its good variables
+    expr::Functions recoverable_functions_;  // and its good functions
 };
 
 }  // namespace calc::session

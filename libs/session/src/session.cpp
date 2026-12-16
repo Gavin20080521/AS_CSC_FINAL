@@ -155,8 +155,8 @@ Session Session::open(std::filesystem::path path) {
         parsed.problem = text.error();
     }
 
-    // The modes are used even when the file is damaged (see Parsed::angle_mode). The entries
-    // and the variables are not: they wait for recover() or reset().
+    // The modes are used even when the file is damaged (see Parsed::angle_mode). The entries,
+    // the variables and the functions are not: they wait for recover() or reset().
     session.angle_mode_ = parsed.angle_mode;
     session.saved_angle_mode_ = parsed.angle_mode;
     session.display_mode_ = parsed.display_mode;
@@ -166,10 +166,13 @@ Session Session::open(std::filesystem::path path) {
         session.problem_ = std::move(*parsed.problem);
         session.recoverable_ = std::move(parsed.entries);
         session.recoverable_variables_ = std::move(parsed.variables);
+        session.recoverable_functions_ = std::move(parsed.functions);
     } else {
         session.history_ = std::move(parsed.entries);
         session.restored_count_ = session.history_.size();
         session.variables_ = std::move(parsed.variables);
+        session.functions_ = std::move(parsed.functions);
+        session.saved_functions_ = session.functions_;
     }
     return session;
 }
@@ -177,7 +180,8 @@ Session Session::open(std::filesystem::path path) {
 Calculation Session::calculate(std::string_view line) {
     // S7 and S4, as on a TI-84: "*2" is calculated as "Ans*2", and "2*(3+4" as "2*(3+4)".
     const std::string input = expr::close_parentheses(expr::with_ans(line));
-    const expr::Context context{.angle_mode = angle_mode_, .ans = ans(), .variables = variables_};
+    const expr::Context context{
+        .angle_mode = angle_mode_, .ans = ans(), .variables = variables_, .functions = functions_};
     const expr::Result<expr::LineValue> result = expr::evaluate_line(input, context);
     if (!result) {  // an error changes nothing: no variable, no history
         return Calculation{input, std::unexpected(result.error()), std::nullopt, false};
@@ -199,18 +203,43 @@ Calculation Session::calculate(std::string_view line) {
 
 std::optional<std::string> Session::set_angle_mode(expr::AngleMode mode) {
     angle_mode_ = mode;
-    return save_modes();
+    return save_changes();
 }
 
 std::optional<std::string> Session::set_display_mode(expr::DisplayMode mode) {
     display_mode_ = mode;
-    return save_modes();
+    return save_changes();
 }
 
-// After a mode has changed: saves if this program saves and a mode differs from the file's.
-// Returns why saving failed, if it did.
-std::optional<std::string> Session::save_modes() {
-    if (!saving() || (!angle_mode_unsaved() && !display_mode_unsaved())) return std::nullopt;
+std::optional<std::string> Session::set_function(char digit, expr::Function function) {
+    functions_[digit] = std::move(function);
+    return save_changes();
+}
+
+std::optional<std::string> Session::delete_function(char digit) {
+    functions_.erase(digit);
+    return save_changes();
+}
+
+std::vector<char> Session::unsaved_functions() const {
+    // "" for a function that is not defined: the text of a function is never empty.
+    const auto text = [](const expr::Functions& functions, char digit) -> std::string_view {
+        const auto found = functions.find(digit);
+        return found == functions.end() ? "" : std::string_view(found->second.text);
+    };
+    std::vector<char> digits;
+    for (const char digit : std::string_view("1234567890")) {
+        if (text(functions_, digit) != text(saved_functions_, digit)) digits.push_back(digit);
+    }
+    return digits;
+}
+
+// After a mode or a function has changed: saves if this program saves and one of them differs
+// from the file's. Returns why saving failed, if it did.
+std::optional<std::string> Session::save_changes() {
+    const bool changed =
+        angle_mode_unsaved() || display_mode_unsaved() || !unsaved_functions().empty();
+    if (!saving() || !changed) return std::nullopt;
     if (std::expected<void, std::string> saved = save(); !saved) return saved.error();
     return std::nullopt;
 }
@@ -220,28 +249,32 @@ std::expected<std::filesystem::path, std::string> Session::recover() {
     entries.insert(entries.end(), history_.begin(), history_.end());
     expr::Variables variables = recoverable_variables_;
     for (const auto& [name, value] : variables_) variables[name] = value;  // this run's are newer
-    return move_damaged_file_and_save(std::move(entries), std::move(variables));
+    expr::Functions functions = recoverable_functions_;
+    for (const auto& [digit, function] : functions_) functions[digit] = function;
+    return move_damaged_file_and_save(std::move(entries), std::move(variables),
+                                      std::move(functions));
 }
 
 std::expected<std::filesystem::path, std::string> Session::reset() {
-    return move_damaged_file_and_save(history_, variables_);
+    return move_damaged_file_and_save(history_, variables_, functions_);
 }
 
 std::expected<void, std::string> Session::save() {
     // Every write goes through save() or move_damaged_file_and_save(); both need the lock.
     if (!lock_) return std::unexpected(std::string(kNoWriteAccess));
-    std::expected<void, std::string> written =
-        write_whole_file(path_, to_text(history_, angle_mode_, display_mode_, variables_));
-    if (written) {  // the whole history, the modes and the variables are in the file now
+    std::expected<void, std::string> written = write_whole_file(
+        path_, to_text(history_, angle_mode_, display_mode_, variables_, functions_));
+    if (written) {  // the whole history, the modes, the variables and the functions are saved
         unsaved_count_ = 0;
         saved_angle_mode_ = angle_mode_;
         saved_display_mode_ = display_mode_;
+        saved_functions_ = functions_;
     }
     return written;
 }
 
 std::expected<std::filesystem::path, std::string> Session::move_damaged_file_and_save(
-    std::vector<Entry> entries, expr::Variables variables) {
+    std::vector<Entry> entries, expr::Variables variables, expr::Functions functions) {
     if (not_a_file_) {
         return std::unexpected(
             std::format("'{}' is {}, not a regular file", path_.string(), *not_a_file_));
@@ -268,9 +301,11 @@ std::expected<std::filesystem::path, std::string> Session::move_damaged_file_and
     problem_.clear();
     recoverable_.clear();
     recoverable_variables_.clear();
+    recoverable_functions_.clear();
     history_ = std::move(entries);
     drop_oldest(history_);
     variables_ = std::move(variables);
+    functions_ = std::move(functions);
     if (std::expected<void, std::string> saved = save(); !saved) {
         return std::unexpected(std::format("the damaged file is now '{}', but saving failed: {}",
                                            backup->string(), saved.error()));

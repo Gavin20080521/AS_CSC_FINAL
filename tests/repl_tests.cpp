@@ -8,6 +8,7 @@
 #include <string>
 #include <string_view>
 
+#include "calc/expr/functions.hpp"
 #include "calc/expr/utf8.hpp"
 #include "line_editor.hpp"
 #include "repl.hpp"
@@ -279,6 +280,133 @@ TEST_CASE("REPL: >Frac shows a result as a fraction (step 11)") {
     const std::string help = run(":help\n");
     CHECK(contains(help, "0.75>Frac shows 3/4"));
     CHECK(contains(help, "and >Frac shows it"));
+}
+
+TEST_CASE("REPL: functions are defined with =, used, listed and deleted (step 15)") {
+    const TempDir dir;
+    const std::filesystem::path file = dir.path() / "session.txt";
+    const std::string first =
+        run(":funcs\nY1=x^2-2\nY1(3)\n  y2 = 2Y1 \nY2(3)\nY0=x\n:funcs\nAns\nY0=\nY0=\n:history\n",
+            file);
+    CHECK(contains(first,
+                   "No functions yet. Define one with =, as in Y1=x^2-2.\nY1 = x^2-2\n= 7\n"
+                   "Y2 = 2Y1\n= 14\nY0 = x\n"));
+    CHECK(contains(first, "Y1 = x^2-2\nY2 = 2Y1\nY0 = x\n"));  // Y0 last, as on a TI-84
+    // A definition is not a calculation: Ans is still 14, and the history does not have it.
+    CHECK(contains(first,
+                   "= 14\nDeleted: Y0 = x\n"
+                   "Error: Y0 is not defined, so there is nothing to delete.\n"
+                   "  1. Y1(3) = 7\n  2. Y2(3) = 14\n  3. Ans = 14\n"));
+    CHECK_FALSE(contains(first, "Not saved"));
+
+    // After a restart, the functions are back (U15.3), and the start says so.
+    const std::string second = run("Y2(2)\n5->A\n", file);
+    CHECK(contains(second, "Restored 3 calculations and 2 functions from '" + file.string() +
+                               "' (:history and :funcs list them).\n= 4\n"));
+    CHECK(contains(run("", file), "Restored 5 calculations, 1 variable and 2 functions from '" +
+                                      file.string() +
+                                      "' (:history, :vars and :funcs list them).\n"));
+    const TempDir other;
+    const std::filesystem::path only_function = other.path() / "session.txt";
+    CHECK(contains(run("Y1=x\n", only_function), "Calculations will be saved in"));
+    CHECK(contains(run("", only_function), "Restored 1 function from '" + only_function.string() +
+                                               "' (:funcs lists them).\n"));
+
+    const std::string help = run(":help\n");
+    CHECK(contains(help, "Y1=x^2-2 defines Y1"));
+    CHECK(contains(help, ":funcs"));
+}
+
+TEST_CASE("REPL: a mistake in a definition keeps the function as it was (step 15)") {
+    const std::string out = run("Y1=x^2\nY1=x^^2\ny1 =  (x+^2\nY1(3)\nY12=x\n");
+    CHECK(contains(out, "Error: Missing a number before '^'\n  Y1=x^^2\n       ^\n"));
+    // The ')' missing at the end is added, as in a calculation (S4), and the line is shown
+    // with it.
+    CHECK(contains(out, "Error: Missing a number before '^'\n  y1 =  (x+^2)\n           ^\n"));
+    CHECK(contains(out, "= 9\n"));
+    CHECK(contains(out,
+                   "Error: Unknown function 'Y12' (the functions are Y1 to Y9 and Y0)\n"
+                   "  Y12=x\n  ^^^\n"));
+    CHECK(contains(run("Y1=2(x+1\nY1(2\n"), "Y1 = 2(x+1)\n= 6\n"));
+
+    // With the ')' added, the text can be longer than the line may be.
+    const std::string longest = "Y1=(" + std::string(995, ' ') + "x";
+    REQUIRE(longest.size() == 1000);
+    CHECK(contains(run(longest + "\nY1(2)\n"), "x)\n= 2\n"));
+    const std::string nested = "Y1=" + std::string(60, '(') + std::string(936, ' ') + "x";
+    REQUIRE(nested.size() == 1000);
+    CHECK(contains(run(nested + "\n"),
+                   "Error: Input is too long: 1057 characters (the limit is 1000)\n  Y1=((("));
+}
+
+TEST_CASE("REPL: names in a definition that have no value yet are listed (step 15)") {
+    const std::string out = run("Y1=sn(x)\nY2=A*Y3\n3->A\nY3=A*x\nY2(2)\nY4=Y4(x)+1\n");
+    CHECK(contains(out, "Y1 = sn(x)\nNote: s and n are not defined yet.\n"));
+    CHECK(contains(out, "Y2 = A*Y3\nNote: A and Y3 are not defined yet.\n"));
+    CHECK(contains(out, "= 3\nY3 = A*x\n= 18\n"));  // both have a value now: no note
+    CHECK(out.ends_with("Y4 = Y4(x)+1\n"));         // an error only when it is used
+    CHECK(contains(run("Y1=2b\n"), "Y1 = 2b\nNote: b is not defined yet.\n"));
+}
+
+TEST_CASE("REPL: an error in a function shows its definition (step 15)") {
+    const std::string out =
+        run("Y3=1/x\nY3(0)\nY4=π/Y3(x-2)+√(x)\nY4(2)\nY4(-1)\nY3(1/0)\nY5=2Y5\n1+Y5(3)\n");
+    CHECK(contains(out, "Error: Division by zero, in Y3 with x = 0\n  Y3 = 1/x\n         ^\n"));
+    // The mark counts columns: π and √ are one each.
+    CHECK(contains(out,
+                   "Error: A negative number has no real square root, in Y4 with x = -1\n"
+                   "  Y4 = π/Y3(x-2)+√(x)\n                   ^\n"));
+    // A mistake in the argument is in the line itself.
+    CHECK(contains(out, "Error: Division by zero\n  Y3(1/0)\n       ^\n"));
+    CHECK(contains(out,
+                   "Error: Circular reference: Y5 uses itself, in Y5 with x = 3\n"
+                   "  Y5 = 2Y5\n        ^^\n"));
+
+    // x is never rounded by FIX, so that it explains the error, but it is in SCI or ENG.
+    const std::string fix = run("Y1=sqrt(x)\n:mode fix 2\nY1(-0.004)\n:mode sci\nY1(-0.004)\n");
+    CHECK(contains(fix, "real square root, in Y1 with x = -0.004\n"));
+    CHECK(contains(fix, "real square root, in Y1 with x = -4e-3\n"));
+
+    CHECK(contains(run("Y1=x^2\nY1\n"),
+                   "Error: Y1 = x^2 is a function: write Y1(2) for its value at x = 2\n  Y1\n"
+                   "  ^^\n"));
+}
+
+TEST_CASE("REPL: functions that are not saved are reported at the end (step 15)") {
+    const TempDir dir;
+    const std::filesystem::path file = dir.path() / "session.txt";
+    session::Session first = session::Session::open(file);  // like a calc that stays open
+    for (const char digit : {'1', '2'}) {
+        auto function = expr::make_function("x");
+        REQUIRE(function.has_value());
+        REQUIRE_FALSE(first.set_function(digit, *function).has_value());
+    }
+    CHECK(contains(run("Y1=\nY3=2x\nY3(1)\n", file),
+                   "Not saved: 1 calculation, the deletion of Y1 and the function Y3 from this "
+                   "run, because another calc program is using '" +
+                       file.string() + "'.\n"));
+    CHECK_FALSE(contains(run("Y3=x\nY3=\nY1=x\n", file), "Not saved"));  // as in the file
+
+    // A save that fails is reported at once, too.
+    const TempDir failing;
+    std::filesystem::create_directory(failing.path() / "session.txt.tmp");
+    const std::string out = run("Y1=x\n", failing.path() / "session.txt");
+    CHECK(contains(out, "Y1 = x\nWarning: not saved: cannot create '"));
+    CHECK(contains(out, "Not saved: the function Y1 from this run, because saving to '"));
+}
+
+TEST_CASE("REPL: a damaged file's functions are counted, and come back with :recover") {
+    const TempDir dir;
+    const std::filesystem::path file = dir.path() / "session.txt";
+    run("Y1=x^2\nY2=2x\n1+1\n", file);
+    std::string text = calc::testing::read_file(file);
+    text.replace(text.find("1+1"), 3, "1+2");  // the checksum no longer matches
+    calc::testing::write_file(file, text);
+    const std::string out = run("Y1(3)\nY2=3x\n:recover\nY1(3)+Y2(1)\n", file);
+    CHECK(contains(out, "  :recover  to keep the 2 functions from the file"));
+    CHECK(contains(out, "Error: Y1 is not defined"));  // not until :recover
+    CHECK(contains(out, "Saved 2 functions in '" + file.string() + "'; saving is on again.\n"));
+    CHECK(contains(out, "= 12\n"));  // Y1 from the file, Y2 from this run
 }
 
 TEST_CASE("REPL: a damaged file's variables are counted, and come back with :recover") {

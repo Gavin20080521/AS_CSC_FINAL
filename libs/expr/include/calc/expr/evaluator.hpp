@@ -5,23 +5,29 @@
 
 #include "calc/expr/ast.hpp"
 #include "calc/expr/error.hpp"
+#include "calc/expr/functions.hpp"
 #include "calc/expr/trig.hpp"
 #include "calc/expr/variables.hpp"
 
 namespace calc::expr {
 
 // What a calculation can use besides its own text. Session keeps these values and fills them
-// in; Context{} is how a new session starts: radians, Ans = 0, and no variables.
+// in; Context{} is how a new session starts: radians, Ans = 0, no variables and no functions.
 struct Context {
     AngleMode angle_mode = AngleMode::Radians;  // for sin, cos, tan and their inverses
     double ans = 0;                             // the value of Ans: the last result (R10)
     Variables variables{};                      // the variables that have a value (R11)
+    Functions functions{};                      // the functions that are defined (R12)
 };
 
 // Computes the value of a syntax tree. Division by zero, overflow, and values outside a
 // function's domain are errors, so a successful result is always a finite number, and never
-// -0 (rules N1-N17). The angle mode, Ans and the variables come from `context`, not from
-// global settings: the same tree with the same context always gives the same result.
+// -0 (rules N1-N17). The angle mode, Ans, the variables and the functions come from `context`,
+// not from global settings: the same tree with the same context always gives the same result.
+//
+// Y1(2) is the value of the text of Y1 with 2 for its x (N18). An error in there says in which
+// function it is (Error::in_function). A function that uses itself is an error, and so is a
+// calculation that uses functions too often (kMaxFunctionCalls), so this always ends soon.
 Result<double> evaluate(const Node& node, const Context& context);
 
 // What one line gave: its value, the variable to store it in if "->" and a variable come

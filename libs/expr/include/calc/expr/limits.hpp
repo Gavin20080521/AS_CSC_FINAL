@@ -17,4 +17,14 @@ inline constexpr std::size_t kMaxNestingDepth = 64;
 // parentheses but still builds a deep tree; this limit also bounds that depth.
 inline constexpr std::size_t kMaxOperators = 256;
 
+// Functions that a calculation uses (step 15), counting each one every time it is used. With
+// Y2=Y1(x)+Y1(x), Y3=Y2(x)+Y2(x) and so on, each function doubles the work, or with more
+// terms multiplies it by up to 257, so without a limit a short line could run for years.
+inline constexpr std::size_t kMaxFunctionCalls = 10000;
+
+// Levels of the syntax trees that are being evaluated at the same moment. The limits above
+// keep one line within about 320, but a line can use a function that uses another one, and
+// evaluating is recursive: ten functions inside each other could overflow the stack.
+inline constexpr std::size_t kMaxEvaluationDepth = 1000;
+
 }  // namespace calc::expr

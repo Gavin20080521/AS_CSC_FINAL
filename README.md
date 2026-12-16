@@ -4,27 +4,30 @@ A command-line calculator written in C++23. It started as an AS Computer Science
 project in November 2026; the goal now is simply a good calculator, built in stages toward a
 TI-84-style graphing calculator (see `docs/03-roadmap.md`).
 
-**What it does now** (2026-12-15): stage 1, a scientific calculator for the terminal.
+**What it does now** (2026-12-15): stage 1, a scientific calculator for the terminal, and the
+first part of stage 3, functions.
 
 - Arithmetic, powers, parentheses and numbers such as `2.5e-3`, worked out in the order that
   mathematics uses: `2^3^2` is 512 and `-2^2` is -4.
 - `sqrt`, `cbrt`, `root`, `abs`, `exp`, `ln`, `log`, the trigonometric functions and their
   inverses in radians or degrees, and the constants `pi` and `e`.
 - `Ans`, the last result, and variables: `5->A` stores 5 in `A`.
+- Functions of x, as on a TI-84's Y= screen: after `Y1=x^2-2`, `Y1(3)` is 7, and one function
+  can use another.
 - Results as decimals, in scientific or engineering notation, with a fixed number of
   decimals, or as fractions: `0.75>Frac` shows `3/4`.
 - Typing as on a TI-84: `2pi` and `2(3+4)` multiply, a `)` missing at the end is added, and a
   line that starts with `*` goes on from `Ans`. The symbols `π √ × ÷ − → ►` work too.
 - In a terminal, the arrow keys edit the line, and Up brings back earlier lines.
 - An error says what is wrong and marks the place, and the program keeps going.
-- The calculations and variables are saved and come back the next time. A damaged save file
-  is noticed and never overwritten.
+- The calculations, variables and functions are saved and come back the next time. A damaged
+  save file is noticed and never overwritten.
 
 `:help` in the program lists all of this. The results have been compared with a TI-84 Plus CE
 emulator ([the comparison](docs/tests.md#comparison-with-a-ti-84-u141); the differences are
 [below](#differences-from-a-ti-84)). One part of stage 1 is still to do: a trial by someone
-who has never used the program. Functions, tables and graphs (stage 3) come next; complex
-numbers (stage 2) come later (`docs/05-development-plan.md`).
+who has never used the program. Tables and graphs of functions, the rest of stage 3, come
+next; complex numbers (stage 2) come later (`docs/05-development-plan.md`).
 
 ## Requirements
 
@@ -65,9 +68,9 @@ The first three commands can also run as one: `cmake --workflow --preset debug`.
 `cmake --workflow --preset asan` does the same with AddressSanitizer and UBSan.
 
 Type an expression and press Enter. `:history` lists the saved calculations, `:vars` the
-variables, `:mode` shows the angle and display modes (`:mode deg`, `:mode sci`, `:mode fix 2`
-and the like change them), `:help` lists the commands and keys, and `:quit` (or Ctrl-D on an
-empty line) exits.
+variables and `:funcs` the functions, `:mode` shows the angle and display modes (`:mode deg`,
+`:mode sci`, `:mode fix 2` and the like change them), `:help` lists the commands and keys, and
+`:quit` (or Ctrl-D on an empty line) exits.
 
 In a terminal, the line can be changed before you press Enter:
 
@@ -166,8 +169,8 @@ in the terminal, add `--session calc-session.txt`, as F5 does.
 
 ## Saving and restoring
 
-- After every successful calculation, the history and the variables are saved in your
-  session file,
+- After every successful calculation, and whenever a function or a mode changes, the history,
+  the variables, the functions and the modes are saved in your session file,
   `~/.local/share/calc/session.txt`. There is one for each user, the same whichever folder
   calc runs in, and calc creates its folder the first time. When the environment variable
   `XDG_DATA_HOME` is set to an absolute path, the file is `$XDG_DATA_HOME/calc/session.txt`
@@ -176,15 +179,19 @@ in the terminal, add `--session calc-session.txt`, as F5 does.
 - When neither `XDG_DATA_HOME` nor `HOME` is an absolute path, there is no default session
   file: calc stops and asks for `--session`. If the folder cannot be created, calc says why,
   then calculates without saving.
-- When the program starts, it restores the history, the variables, the angle mode and the
-  display mode from that file; `:history` lists the history and `:vars` the variables.
+- When the program starts, it restores the history, the variables, the functions, the angle
+  mode and the display mode from that file; `:history`, `:vars` and `:funcs` list the first
+  three.
 - The file is plain text. Each line between the first and the last holds one calculation:
   the type of the line (`entry`), the result, the expression and a checksum, with a tab
   between them. In degrees, a line `mode`, `angle`, `deg` with its checksum comes first; in
   radians, the default, there is no such line. In the same way, a display mode other than
   NORMAL FLOAT adds the lines `mode`, `notation`, `sci` (or `eng`) and `mode`, `decimals`, `2`
   (for FIX 2) after it. Each variable has a line `var` with its letter and its exact value,
-  after the mode lines and before the calculations, sorted A to Z, then a to z. The last line says how many lines there are between it and the first:
+  after the mode lines and before the calculations, sorted A to Z, then a to z. Each function
+  has a line `func` after those, with the digit of its name and its text as it was typed, such
+  as `func`, `1`, `x^2-2`. The last line says how many lines there are between it and the
+  first:
 
   ```text
   calc-session 2
@@ -197,11 +204,13 @@ in the terminal, add `--session calc-session.txt`, as F5 does.
   every line and the number of lines are checked, so a damaged line and a file that was cut
   short are noticed; the expressions are not calculated again. The checksums find accidental
   damage, not deliberate edits. If anything is wrong, the program says what, leaves the file
-  unchanged, and saves nothing until you type `:recover` (keep the calculations and variables
-  on the lines that passed the checks, plus the new ones) or `:reset` (keep only the new
-  ones). Until then, the file's variables are not used: `A` is an unknown name. Both first
-  rename the damaged file to `session.txt.damaged-1` (or the next unused number), so it is
-  never overwritten.
+  unchanged, and saves nothing until you type `:recover` (keep the calculations, variables and
+  functions on the lines that passed the checks, plus the new ones) or `:reset` (keep only the
+  new ones). Until then, the file's variables and functions are not used: `A` is an unknown
+  name. Both first rename the damaged file to `session.txt.damaged-1` (or the next unused
+  number), so it is never overwritten.
+- After an update of the code, install calc again ([above](#install)): a calc from before
+  2026-12-15 does not know the `func` lines, and treats a file that has some as damaged.
 - A file in the format used before 2026-12-08 (first line `calc-session 1`, without types and
   checksums) is still read; its expressions are checked by calculating them again. The next
   save writes the new format.
@@ -269,6 +278,16 @@ in the terminal, add `--session calc-session.txt`, as F5 does.
   the history. A letter that was never stored is an unknown name, and when an error stops a
   line, nothing is stored. `:vars` lists the variables. The TI-84's `→` works too:
   `5→A`.
+- Functions that you define: `Y1` to `Y9` and `Y0`, the ten of a TI-84's Y= screen.
+  `Y1=x^2-2` defines Y1; then `Y1(3)` is 7, and it can be used like a number, as in
+  `2Y1(3)+1`. `Y1=` with nothing after it deletes Y1, and `:funcs` lists them all. In a
+  function, `x` is the number in the parentheses, and every other letter is a variable, with
+  the value it has when the function is used. One function can use another: in `Y2=2Y1`,
+  `Y1` means `Y1(x)`. In a line to calculate, `Y1` alone is an error that shows what Y1 is:
+  write `Y1(3)`. Here upper and lower case do not matter: `y1` is `Y1`, and in a function `X`
+  is `x`. A definition is not a calculation, so `Ans` and `:history` stay as they were. An
+  error inside a function says in which one and for which x; a function that uses itself,
+  such as `Y4=Y4(x)+1`, is an error when it is used.
 - Display modes, as on a TI-84's MODE screen: `:mode sci` shows results in scientific
   notation (`12345.678` as `1.2345678e4`), `:mode eng` in engineering notation, with an
   exponent that is a multiple of 3 (`12.345678e3`), and `:mode normal` the usual way again.
@@ -287,10 +306,11 @@ in the terminal, add `--session calc-session.txt`, as F5 does.
   the line as a fraction again. `1/3->A>Frac` stores 1/3 in `A` and shows `1/3`, and
   `>Frac` alone on a line shows `Ans` as a fraction. Type `>Frac` with no space inside and
   with a capital F, or `►Frac`, as on a TI-84.
-- Names are case-sensitive: `PI` is an error, and the message suggests `pi`; `ans` suggests
-  `Ans`, and `a` suggests `A` when only `A` has a value. Letters written together are split
-  into the longest built-in names, as on a TI-84: `pie` is `pi` and `e`, and `exp` is the
-  function `exp`; any other letter is a variable on its own, so `AB` is `A` times `B`.
+- Names are case-sensitive, except `Y1` to `Y0` and the `x` of a function: `PI` is an error,
+  and the message suggests `pi`; `ans` suggests `Ans`, and `a` suggests `A` when only `A` has a
+  value. Letters written together are split into the longest built-in names, as on a TI-84:
+  `pie` is `pi` and `e`, and `exp` is the function `exp`; any other letter is a variable on its
+  own, so `AB` is `A` times `B`.
 - The `*` can be left out, as in `2pi`, `2(3+4)`, `(1+2)(3+4)`, `(1+2)3` and `AB`, but not
   before a number that follows a number or a name: `2 3` and `A2` are errors. A left-out `*`
   is done like a written one, at the same level as `*` and `/` and from the left, as on a
@@ -322,9 +342,11 @@ first, and an input that is probably a mistake is an error instead of a number.
 | `A2` and `2e` | errors that say how to write it: `A*2`, `2*e` | `A*2`, `2*e` |
 | `0.0002` | `0.0002`; scientific notation starts below 0.0001 | 2ᴇ-4; it starts below 0.001 |
 | `10^100` | `1e100`; numbers go up to about 1.8e308 | an error; they go up to about 1ᴇ100 |
+| `Y1` alone on a line | an error that shows the definition and says to write `Y1(2)` | its value for the number stored last in X |
 
-The [whole comparison](docs/tests.md#comparison-with-a-ti-84-u141) has 116 entries, and says
-how it was done: on an emulator, not a real calculator.
+The [whole comparison](docs/tests.md#comparison-with-a-ti-84-u141) has 116 entries, and 17
+more [for functions](docs/tests.md#functions-on-a-ti-84-u154). Both say how they were done: on
+an emulator, not a real calculator.
 
 ## Limits
 
@@ -333,6 +355,10 @@ how it was done: on an emulator, not a real calculator.
   four symbols 3; the error message still says "characters".
 - At most 64 levels of parentheses (function calls included) and minus signs.
 - At most 256 operators in one expression.
+- At most 10 functions. One calculation can use functions at most 10000 times, counting every
+  use inside other functions, and functions inside each other can have at most 1000 levels of
+  operators and calls together. Without these limits, a short line could run for years, or
+  crash.
 - At most 100 calculations in the history; the oldest is dropped. A session file larger than
   1 MiB is treated as damaged.
 - Up and Down reach at most 1000 earlier lines. They are kept in memory only, not saved.
@@ -368,10 +394,10 @@ how it was done: on an emulator, not a real calculator.
 
 ```
 libs/expr/     lexer, parser, syntax tree, evaluator, built-in functions and constants,
-               Ans and variables as the evaluator sees them, number formatting (library
-               calc_expr)
-libs/session/  history, variables, session file, file lock, damaged-file recovery (library
-               calc_session)
+               Ans, variables and the user's functions as the evaluator sees them, number
+               formatting (library calc_expr)
+libs/session/  history, variables, functions, session file, file lock, damaged-file recovery
+               (library calc_session)
 apps/cli/      the read-evaluate-print loop, line editing in a terminal and the default
                session file's location (library calc_repl), and the calc program
 tests/         Catch2 unit tests; transcript tests (tests/transcripts/) and programs that

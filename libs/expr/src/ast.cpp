@@ -39,6 +39,13 @@ NodePtr make_variable(char name, Span span) {
     return node;
 }
 
+NodePtr make_argument(Span span) {
+    auto node = std::make_unique<Node>();
+    node->kind = NodeKind::Argument;
+    node->span = span;
+    return node;
+}
+
 NodePtr make_negate(NodePtr operand, Span span) {
     auto node = std::make_unique<Node>();
     node->kind = NodeKind::Negate;
@@ -65,6 +72,15 @@ NodePtr make_call(const BuiltinInfo& function, std::vector<NodePtr> arguments, S
     return node;
 }
 
+NodePtr make_function_call(char digit, NodePtr argument, Span span) {
+    auto node = std::make_unique<Node>();
+    node->kind = NodeKind::FunctionCall;
+    node->span = span;
+    node->function = digit;
+    node->arguments.push_back(std::move(argument));
+    return node;
+}
+
 std::string to_string(const Node& node) {
     auto binary = [&](const char* op) {
         return "(" + to_string(*node.left) + " " + op + " " + to_string(*node.right) + ")";
@@ -78,6 +94,8 @@ std::string to_string(const Node& node) {
             return "Ans";
         case NodeKind::Variable:
             return std::string(1, node.variable);
+        case NodeKind::Argument:
+            return "x";
         case NodeKind::Negate:
             return "(-" + to_string(*node.left) + ")";
         case NodeKind::Add:
@@ -98,6 +116,8 @@ std::string to_string(const Node& node) {
             }
             return text + ")";
         }
+        case NodeKind::FunctionCall:
+            return std::string("Y") + node.function + "(" + to_string(*node.arguments[0]) + ")";
     }
     return "?";  // not reached: the switch above handles every NodeKind
 }

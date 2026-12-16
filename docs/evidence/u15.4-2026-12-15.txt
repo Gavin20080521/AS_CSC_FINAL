@@ -1,0 +1,51 @@
+U15.4: functions in calc and on a TI-84 Plus CE (Step 15)
+
+Date:      2026-12-15
+Done by:   Claude Code (an AI), not by a person. It ran a script in the Claude desktop app's
+           browser that clicked the page's own on-screen calculator keys, then read each
+           entry and each result on the calculator's screen. In the first run some keys were
+           lost: the second Y₁(2) became Y₂), an error, the X after it did not appear at
+           all, and Y₁(3)² became Y₁(3², which is 79. These three were typed again in a
+           second run, after 5→X, and the table has what the second run gave.
+TI-84:     the TIHub online emulator, https://tihub.org/calc_classic: "TI-84 Plus CE", the
+           same one as for U14.1. Not a real calculator: whether the emulator behaves exactly
+           like one was not checked. CLASSIC, NORMAL, FLOAT, AUTO, REAL and RADIAN (the top
+           line of every screen says so).
+calc:      commit 3412be2 plus the functions of step 15, which the commit that adds this file
+           contains. calc's column is copied by a script from
+           tests/transcripts/u15.4-ti84-functions.txt, which ctest checks.
+Screens:   u15.4-2026-12-15.png in this folder: copies of the emulator's screen, in gray. The
+           labels above them were added by the script. The entry Y₂(2) had scrolled off the
+           top of its screen when it was copied; its result, 4, is the first line there.
+
+The functions. On the TI-84 they were typed on the Y= screen, in calc as Y1=X^2-2 and
+so on:
+
+  Y₁=X²-2     Y₂=2Y₁(X)     Y₃=2Y₁     Y₄=Y₄(X)+1     Y₅=1/X     Y₇=AX
+
+Y₆ was left empty. The Y= screen took Y₄=Y₄(X)+1 without a complaint, as calc does. Y₇ was
+added after the first run.
+
+Same:      "same" means the same digits, or an error on both. Errors have different texts.
+
+17 entries: 16 the same, 1 different, on purpose: the reason is in docs/tests.md, "Functions
+on a TI-84 (U15.4)". No bug was found.
+
+  calc                    shows                           TI-84       shows
+  Y1(2)                   2                               Y₁(2)       2                     same
+  5->X                    5                               5→X         5                     same
+  Y1(2)                   2                               Y₁(2)       2                     same
+  X                       5                               X           5                     same
+  Y1                      Error: Y1 = X^2-2 is a func...  Y₁          23                    DIFFERENT
+  Y2(2)                   4                               Y₂(2)       4                     same
+  Y3(2)                   4                               Y₃(2)       4                     same
+  2Y1(3                   14                              2Y₁(3       14                    same
+  Y1(3)^2                 49                              Y₁(3)²      49                    same
+  Y1(2)Y1(3               14                              Y₁(2)Y₁(3   14                    same
+  Y4(1)                   Error: Circular reference: ...  Y₄(1)       ERROR: ILLEGAL NEST   same
+  Y5(0)                   Error: Division by zero, in...  Y₅(0)       ERROR: DIVIDE BY 0    same
+  Y6(2)                   Error: Y6 is not defined (d...  Y₆(2)       ERROR: INVALID        same
+  3->A                    3                               3→A         3                     same
+  Y7(2)                   6                               Y₇(2)       6                     same
+  4->A                    4                               4→A         4                     same
+  Y7(2)                   8                               Y₇(2)       8                     same

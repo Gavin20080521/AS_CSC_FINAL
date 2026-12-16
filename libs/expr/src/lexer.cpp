@@ -11,6 +11,7 @@
 #include <string_view>
 
 #include "calc/expr/builtins.hpp"
+#include "calc/expr/functions.hpp"
 #include "calc/expr/utf8.hpp"
 #include "decimal.hpp"
 
@@ -122,6 +123,20 @@ Result<Token> read_number(std::string_view input, std::size_t begin) {
     return Token{TokenKind::Number, {begin, pos}, value};
 }
 
+// R12: the token for a function's name, such as Y1, at `pos`, where the input has Y or y and a
+// digit. There are ten of them, so a name with more digits, such as Y12, is an error.
+Result<Token> read_function_name(std::string_view input, std::size_t pos) {
+    std::size_t end = pos + 1;
+    while (end < input.size() && detail::is_digit(input[end])) ++end;
+    if (end > pos + 2) {
+        return fail(ErrorKind::Syntax,
+                    std::format("Unknown function '{}' (the functions are Y1 to Y9 and Y0)",
+                                input.substr(pos, end - pos)),
+                    {pos, end});
+    }
+    return Token{TokenKind::Function, {pos, end}};
+}
+
 // The error for a '>' or '►' at `pos` that does not start ">Frac" or "►Frac", as in
 // "0.75>frac", "0.75 > Frac", "5- >A", "5>3" or "0.75►". `arrow` is the one typed.
 std::unexpected<Error> unexpected_arrow(std::string_view input, std::size_t pos,
@@ -230,6 +245,13 @@ Result<std::vector<Token>> tokenize(std::string_view input) {
             pos = number->span.end;
             continue;
         }
+        if (starts_with_function_name(input.substr(pos))) {  // R12: before Y is taken as a name
+            const Result<Token> function = read_function_name(input, pos);
+            if (!function) return std::unexpected(function.error());
+            tokens.push_back(*function);
+            pos = function->span.end;
+            continue;
+        }
         if (is_letter(c)) {
             // R6: the longest built-in name that starts here, with the same case, such as pi
             // in "pie" or exp in "exp(1)"; if there is none, this one letter is a name. So
@@ -275,6 +297,12 @@ Result<std::vector<Token>> tokenize(std::string_view input) {
                         {pos, end});
         }
         if (c == '>') return unexpected_arrow(input, pos, ">");
+        if (c == '=') {  // S10: a line such as "Y1=x^2-2" never gets here (find_definition)
+            return fail(ErrorKind::Syntax,
+                        "Unexpected '=' (it only defines a function, as in Y1=x^2-2; to store a "
+                        "number, write 5->A)",
+                        {pos, end});
+        }
         return fail(ErrorKind::Syntax, std::format("Unexpected character '{}'", c), {pos, end});
     }
     tokens.push_back(Token{TokenKind::End, {input.size(), input.size()}});
