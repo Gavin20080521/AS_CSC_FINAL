@@ -1,0 +1,60 @@
+# U16.2: a cell with no value shows ERROR, as on a TI-84, and the others do not change. Below
+# the table there is a line for each reason. A mistake in a function itself, such as a name
+# without a value or a circular reference, is shown like in a line to calculate, instead of a
+# column full of ERROR. The other functions have their columns all the same.
+$ calc
+Calculator. Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in '~/.local/share/calc/session.txt'.
+> Y2=1/x
+Y2 = 1/x
+> :table Y2 from -1 to 1 step 0.5
+  x     Y2
+  -1    -1
+  -0.5  -2
+   0    ERROR
+   0.5   2
+   1     1
+Y2, x = 0: Division by zero
+> Y3=sqrt(x)+1/(x-1)
+Y3 = sqrt(x)+1/(x-1)
+> :table Y2 Y3 from -2 to 2
+  x   Y2     Y3
+  -2  -0.5   ERROR
+  -1  -1     ERROR
+   0  ERROR  -1
+   1   1     ERROR
+   2   0.5    2.414213562
+Y2, x = 0: Division by zero
+Y3, x = -2 and 1 more: A negative number has no real square root
+Y3, x = 1: Division by zero
+> Y4=Y4(x)+1
+Y4 = Y4(x)+1
+> Y7=A*x
+Y7 = A*x
+Note: A is not defined yet.
+> :table Y4 Y2 Y7 from 1 to 3
+  x  Y2
+  1  1
+  2  0.5
+  3  0.3333333333
+Error: Circular reference: Y4 uses itself, in Y4 with x = 1
+  Y4 = Y4(x)+1
+       ^^^^^
+Error: Unknown name 'A', in Y7 with x = 1
+  Y7 = A*x
+       ^
+> 10->A
+= 10
+> :table Y7 from 1 to 3
+  x  Y7
+  1  10
+  2  20
+  3  30
+> :table Y5
+Error: Y5 is not defined (define it first, as in Y5=x^2)
+  :table Y5
+         ^^
+> :table Y4
+Error: Circular reference: Y4 uses itself, in Y4 with x = 0
+  Y4 = Y4(x)+1
+       ^^^^^

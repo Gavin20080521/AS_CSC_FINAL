@@ -1042,6 +1042,20 @@ TEST_CASE("Session: while the file is damaged, its variables wait for :recover")
     CHECK(Session::open(other.path() / "session.txt").variables() == Variables{{'c', 1}});
 }
 
+TEST_CASE("Session: a table calculates with the same values as a line (step 16)") {
+    TempDir dir;
+    Session session = Session::open(dir.path() / "session.txt");
+    CHECK(session.context().ans == 0);
+    REQUIRE(session.calculate("5->A").value == 5);
+    REQUIRE_FALSE(session.set_function('1', function("A*x")).has_value());
+    REQUIRE_FALSE(session.set_angle_mode(AngleMode::Degrees).has_value());
+    const calc::expr::Context context = session.context();
+    CHECK(context.angle_mode == AngleMode::Degrees);
+    CHECK(context.ans == 5);
+    CHECK(context.variables == Variables{{'A', 5}});
+    CHECK(texts(context.functions) == Texts{{'1', "A*x"}});
+}
+
 TEST_CASE("Session: functions are saved at once, and restored (step 15)") {
     TempDir dir;
     const fs::path file = dir.path() / "session.txt";

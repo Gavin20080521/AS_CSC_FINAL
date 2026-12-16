@@ -185,6 +185,8 @@ class Evaluator {
         return value;
     }
 
+    std::size_t function_calls() const { return function_calls_; }
+
   private:
     static std::unexpected<Error> too_deep(Span span) {
         return fail(ErrorKind::Limit,
@@ -327,6 +329,15 @@ class Evaluator {
 
 Result<double> evaluate(const Node& node, const Context& context) {
     return Evaluator(context).value_of(node, nullptr);
+}
+
+Result<double> evaluate_function(char digit, double x, const Context& context,
+                                 std::size_t& function_calls) {
+    const NodePtr call = make_function_call(digit, make_number(x, {}), {});
+    Evaluator evaluator(context);
+    Result<double> value = evaluator.value_of(*call, nullptr);
+    function_calls += evaluator.function_calls();
+    return value;
 }
 
 Result<LineValue> evaluate_line(std::string_view input, const Context& context) {

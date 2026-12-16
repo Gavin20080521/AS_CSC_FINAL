@@ -150,6 +150,10 @@ are marked 自动 (UN.1, UN.2, ... for step N):
 | U15.2 | Mistakes with functions: `Y3=x^^2` marks the place and changes nothing; `Y4=Y4(x)+1`, and Y5 and Y6 that use each other, are reported when they are used, not calculated without end; with `Y3=1/x`, `Y3(0)` is a division by zero `in Y3 with x = 0`, marked in the definition, also when Y2 uses Y3. Also: a mistake in the argument is marked in the line; `Y3` alone, `Y3()`, `Y3(1, 2)`, `Y8(1)` and `Y8=` with no Y8, `Y10=x`, `Sin(x)` and `->` in a function, `5->Y7`, `A=5` and `Y1(x)=x^2` are errors that say why; names without a value are listed in a note | [u15.2-function-errors.txt](../tests/transcripts/u15.2-function-errors.txt); the unit tests also check the limits of 10000 uses and 1000 levels exactly, a circle of three functions, and that FIX does not round the x in a message |
 | U15.3 | Functions are saved at once, one `func` line each, after the variables and before the calculations, and come back after a restart, and so does a change: with a new Y1, `Y2(3)` is 6 and no longer 14 | [u15.3-functions-restored.txt](../tests/transcripts/u15.3-functions-restored.txt); the unit tests also check 7 kinds of wrong `func` lines, that a damaged file's functions wait for `:recover` (where this run's win), and the message at the end about functions that are not saved |
 | U15.4 | calc's side of the [comparison of functions with a TI-84](#functions-on-a-ti-84-u154): 17 entries | [u15.4-ti84-functions.txt](../tests/transcripts/u15.4-ti84-functions.txt) |
+| U16.1 | Tables: after `Y1=x^2-2`, `:table Y1 from -2 to 2 step 0.5` has 9 rows, with 2 for x = -2, -2 for 0 and 0.25 for 1.5. Also: two functions, `from 2 to -2`, `:table` alone (all functions, 11 rows from 0), `from 0 to 2pi step pi/6`, where sin(x) is 0 at pi; FIX 3 rounds the values but not x; a table changes neither `Ans` nor `:history` | [u16.1-table.txt](../tests/transcripts/u16.1-table.txt); the unit tests in [repl_tests.cpp](../tests/repl_tests.cpp) also check each part that can be left out, SCI, degrees, expressions with variables and `Ans`, and a table that is too wide for one |
+| U16.2 | With `Y2=1/x`, `:table Y2 from -1 to 1 step 0.5` shows ERROR for x = 0 only, and why below the table; the other cells are -1, -2, 2 and 1. Also: two reasons in one column; a function that uses itself, or a name without a value, has no column but the same error as in a line, and the other functions have theirs; a function that is not defined | [u16.2-table-errors.txt](../tests/transcripts/u16.2-table-errors.txt); the unit tests also check the two limits (10000 uses of functions in a cell, 100000 in a table) exactly |
+| U16.3 | `:table Y1 from 0 to 1 step 0.1` has 11 rows, with x = 0, 0.1 and so on to 1. Also: from -0.3 in steps of 0.1 there is an x of exactly 0, so `1/x` is an error there, although `-0.3+3*0.1` is 5.6e-17; steps of 0.3 and `1/3`; too many rows, a step of 0 and mistakes in the command are marked | [u16.3-table-x-values.txt](../tests/transcripts/u16.3-table-x-values.txt); the unit tests in [table_tests.cpp](../tests/table_tests.cpp) also compare the x of 2000 random tables with exact decimals, and check that sin and cos are 0 where they should be for steps of pi/1 to pi/180 |
+| U16.4 | calc's side of the [comparison of tables with a TI-84](#tables-on-a-ti-84-u164) | [u16.4-ti84-table.txt](../tests/transcripts/u16.4-ti84-table.txt) |
 
 How the default session file is found is also checked without transcripts: `XDG_DATA_HOME`,
 a missing `HOME`, and a folder that cannot be created are in the `cli_smoke` test
@@ -321,6 +325,14 @@ U14.4 is done again after the fixes that follow the trial, and before the course
 
 Optional, like every TI-84 comparison since 2026-12-10. It was done on an emulator on 2026-12-15 (see Results).
 
+### Step 16
+
+| ID | Purpose | Starting condition | Steps | Expected result |
+|---|---|---|---|---|
+| U16.4 (TI-84 part) | Whether the TABLE screen of a TI-84 shows what calc's `:table` shows | A TI-84 Plus CE or the TIHub online emulator; write down which. CLASSIC selected on the MODE screen | Press Y= and type Y₁=X²−2, Y₂=1/X and Y₃=X/3. Press 2nd, WINDOW (TBLSET), set TblStart to −2 and ΔTbl to 0.5, then press 2nd, GRAPH (TABLE). Do it again with Y₃=√(X) and TblStart −0.3, ΔTbl 0.1, then with TblStart 2, ΔTbl −1, then with ΔTbl 0. Write down the tables as the screen shows them | Only recorded. calc's side is automated (U16.4 above) |
+
+Optional, too. It was done on an emulator on 2026-12-16 (see Results).
+
 ### Comparison with a TI-84 (U14.1)
 
 On 2026-12-15, 116 entries that cover every feature of stage 1 were typed in calc and on an
@@ -396,6 +408,23 @@ evidence ([entries](evidence/u15.4-2026-12-15.txt), [screens](evidence/u15.4-202
 | `Y6(2)` | An error: not defined | ERROR: INVALID | A function that is not defined |
 | `3->A`, `Y7(2)`, `4->A`, `Y7(2)` | 3, 6, 4, 8 | 3, 6, 4, 8 | Another variable has the value of the moment when the function is used |
 
+### Tables on a TI-84 (U16.4)
+
+On 2026-12-16 three tables were made on the emulator's TABLE screen and with calc's `:table`.
+All 132 cells agree: the TI-84 shows at most 6 characters in a cell (`0.6667`), and calc's
+number, with up to 10 digits, rounds to the same ones, or both show ERROR. ctest checks calc's
+side ([u16.4-ti84-table.txt](../tests/transcripts/u16.4-ti84-table.txt)); if a result of calc's
+changes, change the evidence too. It has every cell
+([cells](evidence/u16.4-2026-12-16.txt), [screens](evidence/u16.4-2026-12-16.png)).
+
+| On the TI-84 | In calc | Result |
+|---|---|---|
+| Y₁=X²−2, Y₂=1/X, Y₃=X/3; TblStart=−2, ΔTbl=0.5 | `:table from -2 step .5` | The same 11 rows; ERROR for 1/0 only |
+| Y₃=√(X); TblStart=−0.3, ΔTbl=0.1 | `:table from -.3 step .1` | The same. The fourth X is exactly 0 on both, so Y₂ is ERROR there |
+| TblStart=2, ΔTbl=−1 | `:table from 2 step -1` | The same |
+| ΔTbl=0 | `:table step 0` | An error on both (ERROR: DOMAIN) |
+| Y₄=Y₄(X)+1 is there, too | The same, `:table` | **Different on purpose**: the TI-84 shows ERROR: ILLEGAL NEST and no table; calc shows the other functions, and the error below them |
+
 ## Results
 
 Fill in one row each time a check is done by hand. Do not write a result that was not
@@ -421,3 +450,4 @@ observed.
 | U14.1 | 2026-12-15 | cfa0548 | Done by Claude Code on the same emulator. 116 entries: 101 the same, 15 different, all on purpose ([the tables](#comparison-with-a-ti-84-u141)); no bug was found. New in this comparison: after an error `Ans` keeps its value on both; a new calculator starts with `Ans` = 0, RADIAN, NORMAL and FLOAT, as calc does; `999998/7►Frac` is a fraction and `1000000/7►Frac` a decimal, so the TI-84 also stops at 6 digits in the numerator (U11.2 had not checked that). Also on that day, 20,000 random expressions were calculated by calc and by a Python program that Claude Code wrote for this: 17,953 results and 2,047 errors, and no disagreement. That program was temporary and is not in the repository | Pass, on an emulator | [Entries](evidence/u14.1-2026-12-15.txt), [screens](evidence/u14.1-2026-12-15.png) |
 | U14.4 | 2026-12-15 | 2ec8dd9 | Done by Claude Code from a new clone of the GitHub repository, with an empty home folder, on a Mac that already had the compiler, CMake and Git: the README's part about getting them was not tried. All 58 tests passed; both examples printed exactly what the README shows; calc was installed in `~/.local/bin` of that home folder and found through the README's PATH line; started again in another folder, calc listed `6*7 = 42`, and nothing was written in that folder | Pass | [Commands and output](evidence/u14.4-2026-12-15.txt) |
 | U15.4 (TI-84 part) | 2026-12-15 | 03b609a | Done by Claude Code on the TIHub online emulator of a TI-84 Plus CE, which Steps allow, in CLASSIC with REAL and RADIAN. 17 entries: 16 the same as in calc; `Y1` alone gave 23 with 5 in X, where calc reports an error on purpose (choice C1; [the table](#functions-on-a-ti-84-u154)). In the first run some keys were lost, which showed on the screen, and three entries were typed again | Pass: recorded, on an emulator | [Entries](evidence/u15.4-2026-12-15.txt), [screens](evidence/u15.4-2026-12-15.png) |
+| U16.4 (TI-84 part) | 2026-12-16 | The commit that adds this row | Done by Claude Code on the TIHub online emulator of a TI-84 Plus CE, which Steps allow, in CLASSIC with REAL and RADIAN. The three tables have the same numbers as calc's in all 132 cells, as far as the TI-84 shows them; a step of 0 is an error on both. With a function that uses itself, the TI-84 shows no table at all, where calc leaves out only that function, on purpose ([the comparison](#tables-on-a-ti-84-u164)). The emulator's pane closed once, and the functions were typed again | Pass: recorded, on an emulator | [Cells](evidence/u16.4-2026-12-16.txt), [screens](evidence/u16.4-2026-12-16.png) |

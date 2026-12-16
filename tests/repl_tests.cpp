@@ -372,6 +372,165 @@ TEST_CASE("REPL: an error in a function shows its definition (step 15)") {
                    "  ^^\n"));
 }
 
+TEST_CASE("REPL: :table shows functions for many x (step 16)") {
+    const std::string out = run("Y1=x^2-2\nY2=1/x\n:table Y1 Y2 from -2 to 2 step 0.5\n");
+    // The points of the numbers are under each other, and so are the places where an integer
+    // would have one. A cell with no value does not matter to the others.
+    CHECK(contains(out,
+                   "Y2 = 1/x\n"
+                   "  x     Y1     Y2\n"
+                   "  -2     2     -0.5\n"
+                   "  -1.5   0.25  -0.6666666667\n"
+                   "  -1    -1     -1\n"
+                   "  -0.5  -1.75  -2\n"
+                   "   0    -2     ERROR\n"
+                   "   0.5  -1.75   2\n"
+                   "   1    -1      1\n"
+                   "   1.5   0.25   0.6666666667\n"
+                   "   2     2      0.5\n"
+                   "Y2, x = 0: Division by zero\n"));
+
+    // Every part can be left out (A1 of step 16).
+    CHECK(run(":table\n").ends_with("No functions yet. Define one with =, as in Y1=x^2-2.\n"));
+    const std::string all = run("Y0=x\nY1=2x\n:table\n");
+    CHECK(contains(all, "  x   Y1  Y0\n   0   0   0\n   1   2   1\n"));  // Y0 comes last
+    CHECK(all.ends_with("\n  10  20  10\n"));
+    const std::string same = all.substr(all.find("  x "));
+    for (const std::string_view command :
+         {":table Y1 Y0", ":table y1,y0", ":table\tY1 , Y0 Y1 ", ":table from 0", ":table step 1",
+          ":table to 10 step 2/2 from 0", ":table Y1 Y0 from0 to10", ":table step -1 to (4+6"}) {
+        INFO("command: " << command);
+        CHECK(run(std::format("Y0=x\nY1=2x\n{}\n", command)).ends_with("\n" + same));
+    }
+    CHECK(contains(run("Y1=x\n:table from 2 to 0\n"), "  x  Y1\n  2  2\n  1  1\n  0  0\n"));
+    // The numbers of the range are expressions, with the same Ans, variables and functions.
+    CHECK(contains(run("Y1=x\n4->A\n:table from Y1(A) to Ans+1 step 2^-1\n"),
+                   "  x    Y1\n  4    4\n  4.5  4.5\n  5    5\n"));
+    CHECK(contains(run("Y1=sin(x)\n:mode deg\n:table from 0 to 90 step 30\n"),
+                   "  x   Y1\n   0  0\n  30  0.5\n  60  0.8660254038\n  90  1\n"));
+}
+
+TEST_CASE("REPL: the numbers of a table are in the display mode (step 16)") {
+    const std::string out =
+        run("Y1=sqrt(x)/100\n:mode fix 2\n:table from -0.005 to 1 step 0.335\n:mode sci\n"
+            ":table from 1 to 101 step 50\n:mode float\n:table from 0 to 1e-5 step 1e-5\n");
+    // FIX does not round the x, so that the rows can be told apart.
+    CHECK(contains(out,
+                   "  x       Y1\n  -0.005  ERROR\n   0.33   0.01\n   0.665  0.01\n   1      "
+                   "0.01\nY1, x = -0.005: "));
+    CHECK(contains(out, "  x       Y1\n  1e0     1.00e-2\n  5.1e1   7.14e-2\n  1.01e2  1.00e-1\n"));
+    CHECK(contains(out, "  x     Y1\n  0     0\n  1e-5  3.16227766e-5\n"));
+}
+
+TEST_CASE("REPL: a wide table is split, and the x come again (step 16)") {
+    // Y1 to Y5 with the same `text`, and a table with one row, x.
+    const auto table_of = [](std::string_view text, int x) {
+        std::string input;
+        for (const char digit : std::string_view("12345")) {
+            input += std::format("Y{}={}\n", digit, text);
+        }
+        const std::string out = run(input + std::format(":table from {0} to {0}\n", x));
+        return out.substr(out.find("\n  x ") + 1);
+    };
+    // The x and five columns of "-0.3333333333" are 2 + 3 + 5 * (2 + 13) = 80 wide: they fit.
+    const std::string fits = table_of("x/30", -10);
+    CHECK(fits.find('\n') < 80);
+    CHECK(count(fits, "\n") == 2);
+    const std::string row = fits.substr(fits.find('\n') + 1);
+    CHECK(row.size() == 80 + 1);  // with the line break
+    // With an x that is one wider, the last column comes below.
+    CHECK(table_of("x/300", -100)
+              .ends_with("\n  -100  -0.3333333333  -0.3333333333  -0.3333333333  -0.3333333333\n"
+                         "\n  x     Y5\n  -100  -0.3333333333\n"));
+}
+
+TEST_CASE("REPL: why a table has no value (step 16)") {
+    const std::string out =
+        run("Y1=1/x+ln(x)\nY2=Y1(x-1)\nY3=A*x\nY4=2Y4\n:table from -1 to 2\n:table Y3\n");
+    // One line for each reason: the first x, and how many more there are.
+    CHECK(contains(out,
+                   "   2  1.193147181  1\n"
+                   "Y1, x = -1: ln(x) needs x greater than 0\n"
+                   "Y1, x = 0: Division by zero\n"
+                   "Y2, x = -1 and 1 more: ln(x) needs x greater than 0\n"
+                   "Y2, x = 1: Division by zero\n"
+                   // A mistake in a function is shown like in a line, and the other functions
+                   // have their columns all the same.
+                   "Error: Unknown name 'A', in Y3 with x = -1\n  Y3 = A*x\n       ^\n"
+                   "Error: Circular reference: Y4 uses itself, in Y4 with x = -1\n  Y4 = 2Y4\n"
+                   "        ^^\nError: "));
+    CHECK(out.ends_with("Error: Unknown name 'A', in Y3 with x = 0\n  Y3 = A*x\n       ^\n"));
+
+    // Too much to calculate: there is no place to mark.
+    std::string input = "Y1=x\n";
+    for (const auto& [name, other] : {std::pair{"Y2", "Y1"}, {"Y3", "Y2"}, {"Y4", "Y3"}}) {
+        input += std::string(name) + "=0";
+        for (int i = 0; i < 99; ++i) input += std::format("+{}", other);
+        input += '\n';
+    }
+    CHECK(contains(run(input + ":table Y4 Y1 to 1\n"),
+                   "  x  Y1\n  0  0\n  1  1\nError: Too much to calculate: functions are used more "
+                   "than 10000 times, in Y4\n"));
+    CHECK(run(input + ":table Y3\n")
+              .ends_with("Error: Too much to calculate: the table uses functions more than 100000 "
+                         "times (make it shorter)\n"));
+}
+
+TEST_CASE("REPL: mistakes in a :table command (step 16)") {
+    struct Case {
+        std::string_view command;
+        std::string_view message;
+        std::string_view mark;  // the line under the command
+    };
+    const std::string_view example = "(write it as in :table Y1 Y2 from -2 to 2 step 0.5)";
+    const std::vector<Case> cases = {
+        {":table Y2", "Y2 is not defined (define it first, as in Y2=x^2)", "       ^^"},
+        {":table Y12", "Unknown function 'Y12' (the functions are Y1 to Y9 and Y0)", "       ^^^"},
+        {":table x^2 from 0", "Unexpected 'x^2'", "       ^^^"},
+        {":table -2 2 0.5", "Unexpected '-2'", "       ^^"},
+        {":table Y1(x)", "Unexpected 'Y1(x)'", "       ^^^^^"},
+        {":table Y1 From 0", "Unexpected 'From'", "          ^^^^"},
+        {":table Y1 total 0", "Unexpected 'total'", "          ^^^^^"},
+        {":table Y1 from", "Missing a number after 'from'", "              ^"},
+        {":table Y1 from to 5", "Missing a number after 'from'", "              ^"},
+        {":table from 1 from 2", "'from' is given twice", "              ^^^^"},
+        {":table Y1 to 5 step 1/0", "Division by zero", "                      ^"},
+        {":table Y1 to (2+", "Missing a number before ')'", "                ^"},
+        // Without the ')' that calc adds: the mark stays inside the number.
+        {":table from 1/(1-1 to 5", "Division by zero", "              ^^^^"},
+        {":table Y1 to B", "Unknown name 'B'", "             ^"},
+        {":table Y1 to 2->A", "A number of the range cannot be stored", "             ^^^^"},
+        {":table Y1 to 1/3>Frac", "A number of the range cannot be stored",
+         "             ^^^^^^^^"},
+        {":table Y1 to 9 step 1-1", "The step cannot be 0", "          ^^^^^^^^^^^^^"},
+        {":table Y1 to 1000", "Too many rows: a table has at most 1000", "          ^^^^^^^"},
+    };
+    for (const Case& c : cases) {
+        const std::string out = run(std::format("Y1=x\n{}\n", c.command));
+        INFO("command: " << c.command << "\noutput: " << out);
+        CHECK(contains(out, std::format("Error: {}", c.message)));
+        CHECK(out.ends_with(std::format("\n  {}\n  {}\n", c.command, c.mark)));
+        if (c.message.starts_with("Unexpected")) CHECK(contains(out, example));
+    }
+    // A mistake in a function that the range uses is marked in that function.
+    CHECK(contains(run("Y1=1/x\n:table to Y1(0)\n"),
+                   "Error: Division by zero, in Y1 with x = 0\n  Y1 = 1/x\n         ^\n"));
+    CHECK(contains(run(":tables\n"), "Error: Unknown command ':tables'"));
+}
+
+TEST_CASE("REPL: a table is not a calculation (step 16)") {
+    const TempDir dir;
+    const std::filesystem::path file = dir.path() / "session.txt";
+    run("Y1=x\n5->x\n7\n", file);
+    const std::string before = calc::testing::read_file(file);
+    const std::string out = run(":table to 3\n:history\nAns\nx\n", file);
+    CHECK(contains(out, "  3  3\n  1. 5->x = 5\n  2. 7 = 7\n= 7\n= 5\n"));
+    run(":table to 3\n", file);
+    CHECK(contains(calc::testing::read_file(file), "end 6"));  // only Ans and x were added
+    CHECK(contains(before, "end 4"));
+    CHECK(contains(run(":help\n"), ":table"));
+}
+
 TEST_CASE("REPL: functions that are not saved are reported at the end (step 15)") {
     const TempDir dir;
     const std::filesystem::path file = dir.path() / "session.txt";

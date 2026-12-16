@@ -1,0 +1,80 @@
+U16.4: tables in calc and on a TI-84 Plus CE (Step 16)
+
+Date:      2026-12-16
+Done by:   Claude Code (an AI), not by a person. It ran a script in the Claude desktop app's
+           browser that clicked the page's own on-screen calculator keys, and copied the
+           calculator's screen. The numbers below were then read from the pictures, and a script
+           compared each one with calc's.
+TI-84:     the TIHub online emulator, https://tihub.org/calc_classic: "TI-84 Plus CE", the
+           same one as for U14.1 and U15.4. Not a real calculator: whether the emulator behaves
+           exactly like one was not checked. CLASSIC, NORMAL, FLOAT, AUTO, REAL and RADIAN (the
+           top line of every screen says so); Indpnt and Depend on Auto.
+calc:      commit 08e2b32 plus the tables of step 16, which the commit that adds this file
+           contains. calc's columns are copied by a script from
+           tests/transcripts/u16.4-ti84-table.txt, which ctest checks.
+Screens:   u16.4-2026-12-16.png in this folder: copies of the emulator's screen, in gray. The
+           labels above them were added by the script. The emulator was started twice. In the
+           first run Y₄=Y₄(X)+1 was there too; its last picture was cut off at the bottom. In the
+           second run Y₃ was X/3 at first and then √(X): the Y= screen was not copied again, but
+           the column shows it. √(X) was meant for Y₄: a key was lost.
+
+Same:      132 cells, 132 the same: the TI-84 shows at most 6 characters in a cell, and calc's
+           number rounds to the same digits, or both show ERROR. With the cursor on a cell, the
+           last line of the TI-84's screen shows the number in full: -0.16666666666667 for X=-.5
+           in Y₃.
+
+TblStart=-2, ΔTbl=0.5; Y₁=X²-2, Y₂=1/X, Y₃=X/3. In calc: :table from -2 step .5
+
+  TI-84                              calc
+  X     Y₁     Y₂      Y₃            x     Y1     Y2             Y3
+  -2    2      -0.5    -0.667        -2    2      -0.5           -0.6666666667
+  -1.5  0.25   -0.667  -0.5          -1.5  0.25   -0.6666666667  -0.5
+  -1    -1     -1      -0.333        -1    -1     -1             -0.3333333333
+  -0.5  -1.75  -2      -0.167        -0.5  -1.75  -2             -0.1666666667
+  0     -2     ERROR   0             0     -2     ERROR          0
+  0.5   -1.75  2       0.1667        0.5   -1.75  2              0.1666666667
+  1     -1     1       0.3333        1     -1     1              0.3333333333
+  1.5   0.25   0.6667  0.5           1.5   0.25   0.6666666667   0.5
+  2     2      0.5     0.6667        2     2      0.5            0.6666666667
+  2.5   4.25   0.4     0.8333        2.5   4.25   0.4            0.8333333333
+  3     7      0.3333  1             3     7      0.3333333333   1
+
+TblStart=-0.3, ΔTbl=0.1; Y₁=X²-2, Y₂=1/X, Y₃=√(X). In calc: :table from -.3 step .1
+
+  TI-84                              calc
+  X     Y₁     Y₂      Y₃            x     Y1     Y2             Y3
+  -0.3  -1.91  -3.333  ERROR         -0.3  -1.91  -3.333333333   ERROR
+  -0.2  -1.96  -5      ERROR         -0.2  -1.96  -5             ERROR
+  -0.1  -1.99  -10     ERROR         -0.1  -1.99  -10            ERROR
+  0     -2     ERROR   0             0     -2     ERROR          0
+  0.1   -1.99  10      0.3162        0.1   -1.99  10             0.316227766
+  0.2   -1.96  5       0.4472        0.2   -1.96  5              0.4472135955
+  0.3   -1.91  3.3333  0.5477        0.3   -1.91  3.333333333    0.5477225575
+  0.4   -1.84  2.5     0.6325        0.4   -1.84  2.5            0.632455532
+  0.5   -1.75  2       0.7071        0.5   -1.75  2              0.7071067812
+  0.6   -1.64  1.6667  0.7746        0.6   -1.64  1.666666667    0.7745966692
+  0.7   -1.51  1.4286  0.8367        0.7   -1.51  1.428571429    0.8366600265
+
+TblStart=2, ΔTbl=-1; Y₁=X²-2, Y₂=1/X, Y₃=√(X). In calc: :table from 2 step -1
+
+  TI-84                              calc
+  X     Y₁     Y₂      Y₃            x     Y1     Y2             Y3
+  2     2      0.5     1.4142        2     2      0.5            1.414213562
+  1     -1     1       1             1     -1     1              1
+  0     -2     ERROR   0             0     -2     ERROR          0
+  -1    -1     -1      ERROR         -1    -1     -1             ERROR
+  -2    2      -0.5    ERROR         -2    2      -0.5           ERROR
+  -3    7      -0.333  ERROR         -3    7      -0.3333333333  ERROR
+  -4    14     -0.25   ERROR         -4    14     -0.25          ERROR
+  -5    23     -0.2    ERROR         -5    23     -0.2           ERROR
+  -6    34     -0.167  ERROR         -6    34     -0.1666666667  ERROR
+  -7    47     -0.143  ERROR         -7    47     -0.1428571429  ERROR
+  -8    62     -0.125  ERROR         -8    62     -0.125         ERROR
+
+Other things that were seen
+
+  ΔTbl=0                      ERROR: DOMAIN, right after ENTER on the TBLSET screen. calc: an
+                              error, too (:table step 0).
+  Y₄=Y₄(X)+1 is there, too    TABLE shows ERROR: ILLEGAL NEST and no table. calc shows the other
+                              functions, and the error below the table. DIFFERENT, on purpose.
+  TBLSET, not changed yet     ΔTbl=1; the cursor covers TblStart. TABLE shows 11 rows at once.

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <optional>
 #include <string_view>
 
@@ -29,6 +30,13 @@ struct Context {
 // function it is (Error::in_function). A function that uses itself is an error, and so is a
 // calculation that uses functions too often (kMaxFunctionCalls), so this always ends soon.
 Result<double> evaluate(const Node& node, const Context& context);
+
+// The value of the function `digit` ('1' for Y1) for this `x`, the same as for Y1(2) in a line.
+// For tables and graphs, which use a function with many numbers. An error in the text of a
+// function says in which one (Error::in_function); the span of any other error means nothing,
+// because there is no line. Adds to `function_calls` how many functions this used.
+Result<double> evaluate_function(char digit, double x, const Context& context,
+                                 std::size_t& function_calls);
 
 // What one line gave: its value, the variable to store it in if "->" and a variable come
 // after the expression (S8), and whether the line ends with >Frac (step 11).

@@ -19,6 +19,7 @@
 #include "calc/expr/utf8.hpp"
 #include "line_editor.hpp"
 #include "session_path.hpp"
+#include "table_command.hpp"
 
 namespace calc::cli {
 namespace {
@@ -75,6 +76,9 @@ constexpr std::string_view kHelp =
     "  :history  list the calculations, oldest first\n"
     "  :vars     list the variables and their values\n"
     "  :funcs    list the functions Y1 to Y9 and Y0\n"
+    "  :table    show their values for many x, like TABLE on a TI-84, as in :table Y1\n"
+    "            Y2 from -2 to 2 step 0.5. Any part can be left out: :table alone has\n"
+    "            all functions, and x = 0, 1, 2 and so on to 10.\n"
     "  :mode     show the modes and how to change them: the angle unit (rad, deg),\n"
     "            how results are written (normal, sci, eng) and their decimals\n"
     "            (float, fix 0 to fix 9), as in :mode sci. Changes are saved.\n"
@@ -175,27 +179,6 @@ std::string display_mode_name(expr::DisplayMode mode) {
 std::string display_mode_line(expr::DisplayMode mode) {
     return std::format("Display mode: {} (12345.678 is shown as {}).\n", display_mode_name(mode),
                        expr::format_for_display(12345.678, mode));
-}
-
-// An error in `input`, with a mark under the place it is about. If the mistake is not in the
-// input itself but in a function that it uses (N18), the message says in which one and for
-// which x, and the mark is under the place in the definition of that function.
-void print_error(std::ostream& out, std::string_view input, const expr::Error& error,
-                 const session::Session& session) {
-    if (!error.in_function) {
-        out << "Error: " << error.message << '\n' << error_marker(input, error.span);
-        return;
-    }
-    const auto& [digit, x] = *error.in_function;
-    // x in the notation in use, but never rounded by FIX: an x of 0.004 that is shown as 0.00
-    // would not explain the error.
-    const expr::DisplayMode mode{.notation = session.display_mode().notation};
-    const expr::Function& function = session.functions().at(digit);
-    const std::string definition = expr::definition_text(digit, function);
-    const std::size_t text_begin = definition.size() - function.text.size();
-    out << std::format("Error: {}, in {} with x = {}\n", error.message, expr::function_name(digit),
-                       expr::format_for_display(x, mode))
-        << error_marker(definition, {text_begin + error.span.begin, text_begin + error.span.end});
 }
 
 // Printed once at the start: whether this program can save, and what was in the file.
@@ -323,7 +306,7 @@ void print_variables(std::ostream& out, const session::Session& session) {
 // :funcs lists the functions that are defined (R12), Y1 to Y9, then Y0.
 void print_functions(std::ostream& out, const session::Session& session) {
     if (session.functions().empty()) {
-        out << "No functions yet. Define one with =, as in Y1=x^2-2.\n";
+        out << kNoFunctions;
         return;
     }
     for (const auto& [digit, function] : session.functions()) {
@@ -501,6 +484,8 @@ bool run_command(std::ostream& out, session::Session& session, std::string_view 
         print_variables(out, session);
     } else if (command == ":funcs") {
         print_functions(out, session);
+    } else if (name == ":table") {
+        table_command(out, session, command);
     } else if (command == ":recover" || command == ":reset") {
         recover_or_reset(out, session, command, home);
     } else {
@@ -555,6 +540,25 @@ std::string error_marker(std::string_view input, expr::Span span) {
     }
     marks.append(static_cast<std::size_t>(std::max(width, 1)), '^');
     return std::format("  {}\n{}\n", input, marks);
+}
+
+void print_error(std::ostream& out, std::string_view input, const expr::Error& error,
+                 const session::Session& session) {
+    if (!error.in_function) {
+        out << "Error: " << error.message << '\n' << error_marker(input, error.span);
+        return;
+    }
+    const auto& [digit, x] = *error.in_function;
+    const expr::Function& function = session.functions().at(digit);
+    const std::string definition = expr::definition_text(digit, function);
+    const std::size_t text_begin = definition.size() - function.text.size();
+    out << std::format("Error: {}, in {} with x = {}\n", error.message, expr::function_name(digit),
+                       x_text(x, session))
+        << error_marker(definition, {text_begin + error.span.begin, text_begin + error.span.end});
+}
+
+std::string x_text(double x, const session::Session& session) {
+    return expr::format_for_display(x, {.notation = session.display_mode().notation});
 }
 
 int run_repl(std::istream& in, std::ostream& out, session::Session& session,

@@ -1,0 +1,94 @@
+# U16.1: a table of function values, like TABLE on a TI-84. The first column is x, and the points
+# of the numbers are under each other. Every part of the command can be left out: :table alone
+# has all functions, and x = 0, 1, 2 and so on to 10. The numbers of the range can be
+# expressions, such as pi/6. A table can go down, from 2 to -2. The display mode changes the
+# values, but FIX does not round x. A table is not a calculation: the history does not have it,
+# and Ans stays the same.
+$ calc
+Calculator. Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in '~/.local/share/calc/session.txt'.
+> Y1=x^2-2
+Y1 = x^2-2
+> :table Y1 from -2 to 2 step 0.5
+  x     Y1
+  -2     2
+  -1.5   0.25
+  -1    -1
+  -0.5  -1.75
+   0    -2
+   0.5  -1.75
+   1    -1
+   1.5   0.25
+   2     2
+> Y2=2Y1
+Y2 = 2Y1
+> 3+4
+= 7
+> :table Y1 Y2 from 2 to -2
+  x   Y1  Y2
+   2   2   4
+   1  -1  -2
+   0  -2  -4
+  -1  -1  -2
+  -2   2   4
+> :table
+  x   Y1  Y2
+   0  -2   -4
+   1  -1   -2
+   2   2    4
+   3   7   14
+   4  14   28
+   5  23   46
+   6  34   68
+   7  47   94
+   8  62  124
+   9  79  158
+  10  98  196
+> Y3=sin(x)
+Y3 = sin(x)
+> Y4=cos(x)
+Y4 = cos(x)
+> :table Y3 Y4 from 0 to 2pi step pi/6
+  x             Y3             Y4
+  0              0              1
+  0.5235987756   0.5            0.8660254038
+  1.047197551    0.8660254038   0.5
+  1.570796327    1              0
+  2.094395102    0.8660254038  -0.5
+  2.617993878    0.5           -0.8660254038
+  3.141592654    0             -1
+  3.665191429   -0.5           -0.8660254038
+  4.188790205   -0.8660254038  -0.5
+  4.71238898    -1              0
+  5.235987756   -0.8660254038   0.5
+  5.759586532   -0.5            0.8660254038
+  6.283185307    0              1
+> :mode fix 3
+Display mode: NORMAL FIX 3 (12345.678 is shown as 12345.678).
+> :table Y3 y4 from 0 to 0.2 step 0.05
+  x     Y3     Y4
+  0     0.000  1.000
+  0.05  0.050  0.999
+  0.1   0.100  0.995
+  0.15  0.149  0.989
+  0.2   0.199  0.980
+> :mode float
+Display mode: NORMAL FLOAT (12345.678 is shown as 12345.678).
+> :table Y1 step 100
+  x     Y1
+     0      -2
+   100    9998
+   200   39998
+   300   89998
+   400  159998
+   500  249998
+   600  359998
+   700  489998
+   800  639998
+   900  809998
+  1000  999998
+> Ans
+= 7
+> :history
+  1. 3+4 = 7
+  2. Ans = 7

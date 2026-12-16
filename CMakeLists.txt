@@ -31,6 +31,7 @@ function(calc_enable_warnings target)
 endfunction()
 
 add_subdirectory(libs/expr)
+add_subdirectory(libs/graph)
 add_subdirectory(libs/session)
 add_subdirectory(apps/cli)
 

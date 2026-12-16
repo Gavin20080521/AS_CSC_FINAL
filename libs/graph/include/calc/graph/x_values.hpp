@@ -1,0 +1,36 @@
+#pragma once
+
+#include <cstddef>
+#include <expected>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace calc::graph {
+
+// Limits from docs/01-requirements.md, section 3.6.
+inline constexpr std::size_t kMaxRows = 1000;
+
+// The rows of a table that does not say where it ends: as many as a TI-84 Plus CE shows.
+inline constexpr std::size_t kDefaultRows = 11;
+
+// The x of each row of a table: `from`, then `step` further each time, as far as `to`.
+struct Range {
+    double from = 0;
+    std::optional<double> to{};  // empty: kDefaultRows rows
+    double step = 1;
+};
+
+// The x values of `range`, at most kMaxRows, or why there are none: a step of 0, too many rows.
+// With `to`, the rows go from `from` towards `to`, up or down, whatever the sign of `step`.
+//
+// They are the numbers that a person expects (rule T2 in docs/01-requirements.md, section 3.9).
+// from + i * step in doubles often is not: from -0.3 in steps of 0.1, the fourth x would be
+// 5.6e-17 and not 0, and 1/x there 1.8e16 instead of an error. So if `from` and `step` are
+// decimals with at most 15 digits, each x is the double nearest to the exact decimal; if they are
+// fractions such as 1/3, the double nearest to the exact fraction; and if they are fractions of
+// pi such as pi/6, the exact fraction times pi, so that sin(x) is 0 where it should be. Only for
+// other numbers, such as a step of sqrt(2), is x from + i * step.
+std::expected<std::vector<double>, std::string> x_values(const Range& range);
+
+}  // namespace calc::graph

@@ -4,8 +4,8 @@ A command-line calculator written in C++23. It started as an AS Computer Science
 project in November 2026; the goal now is simply a good calculator, built in stages toward a
 TI-84-style graphing calculator (see `docs/03-roadmap.md`).
 
-**What it does now** (2026-12-15): stage 1, a scientific calculator for the terminal, and the
-first part of stage 3, functions.
+**What it does now** (2026-12-16): stage 1, a scientific calculator for the terminal, and the
+first parts of stage 3, functions and tables.
 
 - Arithmetic, powers, parentheses and numbers such as `2.5e-3`, worked out in the order that
   mathematics uses: `2^3^2` is 512 and `-2^2` is -4.
@@ -13,7 +13,7 @@ first part of stage 3, functions.
   inverses in radians or degrees, and the constants `pi` and `e`.
 - `Ans`, the last result, and variables: `5->A` stores 5 in `A`.
 - Functions of x, as on a TI-84's Y= screen: after `Y1=x^2-2`, `Y1(3)` is 7, and one function
-  can use another.
+  can use another. `:table` shows their values for many x.
 - Results as decimals, in scientific or engineering notation, with a fixed number of
   decimals, or as fractions: `0.75>Frac` shows `3/4`.
 - Typing as on a TI-84: `2pi` and `2(3+4)` multiply, a `)` missing at the end is added, and a
@@ -26,8 +26,8 @@ first part of stage 3, functions.
 `:help` in the program lists all of this. The results have been compared with a TI-84 Plus CE
 emulator ([the comparison](docs/tests.md#comparison-with-a-ti-84-u141); the differences are
 [below](#differences-from-a-ti-84)). One part of stage 1 is still to do: a trial by someone
-who has never used the program. Tables and graphs of functions, the rest of stage 3, come
-next; complex numbers (stage 2) come later (`docs/05-development-plan.md`).
+who has never used the program. Graphs of functions, the rest of stage 3, come next; complex
+numbers (stage 2) come later (`docs/05-development-plan.md`).
 
 ## Requirements
 
@@ -68,9 +68,9 @@ The first three commands can also run as one: `cmake --workflow --preset debug`.
 `cmake --workflow --preset asan` does the same with AddressSanitizer and UBSan.
 
 Type an expression and press Enter. `:history` lists the saved calculations, `:vars` the
-variables and `:funcs` the functions, `:mode` shows the angle and display modes (`:mode deg`,
-`:mode sci`, `:mode fix 2` and the like change them), `:help` lists the commands and keys, and
-`:quit` (or Ctrl-D on an empty line) exits.
+variables and `:funcs` the functions, `:table` shows the functions' values for many x, `:mode`
+shows the angle and display modes (`:mode deg`, `:mode sci`, `:mode fix 2` and the like change
+them), `:help` lists the commands and keys, and `:quit` (or Ctrl-D on an empty line) exits.
 
 In a terminal, the line can be changed before you press Enter:
 
@@ -288,6 +288,27 @@ in the terminal, add `--session calc-session.txt`, as F5 does.
   is `x`. A definition is not a calculation, so `Ans` and `:history` stay as they were. An
   error inside a function says in which one and for which x; a function that uses itself,
   such as `Y4=Y4(x)+1`, is an error when it is used.
+- Tables of function values, like a TI-84's TABLE screen: `:table Y1 Y2 from -2 to 2 step 0.5`.
+  Any part can be left out: without names it has all functions, without `from` it starts at 0,
+  without `step` it goes in steps of 1, and without `to` it has 11 rows. The numbers can be
+  expressions, as in `from 0 to 2pi step pi/6`, and `from 2 to -2` goes down. With
+  `Y1=x^2-2` and `Y2=1/x`:
+
+  ```text
+  > :table Y1 Y2 from -1 to 1 step 0.5
+    x     Y1     Y2
+    -1    -1     -1
+    -0.5  -1.75  -2
+     0    -2     ERROR
+     0.5  -1.75   2
+     1    -1      1
+  Y2, x = 0: Division by zero
+  ```
+
+  A cell with no value shows `ERROR` and does not matter to the others. The x are the decimals
+  that you expect: in steps of 0.1 from -0.3, the fourth x is exactly 0. The values are in the
+  display mode, so `:mode fix 3` makes a table narrower; x is not rounded. A table wider than
+  80 columns is split. It is not a calculation, so `Ans` and `:history` stay as they were.
 - Display modes, as on a TI-84's MODE screen: `:mode sci` shows results in scientific
   notation (`12345.678` as `1.2345678e4`), `:mode eng` in engineering notation, with an
   exponent that is a multiple of 3 (`12.345678e3`), and `:mode normal` the usual way again.
@@ -344,9 +365,10 @@ first, and an input that is probably a mistake is an error instead of a number.
 | `10^100` | `1e100`; numbers go up to about 1.8e308 | an error; they go up to about 1ᴇ100 |
 | `Y1` alone on a line | an error that shows the definition and says to write `Y1(2)` | its value for the number stored last in X |
 
-The [whole comparison](docs/tests.md#comparison-with-a-ti-84-u141) has 116 entries, and 17
-more [for functions](docs/tests.md#functions-on-a-ti-84-u154). Both say how they were done: on
-an emulator, not a real calculator.
+The [whole comparison](docs/tests.md#comparison-with-a-ti-84-u141) has 116 entries, with 17
+more [for functions](docs/tests.md#functions-on-a-ti-84-u154) and three
+[tables](docs/tests.md#tables-on-a-ti-84-u164). They say how they were done: on an emulator, not
+a real calculator.
 
 ## Limits
 
@@ -359,6 +381,7 @@ an emulator, not a real calculator.
   use inside other functions, and functions inside each other can have at most 1000 levels of
   operators and calls together. Without these limits, a short line could run for years, or
   crash.
+- At most 1000 rows in a table, and 100000 uses of functions in all of its cells.
 - At most 100 calculations in the history; the oldest is dropped. A session file larger than
   1 MiB is treated as damaged.
 - Up and Down reach at most 1000 earlier lines. They are kept in memory only, not saved.
@@ -396,10 +419,13 @@ an emulator, not a real calculator.
 libs/expr/     lexer, parser, syntax tree, evaluator, built-in functions and constants,
                Ans, variables and the user's functions as the evaluator sees them, number
                formatting (library calc_expr)
+libs/graph/    functions at many x: the x values and the cells of a table (library
+               calc_graph)
 libs/session/  history, variables, functions, session file, file lock, damaged-file recovery
                (library calc_session)
-apps/cli/      the read-evaluate-print loop, line editing in a terminal and the default
-               session file's location (library calc_repl), and the calc program
+apps/cli/      the read-evaluate-print loop, the :table command, line editing in a terminal
+               and the default session file's location (library calc_repl), and the calc
+               program
 tests/         Catch2 unit tests; transcript tests (tests/transcripts/) and programs that
                run the real calc
 docs/          planning notes, test record, small experiments

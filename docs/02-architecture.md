@@ -1,9 +1,10 @@
 # 02 · 软件架构与技术选型
 
-> 状态：v0.23 · 2026-12-15
+> 状态：v0.24 · 2026-12-16
 > 标签（[已验证] / [公认] / [待核实] / [估计]）和阶段名（首个闭环、阶段 1–8）的含义见 [01 文档 §0](01-requirements.md#0-信息可信度标注)。
 >
 > **修订记录**
+> - 2026-12-16 v0.24：加入数值表（05 文档第 16 步）。§2 新增库 `calc_graph`（`libs/graph`），写上表格怎样分成三块、`evaluate_function()` 和 `Session::context()`；新增 D24“数值表的 x 按准确的小数和分数算”；§6 的目录、§8 相应更新。
 > - 2026-12-15 v0.23：加入自变量 `x` 和函数 Y1–Y9、Y0（05 文档第 15 步）。
 >   - §2：`calc_expr` 新增 `functions.hpp`（函数、函数表 `Functions`、哪一行是定义）；函数表和变量一样放进 `Context`，由 `Session` 保存；定义和删除由 REPL 分派，不经过 `Session::calculate()`。
 >   - D3 加入错误种类 `Circular` 和 `Error::in_function`（错误在哪个函数里）；D4 写上 `Function` 记号、定义行和函数算式的解析；D5 加入节点种类 `Argument` 和 `FunctionCall`；D14 加入 `func` 行；新增 D23“函数：定义时解析一次，名字和循环引用到用的时候才检查”；§8 写上算式层数的上限和函数表。
@@ -60,6 +61,7 @@
                                        evaluate, print
                      |
  libs/session   calc_session        <- history in memory, save file, recovery
+ libs/graph     calc_graph          <- functions at many x: tables (step 16)
                      |
  libs/expr      calc_expr           <- lexer, parser, AST, evaluator, built-in functions,
                                        number text
@@ -69,7 +71,8 @@
 |---|---|---|---|
 | `calc_expr` | `libs/expr` | 词法分析、Pratt 解析、AST、求值；内置的函数和常数（`builtins.hpp`：名字、参数个数、常数的值，第 6 步加入）；三角函数和角度模式 `AngleMode`（`trig.hpp`，第 7 步加入）；计算环境 `Context`（`evaluator.hpp`）和一行以运算符开头时补上 `Ans` 的规则（`ans.hpp`），第 8 步加入；变量表 `Variables` 和哪些名字能当变量（`variables.hpp`，第 9 步加入）；函数 Y1–Y9、Y0：函数表 `Functions`、哪一行是定义、哪些名字还没有定义（`functions.hpp`，第 15 步加入）；数字与文本的互相转换：存档格式（`number.hpp`），按显示模式 `DisplayMode` 给人看的格式（`display.hpp`，第 10 步加入），以及 `>Frac` 显示的分数（`fraction.hpp`，第 11 步加入）；缺少的 `)` 补在哪里（`parentheses.hpp`，第 13 步加入）；一个一个地读 UTF-8 字符（`utf8.hpp`，第 13 步从 `apps/cli` 的行编辑移过来，词法分析也要用）；各项限制的常量 | 只有标准库 |
 | `calc_session` | `libs/session` | `Session`：提交一行输入 → 按需补上 `Ans` 和缺少的 `)` → 求值 → 按需存进变量 → 记入历史 → 自动保存；保存当前的角度模式、显示模式、变量和函数；`Ans` 取自历史记录最新的一条；读取存档并严格检查；存档损坏时的 `:recover` / `:reset`；`FileLock`：保证一份存档同时只有一个程序写入（D15） | `calc_expr` |
-| `calc_repl` | `apps/cli` | 读取一行（长度受限）、分派 `:` 命令和定义函数的行（`Y1=…`）、打印结果或错误（带位置标记，错在函数里时标在函数的定义上）；默认存档的位置，提示里把主目录写成 `~`（D16）；在终端里的行编辑（D17）：`line_editor` 只把按键的字节变成这一行和要送给终端的字节（空行上打运算符、打出 `->`、打 `>` 或打 `×` 这类符号时先插入 `Ans`），不读写终端，`terminal` 读写终端（只支持 POSIX） | `calc_session` |
+| `calc_graph` | `libs/graph` | 函数在许多个 x 上的值（第 16 步加入）：`x_values()` 从起点、终点和步长得出每一行的 x（D24），`make_table()` 算出每一格。只做计算，不读命令、不打印 | `calc_expr` |
+| `calc_repl` | `apps/cli` | 读取一行（长度受限）、分派 `:` 命令和定义函数的行（`Y1=…`）、`:table` 的解析和打印（`table_command`，第 16 步加入）、打印结果或错误（带位置标记，错在函数里时标在函数的定义上）；默认存档的位置，提示里把主目录写成 `~`（D16）；在终端里的行编辑（D17）：`line_editor` 只把按键的字节变成这一行和要送给终端的字节（空行上打运算符、打出 `->`、打 `>` 或打 `×` 这类符号时先插入 `Ans`），不读写终端，`terminal` 读写终端（只支持 POSIX） | `calc_session`、`calc_graph` |
 | `calc` | `apps/cli` | 可执行文件：解析 `--session` 等命令行参数；没有 `--session` 时找出默认存档、创建它的文件夹（D16）；然后运行 REPL，标准输入和输出都是终端时带行编辑（D17） | `calc_repl` |
 
 为什么把 REPL 做成库：测试可以把字符串流交给它，像用户一样输入、检查输出，而不必启动真实的程序。真实的程序另由一个 CTest 脚本启动和检查。
@@ -98,7 +101,12 @@
 - 错误在函数里面时，`Error::in_function` 说明是哪个函数、x 是多少，位置是那个函数的算式里的位置。REPL 就显示那个函数的定义和标记，不显示输入的这一行。
 - 设计和没有采用的做法见 D23。
 
-数值表和 SVG 输出放在哪个模块，到 05 文档第 16、17 步再定。
+数值表 `:table`（第 16 步，01 文档 §3.9）分成三块：
+- `calc_expr` 的 `evaluate_function('1', x, context, …)` 给出一个函数在一个 x 上的值，和一行里的 `Y1(2)` 走的是同一段代码，所以错误、上限也一样。
+- `calc_graph` 只做计算：先得出全部 x，再一格一格地算。一格的结果是 `Result<double>`，出错的格子里就是那个 `Error`；和 x 无关的错误（没有定义的名字、循环引用、超过上限）记在整列上。它还数整张表一共用了多少次函数（01 文档 §3.6）。
+- `calc_repl` 的 `table_command` 读命令、把数字排整齐打印出来。
+
+计算用的 `Context` 由 `Session::context()` 给出，`Session::calculate()` 用的也是它，所以表格和普通的一行总是用同样的角度模式、`Ans`、变量和函数。表格不是计算，不经过 `calculate()`，`Ans` 和历史自然不变。第 17 步的图像也放在 `calc_graph`，用同一个 `evaluate_function()`：某一点出错只影响这一点。
 
 ## 3. 以后的分层设想
 
@@ -429,6 +437,20 @@ history and save file: unchanged; the next line is read normally
   - 只存文字，用的时候才解析：写错的定义要到用的时候才报错。
 - **代价**：同样的错误，在普通的一行里和在定义里说法不同。`sn(2)` 在一行里报“未定义的名字”，在定义里只能提醒 `s and n are not defined yet`，因为 `s` 和 `n` 以后可能会有值。
 
+### D24 数值表的 x 按准确的小数和分数算（已采纳，2026-12-16）
+
+- **问题**：05 文档原来的计划是“x = 起点 + 行号 × 步长”，比一次次累加准，但还不够。0.1 这样的小数在 `double` 里本来就有误差，所以从 −0.3 开始、步长 0.1，第 4 个 x 是 5.6e-17，不是 0：`1/x` 不报错，而是得到 1.8e16。步长 `pi/3` 时，它的舍入误差乘上行号，到 5π 那一行 `sin(x)` 就不再是 0。
+- **决定**：把 x 写成“(起点 + 行号 × 步长) ÷ 除数 × 单位”，括号里和除数都是整数。例如从 −0.35 开始、步长 0.1，是 (−35 + i × 10) ÷ 100；从 −π 开始、步长 π/6，是 (−6 + i) ÷ 6 × π。依次试三种：最多 15 位的小数、分数、π 的分数（后两种用 `>Frac` 的 `find_fraction()`，D19）；都不是时才直接算起点 + 行号 × 步长。
+- **理由**：
+  - `double` 能准确地表示 2⁵³（约 9.007 × 10¹⁵）以内的整数，所以括号里没有误差，不管行号多大；只有最后的除法舍入一次，而 IEEE 754 的除法总是给出最接近准确商的 `double` [公认]。所以 x 就是“打出这个小数”得到的那个 `double`。
+  - 单位是 π 时，商在 π 的倍数上是准确的整数或者一半，x 就是 `n*pi`、`n*pi/2`，正好是 01 文档 N15 当作 0 的那些数。
+- **检查**（2026-12-16，本机 [已验证]）：3 万张随机的表（168 万个 x）和 Python 的准确小数比较，全部相同；2 万张步长是分数的表（82 万个 x）也全部相同；步长是 π/1 到 π/360 的表里，3.2 万个应该让 `sin` 或 `cos` 是 0 的 x，全部得 0，而直接算起点 + 行号 × 步长有 2592 个不是 0。单元测试里有小一些的同样的检查。
+- **没有采用的**：
+  - 把很接近 0 的 x 当作 0：只修好了 0，`1/(x-0.3)` 在 x = 0.3 那一行还是 1.8e16。
+  - 把 x 舍入到 15 位：π/6 的倍数会离开 `double` 里的 π，`sin(x)` 又不是 0 了。
+  - 整个计算器改用十进制数，像 TI-84 那样：改动太大，而且 `sin`、`ln` 照样有误差（D2）。
+- **代价**：步长是 √2 这类数时，x 仍然有误差。碰巧接近一个分数的数也会当作那个分数，但最多差 10⁻¹⁴（相对），显示的 10 位里看不出来。
+
 ## 6. 目录结构（首个闭环完成后）
 
 ```
@@ -441,6 +463,7 @@ AS_CSC_FINAL/
 │   │   ├── CMakeLists.txt
 │   │   ├── include/calc/expr/ public headers
 │   │   └── src/               implementation
+│   ├── graph/                 calc_graph (same layout)
 │   └── session/               calc_session (same layout)
 ├── apps/cli/                  calc_repl (library) + calc (executable)
 ├── tests/                     Catch2 tests; transcript tests (transcripts/) and programs that run the real calc
@@ -449,7 +472,7 @@ AS_CSC_FINAL/
 └── main.cpp                   the old one-step calculator, kept for reference only
 ```
 
-以后需要的目录（比如阶段 3 的绘图模块）到用的时候再建。
+以后需要的目录（比如图形界面）到用的时候再建。
 
 ## 7. 接口
 

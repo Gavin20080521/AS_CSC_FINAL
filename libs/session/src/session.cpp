@@ -177,12 +177,15 @@ Session Session::open(std::filesystem::path path) {
     return session;
 }
 
+expr::Context Session::context() const {
+    return expr::Context{
+        .angle_mode = angle_mode_, .ans = ans(), .variables = variables_, .functions = functions_};
+}
+
 Calculation Session::calculate(std::string_view line) {
     // S7 and S4, as on a TI-84: "*2" is calculated as "Ans*2", and "2*(3+4" as "2*(3+4)".
     const std::string input = expr::close_parentheses(expr::with_ans(line));
-    const expr::Context context{
-        .angle_mode = angle_mode_, .ans = ans(), .variables = variables_, .functions = functions_};
-    const expr::Result<expr::LineValue> result = expr::evaluate_line(input, context);
+    const expr::Result<expr::LineValue> result = expr::evaluate_line(input, context());
     if (!result) {  // an error changes nothing: no variable, no history
         return Calculation{input, std::unexpected(result.error()), std::nullopt, false};
     }

@@ -10,6 +10,7 @@
 
 #include "calc/expr/display.hpp"
 #include "calc/expr/error.hpp"
+#include "calc/expr/evaluator.hpp"
 #include "calc/expr/functions.hpp"
 #include "calc/expr/trig.hpp"
 #include "calc/expr/variables.hpp"
@@ -60,6 +61,10 @@ class Session {
     // "*2" (dropping the oldest entry beyond kMaxHistory), and saves if saving() is true. An
     // error changes nothing.
     Calculation calculate(std::string_view line);
+
+    // What calculate() calculates with: the angle mode, Ans, the variables and the functions as
+    // they are now. For a table, which is not a calculation but uses the same ones.
+    expr::Context context() const;
 
     // The value of Ans (R10): the result of the newest entry in history(), or 0 if the
     // history is empty. So after a restart it is the last result of the previous run; while

@@ -1,0 +1,82 @@
+# U16.4: calc's side of the comparison of tables with a TI-84 Plus CE in docs/tests.md (Step 16).
+# The same functions and ranges were used on a TI-84 Plus CE emulator; what it showed is in
+# docs/evidence/u16.4-2026-12-16.txt. When a result here changes, change the table in
+# docs/tests.md too.
+$ calc
+Calculator. Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in '~/.local/share/calc/session.txt'.
+> Y1=X^2-2
+Y1 = X^2-2
+> Y2=1/X
+Y2 = 1/X
+> Y3=X/3
+Y3 = X/3
+> :table from -2 step .5
+  x     Y1     Y2             Y3
+  -2     2     -0.5           -0.6666666667
+  -1.5   0.25  -0.6666666667  -0.5
+  -1    -1     -1             -0.3333333333
+  -0.5  -1.75  -2             -0.1666666667
+   0    -2     ERROR           0
+   0.5  -1.75   2              0.1666666667
+   1    -1      1              0.3333333333
+   1.5   0.25   0.6666666667   0.5
+   2     2      0.5            0.6666666667
+   2.5   4.25   0.4            0.8333333333
+   3     7      0.3333333333   1
+Y2, x = 0: Division by zero
+> Y3=sqrt(X)
+Y3 = sqrt(X)
+> :table from -.3 step .1
+  x     Y1     Y2             Y3
+  -0.3  -1.91   -3.333333333  ERROR
+  -0.2  -1.96   -5            ERROR
+  -0.1  -1.99  -10            ERROR
+   0    -2     ERROR          0
+   0.1  -1.99   10            0.316227766
+   0.2  -1.96    5            0.4472135955
+   0.3  -1.91    3.333333333  0.5477225575
+   0.4  -1.84    2.5          0.632455532
+   0.5  -1.75    2            0.7071067812
+   0.6  -1.64    1.666666667  0.7745966692
+   0.7  -1.51    1.428571429  0.8366600265
+Y2, x = 0: Division by zero
+Y3, x = -0.3 and 2 more: A negative number has no real square root
+> :table from 2 step -1
+  x   Y1  Y2             Y3
+   2   2   0.5           1.414213562
+   1  -1   1             1
+   0  -2  ERROR          0
+  -1  -1  -1             ERROR
+  -2   2  -0.5           ERROR
+  -3   7  -0.3333333333  ERROR
+  -4  14  -0.25          ERROR
+  -5  23  -0.2           ERROR
+  -6  34  -0.1666666667  ERROR
+  -7  47  -0.1428571429  ERROR
+  -8  62  -0.125         ERROR
+Y2, x = 0: Division by zero
+Y3, x = -1 and 7 more: A negative number has no real square root
+> :table step 0
+Error: The step cannot be 0
+  :table step 0
+         ^^^^^^
+> Y4=Y4(X)+1
+Y4 = Y4(X)+1
+> :table
+  x   Y1  Y2            Y3
+   0  -2  ERROR         0
+   1  -1  1             1
+   2   2  0.5           1.414213562
+   3   7  0.3333333333  1.732050808
+   4  14  0.25          2
+   5  23  0.2           2.236067977
+   6  34  0.1666666667  2.449489743
+   7  47  0.1428571429  2.645751311
+   8  62  0.125         2.828427125
+   9  79  0.1111111111  3
+  10  98  0.1           3.16227766
+Y2, x = 0: Division by zero
+Error: Circular reference: Y4 uses itself, in Y4 with x = 0
+  Y4 = Y4(X)+1
+       ^^^^^
