@@ -33,4 +33,9 @@ struct Range {
 // other numbers, such as a step of sqrt(2), is x from + i * step.
 std::expected<std::vector<double>, std::string> x_values(const Range& range);
 
+// `parts` + 1 values from `from` to `to`, all equally far apart, for a graph. Calculated in the
+// same way: from -10 to 10 in 600 parts, the one in the middle is exactly 0. `parts` is from 1
+// to 999, and the result is always finite.
+std::vector<double> x_values_between(double from, double to, int parts);
+
 }  // namespace calc::graph

@@ -17,6 +17,8 @@
 #include "calc/expr/parentheses.hpp"
 #include "calc/expr/trig.hpp"
 #include "calc/expr/utf8.hpp"
+#include "graph_command.hpp"
+#include "graph_page.hpp"
 #include "line_editor.hpp"
 #include "session_path.hpp"
 #include "table_command.hpp"
@@ -79,6 +81,11 @@ constexpr std::string_view kHelp =
     "  :table    show their values for many x, like TABLE on a TI-84, as in :table Y1\n"
     "            Y2 from -2 to 2 step 0.5. Any part can be left out: :table alone has\n"
     "            all functions, and x = 0, 1, 2 and so on to 10.\n"
+    "  :graph    draw functions and show them in the browser, as in :graph Y1 Y2;\n"
+    "            :graph alone draws all. :graph Y1 as my.svg also saves the picture.\n"
+    "  :window   show or change what graphs show, as in :window -5 5 -3 3: x from -5\n"
+    "            to 5 and y from -3 to 3. :window standard is -10 to 10. It is saved.\n"
+    "  :open     open the page with the last graph again\n"
     "  :mode     show the modes and how to change them: the angle unit (rad, deg),\n"
     "            how results are written (normal, sci, eng) and their decimals\n"
     "            (float, fix 0 to fix 9), as in :mode sci. Changes are saved.\n"
@@ -241,8 +248,8 @@ void print_session_status(std::ostream& out, const session::Session& session,
     }
 }
 
-// Printed at the end if some of this run's calculations, its functions or its modes are not in
-// the file.
+// Printed at the end if some of this run's calculations, its functions, its modes or its window
+// are not in the file.
 void print_unsaved(std::ostream& out, const session::Session& session, std::string_view home) {
     std::vector<std::string> parts;  // what is not saved, such as "the angle mode (DEG)"
     if (session.unsaved_count() > 0) {
@@ -261,6 +268,7 @@ void print_unsaved(std::ostream& out, const session::Session& session, std::stri
         parts.push_back(
             std::format("the display mode ({})", display_mode_name(session.display_mode())));
     }
+    if (session.window_unsaved()) parts.emplace_back("the window");
     if (parts.empty()) return;
     const std::string count = join_with_and(parts);
     const std::string file = display_path(session.path(), home);
@@ -469,7 +477,7 @@ void define_or_delete(std::ostream& out, session::Session& session, std::string_
 
 // Returns false when the loop should stop.
 bool run_command(std::ostream& out, session::Session& session, std::string_view command,
-                 std::string_view home) {
+                 GraphPage& page, std::string_view home) {
     if (command == ":quit" || command == ":q") return false;
     // The command name, and what follows it after spaces or tabs.
     const std::size_t name_end = command.find_first_of(" \t");
@@ -486,6 +494,12 @@ bool run_command(std::ostream& out, session::Session& session, std::string_view 
         print_functions(out, session);
     } else if (name == ":table") {
         table_command(out, session, command);
+    } else if (name == ":graph") {
+        graph_command(out, session, command, page, home);
+    } else if (name == ":window") {
+        window_command(out, session, command);
+    } else if (command == ":open") {
+        open_command(out, page, home);
     } else if (command == ":recover" || command == ":reset") {
         recover_or_reset(out, session, command, home);
     } else {
@@ -557,6 +571,13 @@ void print_error(std::ostream& out, std::string_view input, const expr::Error& e
         << error_marker(definition, {text_begin + error.span.begin, text_begin + error.span.end});
 }
 
+void print_function_error(std::ostream& out, char digit, const expr::Error& error,
+                          const session::Session& session) {
+    if (error.in_function) return print_error(out, {}, error, session);
+    // Too much to calculate: that is not about one place in a function.
+    out << std::format("Error: {}, in {}\n", error.message, expr::function_name(digit));
+}
+
 std::string x_text(double x, const session::Session& session) {
     return expr::format_for_display(x, {.notation = session.display_mode().notation});
 }
@@ -571,6 +592,7 @@ int run_repl(LineSource& lines, std::ostream& out, session::Session& session,
              const Options& options) {
     out << kBanner;
     print_session_status(out, session, options.home);
+    GraphPage page(options.graph_folder, options.open_file);
     bool at_end_of_input = false;
     while (true) {
         if (options.show_prompt) out << "> " << std::flush;
@@ -589,7 +611,7 @@ int run_repl(LineSource& lines, std::ostream& out, session::Session& session,
         const std::string_view text = trim(line->text);
         if (text.empty()) continue;
         if (text.front() == ':') {
-            if (!run_command(out, session, text, options.home)) break;
+            if (!run_command(out, session, text, page, options.home)) break;
             continue;
         }
         if (const auto definition = expr::find_definition(text)) {

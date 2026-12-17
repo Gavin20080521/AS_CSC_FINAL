@@ -29,9 +29,9 @@ expr::Result<Table> make_table(std::vector<double> x, std::string_view digits,
             if (function_calls > kMaxTableFunctionCalls) {
                 return expr::fail(
                     expr::ErrorKind::Limit,
-                    std::format("Too much to calculate: the table uses functions more than {} "
-                                "times (make it shorter)",
-                                kMaxTableFunctionCalls),
+                    std::format(
+                        "Too much to calculate: functions are used more than {} times in all",
+                        kMaxTableFunctionCalls),
                     {});
             }
             if (!cell && is_about_the_function(cell.error())) {

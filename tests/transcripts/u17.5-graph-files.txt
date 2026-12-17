@@ -1,0 +1,39 @@
+# U17.5: with "as" and a name, :graph also saves the picture as a file of its own. ".svg" is added
+# if it is missing. calc replaces a picture that it drew, but never any other file.
+$ echo 'my own file' > notes.svg
+$ calc
+Calculator. Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in '~/.local/share/calc/session.txt'.
+> Y1=x^2-2
+Y1 = x^2-2
+> Y2=x
+Y2 = x
+> :graph Y1 as parabola
+Graph of Y1: x from -10 to 10, y from -10 to 10
+Saved as parabola.svg
+> :graph as parabola.svg
+Graph of Y1 and Y2: x from -10 to 10, y from -10 to 10
+Saved as parabola.svg
+> :graph Y1 as "my graph.svg"
+Graph of Y1: x from -10 to 10, y from -10 to 10
+Saved as my graph.svg
+> :graph Y1 as notes.svg
+Error: 'notes.svg' is already there, and calc did not draw it, so it stays as it is
+  :graph Y1 as notes.svg
+               ^^^^^^^^^
+> :graph Y1 as parabola.png
+Error: The picture is an SVG file, so its name must end in .svg, not '.png'
+  :graph Y1 as parabola.png
+               ^^^^^^^^^^^^
+> :graph Y1 as
+Error: Missing a file name after 'as', as in :graph Y1 as parabola.svg
+  :graph Y1 as
+              ^
+$ cat notes.svg
+my own file
+$ ls
+my graph.svg
+notes.svg
+parabola.svg
+$ grep '<title>' parabola.svg
+<title>Y1 = x^2-2; Y2 = x; x from −10 to 10, y from −10 to 10</title>

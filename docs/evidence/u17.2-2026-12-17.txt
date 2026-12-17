@@ -1,0 +1,39 @@
+U17.2: graphs in calc and on a TI-84 Plus CE (Step 17)
+
+Date:      2026-12-17
+Done by:   Claude Code (an AI), not by a person. It ran a script in the Claude desktop app's
+           browser that clicked the page's own on-screen calculator keys and read the 320 x 240
+           pixels of the calculator's screen. Another script compared those pixels with the
+           curves in calc's pictures.
+TI-84:     the TIHub online emulator, https://tihub.org/calc_classic: "TI-84 Plus CE", the
+           same one as for U14.1, U15.4 and U16.4. Not a real calculator: whether the emulator
+           behaves exactly like one was not checked. MATHPRINT, NORMAL, FLOAT, AUTO, REAL and
+           RADIAN (the top line of every screen says so); the window and the format as they are
+           when the calculator is switched on. One function at a time, as Y1, then GRAPH.
+calc:      commit cb79bf1 plus the graphs of step 17, which the commit that adds this file
+           contains. One function at a time, with :graph ... as, in the standard window.
+Pictures:  u17.2-2026-12-17.png in this folder. Above, the calculator's screens, pixel for pixel;
+           below, calc's pictures at half their size. The labels were added by the script.
+
+The window: both start with x and y from -10 to 10 (the WINDOW screen in the picture).
+
+How the curves were compared: the TI-84's graph is 265 x 165 pixels. calc's curve was put on the
+same 265 x 165 places, and the distances below are in pixels of the TI-84, whose line is 2
+pixels thick. 1 pixel is 0.076 in x and 0.12 in y.
+
+  function   pixels on     farthest one from   parts of calc's curve that are more than
+             the TI-84     calc's curve        1.5 pixels from the TI-84's
+  x^2-2      459           1.63                none
+  sqrt(x)    268           1.56                none
+  1/x        700           1.70                between x = -0.15 and 0.15, where |y| is over 6.6
+  tan(x)     2066          1.98                vertical lines at about x = 1.6, 4.7 and 7.8, and
+                                               at -1.6, -4.7 and -7.8
+
+So the TI-84's curves lie on calc's everywhere. Two things are different:
+
+  1/x        The TI-84's curve stops at |y| = 6.6, the last x next to 0 that it calculates
+             inside the window. calc's goes on to the edge of the window.
+  tan(x)     Where tan(x) jumps from the top to the bottom, calc draws a vertical line that does
+             not belong there. This is a known limit until step 18. The TI-84 has "Detect
+             Asymptotes: On" when it is switched on (the FORMAT screen in the picture), and
+             draws no such lines.

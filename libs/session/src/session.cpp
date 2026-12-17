@@ -13,6 +13,7 @@
 #include "calc/expr/ans.hpp"
 #include "calc/expr/evaluator.hpp"
 #include "calc/expr/parentheses.hpp"
+#include "calc/session/whole_file.hpp"
 
 namespace calc::session {
 namespace {
@@ -78,31 +79,6 @@ std::expected<std::string, std::string> read_file(const fs::path& path) {
     return text;
 }
 
-// Writes `text` to "<path>.tmp", then renames that file to `path`. Renaming replaces the
-// old file in one step, so after a crash there is either the old file or the new one,
-// never a mix of the two. (There is no fsync, so a power cut can still lose the last save.)
-std::expected<void, std::string> write_whole_file(const fs::path& path, std::string_view text) {
-    fs::path temporary = path;
-    temporary += ".tmp";
-    std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
-    if (!out) return std::unexpected(std::format("cannot create '{}'", temporary.string()));
-    out.write(text.data(), static_cast<std::streamsize>(text.size()));
-    out.close();
-
-    std::error_code error;
-    if (!out) {
-        fs::remove(temporary, error);
-        return std::unexpected(std::format("cannot write '{}'", temporary.string()));
-    }
-    fs::rename(temporary, path, error);
-    if (error) {
-        const std::string reason = error.message();
-        fs::remove(temporary, error);
-        return std::unexpected(std::format("cannot replace '{}': {}", path.string(), reason));
-    }
-    return {};
-}
-
 // The first "<path>.damaged-N" (N = 1, 2, ...) that does not exist yet.
 std::expected<fs::path, std::string> unused_backup_name(const fs::path& path) {
     for (int n = 1; n <= kMaxBackups; ++n) {
@@ -155,12 +131,14 @@ Session Session::open(std::filesystem::path path) {
         parsed.problem = text.error();
     }
 
-    // The modes are used even when the file is damaged (see Parsed::angle_mode). The entries,
-    // the variables and the functions are not: they wait for recover() or reset().
+    // The modes and the window are used even when the file is damaged (see Parsed::angle_mode). The
+    // entries, the variables and the functions are not: they wait for recover() or reset().
     session.angle_mode_ = parsed.angle_mode;
     session.saved_angle_mode_ = parsed.angle_mode;
     session.display_mode_ = parsed.display_mode;
     session.saved_display_mode_ = parsed.display_mode;
+    session.window_ = parsed.window;
+    session.saved_window_ = parsed.window;
     if (parsed.problem) {
         session.damaged_ = true;  // never write over a file that failed the checks
         session.problem_ = std::move(*parsed.problem);
@@ -214,6 +192,11 @@ std::optional<std::string> Session::set_display_mode(expr::DisplayMode mode) {
     return save_changes();
 }
 
+std::optional<std::string> Session::set_window(const graph::Window& window) {
+    window_ = window;
+    return save_changes();
+}
+
 std::optional<std::string> Session::set_function(char digit, expr::Function function) {
     functions_[digit] = std::move(function);
     return save_changes();
@@ -237,11 +220,11 @@ std::vector<char> Session::unsaved_functions() const {
     return digits;
 }
 
-// After a mode or a function has changed: saves if this program saves and one of them differs
-// from the file's. Returns why saving failed, if it did.
+// After a mode, the window or a function has changed: saves if this program saves and one of them
+// differs from the file's. Returns why saving failed, if it did.
 std::optional<std::string> Session::save_changes() {
-    const bool changed =
-        angle_mode_unsaved() || display_mode_unsaved() || !unsaved_functions().empty();
+    const bool changed = angle_mode_unsaved() || display_mode_unsaved() || window_unsaved() ||
+                         !unsaved_functions().empty();
     if (!saving() || !changed) return std::nullopt;
     if (std::expected<void, std::string> saved = save(); !saved) return saved.error();
     return std::nullopt;
@@ -266,11 +249,12 @@ std::expected<void, std::string> Session::save() {
     // Every write goes through save() or move_damaged_file_and_save(); both need the lock.
     if (!lock_) return std::unexpected(std::string(kNoWriteAccess));
     std::expected<void, std::string> written = write_whole_file(
-        path_, to_text(history_, angle_mode_, display_mode_, variables_, functions_));
-    if (written) {  // the whole history, the modes, the variables and the functions are saved
+        path_, to_text(history_, angle_mode_, display_mode_, window_, variables_, functions_));
+    if (written) {  // everything is in the file now
         unsaved_count_ = 0;
         saved_angle_mode_ = angle_mode_;
         saved_display_mode_ = display_mode_;
+        saved_window_ = window_;
         saved_functions_ = functions_;
     }
     return written;

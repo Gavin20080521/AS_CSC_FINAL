@@ -260,8 +260,7 @@ TEST_CASE("A table can only use functions so often") {
     REQUIRE_FALSE(one_more.has_value());
     CHECK(one_more.error().kind == expr::ErrorKind::Limit);
     CHECK(one_more.error().message ==
-          "Too much to calculate: the table uses functions more than 100000 times (make it "
-          "shorter)");
+          "Too much to calculate: functions are used more than 100000 times in all");
     // One cell can use 10000 (N18). Y3 uses 9901, and Y4 twice as many: that is wrong with Y4, and
     // not with the table.
     context.functions['4'] = functions({{'4', "Y3+Y3"}}).at('4');

@@ -10,8 +10,8 @@
 
 namespace calc::graph {
 
-// How often one table can use functions, counting each one every time it is used, also inside
-// other functions (docs/01-requirements.md, section 3.6). One cell alone can use them
+// How often one table, or one graph, can use functions, counting each one every time it is used,
+// also inside other functions (docs/01-requirements.md, section 3.6). One cell alone can use them
 // expr::kMaxFunctionCalls times, so without this limit a table could take hours.
 inline constexpr std::size_t kMaxTableFunctionCalls = 100000;
 

@@ -17,6 +17,7 @@
 #endif
 
 #include "calc/session/session.hpp"
+#include "open_file.hpp"
 #include "repl.hpp"
 #include "session_path.hpp"
 #include "terminal.hpp"
@@ -40,6 +41,14 @@ bool input_is_terminal() {
 #endif
 }
 
+bool output_is_terminal() {
+#if defined(_WIN32)
+    return _isatty(1) != 0;
+#else
+    return isatty(STDOUT_FILENO) != 0;
+#endif
+}
+
 // The value of the environment variable `name`, or "" when it is not set.
 std::string_view environment(const char* name) {
     const char* value = std::getenv(name);
@@ -53,7 +62,7 @@ bool use_line_editing() {
 #if defined(_WIN32)
     return false;
 #else
-    return isatty(STDIN_FILENO) != 0 && isatty(STDOUT_FILENO) != 0 && environment("TERM") != "dumb";
+    return input_is_terminal() && output_is_terminal() && environment("TERM") != "dumb";
 #endif
 }
 
@@ -86,9 +95,13 @@ int main(int argc, char* argv[]) {
     }
 
     const std::string_view home = environment("HOME");
+    auto path = calc::cli::default_session_path(home, environment("XDG_DATA_HOME"));
+    calc::cli::Options options;
+    // Graphs go to the same folder, also with --session: the last one is not worth a place of
+    // its own for each session.
+    if (path) options.graph_folder = path->parent_path();
     if (!session_file) {
         // No --session: the user's own file, the same one whichever folder calc runs in.
-        auto path = calc::cli::default_session_path(home, environment("XDG_DATA_HOME"));
         if (!path) {
             std::cerr << "calc: " << path.error()
                       << ", so there is no default session file; use --session FILE\n";
@@ -108,7 +121,6 @@ int main(int argc, char* argv[]) {
 
     // Reads the session file, if there is one. Nothing is written until a calculation.
     calc::session::Session session = calc::session::Session::open(*session_file);
-    calc::cli::Options options;
     const bool editing = use_line_editing();
     // Show the "> " prompt only when a person is typing, not when input comes from a file.
     // With line editing, TerminalLines draws the prompt itself.
@@ -116,6 +128,10 @@ int main(int argc, char* argv[]) {
     // In a terminal, what is typed is on the screen already, so --echo has nothing to add.
     options.echo_input = echo && !input_is_terminal();
     options.home = std::string(home);  // messages show this folder as ~
+    // Only someone at a terminal wants the browser to open.
+    if (input_is_terminal() && output_is_terminal()) {
+        options.open_file = calc::cli::open_with_system;
+    }
     if (!editing) return calc::cli::run_repl(std::cin, std::cout, session, options);
 
     // Up brings back the restored calculations, newest first.

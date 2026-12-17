@@ -1,0 +1,49 @@
+# U17.3: :window changes what graphs show, x from and to, then y, like WINDOW on a TI-84. The
+# numbers can be expressions. It is saved at once, in a line of its own in the session file, and is
+# the same after a restart. The standard window, from -10 to 10, has no line.
+$ calc
+Calculator. Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in '~/.local/share/calc/session.txt'.
+> Y1=x^2-2
+Y1 = x^2-2
+> :window
+Window: x from -10 to 10, y from -10 to 10
+  Type :window and four numbers to change it, x from and to, then y, as in
+  :window -5 5 -3 3, or :window standard for -10 to 10.
+> :window -5 5 -3 3
+Window: x from -5 to 5, y from -3 to 3
+> :graph Y1
+Graph of Y1: x from -5 to 5, y from -3 to 3
+The picture is ~/.local/share/calc/graph.svg
+> :quit
+$ grep window .local/share/calc/session.txt | tr '\t' ' '
+window -5 5 -3 3 6a65d833
+$ calc
+Calculator. Type an expression such as (1+2)*3, or :help.
+Restored 1 function from '~/.local/share/calc/session.txt' (:funcs lists them).
+> :graph Y1
+Graph of Y1: x from -5 to 5, y from -3 to 3
+The picture is ~/.local/share/calc/graph.svg
+> :window -2pi, 2pi, -1.5, 1.5
+Window: x from -6.283185307 to 6.283185307, y from -1.5 to 1.5
+> :window 5 -5 -3 3
+Error: x must go from a smaller to a larger number
+  :window 5 -5 -3 3
+          ^^^^^^^^^
+> :window -5 5
+Error: A window has four numbers, not 2: x from and to, then y, as in :window -5 5 -3 3 (no spaces inside a number)
+  :window -5 5
+          ^^^^
+> :window 0 1 0 1/0
+Error: Division by zero
+  :window 0 1 0 1/0
+                  ^
+> :window
+Window: x from -6.283185307 to 6.283185307, y from -1.5 to 1.5
+  Type :window and four numbers to change it, x from and to, then y, as in
+  :window -5 5 -3 3, or :window standard for -10 to 10.
+> :window standard
+Window: x from -10 to 10, y from -10 to 10
+$ grep -c window .local/share/calc/session.txt
+0
+[exit status 1]

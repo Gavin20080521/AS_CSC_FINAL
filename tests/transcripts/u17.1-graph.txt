@@ -1,0 +1,57 @@
+# U17.1: :graph draws functions as an SVG picture. At a terminal, it also opens a page in the
+# browser, which shows each new graph by itself; here the input is not typed, so calc only writes
+# the picture. The plot is a square of 600 pixels that starts at column 48 and row 64, so
+# in the standard window, from -10 to 10, 30 pixels are 1, and the axes cross at 348,364. The
+# parabola has its lowest point at 348,424: x = 0, y = -2. It crosses the x axis, row 364, between
+# columns 390 and 391: between x = 1.4 and x = 1.4333, where sqrt(2) is.
+$ calc
+Calculator. Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in '~/.local/share/calc/session.txt'.
+> Y1=x^2-2
+Y1 = x^2-2
+> :graph Y1
+Graph of Y1: x from -10 to 10, y from -10 to 10
+The picture is ~/.local/share/calc/graph.svg
+> Ans
+= 0
+$ cd .local/share/calc; ls; grep -o '<title>.*' graph.svg
+graph.js
+graph.svg
+session.txt
+session.txt.lock
+<title>Y1 = x^2-2; x from −10 to 10, y from −10 to 10</title>
+$ grep -o -E ' L(348|390|391),[0-9.]*' .local/share/calc/graph.svg
+ L348,424
+ L390,365.2
+ L391,362.37
+$ calc
+Calculator. Type an expression such as (1+2)*3, or :help.
+Restored 1 calculation and 1 function from '~/.local/share/calc/session.txt' (:history and :funcs list them).
+> Y2=1/x
+Y2 = 1/x
+> Y3=50+x
+Y3 = 50+x
+> Y4=Y4(x)+1
+Y4 = Y4(x)+1
+> :graph
+Graph of Y1, Y2 and Y3: x from -10 to 10, y from -10 to 10
+The picture is ~/.local/share/calc/graph.svg
+Note: Y3 is not in the window: its values are from 40 to 60. It is in :window -10 10 40 60
+Error: Circular reference: Y4 uses itself, in Y4 with x = -10
+  Y4 = Y4(x)+1
+       ^^^^^
+> :graph Y9
+Error: Y9 is not defined (define it first, as in Y9=x^2)
+  :graph Y9
+         ^^
+> :graph x^2
+Error: Unexpected 'x^2' (write it as in :graph Y1 Y2)
+  :graph x^2
+         ^^^
+> :open
+The last graph is ~/.local/share/calc/graph.svg
+$ grep -o -E '(id="Y|stroke=")[^"]*"' .local/share/calc/graph.svg | tail -4
+stroke="#ffffff"
+stroke="#257de0"
+stroke="#f47230"
+stroke="#00b894"

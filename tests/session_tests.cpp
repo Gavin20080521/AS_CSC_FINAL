@@ -28,6 +28,7 @@ using calc::expr::Function;
 using calc::expr::Functions;
 using calc::expr::Notation;
 using calc::expr::Variables;
+using calc::graph::Window;
 using calc::testing::read_file;
 using calc::testing::TempDir;
 using calc::testing::write_file;
@@ -113,11 +114,11 @@ TEST_CASE("CRC-32: the published check values") {
 
 TEST_CASE("Session file: the format") {
     const std::vector<Entry> two = {{"1+2*3", 7}, {"(1+2)*3", 9}};
-    CHECK(to_text(two, AngleMode::Radians, {}, {}, {}) == kTwoEntries);
-    CHECK(to_text({}, AngleMode::Radians, {}, {}, {}) == "calc-session 2\nend 0\n");
+    CHECK(to_text(two, AngleMode::Radians, {}, {}, {}, {}) == kTwoEntries);
+    CHECK(to_text({}, AngleMode::Radians, {}, {}, {}, {}) == "calc-session 2\nend 0\n");
     // A checksum always has 8 digits, with zeros in front when needed.
     const std::vector<Entry> one = {{"4+4", 8}};
-    CHECK(to_text(one, AngleMode::Radians, {}, {}, {}) ==
+    CHECK(to_text(one, AngleMode::Radians, {}, {}, {}, {}) ==
           "calc-session 2\nentry\t8\t4+4\t0010870c\nend 1\n");
 
     const Parsed parsed = parse_text(kTwoEntries);
@@ -134,7 +135,7 @@ TEST_CASE("Session file: results are read back exactly") {
         {"1e-300/1e10", 1e-300 / 1e10},  // a subnormal result (rule N5)
         {"2 *\t3", 6},                   // a tab inside the expression
     };
-    const std::string text = to_text(entries, AngleMode::Radians, {}, {}, {});
+    const std::string text = to_text(entries, AngleMode::Radians, {}, {}, {}, {});
     CHECK(text.starts_with("calc-session 2\nentry\t0.30000000000000004\t0.1+0.2\t"));
     const Parsed parsed = parse_text(text);
     CHECK_FALSE(parsed.problem.has_value());
@@ -156,12 +157,12 @@ TEST_CASE("Session file: version 2 does not calculate again") {
 TEST_CASE("Session file: the angle mode line, written only for degrees") {
     const std::vector<Entry> one = {{"sin(30)", 0.5}};
     // Radians, the default, writes the file as before the angle mode existed.
-    CHECK(to_text(one, AngleMode::Radians, {}, {}, {}) ==
+    CHECK(to_text(one, AngleMode::Radians, {}, {}, {}, {}) ==
           "calc-session 2\nentry\t0.5\tsin(30)\t78bf7c8f\nend 1\n");
-    const std::string degrees = to_text(one, AngleMode::Degrees, {}, {}, {});
+    const std::string degrees = to_text(one, AngleMode::Degrees, {}, {}, {}, {});
     CHECK(degrees ==
           "calc-session 2\nmode\tangle\tdeg\t22dbea6f\nentry\t0.5\tsin(30)\t78bf7c8f\nend 2\n");
-    CHECK(to_text({}, AngleMode::Degrees, {}, {}, {}) ==
+    CHECK(to_text({}, AngleMode::Degrees, {}, {}, {}, {}) ==
           "calc-session 2\nmode\tangle\tdeg\t22dbea6f\nend 1\n");
 
     Parsed parsed = parse_text(degrees);
@@ -182,16 +183,16 @@ TEST_CASE("Session file: the angle mode line, written only for degrees") {
 TEST_CASE("Session file: display mode lines, written only when not NORMAL FLOAT (step 10)") {
     const std::vector<Entry> one = {{"1/3", 1.0 / 3}};
     // NORMAL FLOAT, the default, writes the file as before the display modes existed.
-    CHECK(to_text(one, AngleMode::Radians, {}, {}, {}) ==
+    CHECK(to_text(one, AngleMode::Radians, {}, {}, {}, {}) ==
           "calc-session 2\nentry\t0.3333333333333333\t1/3\ta39eff79\nend 1\n");
     const DisplayMode sci_fix2{.notation = Notation::Scientific, .fix = 2};
-    const std::string text = to_text(one, AngleMode::Degrees, sci_fix2, {}, {});
+    const std::string text = to_text(one, AngleMode::Degrees, sci_fix2, {}, {}, {});
     CHECK(text ==
           "calc-session 2\nmode\tangle\tdeg\t22dbea6f\nmode\tnotation\tsci\t56d6d339\n"
           "mode\tdecimals\t2\t1684620f\nentry\t0.3333333333333333\t1/3\ta39eff79\nend 4\n");
-    CHECK(to_text({}, AngleMode::Radians, {.notation = Notation::Engineering}, {}, {}) ==
+    CHECK(to_text({}, AngleMode::Radians, {.notation = Notation::Engineering}, {}, {}, {}) ==
           "calc-session 2\nmode\tnotation\teng\t1c6b5fb1\nend 1\n");
-    CHECK(to_text({}, AngleMode::Radians, {.fix = 0}, {}, {}) ==
+    CHECK(to_text({}, AngleMode::Radians, {.fix = 0}, {}, {}, {}) ==
           "calc-session 2\nmode\tdecimals\t0\tf88a0323\nend 1\n");
 
     const Parsed parsed = parse_text(text);
@@ -252,7 +253,7 @@ TEST_CASE("Session file: a wrong display mode line is damage, but a good one is 
 TEST_CASE("Session file: a var line for each variable that has a value") {
     const std::vector<Entry> one = {{"5->A", 5}};
     const Variables variables = {{'b', 0.5}, {'A', 5}};
-    const std::string text = to_text(one, AngleMode::Radians, {}, variables, {});
+    const std::string text = to_text(one, AngleMode::Radians, {}, {}, variables, {});
     // A to Z, then a to z, before the entries.
     CHECK(text == "calc-session 2\n" + line("var\tA\t5") + line("var\tb\t0.5") +
                       line("entry\t5\t5->A") + "end 3\n");
@@ -264,13 +265,13 @@ TEST_CASE("Session file: a var line for each variable that has a value") {
     // Values are read back exactly, and var lines may come anywhere between the first line
     // and the last.
     const Variables third = {{'x', 1.0 / 3}};
-    CHECK(parse_text(to_text({}, AngleMode::Degrees, {}, third, {})).variables == third);
+    CHECK(parse_text(to_text({}, AngleMode::Degrees, {}, {}, third, {})).variables == third);
     parsed =
         parse_text("calc-session 2\n" + line("entry\t7\t1+2*3") + line("var\tx\t-2") + "end 2\n");
     CHECK_FALSE(parsed.problem.has_value());
     CHECK(parsed.variables == Variables{{'x', -2}});
     // No variables: no var lines, so the file is as before variables existed.
-    CHECK(to_text(one, AngleMode::Radians, {}, {}, {}) ==
+    CHECK(to_text(one, AngleMode::Radians, {}, {}, {}, {}) ==
           "calc-session 2\n" + line("entry\t5\t5->A") + "end 1\n");
     CHECK(parse_text(kTwoEntries).variables.empty());
 }
@@ -300,7 +301,7 @@ TEST_CASE("Session file: a func line for each function that is defined (step 15)
     const std::vector<Entry> one = {{"Y1(2)", 2}};
     const Variables variables = {{'A', 7}};
     const Functions functions = functions_of({{'0', "πx"}, {'2', "2 Y1\t+ A"}, {'1', "x^2-2"}});
-    const std::string text = to_text(one, AngleMode::Radians, {}, variables, functions);
+    const std::string text = to_text(one, AngleMode::Radians, {}, {}, variables, functions);
     // Y1 to Y9, then Y0, after the variables and before the entries. The text of a function is
     // written as it was typed, also with a tab or a symbol in it.
     CHECK(text == "calc-session 2\n" + line("var\tA\t7") + line("func\t1\tx^2-2") +
@@ -314,7 +315,7 @@ TEST_CASE("Session file: a func line for each function that is defined (step 15)
     CHECK(parsed.variables == variables);
     CHECK(parsed.entries == one);
     // No functions: no func lines, so the file is as before functions existed.
-    CHECK(to_text(one, AngleMode::Radians, {}, {}, {}) ==
+    CHECK(to_text(one, AngleMode::Radians, {}, {}, {}, {}) ==
           "calc-session 2\n" + line("entry\t2\tY1(2)") + "end 1\n");
     CHECK(parse_text(kTwoEntries).functions.empty());
     // The names in a function need no value: the file is fine whatever else is in it.
@@ -415,9 +416,8 @@ TEST_CASE("Session file: every kind of damage is found") {
         {"calc-session 2\nentry\t7\t1+2*3\nend 1\n", "line 2: the checksum does not match", 0},
         {"calc-session 2\nentry 7 1+2*3 742e6575\nend 1\n", "line 2: there is no checksum", 0},
         // The checksum matches, but calc never writes such a line.
-        // (The window of a graph comes in step 17 of docs/05-development-plan.md.)
-        {"calc-session 2\n" + line("window\t-10\t10") + "end 1\n",
-         "line 2: unknown line type 'window'", 0},
+        {"calc-session 2\n" + line("table\t-10\t10") + "end 1\n",
+         "line 2: unknown line type 'table'", 0},
         {"calc-session 2\n" + line("entry") + "end 1\n",
          "line 2: there is no tab between the result and the expression", 0},
         {"calc-session 2\n" + line("entry\t7 1+2*3") + "end 1\n",
@@ -1040,6 +1040,81 @@ TEST_CASE("Session: while the file is damaged, its variables wait for :recover")
     REQUIRE(reset.reset().has_value());
     CHECK(reset.variables() == Variables{{'c', 1}});
     CHECK(Session::open(other.path() / "session.txt").variables() == Variables{{'c', 1}});
+}
+
+TEST_CASE(
+    "Session file: a line for the window of graphs, if it is not the standard one (step 17)") {
+    const Window window{-5, 5, -0.1, 1.0 / 3};
+    const std::string text = to_text({}, AngleMode::Degrees, {}, window, {{'A', 7}}, {});
+    // After the mode lines and before the variables, with every digit of its numbers.
+    CHECK(text == "calc-session 2\n" + line("mode\tangle\tdeg") +
+                      line("window\t-5\t5\t-0.1\t0.3333333333333333") + line("var\tA\t7") +
+                      "end 3\n");
+    const Parsed parsed = parse_text(text);
+    CHECK_FALSE(parsed.problem.has_value());
+    CHECK(parsed.window == window);
+    // The example in session_file.hpp.
+    CHECK(line("window\t-5\t5\t-3\t3") == "window\t-5\t5\t-3\t3\t6a65d833\n");
+    // The standard window: no line, so the file is as before windows existed.
+    CHECK(to_text({}, AngleMode::Radians, {}, Window{}, {}, {}) == "calc-session 2\nend 0\n");
+    CHECK(parse_text(kTwoEntries).window == Window{});
+
+    check_damage({
+        {"calc-session 2\n" + line("window\t-5\t5\t-3") + "end 1\n",
+         "line 2: a window must have four numbers", 0},
+        {"calc-session 2\n" + line("window") + "end 1\n", "line 2: a window must have four numbers",
+         0},
+        {"calc-session 2\n" + line("window\t-5\t5\t-3\t3\t9") + "end 1\n",
+         "line 2: a window must have four numbers", 0},
+        {"calc-session 2\n" + line("window\t-5\t5\tx\t3") + "end 1\n",
+         "line 2: a number of the window is not valid", 0},
+        {"calc-session 2\n" + line("window\t5\t-5\t-3\t3") + "end 1\n",
+         "line 2: the window is not valid: x must go from a smaller to a larger number", 0},
+        {"calc-session 2\n" + line("window\t-5\t5\t-3\t3") + line("window\t-6\t6\t-3\t3") +
+             "end 2\n",
+         "line 3: the window is given twice", 0},
+    });
+    // Like a mode, a good window line counts even if the file is damaged elsewhere.
+    const Parsed damaged = parse_text("calc-session 2\n" + line("window\t-5\t5\t-3\t3") +
+                                      line("window\t-6\t6\t-3\t3") + "entry\t2\t1+1\t0\nend 3\n");
+    CHECK(damaged.problem.has_value());
+    CHECK(damaged.window == Window{-5, 5, -3, 3});
+}
+
+TEST_CASE("Session: the window is saved at once, and restored (step 17)") {
+    TempDir dir;
+    const fs::path file = dir.path() / "session.txt";
+    const Window window{-5, 5, -3, 3};
+    {
+        Session session = Session::open(file);
+        CHECK(session.window() == Window{});
+        CHECK_FALSE(session.set_window(Window{}).has_value());
+        CHECK_FALSE(fs::exists(file));  // nothing has changed, so nothing is saved
+        CHECK_FALSE(session.set_window(window).has_value());
+        CHECK_FALSE(session.window_unsaved());
+        CHECK(contains_line(read_file(file), line("window\t-5\t5\t-3\t3")));
+
+        Session second = Session::open(file);  // read-only: the first one holds the lock
+        CHECK(second.window() == window);
+        CHECK_FALSE(second.set_window(Window{}).has_value());
+        CHECK(second.window_unsaved());
+        CHECK_FALSE(second.set_window(window).has_value());
+        CHECK_FALSE(second.window_unsaved());
+    }
+    {
+        Session restarted = Session::open(file);
+        CHECK(restarted.window() == window);
+        CHECK_FALSE(restarted.set_window(Window{}).has_value());
+        CHECK(read_file(file) == "calc-session 2\nend 0\n");
+    }
+    // A damaged file: its window is used at once, and :recover writes the one in use.
+    write_file(file,
+               "calc-session 2\n" + line("window\t-5\t5\t-3\t3") + "entry\t2\t1+1\t0\nend 2\n");
+    Session damaged = Session::open(file);
+    REQUIRE(damaged.damaged());
+    CHECK(damaged.window() == window);
+    REQUIRE(damaged.recover().has_value());
+    CHECK(contains_line(read_file(file), line("window\t-5\t5\t-3\t3")));
 }
 
 TEST_CASE("Session: a table calculates with the same values as a line (step 16)") {

@@ -1,0 +1,29 @@
+# U17.4: where a function has no value, its curve has a gap. sqrt(x) is only there for x >= 0: it
+# starts where the axes cross, at 348,364. 1/x is two pieces (an M starts each one). tan(x) has 7
+# branches in this window. Where it jumps from the top to the bottom, calc still draws a line from
+# one x to the next, so there are 6 pieces more than it should have. That is a known limit, until
+# step 18 of the development plan.
+$ calc
+Calculator. Type an expression such as (1+2)*3, or :help.
+Calculations will be saved in '~/.local/share/calc/session.txt'.
+> Y1=1/x
+Y1 = 1/x
+> Y2=sqrt(x)
+Y2 = sqrt(x)
+> Y3=tan(x)
+Y3 = tan(x)
+> :graph Y2 Y3
+Graph of Y2 and Y3: x from -10 to 10, y from -10 to 10
+The picture is ~/.local/share/calc/graph.svg
+$ grep -o -E 'id="Y2" d="M[0-9.]*,[0-9.]*' .local/share/calc/graph.svg
+id="Y2" d="M348,364
+$ grep 'id="Y3"' .local/share/calc/graph.svg | grep -o M | wc -l | tr -d ' '
+13
+$ calc
+Calculator. Type an expression such as (1+2)*3, or :help.
+Restored 3 functions from '~/.local/share/calc/session.txt' (:funcs lists them).
+> :graph Y1
+Graph of Y1: x from -10 to 10, y from -10 to 10
+The picture is ~/.local/share/calc/graph.svg
+$ grep 'id="Y1"' .local/share/calc/graph.svg | grep -o M | wc -l | tr -d ' '
+2

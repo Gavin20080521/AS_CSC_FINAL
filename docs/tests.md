@@ -154,6 +154,10 @@ are marked 自动 (UN.1, UN.2, ... for step N):
 | U16.2 | With `Y2=1/x`, `:table Y2 from -1 to 1 step 0.5` shows ERROR for x = 0 only, and why below the table; the other cells are -1, -2, 2 and 1. Also: two reasons in one column; a function that uses itself, or a name without a value, has no column but the same error as in a line, and the other functions have theirs; a function that is not defined | [u16.2-table-errors.txt](../tests/transcripts/u16.2-table-errors.txt); the unit tests also check the two limits (10000 uses of functions in a cell, 100000 in a table) exactly |
 | U16.3 | `:table Y1 from 0 to 1 step 0.1` has 11 rows, with x = 0, 0.1 and so on to 1. Also: from -0.3 in steps of 0.1 there is an x of exactly 0, so `1/x` is an error there, although `-0.3+3*0.1` is 5.6e-17; steps of 0.3 and `1/3`; too many rows, a step of 0 and mistakes in the command are marked | [u16.3-table-x-values.txt](../tests/transcripts/u16.3-table-x-values.txt); the unit tests in [table_tests.cpp](../tests/table_tests.cpp) also compare the x of 2000 random tables with exact decimals, and check that sin and cos are 0 where they should be for steps of pi/1 to pi/180 |
 | U16.4 | calc's side of the [comparison of tables with a TI-84](#tables-on-a-ti-84-u164) | [u16.4-ti84-table.txt](../tests/transcripts/u16.4-ti84-table.txt) |
+| U17.1 | Graphs: after `Y1=x^2-2`, `:graph Y1` writes a picture in which the curve has its lowest point at (0, -2) and crosses the x axis between 1.4 and 1.4333. Also: all functions, a function outside of the window, one that uses itself, mistakes in the command, `:open`; a graph changes neither `Ans` nor `:history` | [u17.1-graph.txt](../tests/transcripts/u17.1-graph.txt). The unit tests in [graph_tests.cpp](../tests/graph_tests.cpp) check the curves (gaps, the edges of the window, single points) and the picture (places, numbers, colors, names, legend); [repl_tests.cpp](../tests/repl_tests.cpp) checks when the page is opened. Run 13 of [line_editing_test.cpp](../tests/line_editing_test.cpp) does that with the real program in a terminal and a stand-in for `open`. That a person sees the graph in a browser is checked by hand (Step 17 below) |
+| U17.3 | `:window -5 5 -3 3` changes the window of the next graph, is saved at once, and is the same after a restart. Also: `2pi` in the window, wrong windows are errors and change nothing, `:window standard` removes the line from the session file | [u17.3-window.txt](../tests/transcripts/u17.3-window.txt); the unit tests also check 6 kinds of wrong `window` lines, and that a window which is not saved is reported at the end |
+| U17.4 | The curve of `sqrt(x)` starts at (0, 0), and that of `1/x` is two pieces. `tan(x)` has 6 vertical lines that do not belong to it, a known limit until step 18 | [u17.4-graph-gaps.txt](../tests/transcripts/u17.4-graph-gaps.txt) |
+| U17.5 | `:graph Y1 as parabola` saves `parabola.svg`, and a second time replaces it; a file that calc did not draw stays as it is. Also: a name in quotes, another kind of file, no name | [u17.5-graph-files.txt](../tests/transcripts/u17.5-graph-files.txt); the unit tests also check `~` and folders |
 
 How the default session file is found is also checked without transcripts: `XDG_DATA_HOME`,
 a missing `HOME`, and a folder that cannot be created are in the `cli_smoke` test
@@ -333,6 +337,16 @@ Optional, like every TI-84 comparison since 2026-12-10. It was done on an emulat
 
 Optional, too. It was done on an emulator on 2026-12-16 (see Results).
 
+### Step 17
+
+| ID | Purpose | Starting condition | Steps | Expected result |
+|---|---|---|---|---|
+| U17.1 (in a browser) | Whether a person sees the graph, and the next one without doing anything in the browser | The calc of step 17 is installed, on a Mac with its usual browser | 1. In a new terminal window, type `calc`, then `Y1=x^2-2`, then `:graph Y1`. 2. Leave the page open, go back to the terminal, and type `Y2=1/x`, then `:graph`. Look at the page again | 1. The browser opens a page with a parabola: its lowest point at (0, −2), and through the x axis at about −1.41 and 1.41. 2. The same page shows both curves after a second or two; no second page opens |
+| U17.2 (TI-84 part) | Whether a TI-84 draws the same curves in the same places | A TI-84 Plus CE or the TIHub online emulator; write down which. The window is the standard one (ZOOM, 6: ZStandard) | Press Y= and type Y₁=X²−2, then GRAPH. Do it again with Y₁=1/X, Y₁=√(X) and Y₁=tan(X). Compare each with calc's `:graph` of the same function | Only recorded. calc's side is checked by the unit tests |
+
+U17.2 is optional, like every TI-84 comparison since 2026-12-10. It was done on an emulator on
+2026-12-17 (see Results).
+
 ### Comparison with a TI-84 (U14.1)
 
 On 2026-12-15, 116 entries that cover every feature of stage 1 were typed in calc and on an
@@ -425,6 +439,20 @@ changes, change the evidence too. It has every cell
 | ΔTbl=0 | `:table step 0` | An error on both (ERROR: DOMAIN) |
 | Y₄=Y₄(X)+1 is there, too | The same, `:table` | **Different on purpose**: the TI-84 shows ERROR: ILLEGAL NEST and no table; calc shows the other functions, and the error below them |
 
+### Graphs on a TI-84 (U17.2)
+
+On 2026-12-17 four functions were drawn on the emulator and by calc, both in the window from -10
+to 10. A script read the 265 x 165 pixels of the TI-84's graph and measured how far each pixel
+of its curve is from calc's. The TI-84's line is 2 pixels thick, so up to about 2 pixels is the
+same place ([numbers](evidence/u17.2-2026-12-17.txt), [pictures](evidence/u17.2-2026-12-17.png)).
+
+| Function | Farthest pixel of the TI-84's curve | What is different |
+|---|---|---|
+| `x^2-2` | 1.63 pixels from calc's | Nothing |
+| `sqrt(x)` | 1.56 | Nothing |
+| `1/x` | 1.70 | Next to 0, the TI-84's curve stops at 6.6 and −6.6. calc's goes on to the edge of the window |
+| `tan(x)` | 1.98 | calc draws vertical lines where `tan(x)` jumps. They do not belong there: a known limit until step 18. The TI-84 has none, because it looks for asymptotes |
+
 ## Results
 
 Fill in one row each time a check is done by hand. Do not write a result that was not
@@ -451,3 +479,4 @@ observed.
 | U14.4 | 2026-12-15 | 2ec8dd9 | Done by Claude Code from a new clone of the GitHub repository, with an empty home folder, on a Mac that already had the compiler, CMake and Git: the README's part about getting them was not tried. All 58 tests passed; both examples printed exactly what the README shows; calc was installed in `~/.local/bin` of that home folder and found through the README's PATH line; started again in another folder, calc listed `6*7 = 42`, and nothing was written in that folder | Pass | [Commands and output](evidence/u14.4-2026-12-15.txt) |
 | U15.4 (TI-84 part) | 2026-12-15 | 03b609a | Done by Claude Code on the TIHub online emulator of a TI-84 Plus CE, which Steps allow, in CLASSIC with REAL and RADIAN. 17 entries: 16 the same as in calc; `Y1` alone gave 23 with 5 in X, where calc reports an error on purpose (choice C1; [the table](#functions-on-a-ti-84-u154)). In the first run some keys were lost, which showed on the screen, and three entries were typed again | Pass: recorded, on an emulator | [Entries](evidence/u15.4-2026-12-15.txt), [screens](evidence/u15.4-2026-12-15.png) |
 | U16.4 (TI-84 part) | 2026-12-16 | fc686ea | Done by Claude Code on the TIHub online emulator of a TI-84 Plus CE, which Steps allow, in CLASSIC with REAL and RADIAN. The three tables have the same numbers as calc's in all 132 cells, as far as the TI-84 shows them; a step of 0 is an error on both. With a function that uses itself, the TI-84 shows no table at all, where calc leaves out only that function, on purpose ([the comparison](#tables-on-a-ti-84-u164)). The emulator's pane closed once, and the functions were typed again | Pass: recorded, on an emulator | [Cells](evidence/u16.4-2026-12-16.txt), [screens](evidence/u16.4-2026-12-16.png) |
+| U17.2 (TI-84 part) | 2026-12-17 | The commit that adds this row | Done by Claude Code on the TIHub online emulator of a TI-84 Plus CE, which Steps allow. Every pixel of the TI-84's four curves is within 2 pixels of calc's. Two differences: `1/x` goes on to the edge of the window only in calc, and calc's `tan(x)` has vertical lines, a known limit until step 18 ([the comparison](#graphs-on-a-ti-84-u172)) | Pass: recorded, on an emulator | [Numbers](evidence/u17.2-2026-12-17.txt), [pictures](evidence/u17.2-2026-12-17.png) |

@@ -14,6 +14,7 @@
 #include "calc/expr/functions.hpp"
 #include "calc/expr/trig.hpp"
 #include "calc/expr/variables.hpp"
+#include "calc/graph/window.hpp"
 #include "calc/session/file_lock.hpp"
 #include "calc/session/session_file.hpp"
 
@@ -33,9 +34,10 @@ struct Calculation {
     bool as_fraction = false;
 };
 
-// The history of one session, its modes (the angle mode and the display mode), its variables
-// and its functions, kept in memory and saved to a file after every successful calculation and
-// every change of a mode or a function (docs/01-requirements.md, section 3.7).
+// The history of one session, its modes (the angle mode and the display mode), the window of its
+// graphs, its variables and its functions, kept in memory and saved to a file after every
+// successful calculation and every change of a mode, the window or a function
+// (docs/01-requirements.md, section 3.7).
 //
 // Only one program at a time may write a session file. open() first takes the lock on
 // "<file>.lock" and keeps it until the Session is destroyed. A Session that cannot get the
@@ -89,6 +91,15 @@ class Session {
     std::optional<std::string> set_display_mode(expr::DisplayMode mode);
     // True if the display mode is not the one in the file: it was changed but not saved.
     bool display_mode_unsaved() const { return display_mode_ != saved_display_mode_; }
+
+    // The part of the plane that graphs show (rule G2, step 17): the window in the file, or the
+    // standard one, -10 to 10, until set_window() changes it.
+    const graph::Window& window() const { return window_; }
+    // Like set_angle_mode(): changes the window, which must have no window_problem(), and saves it
+    // if saving() is true and the file has a different one. Returns why saving failed, if it did.
+    std::optional<std::string> set_window(const graph::Window& window);
+    // True if the window is not the one in the file: it was changed but not saved.
+    bool window_unsaved() const { return window_ != saved_window_; }
 
     // The variables that have a value (R11), A to Z, then a to z: the ones in the file, and
     // the ones stored since. While the file is damaged, only the ones stored in this run.
@@ -168,6 +179,8 @@ class Session {
     expr::AngleMode saved_angle_mode_ = expr::AngleMode::Radians;  // the one in the file
     expr::DisplayMode display_mode_{};
     expr::DisplayMode saved_display_mode_{};  // the one in the file
+    graph::Window window_{};
+    graph::Window saved_window_{};  // the one in the file
     expr::Variables variables_;
     expr::Functions functions_;
     expr::Functions saved_functions_;  // the ones in the file

@@ -4,8 +4,8 @@ A command-line calculator written in C++23. It started as an AS Computer Science
 project in November 2026; the goal now is simply a good calculator, built in stages toward a
 TI-84-style graphing calculator (see `docs/03-roadmap.md`).
 
-**What it does now** (2026-12-16): stage 1, a scientific calculator for the terminal, and the
-first parts of stage 3, functions and tables.
+**What it does now** (2026-12-17): stage 1, a scientific calculator for the terminal, and the
+first parts of stage 3: functions, tables and graphs.
 
 - Arithmetic, powers, parentheses and numbers such as `2.5e-3`, worked out in the order that
   mathematics uses: `2^3^2` is 512 and `-2^2` is -4.
@@ -13,7 +13,8 @@ first parts of stage 3, functions and tables.
   inverses in radians or degrees, and the constants `pi` and `e`.
 - `Ans`, the last result, and variables: `5->A` stores 5 in `A`.
 - Functions of x, as on a TI-84's Y= screen: after `Y1=x^2-2`, `Y1(3)` is 7, and one function
-  can use another. `:table` shows their values for many x.
+  can use another. `:table` shows their values for many x, and `:graph` draws them and shows
+  the picture in your browser.
 - Results as decimals, in scientific or engineering notation, with a fixed number of
   decimals, or as fractions: `0.75>Frac` shows `3/4`.
 - Typing as on a TI-84: `2pi` and `2(3+4)` multiply, a `)` missing at the end is added, and a
@@ -26,8 +27,8 @@ first parts of stage 3, functions and tables.
 `:help` in the program lists all of this. The results have been compared with a TI-84 Plus CE
 emulator ([the comparison](docs/tests.md#comparison-with-a-ti-84-u141); the differences are
 [below](#differences-from-a-ti-84)). One part of stage 1 is still to do: a trial by someone
-who has never used the program. Graphs of functions, the rest of stage 3, come next; complex
-numbers (stage 2) come later (`docs/05-development-plan.md`).
+who has never used the program. Better graphs, zeros and intersections, the rest of stage 3,
+come next; complex numbers (stage 2) come later (`docs/05-development-plan.md`).
 
 ## Requirements
 
@@ -39,6 +40,8 @@ numbers (stage 2) come later (`docs/05-development-plan.md`).
   UBSan on Ubuntu; all three jobs passed for commit a856d67 on 2026-12-04.
 - CMake 3.25 or newer.
 - Git, to download the code.
+- A browser, for graphs. On Linux, calc opens it with `xdg-open`; that was only tested with a
+  stand-in for that program.
 - Network access the first time you configure: CMake downloads the Catch2 test framework
   (v3.16.1). To build only the program without network access, add `-DBUILD_TESTING=OFF` to
   the configure command.
@@ -68,9 +71,10 @@ The first three commands can also run as one: `cmake --workflow --preset debug`.
 `cmake --workflow --preset asan` does the same with AddressSanitizer and UBSan.
 
 Type an expression and press Enter. `:history` lists the saved calculations, `:vars` the
-variables and `:funcs` the functions, `:table` shows the functions' values for many x, `:mode`
-shows the angle and display modes (`:mode deg`, `:mode sci`, `:mode fix 2` and the like change
-them), `:help` lists the commands and keys, and `:quit` (or Ctrl-D on an empty line) exits.
+variables and `:funcs` the functions, `:table` shows the functions' values for many x, `:graph`
+draws them, `:mode` shows the angle and display modes (`:mode deg`, `:mode sci`, `:mode fix 2`
+and the like change them), `:help` lists the commands and keys, and `:quit` (or Ctrl-D on an
+empty line) exits.
 
 In a terminal, the line can be changed before you press Enter:
 
@@ -169,8 +173,8 @@ in the terminal, add `--session calc-session.txt`, as F5 does.
 
 ## Saving and restoring
 
-- After every successful calculation, and whenever a function or a mode changes, the history,
-  the variables, the functions and the modes are saved in your session file,
+- After every successful calculation, and whenever a function, a mode or the window of graphs
+  changes, all of these, the history and the variables are saved in your session file,
   `~/.local/share/calc/session.txt`. There is one for each user, the same whichever folder
   calc runs in, and calc creates its folder the first time. When the environment variable
   `XDG_DATA_HOME` is set to an absolute path, the file is `$XDG_DATA_HOME/calc/session.txt`
@@ -180,15 +184,16 @@ in the terminal, add `--session calc-session.txt`, as F5 does.
   file: calc stops and asks for `--session`. If the folder cannot be created, calc says why,
   then calculates without saving.
 - When the program starts, it restores the history, the variables, the functions, the angle
-  mode and the display mode from that file; `:history`, `:vars` and `:funcs` list the first
-  three.
+  mode, the display mode and the window of graphs from that file; `:history`, `:vars` and
+  `:funcs` list the first three.
 - The file is plain text. Each line between the first and the last holds one calculation:
   the type of the line (`entry`), the result, the expression and a checksum, with a tab
   between them. In degrees, a line `mode`, `angle`, `deg` with its checksum comes first; in
   radians, the default, there is no such line. In the same way, a display mode other than
   NORMAL FLOAT adds the lines `mode`, `notation`, `sci` (or `eng`) and `mode`, `decimals`, `2`
-  (for FIX 2) after it. Each variable has a line `var` with its letter and its exact value,
-  after the mode lines and before the calculations, sorted A to Z, then a to z. Each function
+  (for FIX 2) after it, and a window other than -10 to 10 adds the line `window`, `-5`, `5`,
+  `-3`, `3`. Each variable has a line `var` with its letter and its exact value,
+  after those lines and before the calculations, sorted A to Z, then a to z. Each function
   has a line `func` after those, with the digit of its name and its text as it was typed, such
   as `func`, `1`, `x^2-2`. The last line says how many lines there are between it and the
   first:
@@ -210,7 +215,10 @@ in the terminal, add `--session calc-session.txt`, as F5 does.
   name. Both first rename the damaged file to `session.txt.damaged-1` (or the next unused
   number), so it is never overwritten.
 - After an update of the code, install calc again ([above](#install)): a calc from before
-  2026-12-15 does not know the `func` lines, and treats a file that has some as damaged.
+  2026-12-15 does not know the `func` lines, and one from before 2026-12-17 not the `window`
+  line. It treats a file that has one as damaged.
+- The last graph is in the same folder as the default session file: `graph.svg`, the picture,
+  and `graph.html` and `graph.js`, the page that shows it.
 - A file in the format used before 2026-12-08 (first line `calc-session 1`, without types and
   checksums) is still read; its expressions are checked by calculating them again. The next
   save writes the new format.
@@ -309,6 +317,19 @@ in the terminal, add `--session calc-session.txt`, as F5 does.
   that you expect: in steps of 0.1 from -0.3, the fourth x is exactly 0. The values are in the
   display mode, so `:mode fix 3` makes a table narrower; x is not rounded. A table wider than
   80 columns is split. It is not a calculation, so `Ans` and `:history` stay as they were.
+- Graphs, like a TI-84's GRAPH screen: `:graph Y1 Y2` draws these functions, and `:graph` all
+  of them. The first one opens a page in your browser. Leave it open: it shows each new graph
+  by itself, within a second or two. `:open` opens it again if you have closed it. This is
+  what calc draws for `Y1=x^2-2`, `Y2=1/x` and `Y3=sqrt(x)`:
+
+  <img src="docs/graph-example.svg" width="420" alt="The graphs of x^2-2, 1/x and sqrt(x), drawn by calc">
+
+  `:window -5 5 -3 3` shows x from -5 to 5 and y from -3 to 3. The numbers can be expressions
+  without spaces in them, such as `2pi`. `:window standard` is -10 to 10 again, as on a TI-84
+  that was just switched on. If a function is not in the window at all, calc says which values
+  it has, and which window shows it. Where a function has no value, its curve has a gap.
+  `:graph Y1 as parabola.svg` also saves the picture in the folder where calc was started, or
+  in another one: `as ~/Desktop/parabola.svg`. calc never replaces a file that it did not draw.
 - Display modes, as on a TI-84's MODE screen: `:mode sci` shows results in scientific
   notation (`12345.678` as `1.2345678e4`), `:mode eng` in engineering notation, with an
   exponent that is a multiple of 3 (`12.345678e3`), and `:mode normal` the usual way again.
@@ -364,10 +385,13 @@ first, and an input that is probably a mistake is an error instead of a number.
 | `0.0002` | `0.0002`; scientific notation starts below 0.0001 | 2ᴇ-4; it starts below 0.001 |
 | `10^100` | `1e100`; numbers go up to about 1.8e308 | an error; they go up to about 1ᴇ100 |
 | `Y1` alone on a line | an error that shows the definition and says to write `Y1(2)` | its value for the number stored last in X |
+| A graph | a square, so `y=x` goes up at 45° in the standard window | a wide rectangle |
+| The graph of `tan(x)` | has vertical lines where `tan(x)` jumps; a later step removes them | has none |
 
 The [whole comparison](docs/tests.md#comparison-with-a-ti-84-u141) has 116 entries, with 17
-more [for functions](docs/tests.md#functions-on-a-ti-84-u154) and three
-[tables](docs/tests.md#tables-on-a-ti-84-u164). They say how they were done: on an emulator, not
+more [for functions](docs/tests.md#functions-on-a-ti-84-u154), three
+[tables](docs/tests.md#tables-on-a-ti-84-u164) and four
+[graphs](docs/tests.md#graphs-on-a-ti-84-u172). They say how they were done: on an emulator, not
 a real calculator.
 
 ## Limits
@@ -381,7 +405,11 @@ a real calculator.
   use inside other functions, and functions inside each other can have at most 1000 levels of
   operators and calls together. Without these limits, a short line could run for years, or
   crash.
-- At most 1000 rows in a table, and 100000 uses of functions in all of its cells.
+- At most 1000 rows in a table, and 100000 uses of functions in all of its cells, or in one
+  graph.
+- A graph has 601 points for each function, joined by straight lines. So `tan(x)` gets vertical
+  lines that do not belong to it, and a function that changes very fast, such as `sin(1/x)` near
+  0, is not drawn correctly there.
 - At most 100 calculations in the history; the oldest is dropped. A session file larger than
   1 MiB is treated as damaged.
 - Up and Down reach at most 1000 earlier lines. They are kept in memory only, not saved.
@@ -419,13 +447,13 @@ a real calculator.
 libs/expr/     lexer, parser, syntax tree, evaluator, built-in functions and constants,
                Ans, variables and the user's functions as the evaluator sees them, number
                formatting (library calc_expr)
-libs/graph/    functions at many x: the x values and the cells of a table (library
-               calc_graph)
-libs/session/  history, variables, functions, session file, file lock, damaged-file recovery
-               (library calc_session)
-apps/cli/      the read-evaluate-print loop, the :table command, line editing in a terminal
-               and the default session file's location (library calc_repl), and the calc
-               program
+libs/graph/    functions at many x: tables, the curves of a graph, and the graph as an SVG
+               picture (library calc_graph)
+libs/session/  history, variables, functions, modes, window, session file, file lock,
+               damaged-file recovery (library calc_session)
+apps/cli/      the read-evaluate-print loop, the commands for tables and graphs, the page that
+               shows graphs, line editing in a terminal and the default session file's
+               location (library calc_repl), and the calc program
 tests/         Catch2 unit tests; transcript tests (tests/transcripts/) and programs that
                run the real calc
 docs/          planning notes, test record, small experiments

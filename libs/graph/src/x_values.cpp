@@ -117,4 +117,26 @@ std::expected<std::vector<double>, std::string> x_values(const Range& range) {
     return values;
 }
 
+std::vector<double> x_values_between(double from, double to, int parts) {
+    // First `from` and `to` as integers over one divisor (that is a grid with `to` as its step),
+    // then the parts between them: from -1.5 to 2 is -15 and 20 over 10, and in 600 parts it is
+    // (-15 * 600 + i * 35) / (10 * 600).
+    std::optional<Grid> grid = find_grid(from, to);
+    if (grid) {
+        grid = Grid{.from = grid->from * parts,
+                    .step = grid->step - grid->from,
+                    .divisor = grid->divisor * parts,
+                    .unit = grid->unit};
+        if (!grid->is_exact()) grid.reset();
+    }
+    std::vector<double> values;
+    for (int i = 0; i <= parts; ++i) {
+        const double share = static_cast<double>(i) / parts;
+        values.push_back(grid ? grid->x(i) : from * (1 - share) + to * share);
+    }
+    values.front() = from;  // exactly the numbers that were typed
+    values.back() = to;
+    return values;
+}
+
 }  // namespace calc::graph

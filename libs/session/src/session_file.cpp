@@ -21,6 +21,7 @@ constexpr std::string_view kHeader = "calc-session 2";
 constexpr std::string_view kVersion1Header = "calc-session 1";
 constexpr std::string_view kEntryType = "entry";
 constexpr std::string_view kModeType = "mode";
+constexpr std::string_view kWindowType = "window";
 constexpr std::string_view kVariableType = "var";
 constexpr std::string_view kFunctionType = "func";
 // The settings that a mode line can set, and their names in the file.
@@ -37,11 +38,12 @@ struct ModeLine {
     std::optional<int> fix{};  // for Setting::Decimals: FIX n, or empty for FLOAT
 };
 
-// What one line between the first and the last holds: an entry, a mode setting, a variable and
-// its value, or a function and its digit.
+// What one line between the first and the last holds: an entry, a mode setting, the window, a
+// variable and its value, or a function and its digit.
 struct Line {
     std::optional<Entry> entry{};
     std::optional<ModeLine> mode{};
+    std::optional<graph::Window> window{};
     std::optional<std::pair<char, double>> variable{};
     std::optional<std::pair<char, expr::Function>> function{};
 };
@@ -128,6 +130,27 @@ std::string_view setting_name(Setting setting) {
     return "the number of decimals";
 }
 
+// "-5<TAB>5<TAB>-3<TAB>3": the fields of a window line: x from and to, then y from and to.
+std::expected<graph::Window, std::string> parse_window_fields(std::string_view fields) {
+    std::array<double, 4> numbers{};
+    for (std::size_t i = 0; i < numbers.size(); ++i) {
+        const std::size_t tab = fields.find('\t');
+        const bool is_last = i + 1 == numbers.size();
+        if ((tab == std::string_view::npos) != is_last) {
+            return std::unexpected("a window must have four numbers");
+        }
+        const std::optional<double> number = expr::parse_exact(fields.substr(0, tab));
+        if (!number) return std::unexpected("a number of the window is not valid");
+        numbers[i] = *number;
+        if (!is_last) fields.remove_prefix(tab + 1);
+    }
+    const graph::Window window{numbers[0], numbers[1], numbers[2], numbers[3]};
+    if (const auto problem = graph::window_problem(window)) {
+        return std::unexpected("the window is not valid: " + *problem);
+    }
+    return window;
+}
+
 // "A<TAB>7": the fields of a var line, a variable's letter and its exact value.
 std::expected<std::pair<char, double>, std::string> parse_variable_fields(std::string_view fields) {
     const std::size_t tab = fields.find('\t');
@@ -187,6 +210,11 @@ std::expected<Line, std::string> parse_line(std::string_view line) {
         if (!mode) return std::unexpected(mode.error());
         return Line{.mode = *mode};
     }
+    if (type == kWindowType) {
+        const std::expected<graph::Window, std::string> window = parse_window_fields(fields);
+        if (!window) return std::unexpected(window.error());
+        return Line{.window = *window};
+    }
     if (type == kVariableType) {
         std::expected<std::pair<char, double>, std::string> variable =
             parse_variable_fields(fields);
@@ -199,7 +227,7 @@ std::expected<Line, std::string> parse_line(std::string_view line) {
         if (!function) return std::unexpected(function.error());
         return Line{.function = std::move(*function)};
     }
-    // New kinds of lines (the window of a graph, other modes) will be new types. Until this
+    // New kinds of lines (such as other modes) will be new types. Until this
     // program knows a type, a line of that type makes the file damaged: skipping it would drop
     // it from the file at the next save.
     return std::unexpected(std::format("unknown line type '{}'", type));
@@ -233,8 +261,8 @@ std::expected<Line, std::string> parse_version1_line(std::string_view line) {
 }  // namespace
 
 std::string to_text(std::span<const Entry> entries, expr::AngleMode angle_mode,
-                    expr::DisplayMode display_mode, const expr::Variables& variables,
-                    const expr::Functions& functions) {
+                    expr::DisplayMode display_mode, const graph::Window& window,
+                    const expr::Variables& variables, const expr::Functions& functions) {
     std::string text{kHeader};
     text += '\n';
     std::size_t count = 0;  // the lines between the first line and the 'end' line
@@ -242,7 +270,7 @@ std::string to_text(std::span<const Entry> entries, expr::AngleMode angle_mode,
         text += std::format("{}\t{}\n", body, checksum(body));
         ++count;
     };
-    // The defaults (radians, NORMAL, FLOAT) are left out.
+    // The defaults (radians, NORMAL, FLOAT, the standard window) are left out.
     if (angle_mode == expr::AngleMode::Degrees) {
         add_line(std::format("{}\t{}\tdeg", kModeType, kAngleSetting));
     }
@@ -252,6 +280,11 @@ std::string to_text(std::span<const Entry> entries, expr::AngleMode angle_mode,
     }
     if (display_mode.fix) {
         add_line(std::format("{}\t{}\t{}", kModeType, kDecimalsSetting, *display_mode.fix));
+    }
+    if (window != graph::Window{}) {
+        add_line(std::format("{}\t{}\t{}\t{}\t{}", kWindowType, expr::format_exact(window.x_min),
+                             expr::format_exact(window.x_max), expr::format_exact(window.y_min),
+                             expr::format_exact(window.y_max)));
     }
     for (const auto& [name, value] : variables) {  // A to Z, then a to z
         add_line(std::format("{}\t{}\t{}", kVariableType, name, expr::format_exact(value)));
@@ -303,6 +336,7 @@ Parsed parse_text(std::string_view text) {
     const bool has_end_line = lines.size() >= 2 && lines.back().starts_with("end");
     const std::size_t middle_lines = has_end_line ? lines.size() - 2 : lines.size() - 1;
     std::array<bool, 3> has_setting{};  // a mode line for that Setting has passed its checks
+    bool has_window = false;            // and a window line
     for (std::size_t i = 1; i <= middle_lines; ++i) {
         const std::size_t line_number = i + 1;
         if (lines[i].starts_with("end")) {
@@ -315,6 +349,13 @@ Parsed parse_text(std::string_view text) {
             note(std::format("line {}: {}", line_number, line.error()));
         } else if (line->entry) {
             parsed.entries.push_back(std::move(*line->entry));
+        } else if (line->window) {
+            if (has_window) {  // the first one counts
+                note(std::format("line {}: the window is given twice", line_number));
+            } else {
+                has_window = true;
+                parsed.window = *line->window;
+            }
         } else if (line->variable) {
             const auto [name, value] = *line->variable;
             if (parsed.variables.contains(name)) {  // keep the first one, for :recover

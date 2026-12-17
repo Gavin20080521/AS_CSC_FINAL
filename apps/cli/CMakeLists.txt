@@ -1,10 +1,16 @@
 # calc_repl: the read-evaluate-print loop as a library, so tests can drive it with
-# string streams; the :table command (table_command.cpp); where the session file is by default
-# (session_path.cpp); and line editing in a terminal (line_editor.cpp works on bytes only,
-# terminal.cpp is the POSIX part).
+# string streams; the commands for tables and graphs (table_command.cpp, graph_command.cpp, and
+# command_parts.cpp, which both use); the page that shows graphs (graph_page.cpp) and how it is
+# opened (open_file.cpp, POSIX); where the session file is by default (session_path.cpp); and
+# line editing in a terminal (line_editor.cpp works on bytes only, terminal.cpp is the POSIX
+# part).
 # calc: the executable, which only handles command-line options and the environment.
 add_library(calc_repl STATIC
+    command_parts.cpp
+    graph_command.cpp
+    graph_page.cpp
     line_editor.cpp
+    open_file.cpp
     repl.cpp
     session_path.cpp
     table_command.cpp

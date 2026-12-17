@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <filesystem>
 #include <iosfwd>
 #include <optional>
 #include <string>
@@ -8,6 +9,7 @@
 
 #include "calc/expr/error.hpp"
 #include "calc/session/session.hpp"
+#include "open_file.hpp"
 
 namespace calc::cli {
 
@@ -31,6 +33,11 @@ std::string error_marker(std::string_view input, expr::Span span);
 // which x, and the mark is under the place in the definition of that function.
 void print_error(std::ostream& out, std::string_view input, const expr::Error& error,
                  const session::Session& session);
+
+// Prints the mistake in a function that keeps it out of a table or a graph (Column::error in
+// calc/graph/table.hpp), as for a line to calculate.
+void print_function_error(std::ostream& out, char digit, const expr::Error& error,
+                          const session::Session& session);
 
 // The x that a function is used with, in a message or a table: in the notation in use, but never
 // rounded by FIX. An x of 0.004 that is shown as 0.00 would not explain anything.
@@ -60,6 +67,11 @@ struct Options {
     // with "~" in its place, for example ~/.local/share/calc/session.txt. Empty: paths are
     // shown as they are.
     std::string home;
+    // The folder for the picture and the page of :graph (graph_page.hpp); empty if there is none.
+    std::filesystem::path graph_folder;
+    // How to show the page to the user. Empty when nobody is at a terminal: then :graph only
+    // writes the picture.
+    OpenFile open_file;
 };
 
 // Runs the read-evaluate-print loop until :quit or the end of the input. Calculations go

@@ -17,6 +17,8 @@
 //   Run 9: Ans appears as soon as an operator is typed on an empty line (S7)
 //   Run 10: U9.5, Ans appears as soon as -> is typed on an empty line
 //   Run 11: Ans appears as soon as > is typed on an empty line (step 11)
+//   Run 12: U13.3 and U13.4, symbols such as π
+//   Run 13: :graph opens its page once (step 17), with a program of this test instead of `open`
 //
 // Usage: line_editing_test <calc program> <scratch folder (deleted and created again)>
 // calc runs with HOME set to a folder inside the scratch folder, so the real session file
@@ -555,6 +557,65 @@ void run_symbols(const fs::path& calc, const fs::path& home) {
     check_settings_restored(t, "afterwards the terminal settings are as before");
 }
 
+// :graph and :open show the page with the system's program for it: `open` on macOS, `xdg-open` on
+// Linux. Here PATH starts with a folder that has others with these names, so no browser opens.
+// They write down what they were asked to open. Files in `home` tell them to fail or to be slow.
+void run_graph(const fs::path& calc, const fs::path& home, const fs::path& programs) {
+    std::cout << "Run 13: :graph opens its page once (step 17)\n";
+    fs::create_directories(programs);
+    for (const char* name : {"open", "xdg-open"}) {
+        calc::testing::write_file(programs / name,
+                                  "#!/bin/sh\n"
+                                  "echo \"$1\" >> \"$HOME/opened.txt\"\n"
+                                  "echo noise; echo noise >&2\n"
+                                  "if [ -e \"$HOME/slow\" ]; then sleep 15; fi\n"
+                                  "if [ -e \"$HOME/broken\" ]; then exit 1; fi\n");
+        fs::permissions(programs / name, fs::perms::owner_all);
+    }
+    const char* path = std::getenv("PATH");
+    const std::string old_path = path == nullptr ? "/usr/bin:/bin" : path;
+    setenv("PATH", std::format("{}:{}", programs.string(), old_path).c_str(), 1);
+    Terminal t({calc.string()}, home, "xterm");
+    setenv("PATH", old_path.c_str(), 1);
+
+    const std::string page = (home / ".local/share/calc/graph.html").string() + "\n";
+    const auto opened = [&] {
+        return fs::exists(home / "opened.txt") ? calc::testing::read_file(home / "opened.txt") : "";
+    };
+    const std::string first =
+        "Opened ~/.local/share/calc/graph.html: it will show each new graph "
+        "by itself.";
+    expect(t, line_is(t, "", 0), "calc starts and shows the prompt");
+    t.type("Y1=x^2\r");
+    expect(t, shows_then_prompt(t, "Y1 = x^2"), "Y1 is defined");
+    calc::testing::write_file(home / "broken", "");
+    t.type(":graph\r");
+    expect(
+        t, [&] { return t.output().contains("Warning: the page was not opened: '"); },
+        "if the page cannot be opened, :graph says so");
+    fs::remove(home / "broken");
+    t.type(":graph\r");
+    expect(t, shows_then_prompt(t, first), "the next :graph opens it");
+    check(opened() == page + page, "it was opened twice so far: the failure, then the success");
+    t.type(":graph\r");
+    expect(t, shows_then_prompt(t, "The open page shows it (:open opens the page again)."),
+           "one more :graph does not open another one");
+    check(opened() == page + page, "nothing was opened this time");
+    calc::testing::write_file(home / "slow", "");
+    t.type(":open\r");
+    // Not shows_then_prompt: the line of the first :graph is on the screen, too, and starts the
+    // same. In the output, only this one ends after ".html".
+    const std::function<bool()> at_prompt = line_is(t, "", 0);
+    expect(
+        t, [&] { return t.output().contains("calc/graph.html\r\n") && at_prompt(); },
+        ":open opens it again, and does not wait for a program that goes on running");
+    check(opened() == page + page + page, "it was opened a third time");
+    check(!t.output().contains("noise"), "what that program prints is not on the screen");
+    t.type(":quit\r");
+    check(exited_normally(t.wait_exit()), ":quit ends calc normally");
+    check_settings_restored(t, "afterwards the terminal settings are as before");
+}
+
 void run_pipe(const fs::path& calc, const fs::path& home) {
     std::cout << "Run 7: U4.6, input from a pipe and output to the terminal\n";
     Terminal t({"/bin/sh", "-c", std::format("printf '1+1\\n' | {}", quote(calc))}, home, "xterm");
@@ -592,8 +653,9 @@ int main(int argc, char* argv[]) {
     const fs::path calc = fs::absolute(argv[1]);
     const fs::path scratch = fs::absolute(argv[2]);
     fs::remove_all(scratch);
-    for (const char* folder : {"home", "home-paste", "home-dumb", "home-pipe", "home-file",
-                               "home-ans", "home-store", "home-fraction", "home-symbols"}) {
+    for (const char* folder :
+         {"home", "home-paste", "home-dumb", "home-pipe", "home-file", "home-ans", "home-store",
+          "home-fraction", "home-symbols", "home-graph"}) {
         fs::create_directories(scratch / folder);
     }
 
@@ -609,6 +671,7 @@ int main(int argc, char* argv[]) {
     run_store_ans(calc, scratch / "home-store");
     run_fraction_ans(calc, scratch / "home-fraction");
     run_symbols(calc, scratch / "home-symbols");
+    run_graph(calc, scratch / "home-graph", scratch / "programs");
 
     if (failures == 0) {
         std::cout << "All checks passed.\n";

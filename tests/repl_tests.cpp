@@ -2,14 +2,20 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
+#include <expected>
 #include <filesystem>
+#include <format>
 #include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 #include "calc/expr/functions.hpp"
 #include "calc/expr/utf8.hpp"
+#include "calc/session/crc32.hpp"
+#include "calc/session/session.hpp"
 #include "line_editor.hpp"
 #include "repl.hpp"
 #include "test_files.hpp"
@@ -472,8 +478,8 @@ TEST_CASE("REPL: why a table has no value (step 16)") {
                    "  x  Y1\n  0  0\n  1  1\nError: Too much to calculate: functions are used more "
                    "than 10000 times, in Y4\n"));
     CHECK(run(input + ":table Y3\n")
-              .ends_with("Error: Too much to calculate: the table uses functions more than 100000 "
-                         "times (make it shorter)\n"));
+              .ends_with("Error: Too much to calculate: functions are used more than 100000 times "
+                         "in all (make the table shorter)\n"));
 }
 
 TEST_CASE("REPL: mistakes in a :table command (step 16)") {
@@ -499,9 +505,8 @@ TEST_CASE("REPL: mistakes in a :table command (step 16)") {
         // Without the ')' that calc adds: the mark stays inside the number.
         {":table from 1/(1-1 to 5", "Division by zero", "              ^^^^"},
         {":table Y1 to B", "Unknown name 'B'", "             ^"},
-        {":table Y1 to 2->A", "A number of the range cannot be stored", "             ^^^^"},
-        {":table Y1 to 1/3>Frac", "A number of the range cannot be stored",
-         "             ^^^^^^^^"},
+        {":table Y1 to 2->A", "A number here cannot be stored", "             ^^^^"},
+        {":table Y1 to 1/3>Frac", "A number here cannot be stored", "             ^^^^^^^^"},
         {":table Y1 to 9 step 1-1", "The step cannot be 0", "          ^^^^^^^^^^^^^"},
         {":table Y1 to 1000", "Too many rows: a table has at most 1000", "          ^^^^^^^"},
     };
@@ -529,6 +534,237 @@ TEST_CASE("REPL: a table is not a calculation (step 16)") {
     CHECK(contains(calc::testing::read_file(file), "end 6"));  // only Ans and x were added
     CHECK(contains(before, "end 4"));
     CHECK(contains(run(":help\n"), ":table"));
+}
+
+// Runs the loop on `input` as at a terminal: :graph opens its page. `opened` gets each file that
+// is opened; nothing is really shown. Everything is in the folder `dir`.
+std::string run_with_page(const std::string& input, const std::filesystem::path& dir,
+                          std::vector<std::filesystem::path>& opened,
+                          const std::string& open_problem = {}) {
+    std::istringstream in(input);
+    std::ostringstream out;
+    session::Session session = session::Session::open(dir / "session.txt");
+    cli::Options options;
+    options.home = dir.string();
+    options.graph_folder = dir / "data" / "calc";  // does not exist yet
+    options.open_file = [&](const std::filesystem::path& path) -> std::expected<void, std::string> {
+        opened.push_back(path);
+        if (!open_problem.empty()) return std::unexpected(open_problem);
+        return {};
+    };
+    CHECK(cli::run_repl(in, out, session, options) == 0);
+    return out.str();
+}
+
+TEST_CASE("REPL: :graph draws functions and opens one page for all graphs (step 17)") {
+    const TempDir dir;
+    const std::filesystem::path folder = dir.path() / "data" / "calc";
+    std::vector<std::filesystem::path> opened;
+    const std::string out =
+        run_with_page(":graph\n:open\nY1=x^2-2\nY2=1/x\n:graph Y1\n:graph\n:open\nAns\n:history\n",
+                      dir.path(), opened);
+    CHECK(contains(out,
+                   "No functions yet. Define one with =, as in Y1=x^2-2.\n"
+                   "Error: There is no graph yet. Draw one, as in :graph Y1\n"));
+    CHECK(contains(out,
+                   "Graph of Y1: x from -10 to 10, y from -10 to 10\n"
+                   "Opened ~/data/calc/graph.html: it will show each new graph by itself.\n"
+                   "Graph of Y1 and Y2: x from -10 to 10, y from -10 to 10\n"
+                   "The open page shows it (:open opens the page again).\n"
+                   "Opened ~/data/calc/graph.html\n"
+                   "= 0\n  1. Ans = 0\n"));  // not a calculation
+    // Opened by the first :graph and by :open, but not by the second :graph.
+    CHECK(opened == std::vector{folder / "graph.html", folder / "graph.html"});
+    // The picture is the last graph, and its number is in graph.js, where the page looks.
+    const std::string svg = calc::testing::read_file(folder / "graph.svg");
+    CHECK(contains(svg, "id=\"Y2\""));
+    CHECK(calc::testing::read_file(folder / "graph.js") ==
+          std::format("drawn(\"{:08x}\")\n", session::crc32(svg)));
+    const std::string page = calc::testing::read_file(folder / "graph.html");
+    CHECK(page.starts_with("<!doctype html>"));
+    CHECK(contains(page, "graph.svg?"));
+    CHECK(contains(page, "graph.js?"));
+    CHECK(contains(page, "function drawn("));
+
+    // When the page cannot be opened, the picture is there all the same, and the next graph tries
+    // again.
+    opened.clear();
+    const std::string failed =
+        run_with_page(":graph Y1\n:graph Y2\n", dir.path(), opened, "cannot start 'open'");
+    CHECK(contains(failed,
+                   "Warning: the page was not opened: cannot start 'open'. The picture is "
+                   "~/data/calc/graph.svg\n"));
+    CHECK(opened.size() == 2);
+}
+
+TEST_CASE("REPL: without a terminal, :graph only writes the picture (step 17)") {
+    const TempDir dir;
+    std::istringstream in("Y1=x\n:graph Y1\n:open\n");
+    std::ostringstream out;
+    session::Session session = session::Session::open(dir.path() / "session.txt");
+    cli::Options options;
+    options.graph_folder = dir.path();
+    CHECK(cli::run_repl(in, out, session, options) == 0);
+    const std::string picture = (dir.path() / "graph.svg").string();
+    CHECK(contains(out.str(), "y from -10 to 10\nThe picture is " + picture +
+                                  "\nThe last graph is " + picture + "\n"));
+    CHECK(std::filesystem::exists(dir.path() / "graph.svg"));
+    CHECK_FALSE(std::filesystem::exists(dir.path() / "graph.html"));
+
+    // With no folder at all (HOME is not set), a file name is needed. run() has none.
+    CHECK(
+        contains(run("Y1=x\n:graph\n"), "Error: There is no folder for the picture, because HOME"));
+    const std::string file = (dir.path() / "mine.svg").string();
+    CHECK(contains(run("Y1=x\n:graph as " + file + "\n"), "Saved as " + file + "\n"));
+    CHECK(std::filesystem::exists(dir.path() / "mine.svg"));
+
+    // A folder that cannot be written to.
+    calc::testing::write_file(dir.path() / "a-file", "");
+    options.graph_folder = dir.path() / "a-file";
+    std::istringstream again(":graph Y1\n");
+    std::ostringstream problem;
+    CHECK(cli::run_repl(again, problem, session, options) == 0);
+    CHECK(contains(problem.str(), "Warning: not shown: cannot create the folder '"));
+}
+
+TEST_CASE("REPL: :graph ... as saves the picture in a file of its own (step 17)") {
+    const TempDir dir;
+    std::vector<std::filesystem::path> opened;
+    const auto graph = [&](const std::string& command) {
+        return run_with_page("Y1=x^2\nY2=x\n" + command + "\n", dir.path(), opened);
+    };
+    const std::string folder = dir.path().string() + "/";
+    const auto content = [&](const std::string& name) {
+        return calc::testing::read_file(dir.path() / name);
+    };
+    // It is shown, too. ".svg" is added if it is missing, and ~ is the home folder.
+    CHECK(contains(graph(":graph Y1 as " + folder + "one.svg"),
+                   "y from -10 to 10\nSaved as ~/one.svg\nOpened ~/data/calc/graph.html"));
+    CHECK(content("one.svg") == content("data/calc/graph.svg"));
+    CHECK(contains(content("one.svg"), "id=\"Y1\""));
+    CHECK(contains(graph(":graph as ~/both"), "Graph of Y1 and Y2: "));
+    CHECK(contains(content("both.svg"), "id=\"Y2\""));
+    CHECK(contains(graph(":graph Y2 as \"~/my graph.svg\""), "Saved as ~/my graph.svg\n"));
+    CHECK(contains(content("my graph.svg"), "id=\"Y2\""));
+    // A picture that calc drew is replaced.
+    CHECK(contains(graph(":graph Y2 as ~/one.svg"), "Saved as ~/one.svg\n"));
+    CHECK_FALSE(contains(content("one.svg"), "id=\"Y1\""));
+
+    // Anything else stays as it is, and nothing is drawn.
+    calc::testing::write_file(dir.path() / "notes.svg", "<svg>mine</svg>");
+    opened.clear();
+    CHECK(contains(graph(":graph Y1 as ~/notes.svg"),
+                   "is already there, and calc did not draw it, so it stays as it is\n"
+                   "  :graph Y1 as ~/notes.svg\n               ^^^^^^^^^^^\n"));
+    CHECK(content("notes.svg") == "<svg>mine</svg>");
+    std::filesystem::create_directory(dir.path() / "folder.svg");
+    CHECK(contains(graph(":graph Y1 as ~/folder.svg"), "folder.svg' is already there"));
+    CHECK(
+        contains(graph(":graph Y1 as ~/a.png"),
+                 "Error: The picture is an SVG file, so its name must end in .svg, not '.png'\n"));
+    CHECK(contains(graph(":graph Y1 as"),
+                   "Error: Missing a file name after 'as', as in :graph Y1 as parabola.svg\n"
+                   "  :graph Y1 as\n              ^\n"));
+    CHECK(contains(graph(":graph Y1 as ~/"), "Error: '~/' is not the name of a file\n"));
+    CHECK(opened.empty());
+    CHECK(contains(graph(":graph Y1 as ~/none/a.svg"), "Warning: not saved: cannot create '"));
+}
+
+TEST_CASE("REPL: what :graph says about functions that cannot be seen (step 17)") {
+    const std::string functions =
+        "Y1=50+x\nY2=sqrt(-1-x^2)\nY3=100\nY4=Y4+1\nY5=x\nY6=1e300x^2+1e300\nY7=41+x/4\n";
+    const TempDir dir;
+    std::vector<std::filesystem::path> opened;
+    const std::string out = run_with_page(functions + ":graph\n", dir.path(), opened);
+    CHECK(contains(out, "Graph of Y1, Y2, Y3, Y5, Y6 and Y7: "));
+    CHECK(
+        contains(out,
+                 "Note: Y1 is not in the window: its values are from 40 to 60. It is in "
+                 ":window -10 10 40 60\n"
+                 "Note: Y2 has no value for any x from -10 to 10: A negative number has no real "
+                 "square root\n"
+                 "Note: Y3 is not in the window: its value is 100. It is in :window -10 10 99 101\n"
+                 "Note: Y6 is not in the window: its values are from 1e300 to 1.01e302. It is in "
+                 ":window -10 10 0 2e302\n"
+                 "Note: Y7 is not in the window: its values are from 38.5 to 43.5. It is in "
+                 ":window -10 10 38 44\n"
+                 "Error: Circular reference: Y4 uses itself, in Y4 with x = -10\n  Y4 = Y4+1\n"
+                 "       ^^\n"));
+    // The window that a note names shows the function.
+    CHECK_FALSE(
+        contains(run_with_page(":window -10 10 38 44\n:graph Y7\n", dir.path(), opened), "Note"));
+    // With nothing but mistakes, nothing is drawn or opened.
+    opened.clear();
+    const std::string mistake = run_with_page(":graph Y4\n", dir.path(), opened);
+    CHECK_FALSE(contains(mistake, "Graph of"));
+    CHECK(contains(mistake, "Error: Circular reference"));
+    CHECK(opened.empty());
+
+    std::string many = "Y1=x\nY2=Y1";
+    for (int i = 1; i < 166; ++i) many += "+Y1";
+    CHECK(contains(run_with_page(many + "\n:graph Y2\n", dir.path(), opened),
+                   "Error: Too much to calculate: functions are used more than 100000 times in all "
+                   "(draw fewer functions at once)\n"));
+    CHECK(contains(run("Y1=x\n:graph Y1 has x\n"), "Error: Unexpected 'has' ("));  // not "as"
+    CHECK(contains(
+        run("Y1=x\n:graph x^2\n:graph Y9\n"),
+        "Error: Unexpected 'x^2' (write it as in :graph Y1 Y2)\n  :graph x^2\n         ^^^\n"
+        "Error: Y9 is not defined (define it first, as in Y9=x^2)\n  :graph Y9\n         "
+        "^^\n"));
+}
+
+TEST_CASE("REPL: :window shows and changes the window of graphs (step 17)") {
+    const TempDir dir;
+    const std::filesystem::path file = dir.path() / "session.txt";
+    const std::string out = run(
+        ":window\n:window -5 5 -3 3\n2->A\n:window -A*pi, 2pi, -1.5,1.5\n:window -2pi, 2pi, -1.5, "
+        "Ans\n:mode fix 1\n:window 0 0.25 0 1\n",
+        file);
+    CHECK(contains(out,
+                   "Window: x from -10 to 10, y from -10 to 10\n"
+                   "  Type :window and four numbers to change it, x from and to, then y, as in\n"));
+    CHECK(contains(out, "Window: x from -5 to 5, y from -3 to 3\n= 2\n"));
+    CHECK(contains(out, "Error: A window has four numbers, not 3: "));
+    CHECK(contains(out, "Window: x from -6.283185307 to 6.283185307, y from -1.5 to 2\n"));
+    CHECK(contains(out, "Window: x from 0 to 0.25, y from 0 to 1\n"));  // not rounded by FIX
+    // After a restart it is the same, and :window standard goes back.
+    const std::string second = run(":window\n:window standard\n", file);
+    CHECK(contains(second, "Window: x from 0 to 0.25, y from 0 to 1\n"));
+    CHECK(contains(second, "Window: x from -10 to 10, y from -10 to 10\n"));
+    CHECK_FALSE(contains(second, "Not saved"));
+    CHECK(contains(run(":window\n", file), "Window: x from -10 to 10, y"));
+
+    struct Case {
+        std::string_view command;
+        std::string_view message;
+        std::string_view mark;
+    };
+    const std::vector<Case> cases = {
+        {":window 1 2 3", "A window has four numbers, not 3: ", "        ^^^^^"},
+        {":window -2 pi 2 pi -1 1",
+         "A window has four numbers, not 6: ", "        ^^^^^^^^^^^^^^^"},
+        {":window 5 -5 0 1", "x must go from a smaller to a larger number", "        ^^^^^^^^"},
+        {":window 0 1 1 1", "y must go from a smaller to a larger number", "        ^^^^^^^"},
+        {":window 0 1 2 1/0", "Division by zero", "                ^"},
+        {":window 0 1, B, 2", "Unknown name 'B'", "             ^"},
+        {":window normal", "A window has four numbers, not 1: ", "        ^^^^^^"},
+    };
+    for (const Case& c : cases) {
+        const std::string wrong = run(std::format("{}\n:window\n", c.command));
+        INFO("command: " << c.command << "\noutput: " << wrong);
+        CHECK(contains(wrong, std::format("Error: {}", c.message)));
+        CHECK(contains(wrong,
+                       std::format("\n  {}\n  {}\nWindow: x from -10 to 10, ", c.command, c.mark)));
+    }
+    CHECK(contains(run(":windows\n"), "Error: Unknown command ':windows'"));
+
+    // Not saved: another program has the session file.
+    session::Session first = session::Session::open(file);
+    CHECK(
+        contains(run(":window 0 1 0 1\n", file), "Not saved: the window from this run, because "));
+    const std::string help = run(":help\n");
+    for (const std::string_view command : {":graph", ":window", ":open"})
+        CHECK(contains(help, command));
 }
 
 TEST_CASE("REPL: functions that are not saved are reported at the end (step 15)") {
