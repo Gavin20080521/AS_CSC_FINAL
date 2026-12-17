@@ -1,4 +1,5 @@
-# calc_expr: lexer, parser, syntax tree, evaluator, the built-in functions and constants
+# calc_expr: lexer, parser, syntax tree, evaluator, the arithmetic that the evaluator does with
+# numbers (arithmetic.cpp; the Mac app uses it too), the built-in functions and constants
 # (trig.cpp: sin, cos, tan and their inverses in radians or degrees), Ans in front of a line
 # that starts with an operator (ans.cpp), the names that variables can have (variables.cpp),
 # the functions Y1 to Y9 and Y0 that the user defines (functions.cpp), exact number <-> text
@@ -7,6 +8,7 @@
 # Depends only on the C++ standard library.
 add_library(calc_expr STATIC
     src/ans.cpp
+    src/arithmetic.cpp
     src/ast.cpp
     src/builtins.cpp
     src/decimal.cpp
