@@ -1,0 +1,51 @@
+#pragma once
+
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "calc/sheet/expression.hpp"
+
+namespace calc::sheet {
+
+enum class FormulaKind {
+    Row,          // its parts, from left to right
+    Number,       // digits and π: upright
+    Name,         // a variable or a function of the sheet: italic
+    Function,     // sin, Ans: upright
+    Operator,     // + − · × =, with a little space on both sides
+    Space,        // a thin space
+    Fraction,     // two parts: above and below the line
+    Power,        // two parts: the base, and what is raised
+    Subscript,    // two parts: the name, and what is lowered
+    Root,         // one part; or two, and the second is the 3 of a cube root
+    Parentheses,  // one part, between ( and )
+    Absolute      // one part, between | and |
+};
+
+// A formula the way a textbook sets it. The window draws it; here it is only a description.
+struct Formula {
+    FormulaKind kind = FormulaKind::Row;
+    std::string text{};            // Number, Name, Function and Operator
+    std::vector<Formula> parts{};  // the other kinds
+
+    bool operator==(const Formula&) const = default;
+};
+
+Formula formula_of(const Expression& expression);
+
+// A name: radius, v₀ for v0 and v_0, θ for theta.
+Formula name_formula(std::string_view name);
+
+// A result, with at most 10 digits: 2.25, or 1.5 × 10^20 for 1.5e20.
+Formula number_formula(double value);
+
+// Formulas one after the other.
+Formula row(std::vector<Formula> parts);
+Formula sign(std::string_view text);  // an Operator
+Formula parentheses(Formula inside);
+
+// The formula in LaTeX, such as "\frac{1}{2}x^{2}". Tests use it to check formulas.
+std::string latex(const Formula& formula);
+
+}  // namespace calc::sheet

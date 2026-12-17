@@ -21,11 +21,12 @@ add_executable(calc_tests
     repl_tests.cpp
     session_path_tests.cpp
     session_tests.cpp
+    sheet_tests.cpp
     table_tests.cpp
     trig_tests.cpp
 )
 target_link_libraries(calc_tests PRIVATE
-    calc_repl calc_session calc_graph calc_expr Catch2::Catch2WithMain)
+    calc_repl calc_session calc_sheet calc_graph calc_expr Catch2::Catch2WithMain)
 calc_enable_warnings(calc_tests)
 
 # The whole Catch2 program is one CTest test; on failure CTest shows Catch2's report of

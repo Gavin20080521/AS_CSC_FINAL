@@ -1,0 +1,56 @@
+#pragma once
+
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "calc/expr/builtins.hpp"
+
+namespace calc::sheet {
+
+enum class Kind {
+    Number,     // 2.5
+    Constant,   // pi or e
+    Ans,        // the last result above the line
+    Variable,   // a, whether a line such as a = 3 defines it or not
+    Parameter,  // the x of f(x) = x^2 and of y = x^2, the t of s(t) = 4.9t^2
+    Negate,
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+    Power,
+    Builtin,  // sqrt(2)
+    Call      // f(2), whether a line such as f(x) = x^2 defines it or not
+};
+
+struct Expression;
+using ExpressionPtr = std::shared_ptr<const Expression>;
+
+// What a line calculates, as a tree. A tree never changes once it is made, so trees can share
+// their parts.
+struct Expression {
+    Kind kind = Kind::Number;
+    double value = 0;                            // Number and Constant; after prepare()
+                                                 // (evaluator.hpp) also Variable and Ans
+    std::string name{};                          // Variable, Parameter and Call: "radius".
+                                                 // Number: its digits as they were typed, "2.50"
+    const expr::BuiltinInfo* builtin = nullptr;  // Constant and Builtin
+    std::vector<ExpressionPtr> parts{};          // the operands, or the arguments
+};
+
+// What an expression needs besides its own text. Each name is there once, in the order in which the
+// text has them.
+struct Uses {
+    std::vector<std::string> variables{};
+    std::vector<std::string> functions{};
+    bool parameter = false;
+    bool ans = false;
+};
+Uses uses_of(const Expression& expression);
+
+// Fully parenthesized text such as "((x ^ 3) - (a * x))". Tests use it to check how a line was
+// read.
+std::string to_text(const Expression& expression);
+
+}  // namespace calc::sheet

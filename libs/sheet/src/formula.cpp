@@ -1,0 +1,314 @@
+#include "calc/sheet/formula.hpp"
+
+#include <algorithm>
+#include <cstddef>
+#include <utility>
+
+#include "calc/expr/display.hpp"
+#include "calc/expr/utf8.hpp"
+
+namespace calc::sheet {
+namespace {
+
+Formula text(FormulaKind kind, std::string_view characters) {
+    return {.kind = kind, .text = std::string(characters)};
+}
+Formula group(FormulaKind kind, std::vector<Formula> parts) {
+    return {.kind = kind, .parts = std::move(parts)};
+}
+
+// Greek letters that are typed as words.
+constexpr std::pair<std::string_view, std::string_view> kGreek[] = {
+    {"alpha", "α"},   {"beta", "β"},  {"gamma", "γ"},  {"delta", "δ"},
+    {"epsilon", "ε"}, {"theta", "θ"}, {"lambda", "λ"}, {"mu", "μ"},
+    {"rho", "ρ"},     {"sigma", "σ"}, {"tau", "τ"},    {"phi", "φ"},
+    {"omega", "ω"},   {"Delta", "Δ"}, {"Sigma", "Σ"},  {"Omega", "Ω"},
+};
+
+// Digits such as "2.50" or "1.5e-20": the second one as 1.5 × 10^−20.
+Formula digits_formula(std::string_view digits) {
+    const std::size_t e = digits.find_first_of("eE");
+    if (e == std::string_view::npos) {
+        return digits.starts_with('-') ? row({text(FormulaKind::Number, "−"),
+                                              text(FormulaKind::Number, digits.substr(1))})
+                                       : text(FormulaKind::Number, digits);
+    }
+    std::string_view exponent = digits.substr(e + 1);
+    if (exponent.starts_with('+')) exponent.remove_prefix(1);
+    Formula ten =
+        group(FormulaKind::Power, {text(FormulaKind::Number, "10"), digits_formula(exponent)});
+    return row({digits_formula(digits.substr(0, e)), sign("×"), std::move(ten)});
+}
+
+bool is_number(const Expression& e) { return e.kind == Kind::Number; }
+bool is_sum(const Expression& e) { return e.kind == Kind::Add || e.kind == Kind::Subtract; }
+
+// A name that is set as several letters, such as radius. Next to another name it needs room.
+bool is_word(const Expression& e) {
+    if (e.kind != Kind::Variable && e.kind != Kind::Parameter) return false;
+    const Formula name = name_formula(e.name);
+    return name.kind == FormulaKind::Name && std::ranges::count_if(name.text, [](char byte) {
+                                                 return !expr::is_continuation_byte(byte);
+                                             }) > 1;
+}
+
+// What a product starts with on its left, and ends with on its right.
+const Expression& first_factor(const Expression& e) {
+    if (e.kind == Kind::Multiply || e.kind == Kind::Power) return first_factor(*e.parts[0]);
+    return e;
+}
+const Expression& last_factor(const Expression& e) {
+    if (e.kind == Kind::Multiply) return last_factor(*e.parts[1]);
+    if (e.kind == Kind::Power)
+        return e.parts[0]->kind == Kind::Number ? e : last_factor(*e.parts[0]);
+    if (e.kind == Kind::Negate) return last_factor(*e.parts[0]);
+    return e;
+}
+
+bool is_whole_number(const Expression& e) {
+    return is_number(e) && std::ranges::all_of(e.name, [](char c) { return c >= '0' && c <= '9'; });
+}
+
+class Typesetter {
+  public:
+    // In an exponent there is no room for a fraction with a line: x^(1/3) is set as x^1/3.
+    explicit Typesetter(bool raised) : raised_(raised) {}
+
+    Formula formula(const Expression& e) const {
+        switch (e.kind) {
+            case Kind::Number:
+                return digits_formula(e.name);
+            case Kind::Constant:
+                return e.builtin->id == expr::Builtin::Pi
+                           ? text(FormulaKind::Number, "π")
+                           : text(FormulaKind::Name, e.builtin->name);
+            case Kind::Ans:
+                return text(FormulaKind::Function, "Ans");
+            case Kind::Variable:
+            case Kind::Parameter:
+                return name_formula(e.name);
+            case Kind::Negate:
+                return row({text(FormulaKind::Number, "−"),
+                            in_parentheses(*e.parts[0], is_sum(*e.parts[0]) || negative(e, 0))});
+            case Kind::Add:
+            case Kind::Subtract:
+                return sum(e);
+            case Kind::Multiply:
+                return product(e);
+            case Kind::Divide:
+                return quotient(e);
+            case Kind::Power:
+                return power(e);
+            case Kind::Builtin:
+                return builtin(e);
+            case Kind::Call:
+                return row({name_formula(e.name), arguments(e)});
+        }
+        return {};  // not reached
+    }
+
+  private:
+    static bool negative(const Expression& e, std::size_t part) {
+        return e.parts[part]->kind == Kind::Negate;
+    }
+
+    Formula in_parentheses(const Expression& e, bool needed = true) const {
+        return needed ? parentheses(formula(e)) : formula(e);
+    }
+
+    Formula arguments(const Expression& e) const {
+        std::vector<Formula> parts;
+        for (const ExpressionPtr& argument : e.parts) {
+            if (!parts.empty()) parts.push_back(text(FormulaKind::Number, ", "));
+            parts.push_back(formula(*argument));
+        }
+        return parentheses(row(std::move(parts)));
+    }
+
+    Formula sum(const Expression& e) const {
+        const bool minus = e.kind == Kind::Subtract;
+        const bool wrap = negative(e, 1) || (minus && is_sum(*e.parts[1]));
+        return row(
+            {formula(*e.parts[0]), sign(minus ? "−" : "+"), in_parentheses(*e.parts[1], wrap)});
+    }
+
+    // 2x, 2 · 3, a · (−2), x sin(x) and length · width.
+    Formula product(const Expression& e) const {
+        const Expression& left = *e.parts[0];
+        const Expression& right = *e.parts[1];
+        const Expression& before = last_factor(left);
+        const Expression& after = first_factor(right);
+        std::vector<Formula> parts{in_parentheses(left, is_sum(left))};
+        if (is_number(after) || after.kind == Kind::Divide || after.kind == Kind::Negate ||
+            (is_word(before) && is_word(after))) {
+            parts.push_back(sign("·"));
+        } else if (!is_sum(right) &&
+                   (after.kind == Kind::Builtin || after.kind == Kind::Ans ||
+                    before.kind == Kind::Builtin || is_word(before) || is_word(after))) {
+            parts.push_back(text(FormulaKind::Space, ""));
+        }
+        parts.push_back(in_parentheses(right, is_sum(right) || negative(e, 1)));
+        return row(std::move(parts));
+    }
+
+    Formula quotient(const Expression& e) const {
+        const Expression& above = *e.parts[0];
+        const Expression& below = *e.parts[1];
+        if (!raised_) return group(FormulaKind::Fraction, {formula(above), formula(below)});
+        const bool wrap = is_sum(below) || below.kind == Kind::Multiply ||
+                          below.kind == Kind::Divide || below.kind == Kind::Negate;
+        return row({in_parentheses(above, is_sum(above)), text(FormulaKind::Number, "/"),
+                    in_parentheses(below, wrap)});
+    }
+
+    Formula power(const Expression& e) const {
+        const Expression& base = *e.parts[0];
+        Formula exponent = Typesetter(true).formula(*e.parts[1]);
+        // sin²(x) for (sin(x))²
+        if (base.kind == Kind::Builtin && has_plain_name(base) && is_whole_number(*e.parts[1])) {
+            return row({group(FormulaKind::Power, {text(FormulaKind::Function, base.builtin->name),
+                                                   std::move(exponent)}),
+                        arguments(base)});
+        }
+        const bool scientific =
+            is_number(base) && base.name.find('e') != std::string::npos;  // (2 × 10^5)^2
+        const bool alone = (is_number(base) && !scientific) || base.kind == Kind::Constant ||
+                           base.kind == Kind::Variable || base.kind == Kind::Parameter ||
+                           base.kind == Kind::Ans || base.kind == Kind::Call ||
+                           (base.kind == Kind::Builtin &&
+                            (has_plain_name(base) || base.builtin->id == expr::Builtin::Abs));
+        return group(FormulaKind::Power, {in_parentheses(base, !alone), std::move(exponent)});
+    }
+
+    // Whether a function is written with its name, and not with a sign such as √ or with the ⁻¹ of
+    // sin⁻¹.
+    static bool has_plain_name(const Expression& e) {
+        switch (e.builtin->id) {
+            case expr::Builtin::Ln:
+            case expr::Builtin::Log:
+            case expr::Builtin::Sin:
+            case expr::Builtin::Cos:
+            case expr::Builtin::Tan:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    Formula inverse(const Expression& e, std::string_view function) const {
+        Formula minus_one = row({text(FormulaKind::Number, "−"), text(FormulaKind::Number, "1")});
+        return row({group(FormulaKind::Power,
+                          {text(FormulaKind::Function, function), std::move(minus_one)}),
+                    arguments(e)});
+    }
+
+    Formula builtin(const Expression& e) const {
+        switch (e.builtin->id) {
+            case expr::Builtin::Sqrt:
+                return group(FormulaKind::Root, {formula(*e.parts[0])});
+            case expr::Builtin::Cbrt:
+                return group(FormulaKind::Root,
+                             {formula(*e.parts[0]), text(FormulaKind::Number, "3")});
+            case expr::Builtin::Root:
+                return group(FormulaKind::Root,
+                             {formula(*e.parts[0]), Typesetter(true).formula(*e.parts[1])});
+            case expr::Builtin::Abs:
+                return group(FormulaKind::Absolute, {formula(*e.parts[0])});
+            case expr::Builtin::Exp:
+                return group(FormulaKind::Power,
+                             {text(FormulaKind::Name, "e"), Typesetter(true).formula(*e.parts[0])});
+            case expr::Builtin::Asin:
+                return inverse(e, "sin");
+            case expr::Builtin::Acos:
+                return inverse(e, "cos");
+            case expr::Builtin::Atan:
+                return inverse(e, "tan");
+            default:
+                return row({text(FormulaKind::Function, e.builtin->name), arguments(e)});
+        }
+    }
+
+    bool raised_;
+};
+
+}  // namespace
+
+Formula row(std::vector<Formula> parts) {
+    if (parts.size() == 1) return std::move(parts.front());
+    return group(FormulaKind::Row, std::move(parts));
+}
+Formula sign(std::string_view characters) { return text(FormulaKind::Operator, characters); }
+Formula parentheses(Formula inside) {
+    std::vector<Formula> parts;
+    parts.push_back(std::move(inside));
+    return group(FormulaKind::Parentheses, std::move(parts));
+}
+
+Formula formula_of(const Expression& expression) { return Typesetter(false).formula(expression); }
+
+Formula name_formula(std::string_view name) {
+    // What comes after _, or else the digits at the end, is lowered.
+    std::size_t letters = name.find('_');
+    std::size_t low = letters == std::string_view::npos ? letters : letters + 1;
+    if (letters == std::string_view::npos) {
+        letters = name.find_last_not_of("0123456789") + 1;
+        low = letters;
+    }
+    std::string_view main = name.substr(0, letters);
+    for (const auto& [word, letter] : kGreek) {
+        if (main == word) main = letter;
+    }
+    Formula formula = text(FormulaKind::Name, main);
+    if (low >= name.size() || letters == 0) return formula;
+    const std::string_view lowered = name.substr(low);
+    const bool digits = lowered.find_first_not_of("0123456789") == std::string_view::npos;
+    return group(
+        FormulaKind::Subscript,
+        {std::move(formula), text(digits ? FormulaKind::Number : FormulaKind::Name, lowered)});
+}
+
+Formula number_formula(double value) { return digits_formula(expr::format_for_display(value)); }
+
+std::string latex(const Formula& formula) {
+    const auto part = [&formula](std::size_t i) { return latex(formula.parts[i]); };
+    switch (formula.kind) {
+        case FormulaKind::Row: {
+            std::string all;
+            for (const Formula& piece : formula.parts) all += latex(piece);
+            return all;
+        }
+        case FormulaKind::Number:
+            return formula.text == "π" ? "\\pi " : formula.text == "−" ? "-" : formula.text;
+        case FormulaKind::Name: {
+            for (const auto& [word, letter] : kGreek) {
+                if (formula.text == letter) return "\\" + std::string(word) + " ";
+            }
+            return formula.text.size() == 1 ? formula.text : "\\mathrm{" + formula.text + "}";
+        }
+        case FormulaKind::Function:
+            return "\\operatorname{" + formula.text + "}";
+        case FormulaKind::Operator:
+            if (formula.text == "−") return " - ";
+            if (formula.text == "·") return " \\cdot ";
+            if (formula.text == "×") return " \\times ";
+            return " " + formula.text + " ";
+        case FormulaKind::Space:
+            return "\\,";
+        case FormulaKind::Fraction:
+            return "\\frac{" + part(0) + "}{" + part(1) + "}";
+        case FormulaKind::Power:
+            return part(0) + "^{" + part(1) + "}";
+        case FormulaKind::Subscript:
+            return part(0) + "_{" + part(1) + "}";
+        case FormulaKind::Root:
+            return formula.parts.size() == 1 ? "\\sqrt{" + part(0) + "}"
+                                             : "\\sqrt[" + part(1) + "]{" + part(0) + "}";
+        case FormulaKind::Parentheses:
+            return "(" + part(0) + ")";
+        case FormulaKind::Absolute:
+            return "|" + part(0) + "|";
+    }
+    return {};  // not reached
+}
+
+}  // namespace calc::sheet

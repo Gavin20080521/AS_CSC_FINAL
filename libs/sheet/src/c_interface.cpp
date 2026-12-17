@@ -1,0 +1,142 @@
+#include <cstddef>
+#include <deque>
+#include <limits>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "calc/sheet/formula.hpp"
+#include "calc/sheet/sheet.hpp"
+#include "calc_sheet.h"
+
+namespace sheet = calc::sheet;
+
+struct CalcSheet {
+    sheet::Sheet sheet;
+    std::vector<CalcLine> lines{};
+    // What the pointers in `lines` point to. A deque, because its elements never move.
+    std::deque<std::vector<CalcFormula>> formulas{};
+    std::deque<std::vector<const char*>> names{};
+    std::vector<CalcPoint> points{};  // of the last curve
+};
+
+namespace {
+
+CalcFormulaKind c_kind(sheet::FormulaKind kind) {
+    switch (kind) {
+        case sheet::FormulaKind::Row:
+            return CalcFormulaRow;
+        case sheet::FormulaKind::Number:
+            return CalcFormulaNumber;
+        case sheet::FormulaKind::Name:
+            return CalcFormulaName;
+        case sheet::FormulaKind::Function:
+            return CalcFormulaFunction;
+        case sheet::FormulaKind::Operator:
+            return CalcFormulaOperator;
+        case sheet::FormulaKind::Space:
+            return CalcFormulaSpace;
+        case sheet::FormulaKind::Fraction:
+            return CalcFormulaFraction;
+        case sheet::FormulaKind::Power:
+            return CalcFormulaPower;
+        case sheet::FormulaKind::Subscript:
+            return CalcFormulaSubscript;
+        case sheet::FormulaKind::Root:
+            return CalcFormulaRoot;
+        case sheet::FormulaKind::Parentheses:
+            return CalcFormulaParentheses;
+        case sheet::FormulaKind::Absolute:
+            return CalcFormulaAbsolute;
+    }
+    return CalcFormulaRow;  // not reached
+}
+
+CalcLineKind c_kind(sheet::LineKind kind) {
+    switch (kind) {
+        case sheet::LineKind::Empty:
+            return CalcLineEmpty;
+        case sheet::LineKind::Unfinished:
+            return CalcLineUnfinished;
+        case sheet::LineKind::Wrong:
+            return CalcLineWrong;
+        case sheet::LineKind::Number:
+            return CalcLineNumber;
+        case sheet::LineKind::Variable:
+            return CalcLineVariable;
+        case sheet::LineKind::Function:
+            return CalcLineFunction;
+        case sheet::LineKind::Curve:
+            return CalcLineCurve;
+    }
+    return CalcLineEmpty;  // not reached
+}
+
+// `formula` as a C structure, whose parts are kept in `storage`. The texts stay where they are: in
+// the sheet.
+CalcFormula c_formula(const sheet::Formula& formula,
+                      std::deque<std::vector<CalcFormula>>& storage) {
+    std::vector<CalcFormula> parts;
+    for (const sheet::Formula& part : formula.parts) parts.push_back(c_formula(part, storage));
+    const std::vector<CalcFormula>& kept = storage.emplace_back(std::move(parts));
+    return {c_kind(formula.kind), formula.text.c_str(), kept.data(), kept.size()};
+}
+
+const CalcFormula* c_formula(const std::optional<sheet::Formula>& formula,
+                             std::deque<std::vector<CalcFormula>>& storage) {
+    if (!formula) return nullptr;
+    const CalcFormula whole = c_formula(*formula, storage);
+    return storage.emplace_back(1, whole).data();
+}
+
+}  // namespace
+
+CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degrees) {
+    const std::vector<std::string> lines(texts, texts + count);
+    auto* made = new CalcSheet{sheet::Sheet(
+        lines, degrees ? calc::expr::AngleMode::Degrees : calc::expr::AngleMode::Radians)};
+    for (const sheet::Line& line : made->sheet.lines()) {
+        std::vector<const char*>& missing = made->names.emplace_back();
+        for (const std::string& name : line.missing) missing.push_back(name.c_str());
+        made->lines.push_back(
+            {.kind = c_kind(line.kind),
+             .name = line.name.c_str(),
+             .message = line.message.c_str(),
+             .missing = missing.data(),
+             .missing_count = missing.size(),
+             .formula = c_formula(line.formula, made->formulas),
+             .result = c_formula(line.result, made->formulas),
+             .result_text = line.result_text.c_str(),
+             .value = line.value.value_or(std::numeric_limits<double>::quiet_NaN()),
+             .has_curve = line.has_curve(),
+             .adjustable = line.adjustable});
+    }
+    return made;
+}
+
+void calc_sheet_destroy(CalcSheet* sheet) { delete sheet; }
+
+CalcLine calc_sheet_line(const CalcSheet* sheet, size_t line) { return sheet->lines[line]; }
+
+double calc_sheet_value(const CalcSheet* sheet, size_t line, double x) {
+    return sheet->sheet.value_at(line, x);
+}
+
+const CalcPoint* calc_sheet_curve(CalcSheet* sheet, size_t line, double from, double to,
+                                  size_t count, double smallest_jump, size_t* point_count) {
+    sheet->points.clear();
+    for (const sheet::Point& point : sheet->sheet.curve(line, from, to, count, smallest_jump)) {
+        sheet->points.push_back({point.x, point.y});
+    }
+    *point_count = sheet->points.size();
+    return sheet->points.data();
+}
+
+bool calc_sheet_good_range(const CalcSheet* sheet, size_t line, double from, double to, double* low,
+                           double* high) {
+    const std::optional<sheet::Range> range = sheet->sheet.good_range(line, from, to);
+    if (!range) return false;
+    *low = range->low;
+    *high = range->high;
+    return true;
+}

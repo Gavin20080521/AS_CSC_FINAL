@@ -33,6 +33,7 @@ endfunction()
 add_subdirectory(libs/expr)
 add_subdirectory(libs/graph)
 add_subdirectory(libs/session)
+add_subdirectory(libs/sheet)
 add_subdirectory(apps/cli)
 
 # The tests download Catch2 on the first configure. Configure with -DBUILD_TESTING=OFF to

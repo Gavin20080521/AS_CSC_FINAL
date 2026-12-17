@@ -1,0 +1,773 @@
+// Tests for the sheet of the Mac app (step 18): how a line is read, what it gives, how a textbook
+// would set it, and its curve. The rules are in docs/07-mac-app.md, section 3.
+
+#include <algorithm>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <cmath>
+#include <cstddef>
+#include <format>
+#include <numbers>
+#include <optional>
+#include <random>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "calc/expr/evaluator.hpp"
+#include "calc/expr/trig.hpp"
+#include "calc/sheet/curve.hpp"
+#include "calc/sheet/expression.hpp"
+#include "calc/sheet/formula.hpp"
+#include "calc/sheet/reader.hpp"
+#include "calc/sheet/sheet.hpp"
+#include "calc_sheet.h"
+
+using namespace calc;
+using Catch::Matchers::WithinRel;
+using sheet::Line;
+using sheet::LineKind;
+using sheet::Names;
+using sheet::Point;
+using sheet::Range;
+using sheet::Sheet;
+
+namespace {
+
+using Texts = std::vector<std::string>;
+
+Sheet sheet_of(const Texts& texts, expr::AngleMode angle_mode = expr::AngleMode::Radians) {
+    return Sheet(texts, angle_mode);
+}
+
+// The last line of a sheet with these lines.
+Line last_line(const Texts& texts) { return sheet_of(texts).lines().back(); }
+
+// How the text is read, as in "((x ^ 3) - (a * x))", or why it cannot be read.
+std::string read(std::string_view text, const Names& names = {}, std::string_view parameter = "x") {
+    const sheet::Tokens tokens = sheet::tokenize(text);
+    if (tokens.problem) return "problem: " + tokens.problem->message;
+    const auto expression = sheet::read_expression(tokens.tokens, names, parameter);
+    if (expression) return to_text(**expression);
+    return (expression.error().unfinished ? "unfinished: " : "problem: ") +
+           expression.error().message;
+}
+
+std::string kind_name(LineKind kind) {
+    switch (kind) {
+        case LineKind::Empty:
+            return "empty";
+        case LineKind::Unfinished:
+            return "unfinished";
+        case LineKind::Wrong:
+            return "wrong";
+        case LineKind::Number:
+            return "number";
+        case LineKind::Variable:
+            return "variable";
+        case LineKind::Function:
+            return "function";
+        case LineKind::Curve:
+            return "curve";
+    }
+    return "?";
+}
+
+// The kind of each line and its result or message, as in "number 5".
+std::string describe(const Line& line) {
+    std::string text = kind_name(line.kind);
+    if (!line.result_text.empty()) text += " " + line.result_text;
+    if (!line.message.empty()) text += ": " + line.message;
+    return text;
+}
+
+Texts describe(const Sheet& sheet) {
+    Texts all;
+    for (const Line& line : sheet.lines()) all.push_back(describe(line));
+    return all;
+}
+
+// The pieces of a curve: the points without the gaps between them.
+std::vector<std::vector<Point>> pieces_of(const std::vector<Point>& points) {
+    std::vector<std::vector<Point>> pieces(1);
+    for (const Point& point : points) {
+        if (!std::isnan(point.y)) {
+            pieces.back().push_back(point);
+        } else if (!pieces.back().empty()) {
+            pieces.emplace_back();
+        }
+    }
+    if (pieces.back().empty()) pieces.pop_back();
+    return pieces;
+}
+
+std::vector<std::vector<Point>> curve_of(const std::string& text, double from = -10,
+                                         double to = 10) {
+    const Sheet sheet = sheet_of({text});
+    INFO("curve: " << text << " is " << describe(sheet.lines()[0]));
+    REQUIRE(sheet.lines()[0].has_curve());
+    return pieces_of(sheet.curve(0, from, to, 1001, 0.01));
+}
+
+Range good_range_of(const std::string& text, double from = -10, double to = 10) {
+    const std::optional<Range> range = sheet_of({text}).good_range(0, from, to);
+    REQUIRE(range.has_value());
+    return *range;
+}
+
+}  // namespace
+
+TEST_CASE("Sheet: expressions are read as people write them") {
+    const Names names{.variables = {"a", "b", "r", "radius", "v0", "ab2", "width", "θ"},
+                      .functions = {"f", "g"}};
+    struct Example {
+        std::string_view text;
+        std::string_view meaning;
+    };
+    const Example examples[] = {
+        // Precedence, and the multiplication sign that is left out
+        {"1+2*3", "(1 + (2 * 3))"},
+        {"1-2-3", "((1 - 2) - 3)"},
+        {"2^3^2", "(2 ^ (3 ^ 2))"},
+        {"-2^2", "(-(2 ^ 2))"},
+        {"2^-1", "(2 ^ (-1))"},
+        {"-a+b", "((-a) + b)"},
+        {"a*-b", "(a * (-b))"},
+        {"2--3", "(2 - (-3))"},
+        {"+5", "5"},
+        {"2**3", "(2 ^ 3)"},
+        {"x^3 - a x", "((x ^ 3) - (a * x))"},
+        {"1/2x", "((1 / 2) * x)"},
+        {"2x^2", "(2 * (x ^ 2))"},
+        {"(a+1)(b-1)", "((a + 1) * (b - 1))"},
+        {"2(3)", "(2 * 3)"},
+        {"(1+2)3", "((1 + 2) * 3)"},
+        // Names: the whole word first, then the known names in it
+        {"radius", "radius"},
+        {"v0^2", "(v0 ^ 2)"},
+        {"ax", "(a * x)"},
+        {"pir^2", "(pi * (r ^ 2))"},
+        {"xsinx", "(x * sin(x))"},
+        {"2width", "(2 * width)"},
+        {"width x", "(width * x)"},
+        {"ab2", "ab2"},
+        {"PI", "pi"},
+        {"Sin(1)", "sin(1)"},
+        {"2θ", "(2 * θ)"},
+        // One letter that nothing defines can stand next to x, a variable, pi or a function
+        {"mx", "(m * x)"},
+        {"mx^2", "(m * (x ^ 2))"},
+        {"ksinx", "(k * sin(x))"},
+        {"ksin(x)", "(k * sin(x))"},
+        {"kf(2)", "(k * f(2))"},
+        {"pih", "(pi * h)"},
+        {"c0x", "(c0 * x)"},
+        // Nothing defines these. They stay one name, not c * t, cos(t) or a * r * e * a
+        {"ct", "ct"},
+        {"area", "area"},
+        {"cost", "cost"},
+        {"distance", "distance"},
+        {"index", "index"},
+        {"max(2)", "max(2)"},
+        {"arcsin(2)", "arcsin(2)"},
+        {"x2", "x2"},
+        {"h(2)", "h(2)"},
+        // Functions of the sheet, and the built-in ones with and without parentheses
+        {"f(x+1)^2", "(f((x + 1)) ^ 2)"},
+        {"2f(g(3))", "(2 * f(g(3)))"},
+        {"af(2)", "(a * f(2))"},
+        {"sin 2x", "sin((2 * x))"},
+        {"sin x cos x", "(sin(x) * cos(x))"},
+        {"sin x + 1", "(sin(x) + 1)"},
+        {"sin -x", "sin((-x))"},
+        {"sin x^2", "sin((x ^ 2))"},
+        {"sin(x)^2", "(sin(x) ^ 2)"},
+        {"sin^2 x", "(sin(x) ^ 2)"},
+        {"sin^2(x)", "(sin(x) ^ 2)"},
+        {"sin^-1 x", "asin(x)"},
+        {"tan^(-1)(x)", "atan(x)"},
+        {"ln^-1 x", "(ln(x) ^ (-1))"},
+        {"sqrt 2 x", "sqrt((2 * x))"},
+        {"root(x, 3)", "root(x, 3)"},
+        // e after a number
+        {"2e5", "2e5"},
+        {"2e-3+1", "(2e-3 + 1)"},
+        {"2e^x", "(2 * (e ^ x))"},
+        {"2e", "(2 * e)"},
+        {"2e-x", "((2 * e) - x)"},
+        {"2E5", "2e5"},
+        // Parentheses that are still open at the end are closed
+        {"(1+2", "(1 + 2)"},
+        {"sin(x", "sin(x)"},
+        {"2(x+(1", "(2 * (x + 1))"},
+        // Absolute values
+        {"|x|", "abs(x)"},
+        {"2|x-1|x", "((2 * abs((x - 1))) * x)"},
+        {"|x|+|a|", "(abs(x) + abs(a))"},
+        {"|x", "abs(x)"},
+        // Signs from other keyboards and from input methods
+        {"（1＋2）×3÷４", "(((1 + 2) * 3) / 4)"},
+        {"1。5−１", "(1.5 - 1)"},
+        {"root（8，3）", "root(8, 3)"},
+        {"√2x", "(sqrt(2) * x)"},
+        {"√(x+1)", "sqrt((x + 1))"},
+        {"√x²", "sqrt((x ^ 2))"},
+        {"∛8", "cbrt(8)"},
+        {"2π", "(2 * pi)"},
+        {"x²+1", "((x ^ 2) + 1)"},
+        {"10⁻³", "(10 ^ (-3))"},
+        {"2ⁿ", "(2 ^ n)"},
+        {"2·3", "(2 * 3)"},
+        // Spaces do not matter, except between letters and between digits
+        {"  1 +  2 ", "(1 + 2)"},
+        {"a b", "(a * b)"},
+        {"f (2)", "f(2)"},
+    };
+    for (const Example& example : examples) {
+        INFO("text: " << example.text);
+        CHECK(read(example.text, names) == example.meaning);
+    }
+    // The parameter of a function hides a variable with the same name, and the other way round: a
+    // function is still called in its own line.
+    CHECK(read("4.9r^2 + a", names, "r") == "((4.9 * (r ^ 2)) + a)");
+    CHECK(read("f f(2)", names, "f") == "(f * f(2))");
+    CHECK(read("v1t - 4.9t^2", names, "t") == "((v1 * t) - (4.9 * (t ^ 2)))");
+}
+
+TEST_CASE("Sheet: what cannot be read, and what is only not finished") {
+    const Names names{.variables = {"a"}, .functions = {"f"}};
+    for (const std::string_view text : {"2+", "2*", "-", "(", "sin(", "sin", "f", "f(", "(1+", "|",
+                                        "2^", "root(8,", "sin^2", "√"}) {
+        INFO("text: " << text);
+        CHECK(read(text, names) == "unfinished: ");
+    }
+    struct Example {
+        std::string_view text;
+        std::string_view problem;
+    };
+    const Example examples[] = {
+        {"()", "unfinished: There is nothing between ( and )"},
+        {"(1+2))", "problem: There is no ( for this )"},
+        {"(2+)", "problem: Something is missing before )"},
+        {"2*/3", "problem: Something is missing between two signs"},
+        {"2 3", "problem: Something is missing before 3"},
+        {"x 2", "problem: Something is missing before 2"},
+        {"1,5", "problem: A comma only separates the values of a function"},
+        {"(1,5)", "problem: A comma only separates the values of a function"},
+        {"1.2.3", "problem: 1.2.3 has too many points"},
+        {"1e999", "problem: 1e999 is too large"},
+        {"1e-999", "problem: 1e-999 is too small"},
+        {"root(8)", "problem: root takes 2 values, as in root(8, 3)"},
+        {"sqrt(1,2)", "problem: sqrt takes 1 value, as in sqrt(2)"},
+        {"f + 1", "problem: f is a function: write f(2)"},
+        {"f(1,2)", "problem: f takes one value, as in f(2)"},
+        {"f'(2)", "problem: f' cannot be used yet"},
+        {"5!", "problem: ! cannot be used yet"},
+        {"2 ; 3", "problem: ; has no meaning here"},
+    };
+    for (const Example& example : examples) {
+        INFO("text: " << example.text);
+        CHECK(read(example.text, names) == example.problem);
+    }
+    CHECK(read("0e-999", names) == "0e-999");  // 0 is not too small
+}
+
+TEST_CASE("Sheet: one expression gives the same value as in the terminal program") {
+    // Expressions with every sign written out, which both programs read in the same way.
+    std::mt19937_64 random(20261217);
+    const auto choose = [&random](int count) {
+        return std::uniform_int_distribution<int>(0, count - 1)(random);
+    };
+    const auto make = [&](const auto& self, int depth) -> std::string {
+        if (depth == 0 || choose(4) == 0) {
+            return choose(2) == 0 ? std::to_string(choose(20))
+                                  : std::format("{}.{}", choose(10), choose(100));
+        }
+        const std::string left = self(self, depth - 1);
+        switch (choose(8)) {
+            case 0:
+                return "(" + left + ")";
+            case 1:
+                return "-" + left;
+            case 2:
+                return std::format("{}({})",
+                                   std::vector{"sqrt", "sin", "cos", "ln", "exp",
+                                               "abs"}[static_cast<std::size_t>(choose(6))],
+                                   left);
+            case 3:  // a decimal exponent, because the app reads x^(1/3) as a root
+                return std::format(
+                    "({})^{}", left,
+                    std::vector{"2", "3", "0.5", "-1"}[static_cast<std::size_t>(choose(4))]);
+            default:
+                return left + std::vector{"+", "-", "*", "/"}[static_cast<std::size_t>(choose(4))] +
+                       self(self, depth - 1);
+        }
+    };
+    int values = 0;
+    for (int i = 0; i < 3000; ++i) {
+        const std::string text = make(make, 4);
+        INFO("text: " << text);
+        const auto expected = expr::evaluate_line(text, {});
+        const Line line = last_line({text});
+        REQUIRE(line.value.has_value() == expected.has_value());
+        if (!expected) continue;
+        CHECK(*line.value == expected->value);
+        ++values;
+    }
+    CHECK(values > 1500);  // enough of them are not errors
+}
+
+TEST_CASE("Sheet: the kinds of lines") {
+    struct Example {
+        std::string_view text;
+        std::string_view line;
+    };
+    const Example examples[] = {
+        {"", "empty"},
+        {"   ", "empty"},
+        {"2 + 3", "number 5"},
+        {"2+3=", "number 5"},
+        {"1/3+1/6", "number 0.5"},
+        {"1.5e20", "number 1.5e20"},
+        {"a = 3", "variable"},
+        {"a = -3", "variable"},
+        {"a = 2*3", "variable 6"},
+        {"radius = 3.7", "variable"},
+        {"v_max = 2", "variable"},
+        {"f(x) = x^2 - 2", "function"},
+        {"s(t) = 4.9t^2", "function"},
+        {"g(x) = 3", "function"},
+        {"f（x）＝x²", "function"},
+        {"y = x^2", "curve"},
+        {"y(x) = x^2", "curve"},
+        {"y = 2", "curve"},
+        {"x^2 - 2", "curve"},
+        // Half of a line
+        {"a =", "unfinished"},
+        {"f(x) =", "unfinished"},
+        {"f(x) = x^", "unfinished"},
+        {"y =", "unfinished"},
+        {"2+", "unfinished"},
+        {"2+=", "unfinished"},
+        // A name that has no value yet
+        {"f(x)", "unfinished: f is not defined"},
+        {"2a", "unfinished: a is not defined"},
+        {"x2", "unfinished: x2 is not defined. A power has a ^, as in x^2"},
+        {"s(t) = x", "unfinished: x is only for curves, and for functions such as f(x) = x^2"},
+        {"2y", "unfinished: y can only be at the start of a line, as in y = x^2"},
+        {"*2", "unfinished: There is no result above to go on from"},
+        // Names that cannot be defined
+        {"e = 5", "wrong: e already has a meaning, so it cannot be defined"},
+        {"π = 3", "wrong: π already has a meaning, so it cannot be defined"},
+        {"sin(x) = x", "wrong: sin already has a meaning, so it cannot be defined"},
+        {"f(e) = 2e", "wrong: e already has a meaning. Use another letter, as in f(x)"},
+        {"x(t) = t", "wrong: x is the horizontal axis. Use another name for the function"},
+        {"a = x^2", "wrong: For a function, write a(x) = …"},
+        // Later steps
+        {"x = 2", "wrong: A line such as x = 2 cannot be drawn yet"},
+        {"x^2 = 2",
+         "wrong: Equations cannot be solved yet. Before = there can be a name, as in a = 3 or "
+         "f(x) = x^2"},
+        {"f(x,y) = x", "wrong: A function can only have one value yet, as in f(x) = x^2"},
+        {"a = 3 = 3", "wrong: A line can have only one ="},
+        // Errors of the calculation
+        {"1/0", "wrong: Division by zero"},
+        {"a = 1/0", "wrong: Division by zero"},
+        {"10^400", "wrong: Overflow: the result is too large"},
+        {"sqrt(-4)", "wrong: A negative number has no real square root"},
+        {"(-8)^0.5", "wrong: A negative number to this power is not a real number"},
+        {"(-8)^(1/2)", "wrong: An even root of a negative number is not a real number"},
+    };
+    for (const Example& example : examples) {
+        INFO("line: " << example.text);
+        CHECK(describe(last_line({std::string(example.text)})) == example.line);
+    }
+    CHECK(last_line({"a = 3"}).value == 3);
+    CHECK(last_line({"a = -2.5"}).adjustable);
+    CHECK_FALSE(last_line({"a = 2*3"}).adjustable);
+    CHECK(last_line({"a = 3"}).name == "a");
+    CHECK(last_line({"f(x) = x"}).name == "f");
+}
+
+TEST_CASE("Sheet: lines use the names of other lines, in any order") {
+    CHECK(describe(sheet_of({"f(2)", "area", "f(x) = x^3 - a x", "a = 3", "area = pi radius^2",
+                             "radius = 2a"})) == Texts{"number 2", "number 113.0973355", "function",
+                                                       "variable", "variable 113.0973355",
+                                                       "variable 6"});
+    // A function can use another one.
+    CHECK(describe(sheet_of({"f(x) = x^2", "g(x) = f(x+1) - f(x)", "g(3)", "f(f(3))"})) ==
+          Texts{"function", "function", "number 7", "number 81"});
+    // What a function needs is calculated first, even if only a later line says it.
+    CHECK(describe(sheet_of({"g(1)", "g(x) = b x", "b = c + 1", "c = 1"})) ==
+          Texts{"number 2", "function", "variable 2", "variable"});
+}
+
+TEST_CASE("Sheet: names without a value") {
+    const Line line = last_line({"b = 2", "m x + b + c"});
+    CHECK(describe(line) == "unfinished: m and c are not defined");
+    CHECK(line.missing == Texts{"m", "c"});
+    CHECK(last_line({"y = ax^2 + bx + c"}).missing == Texts{"a", "b", "c"});
+    CHECK(last_line({"a+b+a+c"}).message == "a, b and c are not defined");
+    // It does not help to define these as a number.
+    CHECK(last_line({"g(2)"}).missing.empty());
+    CHECK(last_line({"2y"}).missing.empty());
+    CHECK(last_line({"x2"}).missing.empty());
+
+    // A line that is not finished or that is wrong defines its name all the same.
+    CHECK(describe(sheet_of({"a =", "2a", "f(x) = x!", "f(2)", "b = 1/0", "g(x) = b", "g(1)"})) ==
+          Texts{"unfinished", "unfinished: a has no value yet", "wrong: ! cannot be used yet",
+                "unfinished: f has no value yet", "wrong: Division by zero",
+                "unfinished: b has no value yet", "unfinished: g has no value yet"});
+}
+
+TEST_CASE("Sheet: a name is defined once") {
+    CHECK(describe(sheet_of({"a = 3", "a = 4", "a(x) = x", "a"})) ==
+          Texts{"variable", "wrong: a is already defined in another line",
+                "wrong: a is already defined in another line", "number 3"});
+}
+
+TEST_CASE("Sheet: names that need each other") {
+    CHECK(describe(sheet_of({"a = a + 1", "2a"})) ==
+          Texts{"wrong: a cannot be calculated from itself", "unfinished: a has no value yet"});
+    CHECK(describe(sheet_of({"a = b", "b = c", "c = a", "d = 1", "b + d"})) ==
+          Texts{"wrong: a, b and c need each other, so none has a value",
+                "wrong: a, b and c need each other, so none has a value",
+                "wrong: a, b and c need each other, so none has a value", "variable",
+                "unfinished: b has no value yet"});
+    // Only the lines of the circle are wrong, not the one that leads to it.
+    CHECK(describe(sheet_of({"2a", "a = f(1)", "f(x) = a x"})) ==
+          Texts{"unfinished: a has no value yet",
+                "wrong: a and f need each other, so none has a value",
+                "wrong: a and f need each other, so none has a value"});
+    CHECK(describe(sheet_of({"f(x) = f(x) + 1"})) ==
+          Texts{"wrong: f cannot be calculated from itself"});
+    CHECK(describe(sheet_of({"c", "c = Ans"})) ==
+          Texts{"wrong: a line with Ans and c need each other, so none has a value",
+                "wrong: a line with Ans and c need each other, so none has a value"});
+}
+
+TEST_CASE("Sheet: a line that starts with an operator goes on from the result above") {
+    CHECK(describe(sheet_of({"2+3", "*2", "^2", "", "f(x) = x", "y = x", "/4", "+1", "-1", "2Ans",
+                             "a = 3", "*2"})) ==
+          Texts{"number 5", "number 10", "number 100", "empty", "function", "curve", "number 25",
+                "number 26", "number -1", "number -2", "variable", "number 6"});
+    CHECK(describe(sheet_of({"5", "1/0", "*2"})).back() ==
+          "unfinished: The line above has no value yet");
+    // Each line has its own Ans, also in a function that is used somewhere else.
+    CHECK(describe(sheet_of({"5", "f(x) = x + Ans", "7", "f(1)", "+Ans"})) ==
+          Texts{"number 5", "function", "number 7", "number 6", "number 12"});
+}
+
+TEST_CASE("Sheet: errors inside a function say where") {
+    const Sheet sheet = sheet_of({"f(x) = 1/x", "g(x) = f(x-2)", "g(2)", "1/(1-1)"});
+    CHECK(sheet.lines()[2].message == "f(0): Division by zero");
+    CHECK(sheet.lines()[3].message == "Division by zero");
+}
+
+TEST_CASE("Sheet: a power with a fraction is a root") {
+    struct Example {
+        std::string_view text;
+        double value;
+    };
+    const Example examples[] = {
+        {"(-8)^(1/3)", -2}, {"(-8)^(2/3)", 4},   {"(-8)^(-1/3)", -0.5}, {"(-8)^-(1/3)", -0.5},
+        {"8^(2/3)", 4},     {"(-32)^(3/5)", -8}, {"(-8)^(2/6)", -2},    {"(-8)^(1/-3)", -0.5},
+        {"4^(1/2)", 2},     {"1000^(1/3)", 10},  {"(-8)^(4/2)", 64},    {"0^(1/3)", 0},
+        {"(-2)^(0/3)", 1},  {"2^(1.5/0.5)", 8},  {"27^(1/3)", 3},       {"(-1)^(1/999)", -1},
+    };
+    for (const Example& example : examples) {
+        INFO("text: " << example.text);
+        CHECK(last_line({std::string(example.text)}).value == example.value);
+    }
+    CHECK(last_line({"n = 3", "(-27)^(1/n)"}).value == -3);  // not only for numbers as typed
+    CHECK(last_line({"0^(-1/3)"}).message == "Division by zero");
+    CHECK(last_line({"2^(1/0)"}).message == "Division by zero");
+}
+
+TEST_CASE("Sheet: degrees") {
+    const Texts texts{"sin 30", "f(x) = cos(x)", "f(90)", "sin^-1(1)"};
+    CHECK(describe(sheet_of(texts, expr::AngleMode::Degrees)) ==
+          Texts{"number 0.5", "function", "number 0", "number 90"});
+    CHECK(describe(sheet_of(texts))[0] == "number -0.9880316241");
+    CHECK(sheet_of(texts, expr::AngleMode::Degrees).value_at(1, 180) == -1);
+}
+
+TEST_CASE("Sheet: nothing takes forever, and nothing overflows the stack") {
+    // Each function uses the one before it 10 times.
+    Texts texts{"f1(x) = x"};
+    for (int i = 2; i <= 30; ++i) {
+        std::string sum = std::format("f{}(x) = f{}(x)", i, i - 1);
+        for (int k = 1; k < 10; ++k) sum += std::format(" + f{}(x)", i - 1);
+        texts.push_back(sum);
+    }
+    texts.push_back("f30(1)");
+    const Sheet doubling = sheet_of(texts);
+    CHECK(describe(doubling.lines()[2]) == "function");
+    CHECK(std::ranges::count(describe(doubling), "wrong: This takes too long to calculate") == 1);
+    CHECK(describe(doubling.lines().back()) == "unfinished: f30 has no value yet");
+
+    // A long chain of functions.
+    texts = {"f1(x) = x"};
+    for (int i = 2; i <= 600; ++i) texts.push_back(std::format("f{}(x) = f{}(x) + 1", i, i - 1));
+    texts.push_back("f100(0)");
+    CHECK(describe(sheet_of(texts).lines().back()) == "number 99");
+    texts.push_back("f600(0)");
+    CHECK(describe(sheet_of(texts).lines().back()) == "unfinished: f600 has no value yet");
+
+    // A long chain of variables, from the last line to the first.
+    texts.clear();
+    for (int i = 1; i < 1000; ++i) texts.push_back(std::format("a{} = a{} + 1", i, i + 1));
+    texts.push_back("a1000 = 1");
+    CHECK(describe(sheet_of(texts).lines().front()) == "variable 1000");
+    texts.push_back("2");
+    CHECK(describe(sheet_of(texts).lines().back()) == "wrong: There are too many lines");
+
+    CHECK(describe(last_line({"1" + std::string(1000, '1')})) == "wrong: This line is too long");
+    for (const char sign : {'(', '-', '+', '|'}) {
+        INFO("sign: " << sign);
+        CHECK(describe(last_line({"1-" + std::string(900, sign) + "1"})) ==
+              "wrong: This line is too complicated");
+    }
+    std::string sum = "1";
+    for (int i = 0; i < 256; ++i) sum += "+1";
+    CHECK(describe(last_line({sum})) == "number 257");
+    CHECK(describe(last_line({sum + "+1"})) == "wrong: This line is too complicated");
+}
+
+TEST_CASE("Sheet: whatever is typed, each line has what its kind promises") {
+    const std::vector<std::string> pieces{
+        "a",    "b",   "x",    "f",    "y",    "(",       ")",    "=",    "+",  "-", "*", "/",
+        "^",    ",",   "|",    " ",    "1",    "2",       ".",    "e",    "pi", "√", "²", "'",
+        "\"",   "sin", "!",    "（",   "f(",   "x)",      "Ans",  "_0",   "ln", "θ", "0", "∛",
+        "root", "\n",  "\xff", "\xe5", "a = ", "f(x) = ", "f(2)", "y = ", "角"};
+    std::mt19937_64 random(20261218);
+    const auto choose = [&random](std::size_t count) {
+        return std::uniform_int_distribution<std::size_t>(0, count - 1)(random);
+    };
+    for (int i = 0; i < 4000; ++i) {
+        Texts texts(1 + choose(4));
+        for (std::string& text : texts) {
+            for (std::size_t k = choose(12); k > 0; --k) text += pieces[choose(pieces.size())];
+        }
+        const Sheet sheet = sheet_of(texts);
+        REQUIRE(sheet.lines().size() == texts.size());
+        for (std::size_t k = 0; k < texts.size(); ++k) {
+            const Line& line = sheet.lines()[k];
+            INFO("line: " << line.text << " is " << describe(line));
+            const bool number = line.kind == LineKind::Number || line.kind == LineKind::Variable;
+            CHECK(line.value.has_value() == number);
+            CHECK((!line.value || std::isfinite(*line.value)));
+            CHECK((line.kind != LineKind::Wrong || !line.message.empty()));
+            CHECK((!(number || line.has_curve()) || (line.formula && line.message.empty())));
+            CHECK((!line.adjustable || line.kind == LineKind::Variable));
+            if (line.has_curve()) {
+                CHECK(sheet.curve(k, -10, 10, 50, 0.1).size() >= 50);
+                const auto range = sheet.good_range(k, -10, 10);
+                CHECK((!range || range->low <= range->high));
+            }
+        }
+    }
+}
+
+TEST_CASE("Formula: lines are set as in a textbook") {
+    struct Example {
+        std::string_view text;
+        std::string_view latex;
+    };
+    const Example examples[] = {
+        {"f(x) = x^3 - a x", "f(x) = x^{3} - ax"},
+        {"y = 1/2x", "y = \\frac{1}{2}x"},
+        {"(x+1)/(x-1)", "\\frac{x + 1}{x - 1}"},
+        {"x^(1/3)", "x^{1/3}"},
+        {"x^(1/(x+1))", "x^{1/(x + 1)}"},
+        {"x^(a+1)", "x^{a + 1}"},
+        {"(2x)^2", "(2x)^{2}"},
+        {"-2^2", "-2^{2}"},
+        {"(-2)^2", "(-2)^{2}"},
+        {"2*3", "2 \\cdot 3"},
+        {"x*2", "x \\cdot 2"},
+        {"a*-2", "a \\cdot (-2)"},
+        {"a(a+1)", "a(a + 1)"},
+        {"1-(2-3)", "1 - (2 - 3)"},
+        {"1-(2+3)", "1 - (2 + 3)"},
+        {"1+(2+3)", "1 + 2 + 3"},
+        {"-(a+1)", "-(a + 1)"},
+        {"a-(-a)", "a - (-a)"},
+        {"xsinx", "x\\,\\operatorname{sin}(x)"},
+        {"sin^2 x", "\\operatorname{sin}^{2}(x)"},
+        {"sin(x)^a", "\\operatorname{sin}(x)^{a}"},
+        {"asin(x)", "\\operatorname{sin}^{-1}(x)"},
+        {"sqrt(x+1)", "\\sqrt{x + 1}"},
+        {"sqrt(x)^3", "(\\sqrt{x})^{3}"},
+        {"cbrt(x)", "\\sqrt[3]{x}"},
+        {"root(x, 4)", "\\sqrt[4]{x}"},
+        {"|x-1|", "|x - 1|"},
+        {"exp(-x)", "e^{-x}"},
+        {"2pi", "2\\pi "},
+        {"1.5e-3x", "1.5 \\times 10^{-3}x"},
+        {"v0 = 2", "v_{0} = 2"},
+        {"v_max = 2", "v_{\\mathrm{max}} = 2"},
+        {"theta = 2", "\\theta  = 2"},
+        {"radius = 3.70", "\\mathrm{radius} = 3.70"},
+        {"length width", "\\mathrm{length} \\cdot \\mathrm{width}"},
+        {"2radius", "2\\,\\mathrm{radius}"},
+        {"g(2, 3)", "g(2, 3)"},
+        {"*2", "\\operatorname{Ans} \\cdot 2"},
+    };
+    for (const Example& example : examples) {
+        INFO("text: " << example.text);
+        const Line line = sheet_of({std::string(example.text), "a = 3"}).lines()[0];
+        REQUIRE(line.formula.has_value());
+        CHECK(latex(*line.formula) == example.latex);
+    }
+    CHECK(latex(sheet::number_formula(-1.5e20)) == "-1.5 \\times 10^{20}");
+    CHECK(latex(sheet::number_formula(2.25)) == "2.25");
+}
+
+TEST_CASE("Curve: ends where the function ends") {
+    // √x starts at (0, 0), and not at the first of the equal steps after 0.
+    const auto root = curve_of("sqrt(x)", -9.99, 10.01);
+    REQUIRE(root.size() == 1);
+    CHECK(root[0].front().x >= 0);
+    CHECK(root[0].front().x < 1e-12);
+    CHECK(root[0].front().y < 1e-6);
+
+    const auto half_circle = curve_of("sqrt(4-x^2)", -9.99, 10.01);
+    REQUIRE(half_circle.size() == 1);
+    CHECK_THAT(half_circle[0].front().x, WithinRel(-2.0, 1e-9));
+    CHECK_THAT(half_circle[0].back().x, WithinRel(2.0, 1e-9));
+
+    // ln(x) goes far down near 0.
+    const auto logarithm = curve_of("ln(x)", -9.99, 10.01);
+    REQUIRE(logarithm.size() == 1);
+    CHECK(logarithm[0].front().y < -25);
+
+    CHECK(curve_of("sqrt(-1-x^2)").empty());
+}
+
+TEST_CASE("Curve: is cut where it jumps, and only there") {
+    // 1/x has a pole at 0, whether one of the steps is exactly there or not.
+    for (const double shift : {0.0, 0.003}) {
+        const auto hyperbola = curve_of("1/x", -10 + shift, 10 + shift);
+        REQUIRE(hyperbola.size() == 2);
+        CHECK(hyperbola[0].back().x < 0);
+        CHECK(hyperbola[0].back().y < -1e9);
+        CHECK(hyperbola[1].front().x > 0);
+        CHECK(hyperbola[1].front().y > 1e9);
+    }
+    CHECK(curve_of("tan(x)", -10, 10).size() == 7);  // poles at ±pi/2, ±3pi/2 and ±5pi/2
+    // A step from -1 to 1.
+    const auto step = curve_of("|x-0.005|/(x-0.005)");
+    REQUIRE(step.size() == 2);
+    CHECK(step[0].back().y == -1);
+    CHECK(step[1].front().y == 1);
+
+    // These are steep, but in one piece.
+    for (const char* text : {"x^3", "atan(1000000x)", "cbrt(x)", "x^(1/9)", "e^x", "100sin(50x)"}) {
+        INFO("text: " << text);
+        CHECK(curve_of(text).size() == 1);
+    }
+    // All of a curve is there: the points at equal distances, from the first to the last.
+    const auto parabola = curve_of("x^2");
+    CHECK(parabola[0].size() == 1001);
+    CHECK(parabola[0].front().x == -10);
+    CHECK(parabola[0].back().x == 10);
+}
+
+TEST_CASE("Curve: the range to show") {
+    struct Example {
+        std::string_view text;
+        double low;
+        double high;
+    };
+    const Example all_of_it[] = {
+        {"x^2", 0, 100},      {"x^3 - 4x", -960, 960}, {"y = 3", 3, 3},
+        {"sin(x)", -1, 1},    {"sqrt(x)", 0, 3.163},   {"e^x", 0, 22027},
+        {"e^(-10x^2)", 0, 1}, {"x^7", -1e7, 1e7},      {"100 + x", 90, 110},
+    };
+    for (const Example& example : all_of_it) {
+        INFO("text: " << example.text);
+        const Range range = good_range_of(std::string(example.text));
+        const double size = std::max(example.high - example.low, 1.0);
+        CHECK(std::fabs(range.low - example.low) < 0.001 * size);
+        CHECK(std::fabs(range.high - example.high) < 0.001 * size);
+    }
+    // Not all of a curve that goes to infinity.
+    for (const char* text : {"1/x", "1/(x-3.02)", "tan(x)", "1/x^2", "ln(|x|)"}) {
+        INFO("text: " << text);
+        const Range range = good_range_of(text);
+        CHECK(range.low > -50);
+        CHECK(range.high < 50);
+        CHECK(range.high - range.low > 1);
+    }
+    CHECK_FALSE(sheet_of({"sqrt(-1-x^2)"}).good_range(0, -10, 10).has_value());
+    CHECK_FALSE(sheet_of({"2+3"}).good_range(0, -10, 10).has_value());  // not a curve
+}
+
+TEST_CASE("Sheet: the value under the pointer") {
+    const Sheet sheet = sheet_of({"f(x) = 1/x", "y = x^2", "ln(x)"});
+    CHECK(sheet.value_at(0, 4) == 0.25);
+    CHECK(std::isnan(sheet.value_at(0, 0)));
+    CHECK(sheet.value_at(1, -3) == 9);
+    CHECK_THAT(sheet.value_at(2, std::numbers::e), WithinRel(1.0, 1e-15));
+}
+
+TEST_CASE("C interface: the same sheet, for Swift") {
+    const char* const texts[] = {"f(x) = a/x", "a = 3", "f(2)", "m x + b", "1/0", "", "√x"};
+    CalcSheet* const made = calc_sheet_create(texts, std::size(texts), false);
+
+    const CalcLine function = calc_sheet_line(made, 0);
+    CHECK(function.kind == CalcLineFunction);
+    CHECK(function.name == std::string("f"));
+    CHECK(function.has_curve);
+    CHECK(std::isnan(function.value));
+    CHECK(function.result == nullptr);
+    // f(x) = a/x: the name, (x), the sign and a fraction with two parts
+    REQUIRE(function.formula != nullptr);
+    CHECK(function.formula->kind == CalcFormulaRow);
+    REQUIRE(function.formula->part_count == 4);
+    CHECK(function.formula->parts[0].kind == CalcFormulaName);
+    CHECK(function.formula->parts[0].text == std::string("f"));
+    CHECK(function.formula->parts[1].kind == CalcFormulaParentheses);
+    CHECK(function.formula->parts[2].text == std::string("="));
+    const CalcFormula fraction = function.formula->parts[3];
+    CHECK(fraction.kind == CalcFormulaFraction);
+    REQUIRE(fraction.part_count == 2);
+    CHECK(fraction.parts[1].text == std::string("x"));
+
+    CHECK(calc_sheet_line(made, 1).adjustable);
+    CHECK(calc_sheet_line(made, 1).value == 3);
+    const CalcLine number = calc_sheet_line(made, 2);
+    CHECK(number.kind == CalcLineNumber);
+    CHECK(number.result_text == std::string("1.5"));
+    REQUIRE(number.result != nullptr);
+    CHECK(number.result->text == std::string("1.5"));
+    const CalcLine unfinished = calc_sheet_line(made, 3);
+    CHECK(unfinished.kind == CalcLineUnfinished);
+    CHECK(unfinished.message == std::string("m and b are not defined"));
+    REQUIRE(unfinished.missing_count == 2);
+    CHECK(unfinished.missing[0] == std::string("m"));
+    CHECK(calc_sheet_line(made, 4).kind == CalcLineWrong);
+    CHECK(calc_sheet_line(made, 4).message == std::string("Division by zero"));
+    CHECK(calc_sheet_line(made, 5).kind == CalcLineEmpty);
+    CHECK(calc_sheet_line(made, 5).formula == nullptr);
+
+    CHECK(calc_sheet_value(made, 0, 6) == 0.5);
+    std::size_t count = 0;
+    const CalcPoint* points = calc_sheet_curve(made, 0, 1, 3, 3, 0.1, &count);
+    REQUIRE(count == 3);
+    CHECK(points[2].x == 3);
+    CHECK(points[2].y == 1);
+    points = calc_sheet_curve(made, 2, 1, 3, 3, 0.1, &count);  // a number has no curve
+    CHECK(count == 0);
+    double low = 0;
+    double high = 0;
+    CHECK(calc_sheet_good_range(made, 6, 0, 4, &low, &high));
+    CHECK(low == 0);
+    CHECK(high == 2);
+    CHECK_FALSE(calc_sheet_good_range(made, 6, -4, -1, &low, &high));
+    calc_sheet_destroy(made);
+
+    CalcSheet* const empty = calc_sheet_create(nullptr, 0, true);
+    calc_sheet_destroy(empty);
+}

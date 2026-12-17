@@ -1,0 +1,273 @@
+// The first half of the reader: cuts a line into tokens, and makes the many ways to write the
+// same character one.
+#include <algorithm>
+#include <cstddef>
+#include <format>
+#include <optional>
+#include <utility>
+
+#include "calc/expr/number.hpp"
+#include "calc/expr/utf8.hpp"
+#include "calc/sheet/reader.hpp"
+
+namespace calc::sheet {
+namespace {
+
+// One character of a line.
+struct Character {
+    char32_t code = 0;         // a plain one: ( for （
+    std::string_view typed{};  // as it is in the line
+    bool raised = false;       // true for the 2 of x², whose code is 2
+};
+
+bool is_digit(char32_t c) { return c >= U'0' && c <= U'9'; }
+
+// The letters that names can have: A to Z, and those of other alphabets, such as θ, é and 角.
+bool is_letter(char32_t c) {
+    const auto within = [c](char32_t first, char32_t last) { return c >= first && c <= last; };
+    if (within(U'a', U'z') || within(U'A', U'Z')) return true;
+    if (within(0xC0, 0x24F)) return c != 0xD7 && c != 0xF7;  // Latin, without × and ÷
+    if (within(0x386, 0x3FF)) return c != 0x387;             // Greek, without its raised dot
+    return within(0x400, 0x4FF) || within(0x3040, 0x30FF) || within(0x4E00, 0x9FFF);
+}
+
+// Characters that mean the same as a plain one. The full-width ones, which input methods for
+// Chinese type, are handled in plain_character().
+constexpr std::pair<char32_t, char32_t> kSameMeaning[] = {
+    {0x3002, U'.'},  // 。
+    {0x3001, U','},  // 、
+    {0x2212, U'-'},  // − the minus sign
+    {0x2013, U'-'},  // – and —, which "smart dashes" make
+    {0x2014, U'-'},
+    {0x00D7, U'*'},  // ×
+    {0x00B7, U'*'},  // · and the other dots
+    {0x22C5, U'*'},
+    {0x2219, U'*'},
+    {0x00F7, U'/'},  // ÷
+    {0x2215, U'/'},
+    {0x2044, U'/'},
+    {0x2223, U'|'},
+    {0x2032, U'\''},  // ′ and the quotes that
+                      // "smart quotes" make
+    {0x2018, U'\''},
+    {0x2019, U'\''},
+    {0x2033, U'"'},
+    {0x201C, U'"'},
+    {0x201D, U'"'},
+};
+
+// Raised characters, as in x² and 10⁻³.
+constexpr std::pair<char32_t, char32_t> kRaised[] = {
+    {0x2070, U'0'}, {0x00B9, U'1'}, {0x00B2, U'2'}, {0x00B3, U'3'}, {0x2074, U'4'},
+    {0x2075, U'5'}, {0x2076, U'6'}, {0x2077, U'7'}, {0x2078, U'8'}, {0x2079, U'9'},
+    {0x207A, U'+'}, {0x207B, U'-'}, {0x207F, U'n'}, {0x02E3, U'x'},
+};
+
+bool is_space(char32_t c) {
+    return c == U' ' || c == U'\t' || c == 0xA0 || (c >= 0x2000 && c <= 0x200B) || c == 0x202F ||
+           c == 0x205F || c == 0x3000 || c == 0xFEFF;
+}
+
+char32_t plain_character(char32_t c) {
+    if (c >= 0xFF01 && c <= 0xFF5E) c -= 0xFEE0;            // （ ） ＝ ２ ｘ and the like
+    if (c >= 0x2080 && c <= 0x2089) c = c - 0x2080 + U'0';  // the ₀ of v₀
+    const auto* same = std::ranges::find(kSameMeaning, c, &std::pair<char32_t, char32_t>::first);
+    return same == std::end(kSameMeaning) ? c : same->second;
+}
+
+// The characters of a line without its spaces, which only matter between letters or digits:
+// there, a 0 takes the place of any number of spaces.
+std::vector<Character> characters_of(std::string_view line) {
+    std::vector<Character> characters;
+    for (std::size_t i = 0; i < line.size();) {
+        const expr::Utf8Char c = expr::decode_utf8(line, i);
+        const std::string_view typed = line.substr(i, c.length);
+        i += c.length;
+        if (is_space(c.code_point)) {
+            if (!characters.empty() && characters.back().code != 0) characters.push_back({0});
+            continue;
+        }
+        const auto* raised =
+            std::ranges::find(kRaised, c.code_point, &std::pair<char32_t, char32_t>::first);
+        if (raised != std::end(kRaised)) {
+            characters.push_back({raised->second, typed, true});
+        } else {
+            characters.push_back({plain_character(c.code_point), typed});
+        }
+    }
+    return characters;
+}
+
+std::optional<TokenKind> sign_kind(char32_t c) {
+    switch (c) {
+        case U'+':
+            return TokenKind::Plus;
+        case U'-':
+            return TokenKind::Minus;
+        case U'*':
+            return TokenKind::Times;
+        case U'/':
+            return TokenKind::Divide;
+        case U'^':
+            return TokenKind::Caret;
+        case U'(':
+            return TokenKind::Open;
+        case U')':
+            return TokenKind::Close;
+        case U',':
+            return TokenKind::Comma;
+        case U'|':
+            return TokenKind::Bar;
+        case U'\'':
+            return TokenKind::Prime;
+        case U'=':
+            return TokenKind::Equals;
+        default:
+            return std::nullopt;
+    }
+}
+
+constexpr char32_t kSquareRoot = 0x221A;  // √
+constexpr char32_t kCubeRoot = 0x221B;    // ∛
+
+// What later steps of docs/07-mac-app.md will give a meaning.
+constexpr std::u32string_view kLater = U"!%°<>≤≥≠[]{}∞∑∏∫";
+
+class Tokenizer {
+  public:
+    explicit Tokenizer(std::string_view line) : characters_(characters_of(line)) {}
+
+    Tokens tokens() {
+        Tokens all;
+        while (next_ < characters_.size() && !all.problem) all.problem = read_token();
+        add(TokenKind::End);
+        all.tokens = std::move(tokens_);
+        return all;
+    }
+
+  private:
+    // The character `ahead` places after the next one, or 0 after the last one.
+    char32_t peek(std::size_t ahead = 0) const {
+        return next_ + ahead < characters_.size() ? characters_[next_ + ahead].code : 0;
+    }
+    bool raised() const { return next_ < characters_.size() && characters_[next_].raised; }
+
+    void add(TokenKind kind, std::string text = {}, double value = 0) {
+        tokens_.push_back({kind, std::move(text), value});
+    }
+
+    // Reads the next token. Returns what is wrong, if something is.
+    std::optional<Problem> read_token() {
+        const char32_t c = peek();
+        if (raised()) return read_raised();
+        if (is_digit(c) || (c == U'.' && is_digit(peek(1)))) return read_number();
+        if (is_letter(c)) {
+            read_word();
+            return std::nullopt;
+        }
+        const std::string_view typed = characters_[next_].typed;
+        ++next_;
+        if (c == 0) return std::nullopt;    // a space
+        if (c == U'*' && peek() == U'*') {  // 2**3, as in Python
+            ++next_;
+            add(TokenKind::Caret);
+        } else if (const std::optional<TokenKind> kind = sign_kind(c)) {
+            add(*kind);
+        } else if (c == U'"') {  // f''(x)
+            add(TokenKind::Prime);
+            add(TokenKind::Prime);
+        } else if (c == kSquareRoot || c == kCubeRoot) {
+            add(TokenKind::Root, c == kSquareRoot ? "sqrt" : "cbrt");
+        } else if (c == U'.') {  // a number can start with it
+            return Problem{"A point needs a digit next to it", next_ == characters_.size()};
+        } else if (kLater.contains(c)) {
+            return Problem{std::format("{} cannot be used yet", typed)};
+        } else {
+            return Problem{std::format("{} has no meaning here", typed)};
+        }
+        return std::nullopt;
+    }
+
+    // 12, 2.5, .5, 2. or 2.5e-3.
+    std::optional<Problem> read_number() {
+        std::string text;
+        const auto take = [&] { text += static_cast<char>(characters_[next_++].code); };
+        const auto take_digits = [&] {
+            while (is_digit(peek()) && !raised()) take();
+        };
+        take_digits();
+        int points = 0;
+        while (peek() == U'.') {
+            ++points;
+            take();
+            take_digits();
+        }
+        if (points > 1) return Problem{std::format("{} has too many points", text)};
+        // An e is an exponent only if digits follow it: 2e5 and 2e-3 are numbers, but 2e^x is 2
+        // times e^x, and 2e is 2 times e.
+        const bool sign = peek(1) == U'+' || peek(1) == U'-';
+        if ((peek() == U'e' || peek() == U'E') && is_digit(peek(sign ? 2 : 1))) {
+            take();
+            text.back() = 'e';
+            if (sign) take();
+            take_digits();
+        }
+        return add_number(text);
+    }
+
+    std::optional<Problem> add_number(const std::string& digits) {
+        const std::optional<double> value = expr::parse_exact(digits);
+        if (!value) return Problem{std::format("{} is too large", digits)};
+        const std::string_view before_e = std::string_view(digits).substr(0, digits.find('e'));
+        if (*value == 0 && before_e.find_first_of("123456789") != std::string_view::npos) {
+            return Problem{std::format("{} is too small", digits)};
+        }
+        add(TokenKind::Number, digits, *value);
+        return std::nullopt;
+    }
+
+    // Letters, then letters, digits and _: radius, v0, v_max.
+    void read_word() {
+        std::string text;
+        while ((is_letter(peek()) || is_digit(peek()) || peek() == U'_') && !raised()) {
+            const Character& c = characters_[next_++];
+            // A letter stays as it was typed, except for the full-width ones such as ｘ.
+            text +=
+                c.code < 0x80 ? std::string(1, static_cast<char>(c.code)) : std::string(c.typed);
+        }
+        add(TokenKind::Word, std::move(text));
+    }
+
+    // The ² of x² is ^(2), and the ⁻³ of 10⁻³ is ^(-3).
+    std::optional<Problem> read_raised() {
+        add(TokenKind::Caret);
+        add(TokenKind::Open);
+        while (raised()) {
+            std::string digits;
+            while (raised() && is_digit(peek()))
+                digits += static_cast<char>(characters_[next_++].code);
+            if (!digits.empty()) {
+                if (std::optional<Problem> problem = add_number(digits)) return problem;
+                continue;
+            }
+            const char32_t c = characters_[next_++].code;
+            if (const std::optional<TokenKind> kind = sign_kind(c)) {
+                add(*kind);
+            } else {
+                add(TokenKind::Word, std::string(1, static_cast<char>(c)));
+            }
+        }
+        add(TokenKind::Close);
+        return std::nullopt;
+    }
+
+    std::vector<Character> characters_;
+    std::size_t next_ = 0;  // index of the next character to read
+    std::vector<Token> tokens_;
+};
+
+}  // namespace
+
+Tokens tokenize(std::string_view line) { return Tokenizer(line).tokens(); }
+
+}  // namespace calc::sheet

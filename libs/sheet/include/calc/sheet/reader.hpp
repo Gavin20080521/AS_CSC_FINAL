@@ -1,0 +1,77 @@
+#pragma once
+
+#include <expected>
+#include <optional>
+#include <set>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "calc/expr/builtins.hpp"
+#include "calc/sheet/expression.hpp"
+
+namespace calc::sheet {
+
+// How the Mac app reads what is typed: the way that people write mathematics (the rules are in
+// docs/07-mac-app.md, section 3). The terminal program has a stricter reader of its own
+// (calc/expr/parser.hpp).
+
+// Why a text cannot be read.
+struct Problem {
+    std::string message;  // for the user; can be empty if the text is only not finished
+    // True if the text is only not finished, as in "2+" and "sin(", so there is nothing wrong yet.
+    bool unfinished = false;
+};
+
+enum class TokenKind {
+    Number,
+    Word,  // letters that belong together, with digits after them: radius, ax, v0
+    Plus,
+    Minus,
+    Times,   // * × ·
+    Divide,  // / ÷
+    Caret,   // ^ and **, and what comes before the 2 of x²
+    Root,    // √ and ∛
+    Open,
+    Close,
+    Comma,
+    Bar,    // | of |x|
+    Prime,  // ' of f'(x)
+    Equals,
+    End
+};
+
+struct Token {
+    TokenKind kind = TokenKind::End;
+    // Number: its digits, "2.5e-3". Word: its letters. Root: "sqrt" or "cbrt". The many ways to
+    // write the same character are one here: （ is (, ２ is 2.
+    std::string text{};
+    double value = 0;  // Number
+};
+
+struct Tokens {
+    std::vector<Token> tokens{};       // the last one is always End
+    std::optional<Problem> problem{};  // if there is one, the tokens are those before it
+};
+Tokens tokenize(std::string_view line);
+
+// The names that the lines of a sheet define.
+struct Names {
+    std::set<std::string, std::less<>> variables{};
+    std::set<std::string, std::less<>> functions{};
+};
+
+// The constant or function that every sheet knows by this name, or nullptr: pi, π, sin. With
+// `any_case`, also for names of two letters or more in other upper and lower case, such as Sin.
+const expr::BuiltinInfo* find_known_name(std::string_view name, bool any_case = false);
+
+// Reads an expression. `tokens` is all of it, and ends with End. `parameter` is the name that
+// stands for the number on the x axis or the argument of a function: "x", or "t" for s(t) = 4.9t^2.
+// A name that is not in `names` is not a problem here: it becomes a Variable, or a Call if a (
+// follows it.
+std::expected<ExpressionPtr, Problem> read_expression(std::span<const Token> tokens,
+                                                      const Names& names,
+                                                      std::string_view parameter = "x");
+
+}  // namespace calc::sheet
