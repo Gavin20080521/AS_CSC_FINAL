@@ -27,8 +27,9 @@ first parts of stage 3: functions, tables and graphs.
 `:help` in the program lists all of this. The results have been compared with a TI-84 Plus CE
 emulator ([the comparison](docs/tests.md#comparison-with-a-ti-84-u141); the differences are
 [below](#differences-from-a-ti-84)). One part of stage 1 is still to do: a trial by someone
-who has never used the program. Better graphs, zeros and intersections, the rest of stage 3,
-come next; complex numbers (stage 2) come later (`docs/05-development-plan.md`).
+who has never used the program. The next steps are a Mac app with its own window, which draws
+functions while you type them ([the plan, in Chinese](docs/07-mac-app.md)); the terminal program
+stays as it is.
 
 ## Requirements
 
@@ -434,10 +435,11 @@ a real calculator.
   that read like terminal sessions) and the record of the checks done by hand.
 - `docs/01-requirements.md` to `docs/04-first-loop.md`: planning and design notes, in Chinese.
   The stages are in `docs/03-roadmap.md`.
-- `docs/05-development-plan.md`: 20 steps for stages 1 and 3, each with concrete goals and
+- `docs/05-development-plan.md`: steps 1 to 17, for stages 1 and 3, each with concrete goals and
   checks, in Chinese.
 - `docs/06-classmate-trial.md` and `docs/06-trial-tasks.md`: how to run a trial with someone
   who has never used calc, and the tasks, in Chinese.
+- `docs/07-mac-app.md`: the plan and the rules of the Mac app, steps 18 to 25, in Chinese.
 - `docs/00-course-plan.md`: the original course requirements, kept as a record. They no longer
   shape the plan.
 
