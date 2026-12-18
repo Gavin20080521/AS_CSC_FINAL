@@ -63,6 +63,27 @@ final class Sheet {
     /// The curve of a line at one x; NaN where it has no value.
     func value(_ line: Int, at x: Double) -> Double { calc_sheet_value(pointer, line, x) }
 
+    /// The slope of the curve of a line at one x, from its derivative; NaN where it has none.
+    func slope(_ line: Int, at x: Double) -> Double { calc_sheet_slope(pointer, line, x) }
+
+    /// The zeros, maxima and minima of the curves of `lines`, and where they cross the curves of
+    /// `others` (calc_sheet_points). `count` values from `from` to `to` are looked at.
+    func points(
+        of lines: [Int], crossing others: [Int], from: Double, to: Double, count: Int,
+        yScale: Double
+    ) -> [CalcSpecialPoint] {
+        var found = 0
+        let points = lines.withUnsafeBufferPointer { lines in
+            others.withUnsafeBufferPointer { others in
+                calc_sheet_points(
+                    pointer, lines.baseAddress, lines.count, others.baseAddress, others.count,
+                    from, to, count, yScale, &found)
+            }
+        }
+        guard let points else { return [] }
+        return Array(UnsafeBufferPointer(start: points, count: found))
+    }
+
     /// The curve of a line from `from` to `to` as points to connect; a y that is not finite ends a
     /// piece (calc_sheet_curve).
     func curve(_ line: Int, from: Double, to: Double, count: Int, smallestJump: Double)

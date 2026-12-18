@@ -1,14 +1,17 @@
-// The graph on the right of the window: grid, axes, the curves of the sheet, their names, the value
-// under the pointer, and the zoom buttons. Dragging and two fingers move it; pinching and the mouse
-// wheel zoom at the pointer.
+// The graph on the right of the window: grid, axes, the curves of the sheet, their names, their
+// zeros, maxima, minima and crossings, the value and slope under the pointer, and the zoom buttons.
+// Dragging and two fingers move it; pinching and the mouse wheel zoom at the pointer. Dragging on a
+// curve moves a point along it.
 import AppKit
 import SwiftUI
 
 struct GraphView: View {
     @ObservedObject var model: SheetModel
     @ObservedObject var viewport: Viewport
+    @ObservedObject var points: PointCache  // a click that fixes a label draws the graph again
     let theme: Theme
-    @StateObject private var hover = Hover()
+    // Kept, but not watched here: a move of the pointer draws only the hover layer.
+    @LocalState private var hover = Hover()
 
     var body: some View {
         GeometryReader { geometry in
@@ -18,7 +21,8 @@ struct GraphView: View {
                     GraphPainter(model: model, plane: viewport.plane, theme: theme, size: size)
                         .paint(context)
                 }
-                HoverLayer(model: model, viewport: viewport, hover: hover, theme: theme)
+                HoverLayer(
+                    model: model, viewport: viewport, points: points, hover: hover, theme: theme)
                 GraphEvents(model: model, hover: hover)
             }
             .onAppear { model.graphSize = size }
@@ -43,7 +47,12 @@ struct GraphPainter {
     let theme: Theme
     let size: CGSize
 
+    /// How many times the graph was drawn: the self-test checks that it is drawn when it changes,
+    /// and only then.
+    static var paintCount = 0
+
     func paint(_ g: GraphicsContext) {
+        GraphPainter.paintCount += 1
         grid(g)
         let curves = model.curves.curves(of: model, plane: plane, size: size)
         // The chosen curve last, so that it is on top.
@@ -62,7 +71,47 @@ struct GraphPainter {
                 path, with: .color(theme.curve(curve.color)),
                 style: StrokeStyle(lineWidth: chosen ? 3 : 2, lineCap: .round, lineJoin: .round))
         }
+        let marks = model.points.marks(of: model, plane: plane, size: size).filter {
+            visible(plane.point($0.x, $0.y, in: size))
+        }
+        for mark in marks {
+            GraphPainter.bead(mark, at: plane.point(mark.x, mark.y, in: size), big: false, g, theme)
+        }
         names(curves, g)
+        for mark in marks where model.points.isPinned(mark) {
+            Card.draw(
+                GraphPainter.label(of: mark), near: plane.point(mark.x, mark.y, in: size), g,
+                size: size, theme: theme)
+        }
+    }
+
+    private func visible(_ q: CGPoint) -> Bool {
+        q.x > -8 && q.x < size.width + 8 && q.y > -8 && q.y < size.height + 8
+    }
+
+    /// A point that the graph marks: a dot in the color of its curve (in ink where two cross),
+    /// with a ring of paper around it so that it stands out from the curve.
+    static func bead(
+        _ mark: PointCache.Mark, at q: CGPoint, big: Bool, _ g: GraphicsContext, _ theme: Theme
+    ) {
+        let radius: CGFloat = big ? 6 : 4.5
+        let ring = radius + (big ? 2.5 : 2)
+        g.fill(
+            Path(
+                ellipseIn: CGRect(x: q.x - ring, y: q.y - ring, width: 2 * ring, height: 2 * ring)),
+            with: .color(theme.paper))
+        g.fill(
+            Path(
+                ellipseIn: CGRect(
+                    x: q.x - radius, y: q.y - radius, width: 2 * radius, height: 2 * radius)),
+            with: .color(mark.color.map { theme.curve($0) } ?? theme.ink))
+    }
+
+    static func label(of mark: PointCache.Mark) -> [Text] {
+        [
+            Text(mark.title).font(.system(size: 12, weight: .semibold)),
+            Text(mark.coordinates).font(.system(size: 13).monospacedDigit()),
+        ]
     }
 
     private func grid(_ g: GraphicsContext) {
@@ -182,12 +231,20 @@ struct GraphPainter {
         }
     }
 
-    /// The name of a curve on the graph: f for f(x) = …, the formula for y = x^2, and y = … for a
-    /// line such as x^2 − 2.
+    /// The name of a curve on the graph: f for f(x) = …, f′ for the line f'(x), the formula for
+    /// y = x^2, and y = … for a line such as x^2 − 2.
     static func name(of line: LineInfo) -> Formula? {
         guard let formula = line.formula else { return nil }
         if line.kind == .function {
             return formula.kind == .row ? formula.parts.first : nil
+        }
+        // f(x) or f′(x): a name, with its primes, and (x)
+        if formula.kind == .row, formula.parts.count == 2, formula.parts[1].kind == .parentheses,
+            formula.parts[1].parts.first?.text == "x",
+            formula.parts[0].kind == .name
+                || (formula.parts[0].kind == .row && formula.parts[0].parts.first?.kind == .name)
+        {
+            return formula.parts[0]
         }
         if formula.kind == .row, let first = formula.parts.first, first.kind == .name,
             first.text == "y"
@@ -200,65 +257,132 @@ struct GraphPainter {
     }
 }
 
-/// The point of the nearest curve under the pointer, and its value.
+/// The point of the nearest curve under the pointer, its value and its slope. While a point is
+/// dragged along a curve (`traced`), the point of that curve at the pointer's x.
 @MainActor
 struct HoverInfo {
     var curve: CurveCache.Curve
     var x: Double
     var y: Double
-    var text: String
+    var slope: Double  // NaN where the curve has none, as |x| at 0
+    var text: String  // f(1) = −2, or (1, −2) for a curve without a name
+    var slopeText: String?  // f′(1) = 0, or slope 0
 
     @MainActor
-    static func find(_ model: SheetModel, plane: Plane, size: CGSize, at location: CGPoint)
-        -> HoverInfo?
-    {
+    static func find(
+        _ model: SheetModel, plane: Plane, size: CGSize, at location: CGPoint, traced: Int? = nil
+    ) -> HoverInfo? {
         let curves = model.curves.curves(of: model, plane: plane, size: size)
-        guard let (curve, point) = CurveCache.nearest(to: location, in: curves, within: 24) else {
-            return nil
+        let curve: CurveCache.Curve
+        let x: Double
+        var y: Double
+        if let traced {
+            guard let found = curves.first(where: { $0.id == traced }) else { return nil }
+            curve = found
+            x = plane.x(at: location.x, in: size)
+            y = model.sheet.value(curve.line, at: x)
+            guard y.isFinite else { return nil }
+        } else {
+            guard let (found, point) = CurveCache.nearest(to: location, in: curves, within: 24)
+            else { return nil }
+            curve = found
+            x = plane.x(at: point.x, in: size)
+            y = model.sheet.value(curve.line, at: x)
+            if !y.isFinite { y = plane.y(at: point.y, in: size) }
         }
-        let x = plane.x(at: point.x, in: size)
-        var y = model.sheet.value(curve.line, at: x)
-        if !y.isFinite { y = plane.y(at: point.y, in: size) }
-        let line = model.lines[curve.line]
+        let slope = model.sheet.slope(curve.line, at: x)
+        let name = model.functionName(of: curve.line)
         let xText = NumberText.coordinate(x, scale: plane.scaleX)
         let yText = NumberText.short(y)
-        let text = line.kind == .function && !line.name.isEmpty
-            ? "\(line.name)(\(xText)) = \(yText)" : "(\(xText), \(yText))"
-        return HoverInfo(curve: curve, x: x, y: y, text: text)
+        let text = name.map { "\($0)(\(xText)) = \(yText)" } ?? "(\(xText), \(yText))"
+        var slopeText: String?
+        if slope.isFinite {
+            let m = NumberText.short(slope)
+            slopeText = name.map { "\($0)′(\(xText)) = \(m)" } ?? "slope \(m)"
+        }
+        return HoverInfo(
+            curve: curve, x: x, y: y, slope: slope, text: text, slopeText: slopeText)
+    }
+}
+
+/// A small card with lines of text beside a point of the graph, on the side where it fits.
+@MainActor
+enum Card {
+    static func draw(
+        _ lines: [Text], near q: CGPoint, _ g: GraphicsContext, size: CGSize, theme: Theme
+    ) {
+        let resolved = lines.map { g.resolve($0.foregroundStyle(theme.ink)) }
+        let measured = resolved.map { $0.measure(in: size) }
+        let width = (measured.map(\.width).max() ?? 0) + 20
+        let height = measured.reduce(0) { $0 + $1.height } + 12 + CGFloat(lines.count - 1) * 2
+        let x = q.x + 16 + width < size.width - 8 ? q.x + 16 : max(8, q.x - 16 - width)
+        let y = min(max(q.y - height / 2, 8), size.height - height - 8)
+        let card = Path(
+            roundedRect: CGRect(x: x, y: y, width: width, height: height), cornerRadius: 8)
+        g.fill(card, with: .color(theme.sheet))
+        g.stroke(card, with: .color(theme.majorGrid), lineWidth: 1)
+        var top = y + 6
+        for (text, measure) in zip(resolved, measured) {
+            g.draw(text, at: CGPoint(x: x + 10, y: top), anchor: .topLeading)
+            top += measure.height + 2
+        }
     }
 }
 
 struct HoverLayer: View {
     @ObservedObject var model: SheetModel
     @ObservedObject var viewport: Viewport
+    @ObservedObject var points: PointCache  // a point with a fixed label has no hover card
     @ObservedObject var hover: Hover
     let theme: Theme
 
     var body: some View {
         Canvas { g, size in
-            guard let location = hover.location,
-                let info = HoverInfo.find(model, plane: viewport.plane, size: size, at: location)
+            guard let location = hover.location else { return }
+            let plane = viewport.plane
+            // A marked point under the pointer says what it is.
+            if hover.traced == nil,
+                let mark = model.points.mark(
+                    near: location, of: model, plane: plane, size: size, within: 9)
+            {
+                let q = plane.point(mark.x, mark.y, in: size)
+                GraphPainter.bead(mark, at: q, big: true, g, theme)
+                if !model.points.isPinned(mark) {
+                    Card.draw(GraphPainter.label(of: mark), near: q, g, size: size, theme: theme)
+                }
+                return
+            }
+            guard
+                let info = HoverInfo.find(
+                    model, plane: plane, size: size, at: location, traced: hover.traced)
             else { return }
-            let q = viewport.plane.point(info.x, info.y, in: size)
+            let q = plane.point(info.x, info.y, in: size)
             guard q.y > -20 && q.y < size.height + 20 else { return }
+            let color = theme.curve(info.curve.color)
+            if info.slope.isFinite {  // the tangent, 280 points long
+                let dx = plane.scaleX
+                let dy = -info.slope * plane.scaleY
+                let length = hypot(dx, dy)
+                let half = 140.0
+                var tangent = Path()
+                tangent.move(to: CGPoint(x: q.x - dx / length * half, y: q.y - dy / length * half))
+                tangent.addLine(
+                    to: CGPoint(x: q.x + dx / length * half, y: q.y + dy / length * half))
+                g.stroke(  // in ink, so that it stands apart from the curve it touches
+                    tangent, with: .color(theme.ink.opacity(0.55)),
+                    style: StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [6, 4]))
+            }
             g.fill(
                 Path(ellipseIn: CGRect(x: q.x - 7, y: q.y - 7, width: 14, height: 14)),
                 with: .color(theme.paper))
             g.fill(
                 Path(ellipseIn: CGRect(x: q.x - 5, y: q.y - 5, width: 10, height: 10)),
-                with: .color(theme.curve(info.curve.color)))
-            let text = g.resolve(
-                Text(info.text).font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.ink))
-            let measured = text.measure(in: size)
-            let width = measured.width + 20
-            let height = measured.height + 12
-            let x = q.x + 16 + width < size.width - 8 ? q.x + 16 : max(8, q.x - 16 - width)
-            let y = min(max(q.y - height / 2, 8), size.height - height - 8)
-            let card = Path(
-                roundedRect: CGRect(x: x, y: y, width: width, height: height), cornerRadius: 8)
-            g.fill(card, with: .color(theme.sheet))
-            g.stroke(card, with: .color(theme.majorGrid), lineWidth: 1)
-            g.draw(text, at: CGPoint(x: x + 10, y: y + 6), anchor: .topLeading)
+                with: .color(color))
+            var lines = [Text(info.text).font(.system(size: 13, weight: .semibold))]
+            if let slope = info.slopeText {
+                lines.append(Text(slope).font(.system(size: 12)))
+            }
+            Card.draw(lines, near: q, g, size: size, theme: theme)
         }
         .allowsHitTesting(false)
     }
@@ -270,6 +394,7 @@ final class GraphEventView: NSView {
     weak var hover: Hover?
     private var pressed: CGPoint?
     private var dragged = false
+    private var tracing: Int?  // the line of the curve that was pressed: dragging follows it
 
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
@@ -293,36 +418,66 @@ final class GraphEventView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        pressed = location(of: event)
+        let p = location(of: event)
+        pressed = p
         dragged = false
+        tracing = nil
+        if let model {
+            let curves = model.curves.curves(
+                of: model, plane: model.viewport.plane, size: bounds.size)
+            tracing = CurveCache.nearest(to: p, in: curves, within: 8)?.curve.id
+        }
     }
 
     override func mouseDragged(with event: NSEvent) {
-        if !dragged, let pressed {
-            let p = location(of: event)
-            if hypot(p.x - pressed.x, p.y - pressed.y) >= 3 {
-                dragged = true
+        let p = location(of: event)
+        if !dragged, let pressed, hypot(p.x - pressed.x, p.y - pressed.y) >= 3 {
+            dragged = true
+            if let tracing {
+                hover?.traced = tracing
+            } else {
                 NSCursor.closedHand.set()
                 hover?.location = nil
             }
         }
-        move(dx: event.deltaX, dy: event.deltaY)
+        if tracing == nil {
+            move(dx: event.deltaX, dy: event.deltaY)
+        } else if dragged {
+            hover?.location = p  // the point goes along the curve, under the pointer
+        }
     }
 
     override func mouseUp(with event: NSEvent) {
-        if dragged {
-            NSCursor.arrow.set()
-        } else if let model {
-            // A click on a curve chooses its line.
-            let size = bounds.size
-            let curves = model.curves.curves(of: model, plane: model.viewport.plane, size: size)
-            if let (curve, _) = CurveCache.nearest(to: location(of: event), in: curves, within: 8) {
-                window?.makeFirstResponder(nil)
-                model.select(curve.id)
-            }
+        defer {
+            pressed = nil
+            dragged = false
+            tracing = nil
         }
-        pressed = nil
-        dragged = false
+        guard let model else { return }
+        if dragged {
+            if let tracing {
+                hover?.traced = nil
+                window?.makeFirstResponder(nil)
+                model.select(tracing)
+            } else {
+                NSCursor.arrow.set()
+            }
+            return
+        }
+        // A click on a marked point fixes its label, or frees it, and chooses its curve.
+        let p = location(of: event)
+        let plane = model.viewport.plane
+        window?.makeFirstResponder(nil)
+        if let mark = model.points.mark(
+            near: p, of: model, plane: plane, size: bounds.size, within: 8)
+        {
+            model.points.togglePin(mark)
+            model.select(mark.id)
+            return
+        }
+        // A click on a curve chooses its line. Elsewhere it chooses none, and the graph marks the
+        // points of all curves.
+        model.select(tracing)
     }
 
     override func scrollWheel(with event: NSEvent) {

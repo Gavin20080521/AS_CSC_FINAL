@@ -94,9 +94,12 @@ final class Viewport: ObservableObject {
 }
 
 /// Where the pointer is over the graph, in points from the top left; nil when it is not there.
+/// Only the hover layer watches it: a move of the pointer does not draw the curves again.
 @MainActor
 final class Hover: ObservableObject {
     @Published var location: CGPoint?
+    /// The line whose curve the pointer is dragging a point along, while it does.
+    @Published var traced: Int?
 }
 
 /// The curves on the screen, in points. The graph and the value under the pointer both need them,
@@ -182,6 +185,182 @@ final class CurveCache {
         guard length > 0 else { return a }
         let t = min(max(((p.x - a.x) * dx + (p.y - a.y) * dy) / length, 0), 1)
         return CGPoint(x: a.x + t * dx, y: a.y + t * dy)
+    }
+}
+
+/// The points that the graph marks: zeros, maxima, minima and crossings (calc_sheet_points). With a
+/// chosen curve, its points, where it crosses the others, and the points whose labels a click has
+/// fixed; with none, the points of all curves.
+///
+/// They are found for three times the width of the graph and kept while the graph moves within
+/// that and its scale changes less than twice: a point stays where it is when the graph moves,
+/// and only finer steps could find more.
+@MainActor
+final class PointCache: ObservableObject {
+    /// Counts the clicks that fix or free a label, so that the graph is drawn again. Nothing else
+    /// here is published: marks(of:) runs while the graph is drawn.
+    @Published private(set) var revision = 0
+
+    enum Kind: Int {
+        case maximum, minimum, zero, crossing  // in the order of a title: "Minimum · Zero"
+
+        var name: String {
+            switch self {
+            case .zero: return "Zero"
+            case .maximum: return "Maximum"
+            case .minimum: return "Minimum"
+            case .crossing: return "Intersection"
+            }
+        }
+    }
+
+    struct Mark: Equatable {
+        var x: Double
+        var y: Double
+        var kinds: [Kind]  // a minimum that touches the x axis is a zero too
+        var id: Int  // of the line of the curve
+        var otherID: Int?  // of the line of the other curve, at a crossing
+        var color: Int?  // of the curve; nil at a crossing
+
+        /// "Maximum", "Minimum · Zero"
+        var title: String { kinds.map(\.name).joined(separator: " · ") }
+        /// "(−1, 2)", with 6 digits: as exact as a number that someone reads off
+        var coordinates: String {
+            "(\(NumberText.short(x, digits: 6)), \(NumberText.short(y, digits: 6)))"
+        }
+    }
+
+    /// The label of a point, fixed by a click. It follows its point when a slider moves the curve.
+    struct Pin {
+        var id: Int
+        var otherID: Int?
+        var kind: Kind
+        var x: Double
+        var y: Double
+    }
+
+    private var key: (version: Int, chosen: Int?, scaleX: Double, scaleY: Double, size: CGSize)?
+    private var covered: ClosedRange<Double> = 0...0
+    private var found: [Mark] = []  // of the chosen curve and of the curves with fixed labels
+    private(set) var pins: [Pin] = []
+
+    /// The marks on the graph.
+    func marks(of model: SheetModel, plane: Plane, size: CGSize) -> [Mark] {
+        let xs = plane.xRange(in: size)
+        let chosen = model.selectedID.flatMap { id in
+            model.entries.firstIndex { $0.id == id }.flatMap { i in
+                i < model.lines.count && model.lines[i].hasCurve ? id : nil
+            }
+        }
+        if key == nil || key?.version != model.version || key?.chosen != chosen
+            || key?.size != size || !covered.contains(xs.lowerBound)
+            || !covered.contains(xs.upperBound)
+            || max(key!.scaleX / plane.scaleX, plane.scaleX / key!.scaleX) >= 2
+            || max(key!.scaleY / plane.scaleY, plane.scaleY / key!.scaleY) >= 2
+        {
+            find(model, plane: plane, size: size, chosen: chosen)
+        }
+        guard let chosen else { return found }
+        return found.filter { $0.id == chosen || $0.otherID == chosen || isPinned($0) }
+    }
+
+    private func find(_ model: SheetModel, plane: Plane, size: CGSize, chosen: Int?) {
+        let xs = plane.xRange(in: size)
+        let width = xs.upperBound - xs.lowerBound
+        covered = (xs.lowerBound - width)...(xs.upperBound + width)
+        key = (model.version, chosen, plane.scaleX, plane.scaleY, size)
+
+        let count = min(model.entries.count, model.lines.count)
+        let all = (0..<count).filter { model.lines[$0].hasCurve }
+        // A crossing is found with either of its curves; a pin keeps the first of them.
+        let wanted = chosen.map { Set([$0] + pins.map(\.id)) }
+        let points = model.sheet.points(
+            of: wanted.map { ids in all.filter { ids.contains(model.entries[$0].id) } } ?? all,
+            crossing: all, from: covered.lowerBound, to: covered.upperBound,
+            count: min(max(Int(size.width * 1.5), 30), 3000),
+            yScale: Double(size.height) / plane.scaleY)
+        var marks: [Mark] = []
+        for point in points where point.line < count && point.other < count {
+            let crossing = point.kind == CalcPointIntersection
+            let kind = PointCache.kind(point.kind)
+            let entry = model.entries[point.line]
+            let other = crossing ? model.entries[point.other].id : nil
+            // Two kinds at one place are one mark: x^2 has a minimum and a zero at 0.
+            if let same = marks.firstIndex(where: {
+                $0.id == entry.id && $0.otherID == other && $0.x == point.x && $0.y == point.y
+            }) {
+                marks[same].kinds.append(kind)
+                marks[same].kinds.sort { $0.rawValue < $1.rawValue }
+                continue
+            }
+            marks.append(
+                Mark(
+                    x: point.x, y: point.y, kinds: [kind], id: entry.id, otherID: other,
+                    color: crossing ? nil : entry.color))
+        }
+        found = marks
+        follow(marks, curves: Set(all.map { model.entries[$0].id }), within: width / 5)
+    }
+
+    /// The mark nearest to `p`, if one is at most `within` points away.
+    func mark(near p: CGPoint, of model: SheetModel, plane: Plane, size: CGSize, within: CGFloat)
+        -> Mark?
+    {
+        var best: (mark: Mark, distance: CGFloat)?
+        for mark in marks(of: model, plane: plane, size: size) {
+            let q = plane.point(mark.x, mark.y, in: size)
+            let distance = hypot(q.x - p.x, q.y - p.y)
+            if distance <= (best?.distance ?? within) { best = (mark, distance) }
+        }
+        return best?.mark
+    }
+
+    func isPinned(_ mark: Mark) -> Bool { pins.contains { PointCache.matches($0, mark) } }
+
+    func togglePin(_ mark: Mark) {
+        if let i = pins.firstIndex(where: { PointCache.matches($0, mark) }) {
+            pins.remove(at: i)
+        } else {
+            pins.append(
+                Pin(id: mark.id, otherID: mark.otherID, kind: mark.kinds[0], x: mark.x, y: mark.y))
+        }
+        revision += 1
+    }
+
+    /// Each label goes to the nearest point of its kind on its curve, which a slider may have
+    /// moved; it goes away with its point, or with its curve. A label far outside the graph stays
+    /// as it is: its point is looked for when the graph gets there.
+    private func follow(_ marks: [Mark], curves: Set<Int>, within distance: Double) {
+        pins = pins.compactMap { pin in
+            guard curves.contains(pin.id), pin.otherID.map(curves.contains) ?? true else {
+                return nil
+            }
+            guard covered.contains(pin.x) else { return pin }
+            let near = marks.filter {
+                $0.id == pin.id && $0.otherID == pin.otherID && $0.kinds.contains(pin.kind)
+            }
+            guard let nearest = near.min(by: { abs($0.x - pin.x) < abs($1.x - pin.x) }),
+                abs(nearest.x - pin.x) <= distance
+            else { return nil }
+            var moved = pin
+            moved.x = nearest.x
+            moved.y = nearest.y
+            return moved
+        }
+    }
+
+    private static func matches(_ pin: Pin, _ mark: Mark) -> Bool {
+        pin.id == mark.id && pin.otherID == mark.otherID && mark.kinds.contains(pin.kind)
+            && pin.x == mark.x && pin.y == mark.y
+    }
+
+    private static func kind(_ kind: CalcPointKind) -> Kind {
+        switch kind {
+        case CalcPointMaximum: return .maximum
+        case CalcPointMinimum: return .minimum
+        case CalcPointIntersection: return .crossing
+        default: return .zero
+        }
     }
 }
 

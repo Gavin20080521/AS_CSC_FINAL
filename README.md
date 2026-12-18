@@ -184,6 +184,7 @@ paper, one thing on each line, and the answer appears while you type:
 f(x) = x^3 - a x        drawn
 a = 3                   gets a slider
 f(2)                    2
+f'(x)                   3x^2 - a, drawn too
 radius = 3.7            gets a slider too
 pi radius^2             43.00840343
 y = m x + b             "m and b are not defined", with buttons that add them as sliders
@@ -192,6 +193,11 @@ y = m x + b             "m and b are not defined", with buttons that add them as
 Names can be as long as you like, the lines can come in any order, and a change to one line
 changes every line that uses it. The line with the cursor shows what you typed; the others
 are set as in a textbook. At the top, the angles can be switched between radians and degrees.
+
+Command-D (in the Math menu), or the Derivative button under a curve, adds its derivative on
+the line below: `f'(x)`, with its formula as a textbook writes it, and its curve. On `f'(x)` it
+adds `f''(x)`; a curve without a name, such as `x^2`, first gets a free name, as in
+`g(x) = x^2`. `f'(2)` is the slope at 2, and `f'` can be used in other lines like any function.
 
 On a Mac, the build commands above also build the app, as `build/debug/apps/mac/Calc.app`.
 To put the faster release version into Applications and open it:
@@ -209,16 +215,20 @@ open /Applications/Calc.app
 | Up, Down, Tab, Shift-Tab | the line above or below |
 | Backspace at the start of a line | joins it to the line above; an empty line is deleted |
 | Command-Z, Shift-Command-Z | undo and redo, also of slider drags and deleted lines |
+| Command-D | the derivative of the curve on this line, on a new line below |
 | Esc | leaves the line |
 
 | On the graph | What it does |
 |---|---|
-| drag, or two fingers on a trackpad | moves the graph |
+| drag beside the curves, or two fingers on a trackpad | moves the graph |
 | pinch, or the mouse wheel | zooms, keeping the point under the pointer where it is |
 | Command-+, Command-−, or the buttons in the corner | zoom in or out at the middle |
 | Command-0 | the standard view: 0 in the middle, the same scale on both axes |
 | Option-Command-0 | fits the curves from top to bottom |
-| the pointer on a curve | shows its value there; a click chooses its line |
+| the pointer on a curve | shows its value and its slope there, with the tangent; a click chooses its line |
+| drag on a curve | moves the point along the curve |
+| the dots on the graph | zeros, maxima, minima and crossings of the chosen curve, or of all curves when no line is chosen; the pointer on a dot says what it is and where, a click keeps that label on the graph |
+| a click beside the curves | chooses no line |
 
 The sheet is saved by itself half a second after each change, with the view of the graph and
 the angle unit, in `~/Library/Application Support/io.github.gavin20080521.calc/Sheet.json`.
@@ -227,8 +237,9 @@ sheet. While a line has the cursor, the app types with Latin letters, even if a 
 method is on, and switches back afterwards.
 
 `Calc.app/Contents/MacOS/Calc --self-test` opens the window without showing it and checks
-typing, the keys, sliders, the graph's mouse and trackpad handling and saving; `ctest` runs it
-as the test `mac_app`. `--snapshot picture.png` draws the window into a picture.
+typing, the keys, sliders, derivatives, the graph's mouse and trackpad handling, its points and
+saving; `ctest` runs it as the test `mac_app`. `--snapshot picture.png` draws the window into a
+picture.
 
 The app is signed only on the Mac that built it. Copied to another Mac, it is blocked the
 first time: open System Settings, Privacy & Security, and click Open Anyway.

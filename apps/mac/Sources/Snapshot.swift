@@ -1,7 +1,8 @@
 // `Calc --snapshot picture.png [--size 1180x760] [--dark] [--degrees] [--lines lines.txt]
-// [--focus N] [--hover X,Y]` draws the window into a PNG file without showing it: for the pictures
-// in the docs, and to look at the window without a screen. --focus gives line N (from 0) the
-// cursor; --hover puts the pointer over the point (X, Y) of the graph.
+// [--focus N] [--hover X,Y] [--pin X,Y]` draws the window into a PNG file without showing it: for
+// the pictures in the docs, and to look at the window without a screen. --focus gives line N (from
+// 0) the cursor; --hover puts the pointer over the point (X, Y) of the graph; --pin fixes the label
+// of the marked point nearest to (X, Y), as a click does.
 import AppKit
 import SwiftUI
 
@@ -52,6 +53,18 @@ enum Snapshot {
         window.contentView = host
         window.setContentSize(size)
         Offscreen.settle(host, 0.8)
+        if let point = value("--pin")?.split(separator: ",").compactMap({ Double($0) }),
+            point.count == 2, let graph = Offscreen.views(GraphEventView.self, in: host).first
+        {
+            let size = graph.bounds.size
+            let at = model.viewport.plane.point(point[0], point[1], in: size)
+            if let mark = model.points.mark(
+                near: at, of: model, plane: model.viewport.plane, size: size, within: 40)
+            {
+                model.points.togglePin(mark)
+                Offscreen.settle(host, 0.3)
+            }
+        }
         if let point = value("--hover")?.split(separator: ",").compactMap({ Double($0) }),
             point.count == 2, let graph = Offscreen.views(GraphEventView.self, in: host).first
         {

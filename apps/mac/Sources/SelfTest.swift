@@ -20,6 +20,7 @@ enum SelfTest {
         let test = SelfTestRun(folder: folder, pasteboard: pasteboard)
         test.keys()
         test.changes()
+        test.derivatives()
         test.graph()
         test.saving()
         test.layout()
@@ -248,6 +249,78 @@ final class SelfTestRun {
         check("with the colors it had", model.entries[1].color == 0, "\(model.entries.map(\.color))")
     }
 
+    // MARK: Derivatives
+
+    func derivatives() {
+        open(["f(x) = x^3 - 3x", "x^2", "2 + 3"])
+        model.requestFocus(id(0), caret: 0)
+        settle()
+        check("⌘D works on the line with the cursor", model.derivativeSource == id(0))
+        check(
+            "its button offers f'(x)",
+            model.derivativePlan(for: id(0)) == SheetModel.DerivativePlan(added: "f'(x)"))
+        model.addDerivative()
+        settle()
+        check("⌘D adds f'(x) under f(x) = …", texts[1] == "f'(x)", "\(texts)")
+        check(
+            "which shows the derivative", model.lines[1].resultText == "3x^2 - 3",
+            model.lines[1].resultText)
+        check("and gets the cursor", cursorLine == id(1), "\(String(describing: cursorLine))")
+        model.addDerivative()
+        settle()
+        check(
+            "⌘D on f'(x) adds f''(x)",
+            texts[2] == "f''(x)" && model.lines[2].resultText == "6x", "\(texts)")
+
+        model.addDerivative(of: id(3))  // x^2
+        settle()
+        check(
+            "a curve without a name gets one first",
+            texts[3] == "g(x) = x^2" && texts[4] == "g'(x)" && model.lines[4].resultText == "2x",
+            "\(texts)")
+        model.undo()
+        settle()
+        check("one Undo takes both back", texts[3] == "x^2" && !texts.contains("g'(x)"), "\(texts)")
+
+        open(["f(x) = x^3 - 3x", "y = f(x)", "sin(x)", "2 + 3"])
+        check(
+            "on y = f(x), ⌘D adds f'(x)",
+            model.derivativePlan(for: id(1)) == SheetModel.DerivativePlan(added: "f'(x)"))
+        check(
+            "sin(x) gets a name first: sin'(x) cannot be written",
+            model.derivativePlan(for: id(2))
+                == SheetModel.DerivativePlan(renamed: "g(x) = sin(x)", added: "g'(x)"))
+        model.addDerivative(of: id(1))
+        settle()
+        check(
+            "f'(x) goes under y = f(x)",
+            texts == ["f(x) = x^3 - 3x", "y = f(x)", "f'(x)", "sin(x)", "2 + 3", ""], "\(texts)")
+
+        let before = texts
+        model.addDerivative(of: id(4))  // 2 + 3
+        settle()
+        check("a line without a curve has no derivative", texts == before, "\(texts)")
+        model.addDerivative(of: id(0))
+        settle()
+        check(
+            "when f'(x) is there already, ⌘D goes to it",
+            texts == before && cursorLine == id(2), "\(texts)")
+
+        model.requestFocus(model.entries[model.entries.count - 1].id, caret: 0)
+        settle()
+        type("h(x) = sin(x)")
+        pressReturn()
+        let h = texts.count - 2
+        check(
+            "from the empty line under a new curve, ⌘D works on that curve",
+            model.derivativeSource == id(h), "\(texts)")
+        model.addDerivative()
+        settle()
+        check(
+            "and adds its derivative under it",
+            texts[h + 1] == "h'(x)" && model.lines[h + 1].resultText == "cos(x)", "\(texts)")
+    }
+
     // MARK: The graph
 
     func graph() {
@@ -332,13 +405,106 @@ final class SelfTestRun {
         check(
             "the pointer on a curve shows its value", info?.text == "f(1) = −2",
             info?.text ?? "nothing")
+        check(
+            "and its slope", info?.slopeText == "f′(1) = 0", info?.slopeText ?? "nothing")
         graph.mouseExited(with: mouse(.mouseMoved, at: onCurve, in: graph))
         check("and nothing when it leaves the graph", graph.hover?.location == nil)
 
         model.select(nil)
-        graph.mouseDown(with: mouse(.leftMouseDown, at: onCurve, in: graph))
-        graph.mouseUp(with: mouse(.leftMouseUp, at: onCurve, in: graph))
+        let elsewhere = CGPoint(x: 40, y: 40)
+        let along = model.viewport.plane.point(1.5, -1.125, in: size)  // f(1.5), no marked point
+        graph.mouseDown(with: mouse(.leftMouseDown, at: along, in: graph))
+        graph.mouseUp(with: mouse(.leftMouseUp, at: along, in: graph))
         check("a click on a curve chooses its line", model.selectedID == id(0))
+
+        // Its points: f(x) = x^3 - 3x has a maximum at (-1, 2) and a minimum at (1, -2).
+        let marks = model.points.marks(of: model, plane: model.viewport.plane, size: size)
+        let maximum = marks.first { $0.kinds.contains(.maximum) && $0.id == id(0) }
+        check(
+            "the chosen curve has its maximum marked",
+            maximum.map { abs($0.x + 1) < 1e-9 && abs($0.y - 2) < 1e-9 } ?? false,
+            "\(marks.map { "\($0.title) \($0.coordinates)" })")
+        check(
+            "and its zeros, minimum and crossings",
+            marks.filter { $0.kinds.contains(.zero) && $0.id == id(0) }.count == 3
+                && !marks.contains { $0.id == id(1) && $0.otherID == nil }
+                && marks.contains { $0.kinds.contains(.minimum) }
+                && marks.contains { $0.kinds.contains(.crossing) },
+            "\(marks.map { "\($0.title) \($0.coordinates)" })")
+        check(
+            "a point says what it is and where",
+            maximum.map { $0.title == "Maximum" && $0.coordinates == "(−1, 2)" } ?? false)
+        if let maximum {
+            let top = model.viewport.plane.point(maximum.x, maximum.y, in: size)
+            settle()
+            var painted = GraphPainter.paintCount
+            graph.mouseMoved(with: mouse(.mouseMoved, at: CGPoint(x: 200, y: 200), in: graph))
+            settle()
+            graph.mouseMoved(with: mouse(.mouseMoved, at: CGPoint(x: 210, y: 200), in: graph))
+            settle()
+            check(
+                "a move of the pointer does not draw the curves again",
+                GraphPainter.paintCount == painted,
+                "drawn \(GraphPainter.paintCount - painted) times")
+            painted = GraphPainter.paintCount
+            graph.mouseDown(with: mouse(.leftMouseDown, at: top, in: graph))
+            graph.mouseUp(with: mouse(.leftMouseUp, at: top, in: graph))
+            settle()
+            check(
+                "a click on a point fixes its label, and chooses its curve",
+                model.points.isPinned(maximum) && model.selectedID == id(0))
+            check("the label shows at once", GraphPainter.paintCount > painted)
+            graph.mouseDown(with: mouse(.leftMouseDown, at: top, in: graph))
+            graph.mouseUp(with: mouse(.leftMouseUp, at: top, in: graph))
+            settle()
+            check("a second click frees it", !model.points.isPinned(maximum))
+
+            graph.mouseDown(with: mouse(.leftMouseDown, at: top, in: graph))
+            graph.mouseUp(with: mouse(.leftMouseUp, at: top, in: graph))
+            model.select(id(1))
+            settle()
+            let shown = model.points.marks(of: model, plane: model.viewport.plane, size: size)
+            check(
+                "a fixed label stays when another curve is chosen",
+                shown.contains { $0.id == id(0) && model.points.isPinned($0) }
+                    && !shown.contains {
+                        $0.id == id(0) && $0.otherID == nil && !model.points.isPinned($0)
+                    },
+                "\(shown.map { "\($0.title) \($0.coordinates)" })")
+            check(
+                "which shows its own points: one place can be two kinds",
+                shown.contains { $0.id == id(1) && $0.title == "Minimum · Zero" },
+                "\(shown.map { "\($0.title) \($0.coordinates)" })")
+            for mark in shown where model.points.isPinned(mark) { model.points.togglePin(mark) }
+            model.select(id(0))
+        }
+
+        // Dragging on the curve moves a point along it; the graph stays.
+        plane = model.viewport.plane
+        graph.mouseDown(with: mouse(.leftMouseDown, at: onCurve, in: graph))
+        graph.mouseDragged(with: mouse(.leftMouseDragged, at: along, in: graph))
+        settle()
+        let traced = graph.hover?.location.flatMap {
+            HoverInfo.find(
+                model, plane: model.viewport.plane, size: size, at: $0, traced: graph.hover?.traced)
+        }
+        check(
+            "dragging on a curve moves a point along it",
+            model.viewport.plane == plane && graph.hover?.traced == id(0)
+                && traced?.text == "f(1.5) = −1.125" && traced?.slopeText == "f′(1.5) = 3.75",
+            traced?.text ?? "nothing")
+        graph.mouseUp(with: mouse(.leftMouseUp, at: along, in: graph))
+        check("and lets go of it", graph.hover?.traced == nil && model.selectedID == id(0))
+
+        graph.mouseDown(with: mouse(.leftMouseDown, at: elsewhere, in: graph))
+        graph.mouseUp(with: mouse(.leftMouseUp, at: elsewhere, in: graph))
+        settle()
+        check("a click beside the curves chooses none", model.selectedID == nil)
+        let all = model.points.marks(of: model, plane: model.viewport.plane, size: size)
+        check(
+            "then all curves have their points marked",
+            all.contains { $0.id == id(1) && $0.kinds.contains(.minimum) },
+            "\(all.map { "\($0.title) \($0.coordinates)" })")
 
         model.fitCurves()
         settle()
@@ -358,6 +524,30 @@ final class SelfTestRun {
         }
         let each = Date().timeIntervalSince(begin) * 1000 / Double(steps)
         print(String(format: "      %.1f ms for each step of a drag", each))
+
+        // At each step of a slider, the curves and all their points are found again.
+        open([
+            "a = 1", "f(x) = a x^3 - 3x", "g(x) = sin(a x)", "h(x) = x^2 - a", "y = a/x",
+            "k(x) = e^(a x) - 2", "",
+        ])
+        settle()
+        model.select(nil)
+        _ = model.sliderRange(for: id(0), value: 1)
+        model.slideStarted(id(0))
+        let slides = 60
+        let started = Date()
+        for step in 0..<slides {
+            model.slide(id(0), to: 1 + Double(step + 1) / 100)
+            host.layoutSubtreeIfNeeded()
+            host.display()
+        }
+        model.slideEnded(id(0))
+        let slid = Date().timeIntervalSince(started) * 1000 / Double(slides)
+        let found = model.points.marks(of: model, plane: model.viewport.plane, size: size)
+        check(
+            "a slider moves the points", texts[0] == "a = 1.6" && found.count > 20,
+            "\(texts[0]), \(found.count) points")
+        print(String(format: "      %.1f ms for each step of a slider, with 5 curves", slid))
     }
 
     // MARK: Saving

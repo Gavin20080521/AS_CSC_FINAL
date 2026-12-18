@@ -60,14 +60,16 @@ struct ContentView: View {
                 HStack(spacing: 0) {
                     SheetView(model: model, theme: theme, width: width)
                     theme.majorGrid.frame(width: 1)
-                    GraphView(model: model, viewport: model.viewport, theme: theme)
+                    GraphView(
+                        model: model, viewport: model.viewport, points: model.points, theme: theme)
                 }
             } else {
                 VStack(spacing: 0) {
                     SheetView(model: model, theme: theme, width: size.width)
                         .frame(height: (size.height * 0.5).rounded())
                     theme.majorGrid.frame(height: 1)
-                    GraphView(model: model, viewport: model.viewport, theme: theme)
+                    GraphView(
+                        model: model, viewport: model.viewport, points: model.points, theme: theme)
                 }
             }
         }
@@ -104,6 +106,11 @@ struct CalcCommands: Commands {
         CommandGroup(after: .pasteboard) {
             Divider()
             Button("Clear Sheet") { model.clear() }
+        }
+        CommandMenu("Math") {
+            Button("Add Derivative") { model.addDerivative() }
+                .keyboardShortcut("d", modifiers: .command)
+                .disabled(model.derivativeSource == nil)
         }
         CommandGroup(before: .toolbar) {
             Button("Zoom In") { model.zoom(by: 1.5) }.keyboardShortcut("+", modifiers: .command)

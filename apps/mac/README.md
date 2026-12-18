@@ -16,15 +16,15 @@ shows things and handles the keyboard, mouse and trackpad:
 
 | File | What it does |
 |---|---|
-| `CalcApp.swift` | Starts `--self-test`, `--snapshot` or the app; the window, menus and keyboard shortcuts |
+| `CalcApp.swift` | Starts `--self-test`, `--snapshot` or the app; the window, menus (Edit, View, Math) and keyboard shortcuts |
 | `Sheet.swift` | Swift types around the C interface: `Sheet`, `LineInfo`, `Formula` |
-| `SheetModel.swift` | The state of the window: lines, colors, focus, undo and redo, sliders, saving |
+| `SheetModel.swift` | The state of the window: lines, colors, focus, undo and redo, sliders, ⌘D (which curve, which name, which new line), saving |
 | `Storage.swift` | `Sheet.json`: where it is, its format, what happens to a file that cannot be read |
-| `SheetView.swift` | The left side: rows, results, messages, sliders, "Add a slider" |
+| `SheetView.swift` | The left side: rows, results, messages, sliders, "Add a slider", the Derivative button |
 | `LineField.swift` | The text field of a line: Return, arrows, Tab, Backspace, pasting, Latin input |
 | `FormulaView.swift` | Draws a `Formula` as in a textbook, with the STIX Two fonts of macOS |
-| `Graph.swift` | `Plane` (the view of the graph), curves for the screen, grid steps, numbers as text |
-| `GraphView.swift` | The right side: painting, mouse and trackpad, the card under the pointer, zoom buttons |
+| `Graph.swift` | `Plane` (the view of the graph), curves for the screen (`CurveCache`), the marked points and their fixed labels (`PointCache`), grid steps, numbers as text |
+| `GraphView.swift` | The right side: painting curves and points, mouse and trackpad (dragging along a curve, clicking a point), the card under the pointer with value, slope and tangent, zoom buttons |
 | `Theme.swift` | Colors for light and dark mode, and the 8 colors of curves |
 | `SelfTest.swift` | `--self-test`, the checks that CTest runs as `mac_app` |
 | `Snapshot.swift` | `--snapshot`, a picture of the window without showing it |
@@ -47,15 +47,16 @@ The executable inside the app has three modes besides the normal one:
 ```bash
 APP=build/debug/apps/mac/Calc.app/Contents/MacOS/Calc
 $APP --self-test                       # prints one line per check, "ok" or "FAIL"
-$APP --snapshot window.png --lines lines.txt --focus 1 --hover 1.5,-1 --dark
+$APP --snapshot window.png --lines lines.txt --focus 1 --hover 1.5,-1 --pin -1,2 --dark
 open build/debug/apps/mac/Calc.app --args --data-folder /tmp/calc-try
 ```
 
 - `--snapshot` draws the window into a PNG without showing it and without any permission.
   `--lines` takes a file with one line of the sheet on each line (without it, the first sheet
   of a new user), `--focus N` puts the cursor in line N (counted from 0), `--hover X,Y` puts
-  the pointer on the point (X, Y) of the graph, `--size 1180x760`, `--dark` and `--degrees`
-  are what they say. Look at the picture after every change to the window.
+  the pointer on the point (X, Y) of the graph, `--pin X,Y` fixes the label of the marked point
+  nearest to (X, Y) as a click does, `--size 1180x760`, `--dark` and `--degrees` are what they
+  say. Look at the picture after every change to the window.
 - `--data-folder` keeps `Sheet.json` in another folder, so trying the app does not touch the
   user's sheet in `~/Library/Application Support/io.github.gavin20080521.calc`.
 
@@ -79,6 +80,17 @@ ditto build/release/apps/mac/Calc.app /Applications/Calc.app
   main thread, use `onMain(after:)` in `SheetModel.swift`.
 - Never change what SwiftUI shows while SwiftUI is updating the window: that is where its
   warnings come from. Focus changes wait until the update is over (`LineTextField.take`).
+  The caches that the graph fills while it is drawn (`CurveCache`, `PointCache`) publish
+  nothing then; `PointCache.revision` changes only on a click.
+- The graph is two `Canvas`es. `GraphPainter` draws the grid, the curves, the points and the
+  fixed labels, and is drawn again only when the sheet, the view or a label changes.
+  `HoverLayer` on top draws what is under the pointer, and is drawn again at every move.
+  `GraphView` keeps `Hover` in `@LocalState`, not `@StateObject`, so that it does not watch
+  it; the self-test counts the paintings (`GraphPainter.paintCount`).
+- The points of curves are found in C++ (`calc_sheet_points`) for three times the width of the
+  graph, and found again only when the sheet or the chosen line changes, the graph moves out of
+  that range, or the scale changes twice or more. At each step of a slider they are found
+  again: 3.3 ms for 5 curves in the release version, printed by the self-test.
 - Nothing that only Xcode has: `@State` is a macro whose plugin comes with Xcode alone, so the
   code uses `@LocalState` (a typealias in `CalcApp.swift`); no `#Preview`, `@Entry` or
   `@Observable` either.
@@ -90,6 +102,9 @@ ditto build/release/apps/mac/Calc.app /Applications/Calc.app
   editor when editing begins.
 - `NSEvent.mouseEvent` cannot make a `.mouseExited` event: AppKit raises an assertion and the
   app ends. The self-test passes a `.mouseMoved` event to `mouseExited(with:)`.
+- `@StateObject` and `@ObservedObject` make a view watch all published properties of the
+  object: any change evaluates its body again, and every `Canvas` in it is drawn again. Until
+  step 19, each move of the pointer drew all the curves again.
 - With `-g`, `swiftc` writes `Calc.dSYM` into `Contents/MacOS`, so the bundle is built without
   it.
 - The C++ libraries are built for macOS 14 (`CMAKE_OSX_DEPLOYMENT_TARGET` in the root

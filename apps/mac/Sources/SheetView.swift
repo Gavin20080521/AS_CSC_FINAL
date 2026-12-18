@@ -210,21 +210,43 @@ struct RowView: View {
             if !line.missing.isEmpty { addButtons }
         }
         if line.adjustable && line.value.isFinite { slider }
+        if (focused || selected) && line.hasCurve && !(focused && typing),
+            let plan = model.derivativePlan(for: entry.id)
+        {
+            derivativeButton(plan)
+        }
+    }
+
+    /// Under a curve with the cursor: the button that does what ⌘D does.
+    private func derivativeButton(_ plan: SheetModel.DerivativePlan) -> some View {
+        let added = plan.added.replacingOccurrences(of: "'", with: "′")
+        var help = "Add the line \(added) (⌘D)"
+        if let renamed = plan.renamed {
+            help = "Name the curve \(renamed.prefix { $0 != "(" }), then add \(added) (⌘D)"
+        }
+        return HStack(spacing: 6) {
+            Text("Derivative:").font(.system(size: 11.5)).foregroundStyle(theme.quiet)
+            chip(added, help: help) { model.addDerivative(of: entry.id) }
+        }
     }
 
     private var addButtons: some View {
         HStack(spacing: 6) {
             Text("Add a slider:").font(.system(size: 11.5)).foregroundStyle(theme.quiet)
             ForEach(line.missing.prefix(6), id: \.self) { name in
-                chip(name) { model.define([name], before: entry.id) }
+                chip(name, help: "Add the line \(name) = 1") {
+                    model.define([name], before: entry.id)
+                }
             }
             if line.missing.count > 1 {
-                chip("all") { model.define(line.missing, before: entry.id) }
+                chip("all", help: "Add a line = 1 for each of them") {
+                    model.define(line.missing, before: entry.id)
+                }
             }
         }
     }
 
-    private func chip(_ title: String, action: @escaping () -> Void) -> some View {
+    private func chip(_ title: String, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 11.5, weight: .medium)).foregroundStyle(theme.ink)
@@ -234,7 +256,7 @@ struct RowView: View {
                         .overlay(RoundedRectangle(cornerRadius: 6).stroke(theme.majorGrid)))
         }
         .buttonStyle(.plain)
-        .help(title == "all" ? "Add a line = 1 for each of them" : "Add the line \(title) = 1")
+        .help(help)
     }
 
     private var slider: some View {

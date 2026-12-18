@@ -53,6 +53,7 @@ final class SheetModel: ObservableObject {
 
     let viewport = Viewport()
     let curves = CurveCache()
+    let points = PointCache()
     private(set) var sheet = Sheet(texts: [], degrees: false)
     private(set) var version = 0  // counts the calculations, for CurveCache
     /// The size of the graph, for the zoom commands, which have no pointer to zoom at.
@@ -273,6 +274,137 @@ final class SheetModel: ObservableObject {
         guard degrees != on else { return }
         degrees = on
         changed()
+    }
+
+    // MARK: Derivatives
+
+    /// What ⌘D does for a line: the line it adds below, and the line's own new text if its curve
+    /// needs a name first (x^2 becomes f(x) = x^2, so that f'(x) can say whose derivative it is).
+    struct DerivativePlan: Equatable {
+        var renamed: String?
+        var added: String  // f'(x)
+    }
+
+    static let maxDerivativeOrder = 9  // as in libs/sheet (kMaxDerivativeOrder)
+
+    /// The line that ⌘D works on: the line with the cursor if it has a curve; from an empty line,
+    /// the nearest curve above it, which was most likely just typed; otherwise the chosen line.
+    var derivativeSource: Int? {
+        let count = min(entries.count, lines.count)
+        if let id = focusedID ?? focusRequest?.id, let i = index(of: id), i < count {
+            if lines[i].hasCurve { return id }
+            if entries[i].text.allSatisfy(\.isWhitespace) {
+                return (0..<i).last { lines[$0].hasCurve }.map { entries[$0].id }
+            }
+            return nil
+        }
+        if let id = selectedID, let i = index(of: id), i < count, lines[i].hasCurve { return id }
+        return nil
+    }
+
+    func derivativePlan(for id: Int) -> DerivativePlan? {
+        guard let i = index(of: id), i < lines.count, lines[i].hasCurve else { return nil }
+        let line = lines[i]
+        if line.kind == .function && !line.name.isEmpty {
+            return DerivativePlan(added: line.name + "'(x)")
+        }
+        let body = SheetModel.curveBody(entries[i].text)
+        if let (name, order) = call(in: body) {  // f(x), f'(x) or y = f(x)
+            guard order < SheetModel.maxDerivativeOrder else { return nil }
+            return DerivativePlan(added: name + String(repeating: "'", count: order + 1) + "(x)")
+        }
+        let name = freeName()  // x^2 or y = sin(x): sin'(x) cannot be written
+        return DerivativePlan(renamed: "\(name)(x) = \(body)", added: name + "'(x)")
+    }
+
+    /// ⌘D: adds the derivative of a line below it and gives it the cursor; one step to undo. If
+    /// the derivative is on the sheet already, the cursor goes there.
+    func addDerivative(of id: Int? = nil) {
+        guard let id = id ?? derivativeSource, let i = index(of: id),
+            let plan = derivativePlan(for: id)
+        else {
+            NSSound.beep()
+            return
+        }
+        let added = SheetModel.compact(plan.added)
+        if let there = entries.first(where: { SheetModel.compact($0.text) == added }) {
+            requestFocus(there.id, caret: Int.max)
+            return
+        }
+        guard entries.count < SheetModel.maxLines else {
+            NSSound.beep()
+            return
+        }
+        remember("Add Derivative")
+        if let renamed = plan.renamed { entries[i].text = renamed }
+        let new = Entry(id: takeID(), text: plan.added)
+        entries.insert(new, at: i + 1)
+        changed()
+        requestFocus(new.id, caret: Int.max)
+    }
+
+    /// What the graph calls the curve of line `i`: f for f(x) = …, f′ for f'(x); nil for a curve
+    /// without a name, such as y = x^2.
+    func functionName(of i: Int) -> String? {
+        guard i < lines.count, i < entries.count else { return nil }
+        if lines[i].kind == .function && !lines[i].name.isEmpty { return lines[i].name }
+        guard let (name, order) = call(in: SheetModel.curveBody(entries[i].text)) else {
+            return nil
+        }
+        return name + String(repeating: "′", count: order)
+    }
+
+    /// The name of a function of the sheet and its number of ' in a line that is only a call of
+    /// it with x, as f(x) or f''(x); nil for sin(x), which is no function of the sheet.
+    private func call(in text: String) -> (name: String, order: Int)? {
+        guard let (name, order) = SheetModel.call(in: text),
+            lines.contains(where: { $0.kind == .function && $0.name == name })
+        else { return nil }
+        return (name, order)
+    }
+
+    /// The right side of y = …; any other text as it is.
+    static func curveBody(_ text: String) -> String {
+        let body = text.trimmingCharacters(in: .whitespaces)
+        guard let equals = body.firstIndex(where: { $0 == "=" || $0 == "＝" }),
+            body[..<equals].trimmingCharacters(in: .whitespaces) == "y"
+        else { return body }
+        return body[body.index(after: equals)...].trimmingCharacters(in: .whitespaces)
+    }
+
+    /// The name of a function and its number of ' in a line that is only a call of it with x, as
+    /// f(x) or f''(x).
+    static func call(in text: String) -> (name: String, order: Int)? {
+        let primes: Set<Character> = ["'", "′", "’", "‘"]
+        let compact = text.filter { !$0.isWhitespace }
+        guard compact.hasSuffix("(x)"), let first = compact.first, first.isLetter else {
+            return nil
+        }
+        let head = compact.dropLast(3)
+        let name = head.prefix { !primes.contains($0) }
+        let marks = head.dropFirst(name.count)
+        guard name.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }),
+            marks.allSatisfy(primes.contains)
+        else { return nil }
+        return (String(name), marks.count)
+    }
+
+    /// The text without spaces, with ' for each kind of prime: f′(x) and f'( x ) are the same.
+    private static func compact(_ text: String) -> String {
+        String(text.filter { !$0.isWhitespace }.map { "′’‘".contains($0) ? "'" : $0 })
+    }
+
+    /// A short name that no line uses: f, then g, h and so on.
+    private func freeName() -> String {
+        var used = Set(lines.map(\.name))
+        for line in lines { used.formUnion(line.missing) }
+        for entry in entries {
+            let words = entry.text.split { !($0.isLetter || $0.isNumber || $0 == "_") }
+            used.formUnion(words.map(String.init))
+        }
+        let names = ["f", "g", "h", "p", "q", "r", "u", "v", "w", "k"]
+            + "abcdefghijklmnopqrstuvwxyz".map { "f" + String($0) }
+        return names.first { !used.contains($0) } ?? "f"
     }
 
     // MARK: Sliders
