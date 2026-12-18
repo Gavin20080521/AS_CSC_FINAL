@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -9,6 +10,7 @@
 #include "calc/sheet/curve.hpp"
 #include "calc/sheet/evaluator.hpp"
 #include "calc/sheet/formula.hpp"
+#include "calc/sheet/points.hpp"
 
 namespace calc::sheet {
 
@@ -63,8 +65,16 @@ class Sheet {
     std::vector<Point> curve(std::size_t i, double from, double to, std::size_t count,
                              double smallest_jump) const;
     std::optional<Range> good_range(std::size_t i, double from, double to) const;
+    // The zeros, maxima and minima of the curves of `lines`, and where they cross the curves of
+    // `others`, each pair once (see points.hpp). Lines without a curve are left out.
+    std::vector<SpecialPoint> points(std::span<const std::size_t> lines,
+                                     std::span<const std::size_t> others,
+                                     const Search& search) const;
 
   private:
+    // The derivative of the curve of line `i`, or null if there is none.
+    const Prepared* slope_of(std::size_t i) const;
+
     expr::AngleMode angle_mode_;
     std::vector<Line> lines_;
     std::vector<Prepared> curves_;  // for each line, what its curve shows

@@ -421,9 +421,8 @@ std::vector<Point> Sheet::curve(std::size_t i, double from, double to, std::size
     return trace(curves_[i], angle_mode_, from, to, count, smallest_jump);
 }
 
-double Sheet::slope_at(std::size_t i, double x) const {
-    constexpr double kNoValue = std::numeric_limits<double>::quiet_NaN();
-    if (!lines_[i].has_curve()) return kNoValue;
+const Prepared* Sheet::slope_of(std::size_t i) const {
+    if (!lines_[i].has_curve()) return nullptr;
     if (slopes_.size() != lines_.size()) slopes_.resize(lines_.size());
     std::optional<Prepared>& slope = slopes_[i];
     if (!slope) {
@@ -432,8 +431,44 @@ double Sheet::slope_at(std::size_t i, double x) const {
         const bool usable = found && prepared.steps <= kMaxSteps && prepared.depth <= kMaxDepth;
         slope = usable ? prepared : Prepared{};
     }
-    if (!slope->expression) return kNoValue;
+    return slope->expression ? &*slope : nullptr;
+}
+
+double Sheet::slope_at(std::size_t i, double x) const {
+    constexpr double kNoValue = std::numeric_limits<double>::quiet_NaN();
+    const Prepared* slope = slope_of(i);
+    if (slope == nullptr) return kNoValue;
     return evaluate(*slope, angle_mode_, x).value_or(kNoValue);
+}
+
+std::vector<SpecialPoint> Sheet::points(std::span<const std::size_t> lines,
+                                        std::span<const std::size_t> others,
+                                        const Search& search) const {
+    std::vector<SpecialPoint> found;
+    for (const std::size_t i : lines) {
+        if (!lines_[i].has_curve()) continue;
+        for (SpecialPoint point : special_points(curves_[i], slope_of(i), angle_mode_, search)) {
+            point.line = i;
+            found.push_back(point);
+        }
+    }
+    std::vector<std::pair<std::size_t, std::size_t>> pairs;
+    for (const std::size_t i : lines) {
+        for (const std::size_t j : others) {
+            if (i == j || !lines_[i].has_curve() || !lines_[j].has_curve()) continue;
+            const auto pair = std::minmax(i, j);
+            if (!std::ranges::contains(pairs, pair)) pairs.push_back(pair);
+        }
+    }
+    for (const auto& [i, j] : pairs) {
+        for (SpecialPoint point :
+             intersections(curves_[i], slope_of(i), curves_[j], slope_of(j), angle_mode_, search)) {
+            point.line = i;
+            point.other = j;
+            found.push_back(point);
+        }
+    }
+    return found;
 }
 
 std::optional<Range> Sheet::good_range(std::size_t i, double from, double to) const {

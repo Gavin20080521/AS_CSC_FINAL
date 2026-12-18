@@ -93,6 +93,30 @@ const CalcPoint* calc_sheet_curve(CalcSheet* sheet, size_t line, double from, do
 bool calc_sheet_good_range(const CalcSheet* sheet, size_t line, double from, double to, double* low,
                            double* high);
 
+typedef enum CalcPointKind {
+    CalcPointZero,
+    CalcPointMaximum,
+    CalcPointMinimum,
+    CalcPointIntersection
+} CalcPointKind;
+
+typedef struct CalcSpecialPoint {
+    double x;
+    double y;
+    CalcPointKind kind;
+    size_t line;   // the curve
+    size_t other;  // the other curve of an intersection
+} CalcSpecialPoint;
+
+// The zeros, maxima and minima of the curves of `lines` from x = `from` to x = `to`, and where
+// they cross the curves of `others`. `count` values at equal distances are looked at, at least 3;
+// a change of y that is 10^9 times smaller than `y_scale`, the height of the graph, does not count.
+// Jumps are never points. The points are valid until the next call with this sheet.
+const CalcSpecialPoint* calc_sheet_points(CalcSheet* sheet, const size_t* lines, size_t line_count,
+                                          const size_t* others, size_t other_count, double from,
+                                          double to, size_t count, double y_scale,
+                                          size_t* point_count);
+
 #ifdef __cplusplus
 }
 #endif

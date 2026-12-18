@@ -1,0 +1,49 @@
+#pragma once
+
+#include <cstddef>
+#include <vector>
+
+#include "calc/expr/trig.hpp"
+#include "calc/sheet/evaluator.hpp"
+
+namespace calc::sheet {
+
+enum class PointKind { Zero, Maximum, Minimum, Intersection };
+
+// A point that the graph marks (docs/07-mac-app.md, section 3, step 19).
+struct SpecialPoint {
+    double x = 0;
+    double y = 0;  // exactly 0 for a zero
+    PointKind kind = PointKind::Zero;
+    std::size_t line = 0;   // the line of the curve, for Sheet::points()
+    std::size_t other = 0;  // the line of the other curve of an intersection
+};
+
+// Where to look, and how closely.
+struct Search {
+    double from = 0;  // x
+    double to = 0;
+    std::size_t count = 0;  // values at equal distances, at least 3: the points between two of them
+                            // are found, if the curve has only one there
+    double y_scale = 1;     // the height of the graph: a change of y that is 10^9 times smaller
+                            // does not count
+};
+
+// The zeros, maxima and minima of y = f(x), sorted by x. `slope` is the derivative of f, if there
+// is one (see derivative.hpp): it finds the x of a maximum more exactly.
+//
+// A curve that touches the x axis, as x^2 does, has a zero there that is also a minimum. A jump,
+// as tan(x) and 1/x have, is never a zero, a maximum or a minimum. A curve that has more than
+// kMostPoints points of one kind waves too fast to mark them: then it has none of that kind.
+std::vector<SpecialPoint> special_points(const Prepared& f, const Prepared* slope,
+                                         expr::AngleMode angle_mode, const Search& search);
+
+// Where the curves of f and g cross or touch, sorted by x. Curves that are the same along a part
+// of the search have no points there.
+std::vector<SpecialPoint> intersections(const Prepared& f, const Prepared* f_slope,
+                                        const Prepared& g, const Prepared* g_slope,
+                                        expr::AngleMode angle_mode, const Search& search);
+
+inline constexpr std::size_t kMostPoints = 64;
+
+}  // namespace calc::sheet

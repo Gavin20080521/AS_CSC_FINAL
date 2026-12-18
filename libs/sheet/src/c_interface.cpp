@@ -17,7 +17,8 @@ struct CalcSheet {
     // What the pointers in `lines` point to. A deque, because its elements never move.
     std::deque<std::vector<CalcFormula>> formulas{};
     std::deque<std::vector<const char*>> names{};
-    std::vector<CalcPoint> points{};  // of the last curve
+    std::vector<CalcPoint> points{};                 // of the last curve
+    std::vector<CalcSpecialPoint> special_points{};  // of the last calc_sheet_points()
 };
 
 namespace {
@@ -50,6 +51,20 @@ CalcFormulaKind c_kind(sheet::FormulaKind kind) {
             return CalcFormulaAbsolute;
     }
     return CalcFormulaRow;  // not reached
+}
+
+CalcPointKind c_kind(sheet::PointKind kind) {
+    switch (kind) {
+        case sheet::PointKind::Zero:
+            return CalcPointZero;
+        case sheet::PointKind::Maximum:
+            return CalcPointMaximum;
+        case sheet::PointKind::Minimum:
+            return CalcPointMinimum;
+        case sheet::PointKind::Intersection:
+            return CalcPointIntersection;
+    }
+    return CalcPointZero;  // not reached
 }
 
 CalcLineKind c_kind(sheet::LineKind kind) {
@@ -143,4 +158,22 @@ bool calc_sheet_good_range(const CalcSheet* sheet, size_t line, double from, dou
     *low = range->low;
     *high = range->high;
     return true;
+}
+
+const CalcSpecialPoint* calc_sheet_points(CalcSheet* sheet, const size_t* lines, size_t line_count,
+                                          const size_t* others, size_t other_count, double from,
+                                          double to, size_t count, double y_scale,
+                                          size_t* point_count) {
+    const sheet::Search search{.from = from, .to = to, .count = count, .y_scale = y_scale};
+    sheet->special_points.clear();
+    for (const sheet::SpecialPoint& point :
+         sheet->sheet.points({lines, line_count}, {others, other_count}, search)) {
+        sheet->special_points.push_back({.x = point.x,
+                                         .y = point.y,
+                                         .kind = c_kind(point.kind),
+                                         .line = point.line,
+                                         .other = point.other});
+    }
+    *point_count = sheet->special_points.size();
+    return sheet->special_points.data();
 }

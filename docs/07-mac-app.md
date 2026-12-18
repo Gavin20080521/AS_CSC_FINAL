@@ -102,6 +102,7 @@
 | 部分 | 状态 | 在哪里 |
 |---|---|---|
 | 求导：`f'(x)`、`f''(x)`、`f'(2)`，公式化简 | 做完了（2026-12-18），测试是 `tests/sheet_tests.cpp` 里的 “Derivative: …” | `libs/sheet/src/derivative.cpp`（求导法则、化简、写成文字）；`reader.cpp` 读 `f'`；`sheet.cpp` 的 `derive()` 把 f′ 当函数给别的行用，`show_derivative()` 在右边显示公式，`Sheet::slope_at()` 和 C 接口 `calc_sheet_slope` 给 App 算斜率 |
-| 零点、最大最小值、交点 | 还没做 | `libs/sheet` |
+| 零点、最大最小值、交点 | 做完了（2026-12-18），测试是 “Points: …” | `libs/sheet/src/points.cpp`：先等距取值，在变号处对分找零点，用黄金分割和导数的变号找最值；跳变处 y 不会越看越近，所以不算点。`Sheet::points()` 和 C 接口 `calc_sheet_points` 给 App 用 |
+| 跳变不算零点和最值 | 做完了：`tan(x)`、`1/x`、`1/x²`、`x/|x|` 都有测试 | `points.cpp` |
 | App：⌘D、切线和斜率、标出图上的点 | 还没做 | `apps/mac/Sources` |
-| 跳变处断开 | 第 18 步的 `curve.cpp` 已经做了；还要检查跳变不算零点和最值 | `libs/sheet/src/curve.cpp` |
+| 跳变处断开 | 第 18 步的 `curve.cpp` 已经做了 | `libs/sheet/src/curve.cpp` |

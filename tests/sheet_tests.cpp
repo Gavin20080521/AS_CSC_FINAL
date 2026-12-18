@@ -20,6 +20,7 @@
 #include "calc/sheet/derivative.hpp"
 #include "calc/sheet/expression.hpp"
 #include "calc/sheet/formula.hpp"
+#include "calc/sheet/points.hpp"
 #include "calc/sheet/reader.hpp"
 #include "calc/sheet/sheet.hpp"
 #include "calc_sheet.h"
@@ -115,6 +116,26 @@ Range good_range_of(const std::string& text, double from = -10, double to = 10) 
     const std::optional<Range> range = sheet_of({text}).good_range(0, from, to);
     REQUIRE(range.has_value());
     return *range;
+}
+
+// The points a curve has from -10 to 10, as the app asks for them: "zero 0", "max -1 2".
+Texts points_of(const Texts& texts, std::vector<std::size_t> lines = {0},
+                std::vector<std::size_t> others = {},
+                expr::AngleMode angle_mode = expr::AngleMode::Radians, double from = -10,
+                double to = 10) {
+    const Sheet sheet = sheet_of(texts, angle_mode);
+    const sheet::Search search{.from = from, .to = to, .count = 801, .y_scale = 20};
+    Texts found;
+    for (const sheet::SpecialPoint& point : sheet.points(lines, others, search)) {
+        const char* const kinds[] = {"zero", "max", "min", "cross"};
+        // 12 digits: what is left is rounding
+        found.push_back(std::format("{} {:.12g} {:.12g}", kinds[static_cast<int>(point.kind)],
+                                    point.x + 0.0, point.y + 0.0));
+        if (point.kind == sheet::PointKind::Intersection) {
+            found.back() += std::format(" ({} {})", point.line, point.other);
+        }
+    }
+    return found;
 }
 
 }  // namespace
@@ -825,6 +846,79 @@ TEST_CASE("Derivative: names") {
     CHECK(sheet::split_derivative_name("v_max'").function == "v_max");
 }
 
+TEST_CASE("Points: zeros, maxima and minima") {
+    CHECK(points_of({"x^3 - 3x"}) == Texts{"zero -1.73205080757 0", "max -1 2", "zero 0 0",
+                                           "min 1 -2", "zero 1.73205080757 0"});
+    CHECK(points_of({"x^2 - 4"}) == Texts{"zero -2 0", "min 0 -4", "zero 2 0"});
+    CHECK(points_of({"(x-1)^2 (x+2)"}) ==
+          Texts{"zero -2 0", "max -1 4", "zero 1 0", "min 1 0"});  // it touches the axis at 1
+    CHECK(points_of({"x^8"}) == Texts{"zero 0 0", "min 0 0"});
+    CHECK(points_of({"|x|"}) == Texts{"zero 0 0", "min 0 0"});
+    CHECK(points_of({"1/(x^2+1)"}) == Texts{"max 0 1"});
+    // Where a curve ends at 0
+    CHECK(points_of({"sqrt(x)"}) == Texts{"zero 0 0"});
+    CHECK(points_of({"sqrt(9 - x^2)"}) == Texts{"zero -3 0", "max 0 3", "zero 3 0"});
+    CHECK(points_of({"root(x, 4)"}) == Texts{"zero 0 0"});
+    // sin: π to the last digit
+    const Texts sine = points_of({"sin(x)"});
+    REQUIRE(sine.size() == 13);
+    CHECK(sine[0] == "zero -9.42477796077 0");
+    CHECK(sine[1] == "min -7.85398163397 -1");
+    CHECK(sine[7] == "max 1.57079632679 1");
+    // In degrees
+    CHECK(points_of({"sin(x)"}, {0}, {}, expr::AngleMode::Degrees, -100, 300) ==
+          Texts{"min -90 -1", "zero 0 0", "max 90 1", "zero 180 0", "min 270 -1"});
+}
+
+TEST_CASE("Points: a jump is no point") {
+    const Texts tangent = points_of({"tan(x)"});
+    CHECK(tangent == Texts{"zero -9.42477796077 0", "zero -6.28318530718 0",
+                           "zero -3.14159265359 0", "zero 0 0", "zero 3.14159265359 0",
+                           "zero 6.28318530718 0", "zero 9.42477796077 0"});
+    CHECK(points_of({"1/x"}).empty());
+    CHECK(points_of({"1/x^2"}).empty());
+    CHECK(points_of({"x/|x|"}).empty());
+    CHECK(points_of({"ln(x)"}) == Texts{"zero 1 0"});
+    CHECK(points_of({"e^x"}).empty());
+}
+
+TEST_CASE("Points: flat curves, and curves that wave too fast") {
+    CHECK(points_of({"sin(x)^2 + cos(x)^2 - 1"}).empty());  // 0, except for rounding
+    CHECK(points_of({"y = 0"}).empty());
+    CHECK(points_of({"y = 2"}).empty());
+    CHECK(points_of({"|x| - x"}) == Texts{});  // 0 from 0 on, which is no point of its own
+    for (const std::string_view kind : {"zero", "max", "min"}) {
+        const Texts waves = points_of({"sin(100x)"});
+        const auto count = std::ranges::count_if(
+            waves, [kind](const std::string& point) { return point.starts_with(kind); });
+        CHECK(count <= static_cast<std::ptrdiff_t>(sheet::kMostPoints));
+    }
+}
+
+TEST_CASE("Points: where curves cross") {
+    const Texts lines{"x^2", "x + 2", "2x - 1", "tan(x)", "1/x", "f(x) = x^2", "f(x)"};
+    // The points of x^2 first, then where it crosses x + 2
+    CHECK(points_of(lines, {0}, {1}) ==
+          Texts{"zero 0 0", "min 0 0", "cross -1 1 (0 1)", "cross 2 4 (0 1)"});
+    const auto crossings = [&](std::vector<std::size_t> lines_of, std::vector<std::size_t> others) {
+        Texts found = points_of(lines, std::move(lines_of), std::move(others));
+        std::erase_if(found, [](const std::string& point) { return !point.starts_with("cross"); });
+        return found;
+    };
+    CHECK(crossings({0}, {1}) == Texts{"cross -1 1 (0 1)", "cross 2 4 (0 1)"});
+    CHECK(crossings({0}, {2}) == Texts{"cross 1 1 (0 2)"});  // they touch
+    // tan(x) and 1/x cross between their jumps, never at them
+    const Texts crossed = crossings({3}, {4});
+    CHECK(crossed.size() == 8);
+    CHECK(crossed[4] == "cross 0.860333589019 1.16233983278 (3 4)");
+    // The same curve twice has no crossings
+    CHECK(crossings({0}, {5, 6}).empty());
+    CHECK(crossings({5}, {6}).empty());
+    // Each pair once, with the lower line first
+    CHECK(crossings({0, 1}, {0, 1}) == Texts{"cross -1 1 (0 1)", "cross 2 4 (0 1)"});
+    CHECK(crossings({1}, {0}) == Texts{"cross -1 1 (0 1)", "cross 2 4 (0 1)"});
+}
+
 TEST_CASE("Curve: ends where the function ends") {
     // √x starts at (0, 0), and not at the first of the equal steps after 0.
     const auto root = curve_of("sqrt(x)", -9.99, 10.01);
@@ -956,6 +1050,18 @@ TEST_CASE("C interface: the same sheet, for Swift") {
     CHECK(calc_sheet_value(made, 0, 6) == 0.5);
     CHECK(calc_sheet_slope(made, 0, 1) == -3);        // a/x has the slope -a/x^2
     CHECK(std::isnan(calc_sheet_slope(made, 2, 1)));  // a number has no curve
+    const std::size_t curves[] = {0, 6};
+    std::size_t special_count = 0;
+    const CalcSpecialPoint* special =
+        calc_sheet_points(made, curves, 2, curves, 2, -4, 4, 101, 8, &special_count);
+    REQUIRE(special_count == 2);  // √x ends at 0, and crosses 3/x at 3^(2/3)
+    CHECK(special[0].kind == CalcPointZero);
+    CHECK(special[0].line == 6);
+    CHECK(special[0].x == 0);
+    CHECK(special[1].kind == CalcPointIntersection);
+    CHECK(special[1].line == 0);
+    CHECK(special[1].other == 6);
+    CHECK_THAT(special[1].x, WithinRel(std::cbrt(9.0), 1e-12));
     std::size_t count = 0;
     const CalcPoint* points = calc_sheet_curve(made, 0, 1, 3, 3, 0.1, &count);
     REQUIRE(count == 3);
