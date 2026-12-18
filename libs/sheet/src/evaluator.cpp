@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <limits>
+#include <map>
 #include <memory>
 #include <numeric>
 #include <optional>
@@ -189,6 +191,32 @@ Prepared prepare(const Expression& expression, const Values& values) {
     ++prepared.depth;
     prepared.expression = std::make_shared<const Expression>(std::move(filled_in));
     return prepared;
+}
+
+namespace {
+
+// A part that the expression has twice is calculated twice, so its steps count twice; but each
+// part is measured once, so that this is quick however often parts are shared.
+Prepared measure(const ExpressionPtr& expression, std::map<const Expression*, Prepared>& measured) {
+    constexpr std::size_t kCountedSteps = std::numeric_limits<std::size_t>::max() / 4;
+    const auto found = measured.find(expression.get());
+    if (found != measured.end()) return found->second;
+    Prepared result{.expression = expression, .steps = 1};
+    for (const ExpressionPtr& part : expression->parts) {
+        const Prepared inner = measure(part, measured);
+        result.steps = std::min(result.steps + inner.steps, kCountedSteps);  // never overflows
+        result.depth = std::max(result.depth, inner.depth);
+    }
+    ++result.depth;
+    measured.emplace(expression.get(), result);
+    return result;
+}
+
+}  // namespace
+
+Prepared measure(const ExpressionPtr& expression) {
+    std::map<const Expression*, Prepared> measured;
+    return measure(expression, measured);
 }
 
 std::expected<double, std::string> evaluate(const Prepared& prepared, expr::AngleMode angle_mode,

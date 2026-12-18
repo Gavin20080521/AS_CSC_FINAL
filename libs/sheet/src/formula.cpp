@@ -6,6 +6,7 @@
 
 #include "calc/expr/display.hpp"
 #include "calc/expr/utf8.hpp"
+#include "calc/sheet/derivative.hpp"
 
 namespace calc::sheet {
 namespace {
@@ -102,12 +103,21 @@ class Typesetter {
             case Kind::Builtin:
                 return builtin(e);
             case Kind::Call:
-                return row({name_formula(e.name), arguments(e)});
+                return row({function_name(e.name), arguments(e)});
         }
         return {};  // not reached
     }
 
   private:
+    // f, or f′ for its derivative: the ' of f'(x) is set as a prime.
+    static Formula function_name(std::string_view name) {
+        const DerivativeName split = split_derivative_name(name);
+        if (split.order == 0) return name_formula(name);
+        std::string primes;
+        for (std::size_t i = 0; i < split.order; ++i) primes += "′";
+        return row({name_formula(split.function), text(FormulaKind::Number, primes)});
+    }
+
     static bool negative(const Expression& e, std::size_t part) {
         return e.parts[part]->kind == Kind::Negate;
     }

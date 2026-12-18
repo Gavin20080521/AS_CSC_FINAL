@@ -17,6 +17,7 @@
 #include "calc/expr/evaluator.hpp"
 #include "calc/expr/trig.hpp"
 #include "calc/sheet/curve.hpp"
+#include "calc/sheet/derivative.hpp"
 #include "calc/sheet/expression.hpp"
 #include "calc/sheet/formula.hpp"
 #include "calc/sheet/reader.hpp"
@@ -24,6 +25,7 @@
 #include "calc_sheet.h"
 
 using namespace calc;
+using Catch::Matchers::WithinAbs;
 using Catch::Matchers::WithinRel;
 using sheet::Line;
 using sheet::LineKind;
@@ -222,6 +224,13 @@ TEST_CASE("Sheet: expressions are read as people write them") {
         {"  1 +  2 ", "(1 + 2)"},
         {"a b", "(a * b)"},
         {"f (2)", "f(2)"},
+        // Derivatives
+        {"f'(2)", "f'(2)"},
+        {"f''(x)", "f''(x)"},
+        {"f′(x)", "f'(x)"},
+        {"f\"(x)", "f''(x)"},
+        {"2f'(x)^2", "(2 * (f'(x) ^ 2))"},
+        {"h'(x)", "h'(x)"},  // h is not defined: the sheet says so
     };
     for (const Example& example : examples) {
         INFO("text: " << example.text);
@@ -236,8 +245,8 @@ TEST_CASE("Sheet: expressions are read as people write them") {
 
 TEST_CASE("Sheet: what cannot be read, and what is only not finished") {
     const Names names{.variables = {"a"}, .functions = {"f"}};
-    for (const std::string_view text : {"2+", "2*", "-", "(", "sin(", "sin", "f", "f(", "(1+", "|",
-                                        "2^", "root(8,", "sin^2", "√"}) {
+    for (const std::string_view text : {"2+", "2*", "-", "(", "sin(", "sin", "f", "f(", "f'", "(1+",
+                                        "|", "2^", "root(8,", "sin^2", "√"}) {
         INFO("text: " << text);
         CHECK(read(text, names) == "unfinished: ");
     }
@@ -261,7 +270,11 @@ TEST_CASE("Sheet: what cannot be read, and what is only not finished") {
         {"sqrt(1,2)", "problem: sqrt takes 1 value, as in sqrt(2)"},
         {"f + 1", "problem: f is a function: write f(2)"},
         {"f(1,2)", "problem: f takes one value, as in f(2)"},
-        {"f'(2)", "problem: f' cannot be used yet"},
+        {"f'2", "problem: f' is a function: write f'(2)"},
+        {"f''''''''''(2)", "problem: A function can have at most 9 ', as in f''(x)"},
+        {"a'", "problem: ' is only for functions, as in f'(2)"},
+        {"g' + 1", "problem: g' is a function: write g'(2)"},
+        {"sin'(x)", "problem: For the derivative, write f(x) = sin(x), then f'(x)"},
         {"5!", "problem: ! cannot be used yet"},
         {"2 ; 3", "problem: ; has no meaning here"},
     };
@@ -624,6 +637,194 @@ TEST_CASE("Formula: lines are set as in a textbook") {
     CHECK(latex(sheet::number_formula(2.25)) == "2.25");
 }
 
+TEST_CASE("Derivative: formulas as a textbook writes them") {
+    struct Example {
+        Texts definitions;  // the derivative of the function on the last line is shown
+        std::string_view latex;
+    };
+    const Example examples[] = {
+        {{"a = 3", "f(x) = x^3 - a x"}, "3x^{2} - a"},
+        {{"f(x) = 5"}, "0"},
+        {{"f(x) = 2x + 1"}, "2"},
+        {{"f(x) = x^2 + 1 - 2x^2"}, "-2x"},
+        {{"a = 3", "f(x) = sin(a x)"}, "a\\,\\operatorname{cos}(ax)"},
+        {{"f(x) = x^2 sin(x)"}, "2x\\,\\operatorname{sin}(x) + x^{2}\\,\\operatorname{cos}(x)"},
+        {{"f(x) = 1/x"}, "-\\frac{1}{x^{2}}"},
+        {{"f(x) = sqrt(x)"}, "\\frac{1}{2\\,\\sqrt{x}}"},
+        {{"f(x) = sqrt(x^2+1)"}, "\\frac{x}{\\sqrt{x^{2} + 1}}"},
+        {{"f(x) = (x+1)/(x-1)"}, "-\\frac{2}{(x - 1)^{2}}"},
+        {{"f(x) = x/(x^2+1)"}, "\\frac{1 - x^{2}}{(x^{2} + 1)^{2}}"},
+        {{"f(x) = x^(1/3)"}, "\\frac{1}{3}x^{-2/3}"},
+        {{"s(t) = 4.9t^2"}, "9.8x"},
+        {{"f(x) = 2.5x^2 + 0.5x"}, "5x + 0.5"},
+        {{"f(x) = x^2/3.3"}, "\\frac{2x}{3.3}"},
+        {{"f(x) = e^x"}, "e^{x}"},
+        {{"f(x) = 2^x"}, "2^{x}\\,\\operatorname{ln}(2)"},
+        {{"f(x) = exp(-x^2)"}, "-2x\\,e^{-x^{2}}"},
+        {{"f(x) = x^x"}, "x^{x}(\\operatorname{ln}(x) + 1)"},
+        {{"f(x) = ln(x)"}, "\\frac{1}{x}"},
+        {{"f(x) = log(x)"}, "\\frac{1}{x\\,\\operatorname{ln}(10)}"},
+        {{"f(x) = |x|"}, "\\frac{x}{|x|}"},
+        {{"f(x) = tan(x)"}, "\\frac{1}{\\operatorname{cos}^{2}(x)}"},
+        {{"f(x) = asin(x)"}, "\\frac{1}{\\sqrt{1 - x^{2}}}"},
+        {{"f(x) = atan(x)"}, "\\frac{1}{x^{2} + 1}"},
+        {{"f(x) = x sin(x) cos(x)"},
+         "\\operatorname{cos}(x)(\\operatorname{sin}(x) + x\\,\\operatorname{cos}(x)) - "
+         "x\\,\\operatorname{sin}^{2}(x)"},
+        // A function of a function keeps its name: the chain rule
+        {{"f(x) = x^3", "g(x) = f(2x)"}, "2f′(2x)"},
+        {{"f(x) = x^3", "g(x) = f(x^2)"}, "2xf′(x^{2})"},
+    };
+    for (const Example& example : examples) {
+        Texts texts = example.definitions;
+        const std::string name = texts.back().substr(0, 1);
+        texts.push_back(name + "'(x)");
+        INFO("function: " << example.definitions.back());
+        const Line line = sheet_of(texts).lines().back();
+        INFO("derivative: " << describe(line));
+        REQUIRE(line.result.has_value());
+        CHECK(latex(*line.result) == example.latex);
+        CHECK(line.has_curve());
+    }
+}
+
+TEST_CASE("Derivative: the value is the slope of the curve") {
+    const std::string_view functions[] = {
+        "x^3 - 3x",    "sin(3x)",     "x^2 sin(x)", "(x+1)/(x-1)", "x/(x^2+1)", "sqrt(x^2+1)",
+        "x^(1/3)",     "e^x",         "2^x",        "exp(-x^2)",   "x^x",       "ln(x)",
+        "log(x)",      "|x - 1|",     "tan(x)",     "asin(x/4)",   "acos(x/4)", "atan(x)",
+        "cbrt(x)",     "root(x, 4)",  "x^(2/3)",    "x^-2",        "sin(x)^2",  "1/(1+e^-x)",
+        "sin(cos(x))", "x ln(x) - x", "sqrt(x)/x",  "x^2.5",       "ln(|x|)",   "(2x)^3",
+    };
+    for (const auto angle_mode : {expr::AngleMode::Radians, expr::AngleMode::Degrees}) {
+        for (const std::string_view function : functions) {
+            const Sheet sheet = sheet_of({"f(x) = " + std::string(function), "f'(x)"}, angle_mode);
+            INFO("f(x) = " << function << ", f'(x) is " << describe(sheet.lines()[1]));
+            REQUIRE(sheet.lines()[1].has_curve());
+            for (const double x : {-2.7, -0.6, 0.35, 1.3, 2.2}) {
+                INFO("x = " << x);
+                const double h = 1e-5;
+                const double ahead = sheet.value_at(0, x + h);
+                const double behind = sheet.value_at(0, x - h);
+                const double slope = sheet.value_at(1, x);
+                if (std::isnan(slope)) {
+                    CHECK(std::isnan(sheet.slope_at(0, x)));
+                    continue;
+                }
+                CHECK_THAT(sheet.slope_at(0, x), WithinRel(slope, 1e-12));
+                if (std::isnan(ahead) || std::isnan(behind)) continue;  // no value near x
+                const double expected = (ahead - behind) / (2 * h);
+                CHECK_THAT(slope, WithinRel(expected, 1e-5) || WithinAbs(expected, 1e-7));
+            }
+        }
+    }
+}
+
+TEST_CASE("Derivative: the text of the formula is read back as the same function") {
+    const std::string_view functions[] = {
+        "x^3 - 3x", "sin(3x)",   "x^2 sin(x)", "(x+1)/(x-1)", "x/(x^2+1)", "x^(1/3)",
+        "2.5x^2",   "2^x",       "exp(-x^2)",  "x^x",         "log(x)",    "|x - 1|",
+        "tan(x)",   "asin(x/4)", "atan(x)",    "root(x, 4)",  "x^-2",      "sin(x)^2",
+        "x^(-1/3)", "cbrt(x^2)", "1/(1+e^-x)", "e^(2x)/x",    "3/(6x)",    "-x^2/(2x+1)",
+    };
+    for (const auto angle_mode : {expr::AngleMode::Radians, expr::AngleMode::Degrees}) {
+        for (const std::string_view function : functions) {
+            const std::string definition = "f(x) = " + std::string(function);
+            const Line shown = sheet_of({definition, "f'(x)"}, angle_mode).lines()[1];
+            INFO(definition << ", f'(x) is " << describe(shown));
+            REQUIRE(!shown.result_text.empty());
+            const Sheet sheet =
+                sheet_of({definition, "f'(x)", "y = " + shown.result_text}, angle_mode);
+            REQUIRE(sheet.lines()[2].has_curve());
+            for (const double x : {-2.7, -0.6, 0.35, 1.3, 2.2}) {
+                INFO("x = " << x);
+                const double derivative = sheet.value_at(1, x);
+                const double read_back = sheet.value_at(2, x);
+                if (std::isnan(derivative)) {
+                    CHECK(std::isnan(read_back));
+                } else {
+                    CHECK_THAT(read_back, WithinRel(derivative, 1e-12));
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("Derivative: degrees") {
+    const auto shown = [](const std::string& function) {
+        const Sheet sheet = sheet_of({"f(x) = " + function, "f'(x)"}, expr::AngleMode::Degrees);
+        const Line& line = sheet.lines()[1];
+        REQUIRE(line.result.has_value());
+        return latex(*line.result);
+    };
+    CHECK(shown("sin(x)") == "\\frac{\\pi \\,\\operatorname{cos}(x)}{180}");
+    CHECK(shown("sin(2x)") == "\\frac{\\pi \\,\\operatorname{cos}(2x)}{90}");
+    CHECK(shown("asin(x)") == "\\frac{180}{\\pi \\,\\sqrt{1 - x^{2}}}");
+    CHECK(shown("x^2") == "2x");
+    // In degrees, sin has the slope π/180 at 0: one degree is that much of a radian.
+    const Sheet sheet = sheet_of({"f(x) = sin(x)", "f'(0)"}, expr::AngleMode::Degrees);
+    REQUIRE(sheet.lines()[1].value.has_value());
+    CHECK_THAT(*sheet.lines()[1].value, WithinRel(std::numbers::pi / 180, 1e-15));
+}
+
+TEST_CASE("Derivative: f'', f'(2), and what cannot be done") {
+    const Sheet sheet = sheet_of({
+        "a = 3",             // 0
+        "f(x) = x^3 - a x",  // 1
+        "f''(x)",            // 2
+        "f'''(x)",           // 3
+        "f''''(x)",          // 4
+        "f'(2)",             // 5
+        "f''(2) + f'(1)",    // 6
+        "g(x) = f'(x) + 1",  // 7
+        "g'(x)",             // 8
+        "g(2)",              // 9
+        "f'(x) = 2",         // 10
+        "h'(x)",             // 11
+        "k(x) = k'(x)",      // 12
+        "m(x) = |x|",        // 13
+        "m'(0)",             // 14
+        "y = 3x^2",          // 15
+        "p(x) = 2x",         // 16
+        "p'''''''''(x)",     // 17
+    });
+    const Texts described = describe(sheet);
+    CHECK(described[2] == "curve 6x");
+    CHECK(described[3] == "curve 6");
+    CHECK(described[4] == "curve 0");
+    CHECK(described[5] == "number 9");
+    CHECK(described[6] == "number 12");
+    CHECK(described[7] == "function");
+    CHECK(described[8] == "curve f''(x)");
+    CHECK(described[9] == "number 10");
+    CHECK(described[10] == "wrong: f' is the derivative of f, so it cannot be defined");
+    CHECK(described[11] == "unfinished: h is not defined");
+    CHECK(described[12].starts_with("wrong: "));
+    CHECK(described[14] == "wrong: m'(0): Division by zero");
+    CHECK(described[17] == "curve 0");
+    // The slope of a curve without a name, and of what has no slope
+    CHECK(sheet.slope_at(15, 2) == 12);
+    CHECK(std::isnan(sheet.slope_at(13, 0)));
+    CHECK(std::isnan(sheet.slope_at(0, 0)));  // a = 3 has no curve
+}
+
+TEST_CASE("Derivative: nothing takes forever") {
+    // Each derivative of a product of n parts is a sum of n products, so the steps grow fast.
+    const Sheet sheet =
+        sheet_of({"f(x) = sin(x) cos(x) tan(x) exp(x) ln(x) sqrt(x) x^x atan(x)", "f'''''''''(x)"});
+    const Line& line = sheet.lines()[1];
+    INFO(describe(line));
+    CHECK((line.kind == LineKind::Curve ||
+           line.message == "The derivative of f takes too long to calculate"));
+}
+
+TEST_CASE("Derivative: names") {
+    CHECK(sheet::split_derivative_name("f").order == 0);
+    CHECK(sheet::split_derivative_name("f''").order == 2);
+    CHECK(sheet::split_derivative_name("f''").function == "f");
+    CHECK(sheet::split_derivative_name("v_max'").function == "v_max");
+}
+
 TEST_CASE("Curve: ends where the function ends") {
     // √x starts at (0, 0), and not at the first of the equal steps after 0.
     const auto root = curve_of("sqrt(x)", -9.99, 10.01);
@@ -753,6 +954,8 @@ TEST_CASE("C interface: the same sheet, for Swift") {
     CHECK(calc_sheet_line(made, 5).formula == nullptr);
 
     CHECK(calc_sheet_value(made, 0, 6) == 0.5);
+    CHECK(calc_sheet_slope(made, 0, 1) == -3);        // a/x has the slope -a/x^2
+    CHECK(std::isnan(calc_sheet_slope(made, 2, 1)));  // a number has no curve
     std::size_t count = 0;
     const CalcPoint* points = calc_sheet_curve(made, 0, 1, 3, 3, 0.1, &count);
     REQUIRE(count == 3);

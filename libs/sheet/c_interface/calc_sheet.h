@@ -73,6 +73,9 @@ CalcLine calc_sheet_line(const CalcSheet* sheet, size_t line);
 // The curve of the line at one x. NaN if it has no value there, or if the line has no curve.
 double calc_sheet_value(const CalcSheet* sheet, size_t line, double x);
 
+// The slope of that curve at one x, from its derivative. NaN if it has none there, as |x| at 0.
+double calc_sheet_slope(const CalcSheet* sheet, size_t line, double x);
+
 typedef struct CalcPoint {
     double x;
     double y;

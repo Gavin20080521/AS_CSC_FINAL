@@ -56,6 +56,9 @@ class Sheet {
 
     // The curve of line `i` at one x. NaN if it has no value there, or if the line has no curve.
     double value_at(std::size_t i, double x) const;
+    // The slope of that curve at one x, from its derivative (derivative.hpp). NaN if there is
+    // none, as for |x| at 0.
+    double slope_at(std::size_t i, double x) const;
     // See trace() and good_range() in curve.hpp. Nothing if the line has no curve.
     std::vector<Point> curve(std::size_t i, double from, double to, std::size_t count,
                              double smallest_jump) const;
@@ -65,6 +68,9 @@ class Sheet {
     expr::AngleMode angle_mode_;
     std::vector<Line> lines_;
     std::vector<Prepared> curves_;  // for each line, what its curve shows
+    // For each line, the derivative of its curve, made when it is first needed. A Prepared without
+    // an expression if there is none.
+    mutable std::vector<std::optional<Prepared>> slopes_;
 };
 
 }  // namespace calc::sheet

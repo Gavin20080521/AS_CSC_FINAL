@@ -122,6 +122,10 @@ double calc_sheet_value(const CalcSheet* sheet, size_t line, double x) {
     return sheet->sheet.value_at(line, x);
 }
 
+double calc_sheet_slope(const CalcSheet* sheet, size_t line, double x) {
+    return sheet->sheet.slope_at(line, x);
+}
+
 const CalcPoint* calc_sheet_curve(CalcSheet* sheet, size_t line, double from, double to,
                                   size_t count, double smallest_jump, size_t* point_count) {
     sheet->points.clear();

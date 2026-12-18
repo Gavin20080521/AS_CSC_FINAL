@@ -9,6 +9,7 @@
 
 #include "calc/expr/limits.hpp"
 #include "calc/expr/utf8.hpp"
+#include "calc/sheet/derivative.hpp"
 
 namespace calc::sheet {
 namespace {
@@ -386,32 +387,55 @@ class Parser {
             case Meaning::Function:
                 return read_call(name.token.text);
             case Meaning::Unknown:
-                if (peek().kind == TokenKind::Open) return read_unknown_call(name.token.text);
+                if (peek().kind == TokenKind::Open || peek().kind == TokenKind::Prime) {
+                    return read_unknown_call(name.token.text);
+                }
                 break;
         }
         return make_name(Kind::Variable, name.token.text);
     }
 
-    // f(2), where the sheet defines f.
+    // f(2), where the sheet defines f, and its derivatives f'(2), f''(2) and so on.
     Reading read_call(const std::string& name) {
+        const std::expected<std::string, Problem> called = read_primes(name);
+        if (!called) return std::unexpected(called.error());
         if (peek().kind == TokenKind::End) return unfinished();
-        if (peek().kind == TokenKind::Prime) return wrong(name + "' cannot be used yet");
         if (peek().kind != TokenKind::Open) {
-            return wrong(std::format("{} is a function: write {}(2)", name, name));
+            return wrong(std::format("{} is a function: write {}(2)", *called, *called));
         }
         Parts arguments = read_inside(TokenKind::Close);
         if (!arguments) return std::unexpected(arguments.error());
         if (arguments->size() != 1) {
-            return wrong(std::format("{} takes one value, as in {}(2)", name, name));
+            return wrong(std::format("{} takes one value, as in {}(2)", *called, *called));
         }
-        return make_call(name, std::move(*arguments));
+        return make_call(*called, std::move(*arguments));
     }
 
-    // g(2), where nothing defines g. The line is read to its end all the same.
+    // g(2) or g'(2), where nothing defines g. The line is read to its end all the same.
     Reading read_unknown_call(const std::string& name) {
+        const std::expected<std::string, Problem> called = read_primes(name);
+        if (!called) return std::unexpected(called.error());
+        if (peek().kind == TokenKind::End) return unfinished();
+        if (peek().kind != TokenKind::Open) {  // g' + 1
+            return wrong(std::format("{} is a function: write {}(2)", *called, *called));
+        }
         Parts arguments = read_inside(TokenKind::Close);
         if (!arguments) return std::unexpected(arguments.error());
-        return make_call(name, std::move(*arguments));
+        return make_call(*called, std::move(*arguments));
+    }
+
+    // The name of a function with the ' after it: f''.
+    std::expected<std::string, Problem> read_primes(const std::string& name) {
+        std::string called = name;
+        while (peek().kind == TokenKind::Prime) {
+            advance();
+            called += '\'';
+        }
+        if (called.size() - name.size() > kMaxDerivativeOrder) {
+            return wrong(
+                std::format("A function can have at most {} ', as in f''(x)", kMaxDerivativeOrder));
+        }
+        return called;
     }
 
     static ExpressionPtr make_call(const std::string& name, std::vector<ExpressionPtr> arguments) {
@@ -421,6 +445,10 @@ class Parser {
 
     // sqrt(2), root(8, 3), sin x, sin^2 x or sin^-1 x.
     Reading read_builtin(const expr::BuiltinInfo& function) {
+        if (peek().kind == TokenKind::Prime) {  // sin'(x): only functions of the sheet have a '
+            return wrong(
+                std::format("For the derivative, write f(x) = {}(x), then f'(x)", function.name));
+        }
         ExpressionPtr exponent;
         if (peek().kind == TokenKind::Caret && function.arguments == 1) {
             advance();

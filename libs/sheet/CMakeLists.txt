@@ -1,11 +1,12 @@
 # calc_sheet: a sheet of lines, as the Mac app shows it (docs/07-mac-app.md, section 3). How a line
 # is read (tokens.cpp, reader.cpp), what it is worth (evaluator.cpp), how a textbook would set it
-# (formula.cpp), where its curve goes (curve.cpp), and the sheet itself, whose lines can use each
-# other's names (sheet.cpp). c_interface/ is the same for Swift, which can call C but not this C++.
+# (formula.cpp), where its curve goes (curve.cpp), derivatives (derivative.cpp), and the sheet
+# itself, whose lines can use each other's names (sheet.cpp). c_interface/ is the same for Swift, which can call C but not this C++.
 # Depends on calc_expr for the arithmetic, so the app and the terminal program give the same results.
 add_library(calc_sheet STATIC
     src/c_interface.cpp
     src/curve.cpp
+    src/derivative.cpp
     src/evaluator.cpp
     src/expression.cpp
     src/formula.cpp

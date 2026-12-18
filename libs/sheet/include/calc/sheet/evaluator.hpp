@@ -37,6 +37,10 @@ struct Values {
 // calculated only if it is not above the two limits.
 Prepared prepare(const Expression& expression, const Values& values);
 
+// The steps and depth of an expression that is prepared already, such as a derivative made from a
+// prepared expression (derivative.hpp).
+Prepared measure(const ExpressionPtr& expression);
+
 // The value with `parameter` for x, always a finite number and never -0; or why there is none, as
 // a message for the user.
 std::expected<double, std::string> evaluate(const Prepared& prepared, expr::AngleMode angle_mode,

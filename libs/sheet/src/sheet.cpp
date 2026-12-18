@@ -10,6 +10,7 @@
 
 #include "calc/expr/display.hpp"
 #include "calc/expr/limits.hpp"
+#include "calc/sheet/derivative.hpp"
 #include "calc/sheet/reader.hpp"
 
 namespace calc::sheet {
@@ -110,6 +111,12 @@ class Calculation {
     bool define(std::size_t i, std::span<const Token> left) {
         const bool function = left.size() == 4 && left[1].kind == TokenKind::Open &&
                               left[2].kind == TokenKind::Word && left[3].kind == TokenKind::Close;
+        if (left.size() >= 2 && left[0].kind == TokenKind::Word &&
+            left[1].kind == TokenKind::Prime) {
+            wrong(i, std::format("{}' is the derivative of {}, so it cannot be defined",
+                                 left[0].text, left[0].text));
+            return false;
+        }
         if (left.empty() || left[0].kind != TokenKind::Word || !(function || left.size() == 1)) {
             return false;
         }
@@ -212,11 +219,16 @@ class Calculation {
         for (const std::string& name : uses.variables) {
             if (!names_.variables.contains(name)) undefined.push_back(name);
         }
-        const bool only_variables = std::ranges::all_of(
-            uses.functions, [this](const auto& name) { return names_.functions.contains(name); });
+        const auto defined = [this](const std::string& name) {  // f' is defined with f
+            return names_.functions.contains(split_derivative_name(name).function);
+        };
+        const bool only_variables = std::ranges::all_of(uses.functions, defined);
         if (!only_variables) {
             for (const std::string& name : uses.functions) {
-                if (!names_.functions.contains(name)) undefined.push_back(name);
+                const std::string function(split_derivative_name(name).function);
+                if (!defined(name) && !std::ranges::contains(undefined, function)) {
+                    undefined.push_back(function);
+                }
             }
         }
         if (!undefined.empty()) {
@@ -226,12 +238,63 @@ class Calculation {
             }
             return false;
         }
-        for (const auto* names : {&uses.variables, &uses.functions}) {
-            for (const std::string& name : *names) {
-                if (!need(i, defined_in_.find(name)->second, name)) return false;
+        for (const std::string& name : uses.variables) {
+            if (!need(i, defined_in_.find(name)->second, name)) return false;
+        }
+        for (const std::string& name : uses.functions) {
+            if (split_derivative_name(name).order > 0) {
+                if (!derive(i, name)) return false;
+            } else if (!need(i, defined_in_.find(name)->second, name)) {
+                return false;
             }
         }
         return !uses.ans || find_ans(i);
+    }
+
+    // Makes f' (or f'', and so on), which line `i` uses: the derivative of f as it is prepared, so
+    // that it can be calculated. Returns false if there is none; then line `i` says why.
+    bool derive(std::size_t i, const std::string& name) {
+        const DerivativeName split = split_derivative_name(name);
+        const std::string function(split.function);
+        if (!need(i, defined_in_.find(function)->second, function)) return false;
+        if (values_.functions.contains(name)) return true;
+        const std::string previous = name.substr(0, name.size() - 1);
+        if (split.order > 1 && !derive(i, previous)) return false;
+        const std::optional<ExpressionPtr> found =
+            derivative(values_.functions.find(previous)->second.expression, angle_mode_);
+        Prepared prepared = found ? measure(*found) : Prepared{};
+        if (!found || prepared.steps > kMaxSteps || prepared.depth > kMaxDepth) {
+            wrong(i, std::format("The derivative of {} takes too long to calculate", function));
+            return false;
+        }
+        values_.functions.emplace(name, std::move(prepared));
+        return true;
+    }
+
+    // f'(x) shows the derivative as a formula, such as 3x^2 - a.
+    void show_derivative(std::size_t i) {
+        const Expression& expression = *work_[i].expression;
+        if (expression.kind != Kind::Call || expression.parts[0]->kind != Kind::Parameter) return;
+        if (split_derivative_name(expression.name).order == 0) return;
+        const ExpressionPtr written = written_derivative(expression.name);
+        if (!written) return;
+        const ExpressionPtr shown = with_parameter(written, expression.parts[0]->name);
+        lines_[i].result = formula_of(*shown);
+        lines_[i].result_text = input_text(*shown);
+    }
+
+    // The derivative as a textbook writes it, with the names of the sheet: for g(x) = f(2x), g' is
+    // 2f'(2x). Null if it is too long.
+    ExpressionPtr written_derivative(const std::string& name) {
+        const auto found = written_.find(name);
+        if (found != written_.end()) return found->second;
+        const DerivativeName split = split_derivative_name(name);
+        const ExpressionPtr source =
+            split.order == 1 ? work_[defined_in_.find(split.function)->second].expression
+                             : written_derivative(name.substr(0, name.size() - 1));
+        ExpressionPtr result = source ? derivative(source, angle_mode_).value_or(nullptr) : nullptr;
+        written_.emplace(name, result);
+        return result;
     }
 
     // x and y are the axes, and x2 is more likely a power without its ^ than a name.
@@ -302,6 +365,7 @@ class Calculation {
         if (line.has_curve()) {
             if (line.kind == LineKind::Function) values_.functions[line.name] = prepared;
             curves_[i] = std::move(prepared);
+            show_derivative(i);
             return;
         }
         const auto value = evaluate(prepared, angle_mode_);
@@ -333,6 +397,7 @@ class Calculation {
     std::map<std::string, std::size_t, std::less<>> defined_in_;  // the line of each name
     Values values_;
     std::vector<std::size_t> active_;  // lines being calculated right now, each needed by the last
+    std::map<std::string, ExpressionPtr, std::less<>> written_;  // see written_derivative()
 };
 
 }  // namespace
@@ -354,6 +419,21 @@ std::vector<Point> Sheet::curve(std::size_t i, double from, double to, std::size
                                 double smallest_jump) const {
     if (!lines_[i].has_curve()) return {};
     return trace(curves_[i], angle_mode_, from, to, count, smallest_jump);
+}
+
+double Sheet::slope_at(std::size_t i, double x) const {
+    constexpr double kNoValue = std::numeric_limits<double>::quiet_NaN();
+    if (!lines_[i].has_curve()) return kNoValue;
+    if (slopes_.size() != lines_.size()) slopes_.resize(lines_.size());
+    std::optional<Prepared>& slope = slopes_[i];
+    if (!slope) {
+        const std::optional<ExpressionPtr> found = derivative(curves_[i].expression, angle_mode_);
+        const Prepared prepared = found ? measure(*found) : Prepared{};
+        const bool usable = found && prepared.steps <= kMaxSteps && prepared.depth <= kMaxDepth;
+        slope = usable ? prepared : Prepared{};
+    }
+    if (!slope->expression) return kNoValue;
+    return evaluate(*slope, angle_mode_, x).value_or(kNoValue);
 }
 
 std::optional<Range> Sheet::good_range(std::size_t i, double from, double to) const {
