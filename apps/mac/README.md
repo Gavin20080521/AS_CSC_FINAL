@@ -102,6 +102,13 @@ ditto build/release/apps/mac/Calc.app /Applications/Calc.app
   editor when editing begins.
 - `NSEvent.mouseEvent` cannot make a `.mouseExited` event: AppKit raises an assertion and the
   app ends. The self-test passes a `.mouseMoved` event to `mouseExited(with:)`.
+- On GitHub's macOS runners, the first drawing of a row can take longer than a tenth of a second
+  (the log says "unable to find air64 slice": Metal shaders are compiled then), and the cursor
+  moves only after it. Once (commit 1314998) the self-test went on too early, read a line that
+  was not there and ended with "Index out of range". Since then `settle()` also waits while a
+  focus request is pending, checks read lines with `[safe: i]`, so that a missing line fails a
+  check instead of ending the test, and each check is printed at once, so a crash still shows
+  the last check in CI's log.
 - `@StateObject` and `@ObservedObject` make a view watch all published properties of the
   object: any change evaluates its body again, and every `Canvas` in it is drawn again. Until
   step 19, each move of the pointer drew all the curves again.

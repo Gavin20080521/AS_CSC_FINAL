@@ -1,13 +1,16 @@
 // `Calc --self-test` opens the window without showing it, works it with key, mouse and scroll
-// events, and checks what happens. CTest runs it (tests/CMakeLists.txt). It prints one line for each
-// check, and exits with 0 if all of them passed. It saves into a folder of its own and pastes from a
-// pasteboard of its own, so the user's sheet and clipboard are left alone.
+// events, and checks what happens. CTest runs it (tests/CMakeLists.txt). It prints one line for
+// each check, and exits with 0 if all of them passed. It saves into a folder of its own and pastes
+// from a pasteboard of its own, so the user's sheet and clipboard are left alone.
 import AppKit
 import SwiftUI
 
 @MainActor
 enum SelfTest {
     static func run() -> Bool {
+        // One line at a time, also into a pipe: if the app ends in a crash, the log still shows
+        // the checks before it.
+        setvbuf(stdout, nil, _IOLBF, 0)
         NSApplication.shared.setActivationPolicy(.prohibited)
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("calc-self-test-\(getpid())", isDirectory: true)
@@ -47,13 +50,13 @@ final class SelfTestRun {
         self.pasteboard = pasteboard
     }
 
-    private func check(_ what: String, _ ok: Bool, _ detail: @autoclosure () -> String = "") {
+    private func check(_ what: String, _ ok: Bool, _ detail: @autoclosure () -> String? = "") {
         count += 1
         if ok {
             print("ok    \(what)")
         } else {
             failures += 1
-            print("FAIL  \(what): \(detail())")
+            print("FAIL  \(what): \(detail() ?? "(no such line)")")
         }
     }
 
@@ -71,10 +74,18 @@ final class SelfTestRun {
         settle(0.5)
     }
 
-    private func settle(_ seconds: Double = 0.1) { Offscreen.settle(host, seconds) }
+    /// Lets the window work for `seconds`, and longer while a line still waits for the cursor: on a
+    /// slow Mac, as on GitHub's, the first drawing of a row can take more than a tenth of a second,
+    /// and the cursor moves only after it.
+    private func settle(_ seconds: Double = 0.1) {
+        Offscreen.settle(host, seconds)
+        let limit = Date().addingTimeInterval(5)
+        while model.focusRequest != nil && Date() < limit { Offscreen.settle(host, 0.05) }
+    }
 
     private var texts: [String] { model.entries.map(\.text) }
-    private func id(_ i: Int) -> Int { model.entries[i].id }
+    /// The id of line i; 0, which no line has, if there is no line i.
+    private func id(_ i: Int) -> Int { model.entries[safe: i]?.id ?? 0 }
     private var editor: NSTextView? { window.firstResponder as? NSTextView }
     /// The line whose field has the cursor, as AppKit sees it.
     private var cursorLine: Int? { (window.firstResponder as? LineEditor)?.field?.lineID }
@@ -117,9 +128,15 @@ final class SelfTestRun {
 
     func keys() {
         open(["a = 3", "f(x) = x^3 - a x"])
-        check("an empty line is added at the end", texts == ["a = 3", "f(x) = x^3 - a x", ""], "\(texts)")
-        check("the empty line gets the cursor", cursorLine == id(2), "\(String(describing: cursorLine))")
-        check("a curve gets the first color", model.entries[1].color == 0, "\(model.entries.map(\.color))")
+        check(
+            "an empty line is added at the end", texts == ["a = 3", "f(x) = x^3 - a x", ""],
+            "\(texts)")
+        check(
+            "the empty line gets the cursor", cursorLine == id(2),
+            "\(String(describing: cursorLine))")
+        check(
+            "a curve gets the first color", model.entries[safe: 1]?.color == 0,
+            "\(model.entries.map(\.color))")
         check(
             "smart quotes are off, for f'(2)", editor?.isAutomaticQuoteSubstitutionEnabled == false)
         check(
@@ -129,12 +146,16 @@ final class SelfTestRun {
 
         type("g(x) = 2sin(x)")
         check(
-            "typing calculates at once", model.lines[2].kind == .function && model.lines[2].hasCurve,
-            "\(model.lines[2].kind)")
+            "typing calculates at once",
+            model.lines[safe: 2]?.kind == .function
+                && model.lines[safe: 2]?.hasCurve == true,
+            String(describing: model.lines[safe: 2]?.kind))
         check(
-            "a new curve gets a color of its own", model.entries[2].color == 1,
+            "a new curve gets a color of its own", model.entries[safe: 2]?.color == 1,
             "\(model.entries.map(\.color))")
-        check("there is again an empty line at the end", texts.count == 4 && texts[3] == "", "\(texts)")
+        check(
+            "there is again an empty line at the end", texts.count == 4 && texts[safe: 3] == "",
+            "\(texts)")
 
         pressReturn()
         check(
@@ -145,17 +166,21 @@ final class SelfTestRun {
         let yID = id(3)
         check(
             "names without a value make the line unfinished",
-            model.lines[3].kind == .unfinished && model.lines[3].missing == ["m", "b"],
-            "\(model.lines[3].kind) \(model.lines[3].missing)")
+            model.lines[safe: 3]?.kind == .unfinished
+                && model.lines[safe: 3]?.missing == ["m", "b"],
+            String(describing: model.lines[safe: 3]?.kind) + " "
+                + "\(model.lines[safe: 3]?.missing ?? [])")
         check("its message waits while the line is typed", model.typingID == yID)
         settle(1.0)
         check("and shows after a pause", model.typingID == nil)
 
-        model.define(model.lines[3].missing, before: yID)  // what the Add a slider buttons do
+        // What the Add a slider buttons do:
+        model.define(model.lines[safe: 3]?.missing ?? [], before: yID)
         settle()
         check(
             "Add a slider puts m = 1 and b = 1 above the line",
-            texts[3] == "m = 1" && texts[4] == "b = 1" && model.lines[5].kind == .curve, "\(texts)")
+            texts[safe: 3] == "m = 1" && texts[safe: 4] == "b = 1"
+                && model.lines[safe: 5]?.kind == .curve, "\(texts)")
 
         pressUp()
         check("↑ goes to the line above", cursorLine == id(4), "\(String(describing: cursorLine))")
@@ -165,32 +190,37 @@ final class SelfTestRun {
         editor?.setSelectedRange(NSRange(location: 5, length: 0))  // y = m| x + b
         pressReturn()
         check(
-            "Return in a line splits it", texts[5] == "y = m" && texts[6] == " x + b" && cursorLine == id(6),
+            "Return in a line splits it",
+            texts[safe: 5] == "y = m" && texts[safe: 6] == " x + b" && cursorLine == id(6),
             "\(texts)")
         pressBackspace()
         check(
             "Backspace at the start joins it to the line above",
-            texts[5] == "y = m x + b" && texts.count == 7 && cursorLine == yID, "\(texts)")
+            texts[safe: 5] == "y = m x + b" && texts.count == 7 && cursorLine == yID, "\(texts)")
         model.undo()
         settle()
-        check("Undo splits it again", texts[5] == "y = m" && texts[6] == " x + b", "\(texts)")
+        check(
+            "Undo splits it again", texts[safe: 5] == "y = m" && texts[safe: 6] == " x + b",
+            "\(texts)")
         model.redo()
         settle()
-        check("Redo joins it again", texts[5] == "y = m x + b" && texts.count == 7, "\(texts)")
+        check(
+            "Redo joins it again", texts[safe: 5] == "y = m x + b" && texts.count == 7, "\(texts)")
 
         model.requestFocus(yID, caret: 0)
         settle()
         pressReturn()
         check(
             "Return at the start of a line puts an empty line above",
-            texts[5] == "" && texts[6] == "y = m x + b" && cursorLine == yID, "\(texts)")
+            texts[safe: 5] == "" && texts[safe: 6] == "y = m x + b" && cursorLine == yID, "\(texts)"
+        )
         pressUp()
         pressBackspace()
         check(
             "Backspace in an empty line deletes it",
-            texts[5] == "y = m x + b" && cursorLine == id(4), "\(texts)")
+            texts[safe: 5] == "y = m x + b" && cursorLine == id(4), "\(texts)")
 
-        model.requestFocus(model.entries[model.entries.count - 1].id, caret: 0)
+        model.requestFocus(id(model.entries.count - 1), caret: 0)
         settle()
         pasteboard.clearContents()
         pasteboard.setString("p = 2\nq = 3\np q\n", forType: .string)
@@ -199,7 +229,9 @@ final class SelfTestRun {
         check(
             "pasting three lines makes three lines",
             Array(texts.suffix(4)) == ["p = 2", "q = 3", "p q", ""], "\(texts)")
-        check("and calculates them", model.lines[texts.count - 2].resultText == "6", model.lines[texts.count - 2].resultText)
+        check(
+            "and calculates them", model.lines[safe: texts.count - 2]?.resultText == "6",
+            model.lines[safe: texts.count - 2]?.resultText)
         model.undo()
         settle()
         check("one Undo takes the pasted lines away", !texts.contains("p q"), "\(texts)")
@@ -221,18 +253,23 @@ final class SelfTestRun {
         model.slide(aID, to: 4.996)
         model.slideEnded(aID)
         settle()
-        check("the slider writes the new value", texts[0] == "a = 5", texts[0])
+        check("the slider writes the new value", texts[safe: 0] == "a = 5", texts[safe: 0])
         check(
             "and what uses a changes with it", abs(model.sheet.value(1, at: 2) - (8 - 10)) < 1e-9,
             "\(model.sheet.value(1, at: 2))")
         model.undo()
         settle()
-        check("one Undo takes back a whole drag", texts[0] == "a = 3", texts[0])
+        check("one Undo takes back a whole drag", texts[safe: 0] == "a = 3", texts[safe: 0])
 
-        check("angles are in radians first", model.lines[2].resultText.hasPrefix("-0.988"), model.lines[2].resultText)
+        check(
+            "angles are in radians first",
+            model.lines[safe: 2]?.resultText.hasPrefix("-0.988") == true,
+            model.lines[safe: 2]?.resultText)
         model.setDegrees(true)
         settle()
-        check("in degrees, sin(30) = 0.5", model.lines[2].resultText == "0.5", model.lines[2].resultText)
+        check(
+            "in degrees, sin(30) = 0.5", model.lines[safe: 2]?.resultText == "0.5",
+            model.lines[safe: 2]?.resultText)
         model.setDegrees(false)
 
         let before = texts
@@ -246,7 +283,9 @@ final class SelfTestRun {
         model.undo()
         settle()
         check("Undo brings everything back", texts == before, "\(texts)")
-        check("with the colors it had", model.entries[1].color == 0, "\(model.entries.map(\.color))")
+        check(
+            "with the colors it had", model.entries[safe: 1]?.color == 0,
+            "\(model.entries.map(\.color))")
     }
 
     // MARK: Derivatives
@@ -261,26 +300,29 @@ final class SelfTestRun {
             model.derivativePlan(for: id(0)) == SheetModel.DerivativePlan(added: "f'(x)"))
         model.addDerivative()
         settle()
-        check("⌘D adds f'(x) under f(x) = …", texts[1] == "f'(x)", "\(texts)")
+        check("⌘D adds f'(x) under f(x) = …", texts[safe: 1] == "f'(x)", "\(texts)")
         check(
-            "which shows the derivative", model.lines[1].resultText == "3x^2 - 3",
-            model.lines[1].resultText)
+            "which shows the derivative", model.lines[safe: 1]?.resultText == "3x^2 - 3",
+            model.lines[safe: 1]?.resultText)
         check("and gets the cursor", cursorLine == id(1), "\(String(describing: cursorLine))")
         model.addDerivative()
         settle()
         check(
             "⌘D on f'(x) adds f''(x)",
-            texts[2] == "f''(x)" && model.lines[2].resultText == "6x", "\(texts)")
+            texts[safe: 2] == "f''(x)" && model.lines[safe: 2]?.resultText == "6x", "\(texts)")
 
         model.addDerivative(of: id(3))  // x^2
         settle()
         check(
             "a curve without a name gets one first",
-            texts[3] == "g(x) = x^2" && texts[4] == "g'(x)" && model.lines[4].resultText == "2x",
+            texts[safe: 3] == "g(x) = x^2" && texts[safe: 4] == "g'(x)"
+                && model.lines[safe: 4]?.resultText == "2x",
             "\(texts)")
         model.undo()
         settle()
-        check("one Undo takes both back", texts[3] == "x^2" && !texts.contains("g'(x)"), "\(texts)")
+        check(
+            "one Undo takes both back", texts[safe: 3] == "x^2" && !texts.contains("g'(x)"),
+            "\(texts)")
 
         open(["f(x) = x^3 - 3x", "y = f(x)", "sin(x)", "2 + 3"])
         check(
@@ -306,7 +348,7 @@ final class SelfTestRun {
             "when f'(x) is there already, ⌘D goes to it",
             texts == before && cursorLine == id(2), "\(texts)")
 
-        model.requestFocus(model.entries[model.entries.count - 1].id, caret: 0)
+        model.requestFocus(id(model.entries.count - 1), caret: 0)
         settle()
         type("h(x) = sin(x)")
         pressReturn()
@@ -318,7 +360,8 @@ final class SelfTestRun {
         settle()
         check(
             "and adds its derivative under it",
-            texts[h + 1] == "h'(x)" && model.lines[h + 1].resultText == "cos(x)", "\(texts)")
+            texts[safe: h + 1] == "h'(x)" && model.lines[safe: h + 1]?.resultText == "cos(x)",
+            "\(texts)")
     }
 
     // MARK: The graph
@@ -364,7 +407,9 @@ final class SelfTestRun {
         graph.scrollWheel(with: wheelEvent)
         settle()
         let zoomed = model.viewport.plane
-        check("the mouse wheel zooms", zoomed.scaleX > plane.scaleX, "\(plane.scaleX) → \(zoomed.scaleX)")
+        check(
+            "the mouse wheel zooms", zoomed.scaleX > plane.scaleX,
+            "\(plane.scaleX) → \(zoomed.scaleX)")
         check(
             "at the pointer: the point under it stays",
             abs(zoomed.x(at: pointer.x, in: size) - plane.x(at: pointer.x, in: size)) < 1e-9
@@ -545,8 +590,8 @@ final class SelfTestRun {
         let slid = Date().timeIntervalSince(started) * 1000 / Double(slides)
         let found = model.points.marks(of: model, plane: model.viewport.plane, size: size)
         check(
-            "a slider moves the points", texts[0] == "a = 1.6" && found.count > 20,
-            "\(texts[0]), \(found.count) points")
+            "a slider moves the points", texts[safe: 0] == "a = 1.6" && found.count > 20,
+            "\(texts.first ?? ""), \(found.count) points")
         print(String(format: "      %.1f ms for each step of a slider, with 5 curves", slid))
     }
 
@@ -562,7 +607,8 @@ final class SelfTestRun {
         let again = SheetModel(storage: Storage(folder: folder))
         check(
             "it opens again with the same lines, colors, angles and view",
-            again.entries.map(\.text) == texts && again.entries.map(\.color) == model.entries.map(\.color)
+            again.entries.map(\.text) == texts
+                && again.entries.map(\.color) == model.entries.map(\.color)
                 && again.degrees && again.viewport.plane == model.viewport.plane,
             "\(again.entries.map(\.text))")
 
@@ -612,4 +658,10 @@ final class SelfTestRun {
             abs(frame.width - 600) < 1.5 && frame.maxY < 360, "\(frame)")
         window.close()
     }
+}
+
+extension Array {
+    /// The element at `i`, or nil if there is none: in a check, a line that is missing makes the
+    /// check fail, and the test goes on.
+    subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
 }
