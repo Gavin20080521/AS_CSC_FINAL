@@ -21,7 +21,7 @@
 | 步 | 做完能看到什么 | 状态 |
 |---|---|---|
 | 18 | 能打开的 App：边写边出结果，名字随便起（`f(x)=`、`radius=3.7`），图能拖动和缩放，自动保存 | 2026-12-18 写好，App 自己的 54 项检查通过；等你试用 |
-| 19 | 求导公式（`f'(x)`、⌘D）、切线和斜率，自动标出零点、最大最小值和交点；跳变处断开 | 2026-12-18 写好，App 自己的 84 项检查通过；等你试用 |
+| 19 | 求导公式（`f'(x)`、⌘D）、切线和斜率，自动标出零点、最大最小值和交点；跳变处断开 | 2026-12-18 写好，App 自己的 85 项检查通过；等你试用 |
 | 20 | 解方程、积分涂面积、精确结果（如 3√2、−9/4） | |
 | 21 | 自动补全，边打边显示成课本上的样子，撤销，弧度和角度提醒 | |
 | 22 | 完整的滑块、数值表、粘贴数据、散点图和回归 | |
@@ -77,7 +77,7 @@
 - **终端版 `calc` 冻结**：只修 bug，不再加功能。它的规则（01 文档的 R、S、N）和测试都不变。
 - **不要付费的开发者账号**：App 只有本机签名，别人第一次打开时要在“系统设置 → 隐私与安全性”里点“仍要打开”。
 - **App 和终端版一起构建**（第 18 步）：`cmake --build --preset debug` 也编译 `Calc.app`（`apps/mac`），最低 macOS 14；整个项目在 Mac 上都按 macOS 14 编译，C++ 库才能链接进 App。带 sanitizer 的预设不编译 App。
-- **App 自己检查自己**（第 18 步）：`Calc --self-test` 在不显示的窗口里打字、按键、拖动、滚动、保存再打开，第 18 步时 54 项，第 19 步后 84 项，是 `ctest` 的 `mac_app` 测试。它把系统日志也打印出来，出现 SwiftUI 的界面警告（如原型里的 “Cycle detected”）时测试失败。
+- **App 自己检查自己**（第 18 步）：`Calc --self-test` 在不显示的窗口里打字、按键、拖动、滚动、保存再打开，第 18 步时 54 项，第 19 步后 85 项，是 `ctest` 的 `mac_app` 测试。它把系统日志也打印出来，出现 SwiftUI 的界面警告（如原型里的 “Cycle detected”）时测试失败。
 - **图上的点由 C++ 找，App 只管画**（第 19 步）：一次找可见宽度三倍范围内的点；图移动不出这个范围、缩放不到两倍时不重新找，所以拖动图时点不会跳。拖滑块时每一步都重新找：release 版 5 条曲线每步 3.3 毫秒 [已验证]，一帧是 16.7 毫秒。
 - **指针移动只重画指针那一层**（第 19 步）：网格和曲线只在式子、图的范围或固定的标签变化时重画。以前每动一下指针，所有曲线都重画一遍。
 - **一页纸自动保存**：每次改动半秒后写进 `~/Library/Application Support/io.github.gavin20080521.calc/Sheet.json`，图的范围和角度单位一起保存；读不了的文件改名留下，不覆盖。
@@ -106,7 +106,7 @@
 | 求导：`f'(x)`、`f''(x)`、`f'(2)`，公式化简 | 做完了（2026-12-18），测试是 `tests/sheet_tests.cpp` 里的 “Derivative: …” | `libs/sheet/src/derivative.cpp`（求导法则、化简、写成文字）；`reader.cpp` 读 `f'`；`sheet.cpp` 的 `derive()` 把 f′ 当函数给别的行用，`show_derivative()` 在右边显示公式，`Sheet::slope_at()` 和 C 接口 `calc_sheet_slope` 给 App 算斜率 |
 | 零点、最大最小值、交点 | 做完了（2026-12-18），测试是 “Points: …” | `libs/sheet/src/points.cpp`：先等距取值，在变号处对分找零点，用黄金分割和导数的变号找最值；跳变处 y 不会越看越近，所以不算点。`Sheet::points()` 和 C 接口 `calc_sheet_points` 给 App 用 |
 | 跳变不算零点和最值 | 做完了：`tan(x)`、`1/x`、`1/x²`、`x/|x|` 都有测试 | `points.cpp` |
-| App：⌘D、切线和斜率、标出图上的点 | 做完了（2026-12-18），App 的检查从 54 项增加到 84 项（`SelfTest.swift` 的 `derivatives()` 和 `graph()`） | `SheetModel.swift`：⌘D 对哪条曲线（`derivativeSource`）、加哪一行（`derivativePlan`、`addDerivative`）；`CalcApp.swift`：Math 菜单；`SheetView.swift`：Derivative 按钮；`Graph.swift`：`PointCache` 找点、缓存、固定的标签；`GraphView.swift`：画点、卡片里的斜率和切线、沿曲线拖动、点一下固定 |
+| App：⌘D、切线和斜率、标出图上的点 | 做完了（2026-12-18），App 的检查从 54 项增加到 85 项（`SelfTest.swift` 的 `derivatives()` 和 `graph()`） | `SheetModel.swift`：⌘D 对哪条曲线（`derivativeSource`）、加哪一行（`derivativePlan`、`addDerivative`）；`CalcApp.swift`：Math 菜单；`SheetView.swift`：Derivative 按钮；`Graph.swift`：`PointCache` 找点、缓存、固定的标签；`GraphView.swift`：画点、卡片里的斜率和切线、沿曲线拖动、点一下固定 |
 | 跳变处断开 | 第 18 步的 `curve.cpp` 已经做了 | `libs/sheet/src/curve.cpp` |
 
 用户试用第 19 步以后：用户说的问题先修；再读一遍系统日志，看有没有 “Cycle detected” 或 “Publishing changes from within view updates”。

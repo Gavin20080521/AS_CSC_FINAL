@@ -579,6 +579,11 @@ final class SelfTestRun {
         ])
         settle()
         model.select(nil)
+        // The maximum of f(x) = a x^3 - 3x is at (-1/√a, 2/√a): its label is fixed, and follows it.
+        let top = model.points.marks(of: model, plane: model.viewport.plane, size: size).first {
+            $0.id == id(1) && $0.kinds.contains(.maximum)
+        }
+        if let top { model.points.togglePin(top) }
         _ = model.sliderRange(for: id(0), value: 1)
         model.slideStarted(id(0))
         let slides = 60
@@ -594,6 +599,15 @@ final class SelfTestRun {
         check(
             "a slider moves the points", texts[safe: 0] == "a = 1.6" && found.count > 20,
             "\(texts.first ?? ""), \(found.count) points")
+        let followed = found.first { $0.id == id(1) && model.points.isPinned($0) }
+        check(
+            "and a fixed label follows its point",
+            top.map { abs($0.x + 1) < 1e-9 && abs($0.y - 2) < 1e-9 } == true
+                && followed.map {
+                    abs($0.x + 1 / 1.6.squareRoot()) < 1e-6
+                        && abs($0.y - 2 / 1.6.squareRoot()) < 1e-6
+                } == true,
+            followed.map { "\($0.title) \($0.coordinates)" } ?? "no fixed label")
         print(String(format: "      %.1f ms for each step of a slider, with 5 curves", slid))
     }
 
