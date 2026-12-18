@@ -56,7 +56,9 @@ struct GraphPainter {
         grid(g)
         let curves = model.curves.curves(of: model, plane: plane, size: size)
         // The chosen curve last, so that it is on top.
-        for curve in curves.sorted(by: { ($0.id == model.selectedID ? 1 : 0) < ($1.id == model.selectedID ? 1 : 0) }) {
+        for curve in curves.sorted(by: {
+            ($0.id == model.selectedID ? 1 : 0) < ($1.id == model.selectedID ? 1 : 0)
+        }) {
             var path = Path()
             for piece in curve.pieces {
                 if piece.count == 1 {
@@ -163,7 +165,9 @@ struct GraphPainter {
         }
         for x in multiples(of: stepX.major, in: xs) where abs(x) > stepX.major / 2 {
             let h = plane.point(x, 0, in: size).x
-            label(NumberText.axis(x, step: stepX.major), at: CGPoint(x: h, y: labelY), anchorX, g, avoiding: corner)
+            label(
+                NumberText.axis(x, step: stepX.major), at: CGPoint(x: h, y: labelY), anchorX, g,
+                avoiding: corner)
         }
         let labelX: CGFloat
         let anchorY: UnitPoint
@@ -176,10 +180,14 @@ struct GraphPainter {
         }
         for y in multiples(of: stepY.major, in: ys) where abs(y) > stepY.major / 2 {
             let v = plane.point(0, y, in: size).y
-            label(NumberText.axis(y, step: stepY.major), at: CGPoint(x: labelX, y: v), anchorY, g, avoiding: corner)
+            label(
+                NumberText.axis(y, step: stepY.major), at: CGPoint(x: labelX, y: v), anchorY, g,
+                avoiding: corner)
         }
         if origin.x > 12 && origin.x < size.width && origin.y >= 0 && origin.y < size.height - 18 {
-            label("0", at: CGPoint(x: origin.x - 5, y: origin.y + 4), .topTrailing, g, avoiding: corner)
+            label(
+                "0", at: CGPoint(x: origin.x - 5, y: origin.y + 4), .topTrailing, g,
+                avoiding: corner)
         }
     }
 
@@ -215,7 +223,8 @@ struct GraphPainter {
             let points = curve.pieces.flatMap { $0 }.sorted { $0.x > $1.x }
             for p in points.enumerated().filter({ $0.offset % 8 == 0 }).map(\.element) {
                 let frame = CGRect(
-                    x: p.x + 8, y: p.y - 10 - box.height, width: box.width + 4, height: box.height + 2)
+                    x: p.x + 8, y: p.y - 10 - box.height, width: box.width + 4,
+                    height: box.height + 2)
                 guard frame.minX > 10, frame.maxX < size.width - 10, frame.minY > 10,
                     frame.maxY < size.height - 10, !taken.contains(where: { $0.intersects(frame) })
                 else { continue }
@@ -253,7 +262,9 @@ struct GraphPainter {
         }
         return Formula(
             kind: .row,
-            parts: [Formula(kind: .name, text: "y"), Formula(kind: .operatorSign, text: "="), formula])
+            parts: [
+                Formula(kind: .name, text: "y"), Formula(kind: .operatorSign, text: "="), formula,
+            ])
     }
 }
 

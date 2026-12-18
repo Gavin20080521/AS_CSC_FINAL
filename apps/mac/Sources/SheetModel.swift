@@ -97,7 +97,9 @@ final class SheetModel: ObservableObject {
     }
 
     deinit {
-        if let terminationObserver { NotificationCenter.default.removeObserver(terminationObserver) }
+        if let terminationObserver {
+            NotificationCenter.default.removeObserver(terminationObserver)
+        }
     }
 
     // MARK: Typing and the keys of a line
@@ -402,7 +404,8 @@ final class SheetModel: ObservableObject {
             let words = entry.text.split { !($0.isLetter || $0.isNumber || $0 == "_") }
             used.formUnion(words.map(String.init))
         }
-        let names = ["f", "g", "h", "p", "q", "r", "u", "v", "w", "k"]
+        let names =
+            ["f", "g", "h", "p", "q", "r", "u", "v", "w", "k"]
             + "abcdefghijklmnopqrstuvwxyz".map { "f" + String($0) }
         return names.first { !used.contains($0) } ?? "f"
     }

@@ -114,7 +114,8 @@ struct CalcCommands: Commands {
         }
         CommandGroup(before: .toolbar) {
             Button("Zoom In") { model.zoom(by: 1.5) }.keyboardShortcut("+", modifiers: .command)
-            Button("Zoom Out") { model.zoom(by: 1 / 1.5) }.keyboardShortcut("-", modifiers: .command)
+            Button("Zoom Out") { model.zoom(by: 1 / 1.5) }
+                .keyboardShortcut("-", modifiers: .command)
             Button("Standard View") { model.standardView() }
                 .keyboardShortcut("0", modifiers: .command)
             Button("Fit the Curves") { model.fitCurves() }

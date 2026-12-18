@@ -75,7 +75,9 @@ ditto build/release/apps/mac/Calc.app /Applications/Calc.app
 - Every new behavior of the window gets a check in `SelfTest.swift`. The checks work the hidden
   window with real key, mouse and scroll events. CTest prints the app's system log too and fails
   on SwiftUI's warnings ("Cycle detected", "Publishing changes from within view updates").
-- Comments in English that say why. Indent 4 spaces, lines up to 100 columns.
+- Comments in English that say why. Indent 4 spaces, lines up to 100 columns: format with
+  `xcrun swift-format format -i -r apps/mac/Sources` (its settings are in `apps/mac/.swift-format`;
+  the Command Line Tools have it, but not on the PATH). It does not wrap comments and strings.
 - Swift 5 language mode. Types that use `SheetModel` are `@MainActor`; for work later on the
   main thread, use `onMain(after:)` in `SheetModel.swift`.
 - Never change what SwiftUI shows while SwiftUI is updating the window: that is where its

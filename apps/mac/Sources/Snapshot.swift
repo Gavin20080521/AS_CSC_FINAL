@@ -22,7 +22,8 @@ enum Snapshot {
         let numbers = (value("--size") ?? "1180x760").split(separator: "x").compactMap {
             Double($0)
         }
-        let size = numbers.count == 2
+        let size =
+            numbers.count == 2
             ? CGSize(width: numbers[0], height: numbers[1]) : CGSize(width: 1180, height: 760)
         let dark = arguments.contains("--dark")
         var texts: [String]?

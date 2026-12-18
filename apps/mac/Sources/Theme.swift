@@ -34,11 +34,14 @@ struct Theme {
 
     func curve(_ index: Int) -> Color {
         let colors = dark ? Theme.darkCurves : Theme.lightCurves
-        return Theme.color(colors[((index % Theme.curveCount) + Theme.curveCount) % Theme.curveCount])
+        return Theme.color(
+            colors[((index % Theme.curveCount) + Theme.curveCount) % Theme.curveCount])
     }
 
     private func pick(_ light: UInt32, _ night: UInt32) -> UInt32 { dark ? night : light }
-    private func color(_ light: UInt32, _ night: UInt32) -> Color { Theme.color(pick(light, night)) }
+    private func color(_ light: UInt32, _ night: UInt32) -> Color {
+        Theme.color(pick(light, night))
+    }
 
     static func color(_ rgb: UInt32) -> Color {
         Color(

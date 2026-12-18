@@ -1,6 +1,6 @@
 // Formulas set the way a textbook sets them: fractions stacked, powers raised, roots with a sign.
-// libs/sheet says what the formula is (Formula); this file only places and draws it, in the STIX Two
-// fonts that come with macOS.
+// libs/sheet says what the formula is (Formula); this file only places and draws it, in the STIX
+// Two fonts that come with macOS.
 import AppKit
 import SwiftUI
 
@@ -72,10 +72,14 @@ enum FormulaLayout {
                 descent: max(0, gap + bottom.ascent + bottom.descent - axis)
             ) { cg, p in
                 top.draw(
-                    cg, CGPoint(x: p.x + side + (width - top.width) / 2, y: p.y - axis - gap - top.descent))
+                    cg,
+                    CGPoint(
+                        x: p.x + side + (width - top.width) / 2, y: p.y - axis - gap - top.descent))
                 bottom.draw(
                     cg,
-                    CGPoint(x: p.x + side + (width - bottom.width) / 2, y: p.y - axis + gap + bottom.ascent))
+                    CGPoint(
+                        x: p.x + side + (width - bottom.width) / 2,
+                        y: p.y - axis + gap + bottom.ascent))
                 cg.setFillColor(color)
                 cg.fill(CGRect(x: p.x + side, y: p.y - axis - rule / 2, width: width, height: rule))
             }
@@ -181,7 +185,8 @@ enum FormulaLayout {
 
     private static func italic(_ size: CGFloat) -> NSFont {
         NSFont(name: "STIXTwoText-Italic", size: size)
-            ?? NSFontManager.shared.convert(NSFont.systemFont(ofSize: size), toHaveTrait: .italicFontMask)
+            ?? NSFontManager.shared.convert(
+                NSFont.systemFont(ofSize: size), toHaveTrait: .italicFontMask)
     }
 }
 
