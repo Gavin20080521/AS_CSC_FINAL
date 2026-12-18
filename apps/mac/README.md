@@ -1,0 +1,104 @@
+# Calc.app: notes for whoever works on it
+
+For the person or AI (Claude Code, Codex or ChatGPT) who continues the Mac app. What the app
+should become, and how far it is, is in [docs/07-mac-app.md](../../docs/07-mac-app.md): §2 lists
+the steps, §6 says which step is being done, what is finished and what is not. What the app
+does for its user is in the main [README](../../README.md#the-mac-app). The project's rules for
+AI tools are in `AGENTS.md` (Codex) and `CLAUDE.md` (Claude Code).
+
+## How it fits together
+
+All the mathematics is in C++, in the library `calc_sheet` (`libs/sheet`): it reads the lines,
+works them out, sets them as formulas and finds the points of curves. Its tests are in
+`tests/sheet_tests.cpp`. Swift reaches it through the C interface
+`libs/sheet/c_interface/calc_sheet.h` (module `CalcSheetC`). The Swift code in `Sources/` only
+shows things and handles the keyboard, mouse and trackpad:
+
+| File | What it does |
+|---|---|
+| `CalcApp.swift` | Starts `--self-test`, `--snapshot` or the app; the window, menus and keyboard shortcuts |
+| `Sheet.swift` | Swift types around the C interface: `Sheet`, `LineInfo`, `Formula` |
+| `SheetModel.swift` | The state of the window: lines, colors, focus, undo and redo, sliders, saving |
+| `Storage.swift` | `Sheet.json`: where it is, its format, what happens to a file that cannot be read |
+| `SheetView.swift` | The left side: rows, results, messages, sliders, "Add a slider" |
+| `LineField.swift` | The text field of a line: Return, arrows, Tab, Backspace, pasting, Latin input |
+| `FormulaView.swift` | Draws a `Formula` as in a textbook, with the STIX Two fonts of macOS |
+| `Graph.swift` | `Plane` (the view of the graph), curves for the screen, grid steps, numbers as text |
+| `GraphView.swift` | The right side: painting, mouse and trackpad, the card under the pointer, zoom buttons |
+| `Theme.swift` | Colors for light and dark mode, and the 8 colors of curves |
+| `SelfTest.swift` | `--self-test`, the checks that CTest runs as `mac_app` |
+| `Snapshot.swift` | `--snapshot`, a picture of the window without showing it |
+
+## Build, look, test
+
+Everything runs from the repository root, on a Mac with macOS 14 or newer. Xcode is not
+needed: the Command Line Tools have `swiftc`, which `apps/mac/CMakeLists.txt` calls through
+`xcrun` (CMake's Makefile generator cannot compile Swift itself).
+
+```bash
+cmake --preset debug
+cmake --build --preset debug          # also builds build/debug/apps/mac/Calc.app
+ctest --preset debug                  # all tests; the app's own check is mac_app
+ctest --preset debug -R mac_app       # only the app, about 10 seconds
+```
+
+The executable inside the app has three modes besides the normal one:
+
+```bash
+APP=build/debug/apps/mac/Calc.app/Contents/MacOS/Calc
+$APP --self-test                       # prints one line per check, "ok" or "FAIL"
+$APP --snapshot window.png --lines lines.txt --focus 1 --hover 1.5,-1 --dark
+open build/debug/apps/mac/Calc.app --args --data-folder /tmp/calc-try
+```
+
+- `--snapshot` draws the window into a PNG without showing it and without any permission.
+  `--lines` takes a file with one line of the sheet on each line (without it, the first sheet
+  of a new user), `--focus N` puts the cursor in line N (counted from 0), `--hover X,Y` puts
+  the pointer on the point (X, Y) of the graph, `--size 1180x760`, `--dark` and `--degrees`
+  are what they say. Look at the picture after every change to the window.
+- `--data-folder` keeps `Sheet.json` in another folder, so trying the app does not touch the
+  user's sheet in `~/Library/Application Support/io.github.gavin20080521.calc`.
+
+At the end of each step, the release version goes into Applications for the user to try:
+
+```bash
+cmake --preset release
+cmake --build --preset release
+ditto build/release/apps/mac/Calc.app /Applications/Calc.app
+```
+
+## Rules for the code
+
+- The mathematics goes into `calc_sheet`, with Catch2 tests. A rule that can be checked
+  without the window is checked in C++.
+- Every new behavior of the window gets a check in `SelfTest.swift`. The checks work the hidden
+  window with real key, mouse and scroll events. CTest prints the app's system log too and fails
+  on SwiftUI's warnings ("Cycle detected", "Publishing changes from within view updates").
+- Comments in English that say why. Indent 4 spaces, lines up to 100 columns.
+- Swift 5 language mode. Types that use `SheetModel` are `@MainActor`; for work later on the
+  main thread, use `onMain(after:)` in `SheetModel.swift`.
+- Never change what SwiftUI shows while SwiftUI is updating the window: that is where its
+  warnings come from. Focus changes wait until the update is over (`LineTextField.take`).
+- Nothing that only Xcode has: `@State` is a macro whose plugin comes with Xcode alone, so the
+  code uses `@LocalState` (a typealias in `CalcApp.swift`); no `#Preview`, `@Entry` or
+  `@Observable` either.
+
+## Traps found so far
+
+- `allowedInputSourceLocales` (Latin letters while a line is edited) must be set on the
+  `NSTextFieldCell` (`LineCell`): the cell gives its own value, nil by default, to the field
+  editor when editing begins.
+- `NSEvent.mouseEvent` cannot make a `.mouseExited` event: AppKit raises an assertion and the
+  app ends. The self-test passes a `.mouseMoved` event to `mouseExited(with:)`.
+- With `-g`, `swiftc` writes `Calc.dSYM` into `Contents/MacOS`, so the bundle is built without
+  it.
+- The C++ libraries are built for macOS 14 (`CMAKE_OSX_DEPLOYMENT_TARGET` in the root
+  `CMakeLists.txt`); built for a newer macOS than the app, they make the linker warn.
+- Synthetic `CGEvent`s take the modifier keys held on the real keyboard: clear their `flags`
+  (with Shift held, a vertical scroll becomes horizontal).
+- AddressSanitizer hangs before `main` on the Mac where this was written; use the `ubsan` preset
+  there. The app is never built with a sanitizer.
+- The Mac where this was written has no `timeout` command; CTest's `TIMEOUT` limits the
+  self-test.
+- `CGWindowListCopyWindowInfo` says that a new window is not on screen while another app is in
+  full screen. That is not a bug in the app.

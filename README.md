@@ -233,6 +233,9 @@ as the test `mac_app`. `--snapshot picture.png` draws the window into a picture.
 The app is signed only on the Mac that built it. Copied to another Mac, it is blocked the
 first time: open System Settings, Privacy & Security, and click Open Anyway.
 
+To work on the app, start with [apps/mac/README.md](apps/mac/README.md): where its code is, how
+to build, test and look at it, and the traps found so far.
+
 ## Saving and restoring
 
 - After every successful calculation, and whenever a function, a mode or the window of graphs

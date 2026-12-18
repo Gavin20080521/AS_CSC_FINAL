@@ -10,6 +10,12 @@ Claude Code（规则在 `CLAUDE.md`）和 Codex（规则在 `AGENTS.md`）都会
 - 有不是在这次对话里做的未提交改动或未跟踪文件（可能是 Claude Code 做到一半的工作，也可能是用户自己的），先停下来问用户；不提交、不覆盖、不丢掉它们。
 - 用户说 Claude Code 正在工作时，不改文件。
 
+## 从哪里接着做
+
+- 计划和进度在 `docs/07-mac-app.md`：§2 是各步，§6 是交接，写着正在做哪一步、哪些部分做完了、怎么验证。每次提交都让 §6 和代码一致，换一个 AI 工具也能接着做。
+- Mac App 的代码说明在 `apps/mac/README.md`：文件分工、构建、测试、截图、踩过的坑。
+- 用户的要求：一定要好用；每一步结束时把新的 App 装进“应用程序”（`ditto build/release/apps/mac/Calc.app /Applications/Calc.app`），由用户试用。
+
 ## 调试和验收由 AI 来做
 
 用户要求减少手动调试（2026-12-08，`docs/05-development-plan.md` §1）。
