@@ -111,6 +111,11 @@ ditto build/release/apps/mac/Calc.app /Applications/Calc.app
   focus request is pending, checks read lines with `[safe: i]`, so that a missing line fails a
   check instead of ending the test, and each check is printed at once, so a crash still shows
   the last check in CI's log.
+- While the Mac sleeps (left on battery, or with its lid closed), a test that an AI runs stops
+  with it, and CTest reports `mac_app (Timeout)`: once the self-test stood still for 15 minutes,
+  then passed. `pmset -g log` shows the Sleep and DarkWake lines. The self-test and `--snapshot`
+  now ask macOS to stay awake for their few seconds (`Offscreen.stayAwake`; `pmset -g
+  assertions` lists "Calc checks itself"), which also keeps the app from App Nap.
 - `@StateObject` and `@ObservedObject` make a view watch all published properties of the
   object: any change evaluates its body again, and every `Canvas` in it is drawn again. Until
   step 19, each move of the pointer drew all the curves again.

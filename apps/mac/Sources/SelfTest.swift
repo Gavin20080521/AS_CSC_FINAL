@@ -11,6 +11,8 @@ enum SelfTest {
         // One line at a time, also into a pipe: if the app ends in a crash, the log still shows
         // the checks before it.
         setvbuf(stdout, nil, _IOLBF, 0)
+        let activity = Offscreen.stayAwake("Calc checks itself")
+        defer { ProcessInfo.processInfo.endActivity(activity) }
         NSApplication.shared.setActivationPolicy(.prohibited)
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("calc-self-test-\(getpid())", isDirectory: true)

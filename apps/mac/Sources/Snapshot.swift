@@ -35,6 +35,8 @@ enum Snapshot {
             texts = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         }
 
+        let activity = Offscreen.stayAwake("Calc draws a picture of its window")
+        defer { ProcessInfo.processInfo.endActivity(activity) }
         NSApplication.shared.setActivationPolicy(.prohibited)
         let model = SheetModel(storage: nil, texts: texts)
         model.dropFocusRequest()
@@ -92,6 +94,14 @@ enum Snapshot {
 /// Helpers for a window that is never shown.
 @MainActor
 enum Offscreen {
+    /// While a window that is never shown is worked, keeps the Mac from sleeping when nobody uses
+    /// it, and the app from App Nap: otherwise the timers that settle() waits for can stop for as
+    /// long as the Mac sleeps (15 minutes once, when the self-test ran on a Mac left on battery).
+    static func stayAwake(_ reason: String) -> NSObjectProtocol {
+        ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiated, .latencyCritical], reason: reason)
+    }
+
     /// Lets SwiftUI lay out and draw for a while.
     static func settle(_ view: NSView, _ seconds: Double) {
         view.layoutSubtreeIfNeeded()
