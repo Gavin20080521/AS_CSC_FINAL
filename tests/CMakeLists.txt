@@ -75,3 +75,15 @@ foreach(transcript IN LISTS transcripts)
             ${CMAKE_CURRENT_BINARY_DIR}/transcripts/${name})
     set_tests_properties(transcript.${name} PROPERTIES TIMEOUT 60)
 endforeach()
+
+# The Mac app's own check (apps/mac/Sources/SelfTest.swift): its window, never shown, worked with
+# key, mouse and scroll events. OS_ACTIVITY_DT_MODE makes the app print its system log here too, so
+# that SwiftUI's warnings about the window fail the test.
+if(TARGET calc_app)
+    add_test(NAME mac_app COMMAND ${CALC_APP_EXECUTABLE} --self-test)
+    set_tests_properties(mac_app PROPERTIES
+        TIMEOUT 120
+        ENVIRONMENT OS_ACTIVITY_DT_MODE=YES
+        FAIL_REGULAR_EXPRESSION
+            "[Cc]ycle detected|Publishing changes from within view updates|Modifying state during view update")
+endif()

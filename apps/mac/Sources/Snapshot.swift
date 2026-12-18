@@ -1,0 +1,94 @@
+// `Calc --snapshot picture.png [--size 1180x760] [--dark] [--degrees] [--lines lines.txt]
+// [--focus N] [--hover X,Y]` draws the window into a PNG file without showing it: for the pictures
+// in the docs, and to look at the window without a screen. --focus gives line N (from 0) the
+// cursor; --hover puts the pointer over the point (X, Y) of the graph.
+import AppKit
+import SwiftUI
+
+@MainActor
+enum Snapshot {
+    static func run(_ arguments: [String]) -> Bool {
+        func value(_ name: String) -> String? {
+            guard let i = arguments.firstIndex(of: name), i + 1 < arguments.count else {
+                return nil
+            }
+            return arguments[i + 1]
+        }
+        guard let output = value("--snapshot") else {
+            print("--snapshot needs the name of a PNG file")
+            return false
+        }
+        let numbers = (value("--size") ?? "1180x760").split(separator: "x").compactMap {
+            Double($0)
+        }
+        let size = numbers.count == 2
+            ? CGSize(width: numbers[0], height: numbers[1]) : CGSize(width: 1180, height: 760)
+        let dark = arguments.contains("--dark")
+        var texts: [String]?
+        if let file = value("--lines") {
+            guard let text = try? String(contentsOfFile: file, encoding: .utf8) else {
+                print("Cannot read \(file)")
+                return false
+            }
+            texts = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        }
+
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let model = SheetModel(storage: nil, texts: texts)
+        model.dropFocusRequest()
+        if arguments.contains("--degrees") { model.setDegrees(true) }
+        if let n = value("--focus").flatMap({ Int($0) }), model.entries.indices.contains(n) {
+            model.requestFocus(model.entries[n].id, caret: Int.max)
+        }
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let host = NSHostingView(rootView: ContentView(model: model, dark: dark))
+        window.contentView = host
+        window.setContentSize(size)
+        Offscreen.settle(host, 0.8)
+        if let point = value("--hover")?.split(separator: ",").compactMap({ Double($0) }),
+            point.count == 2, let graph = Offscreen.views(GraphEventView.self, in: host).first
+        {
+            graph.hover?.location = model.viewport.plane.point(
+                point[0], point[1], in: graph.bounds.size)
+            Offscreen.settle(host, 0.3)
+        }
+        let frame = host.superview ?? host  // with the title bar and its buttons
+        guard let picture = frame.bitmapImageRepForCachingDisplay(in: frame.bounds) else {
+            return false
+        }
+        frame.cacheDisplay(in: frame.bounds, to: picture)
+        guard let png = picture.representation(using: .png, properties: [:]) else { return false }
+        do {
+            try png.write(to: URL(fileURLWithPath: output))
+        } catch {
+            print("Cannot write \(output): \(error.localizedDescription)")
+            return false
+        }
+        return true
+    }
+}
+
+/// Helpers for a window that is never shown.
+@MainActor
+enum Offscreen {
+    /// Lets SwiftUI lay out and draw for a while.
+    static func settle(_ view: NSView, _ seconds: Double) {
+        view.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+        view.layoutSubtreeIfNeeded()
+    }
+
+    static func views<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
+        var found: [T] = []
+        if let view = view as? T { found.append(view) }
+        for subview in view.subviews { found += views(type, in: subview) }
+        return found
+    }
+}

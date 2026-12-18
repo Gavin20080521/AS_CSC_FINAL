@@ -1,0 +1,54 @@
+# Calc.app, the Mac app (docs/07-mac-app.md): SwiftUI and AppKit for the window, calc_sheet for all
+# the mathematics. Swift reaches calc_sheet through its C header (libs/sheet/c_interface). CMake's
+# Makefile generator cannot compile Swift, so a custom command runs swiftc, which xcrun finds in
+# Xcode or in the Command Line Tools. The app is signed only on this Mac ("ad hoc").
+
+set(CALC_APP_VERSION 0.18)  # the step of docs/07-mac-app.md that the app has reached
+
+set(app_bundle ${CMAKE_CURRENT_BINARY_DIR}/Calc.app)
+set(app_executable ${app_bundle}/Contents/MacOS/Calc)
+set(app_sources
+    Sources/CalcApp.swift
+    Sources/FormulaView.swift
+    Sources/Graph.swift
+    Sources/GraphView.swift
+    Sources/LineField.swift
+    Sources/SelfTest.swift
+    Sources/Sheet.swift
+    Sources/SheetModel.swift
+    Sources/SheetView.swift
+    Sources/Snapshot.swift
+    Sources/Storage.swift
+    Sources/Theme.swift
+)
+list(TRANSFORM app_sources PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/)
+
+# No -g: with it, swiftc puts a Calc.dSYM folder into Contents/MacOS, which does not belong there.
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    set(swift_flags -Onone)
+else()
+    set(swift_flags -O)
+endif()
+
+# For the processor of this Mac; a universal app (arm64 and x86_64 together) is not built.
+configure_file(Info.plist.in ${CMAKE_CURRENT_BINARY_DIR}/Info.plist @ONLY)
+add_custom_command(
+    OUTPUT ${app_executable}
+    COMMAND ${CMAKE_COMMAND} -E rm -rf ${app_bundle}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${app_bundle}/Contents/MacOS
+    COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_BINARY_DIR}/Info.plist
+        ${app_bundle}/Contents/Info.plist
+    COMMAND xcrun swiftc -parse-as-library -swift-version 5 -module-name Calc ${swift_flags}
+        -target ${CMAKE_SYSTEM_PROCESSOR}-apple-macosx${CMAKE_OSX_DEPLOYMENT_TARGET}
+        -I ${PROJECT_SOURCE_DIR}/libs/sheet/c_interface
+        ${app_sources} $<TARGET_FILE:calc_sheet> $<TARGET_FILE:calc_expr> -lc++
+        -o ${app_executable}
+    COMMAND codesign --force --sign - ${app_bundle}
+    DEPENDS ${app_sources} ${CMAKE_CURRENT_BINARY_DIR}/Info.plist calc_sheet calc_expr
+    COMMENT "Building Calc.app"
+    VERBATIM
+)
+add_custom_target(calc_app ALL DEPENDS ${app_executable})
+
+# For the test of the app (tests/CMakeLists.txt).
+set(CALC_APP_EXECUTABLE ${app_executable} PARENT_SCOPE)

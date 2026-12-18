@@ -1,0 +1,497 @@
+// The lines of the sheet and the state of the window. Every change of the lines goes through here,
+// so that each one can be undone and is saved.
+import AppKit
+import Foundation
+
+/// Runs `body` on the main thread after `seconds`, unless the returned item is cancelled first.
+@discardableResult
+func onMain(after seconds: Double = 0, _ body: @escaping @MainActor () -> Void) -> DispatchWorkItem
+{
+    let item = DispatchWorkItem { MainActor.assumeIsolated { body() } }
+    DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: item)
+    return item
+}
+
+@MainActor
+final class SheetModel: ObservableObject {
+    struct Entry: Equatable, Identifiable {
+        let id: Int
+        var text: String
+        var color: Int?  // of its curve; a line keeps its color while it exists
+    }
+
+    /// The line that should get the text cursor, and where in its text (UTF-16 units; too large
+    /// means the end).
+    struct FocusRequest: Equatable {
+        var id: Int
+        var caret: Int
+        var serial: Int  // so that asking twice for the same line is a change too
+    }
+
+    private struct Step {
+        var name: String  // for the menu: Undo Typing, Undo Delete Line
+        var entries: [Entry]
+        var focus: Int?
+    }
+
+    /// The first sheet, shown until the user writes their own.
+    static let welcome = [
+        "f(x) = x^2 - 2", "f(3)", "a = 1.5", "g(x) = sin(a x)", "radius = 3.7", "pi radius^2",
+    ]
+    static let maxLines = 1000  // as in libs/sheet (kMaxLines)
+    static let undoLimit = 200
+
+    @Published private(set) var entries: [Entry] = []
+    @Published private(set) var lines: [LineInfo] = []  // lines[i] is what entries[i] means
+    @Published private(set) var degrees = false
+    @Published private(set) var focusedID: Int?  // the line with the text cursor
+    @Published private(set) var selectedID: Int?  // the line shown as chosen; its curve is thicker
+    @Published private(set) var typingID: Int?  // typed in less than a moment ago
+    @Published private(set) var focusRequest: FocusRequest?
+    @Published private(set) var undoName: String?
+    @Published private(set) var redoName: String?
+
+    let viewport = Viewport()
+    let curves = CurveCache()
+    private(set) var sheet = Sheet(texts: [], degrees: false)
+    private(set) var version = 0  // counts the calculations, for CurveCache
+    /// The size of the graph, for the zoom commands, which have no pointer to zoom at.
+    var graphSize = CGSize(width: 760, height: 720)
+
+    private let storage: Storage?
+    private var nextID = 1
+    private var serial = 0
+    private var undoStack: [Step] = []
+    private var redoStack: [Step] = []
+    private var lastTyping: (id: Int, time: Date)?
+    private var sliding: (id: Int, remembered: Bool)?
+    private var sliderRanges: [Int: ClosedRange<Double>] = [:]
+    private var typingTimer: DispatchWorkItem?
+    private var saveTimer: DispatchWorkItem?
+    private var terminationObserver: NSObjectProtocol?
+
+    /// The saved sheet from `storage`, or `texts` if given (they are not saved until they change).
+    init(storage: Storage?, texts: [String]? = nil) {
+        self.storage = storage
+        if texts == nil, let saved = storage?.load() {
+            entries = saved.lines.map { line in
+                let color = line.color.flatMap { (0..<Theme.curveCount).contains($0) ? $0 : nil }
+                return Entry(id: takeID(), text: line.text, color: color)
+            }
+            degrees = saved.degrees ?? false
+            if let view = saved.view { viewport.plane = view.clamped() }
+        } else {
+            entries = (texts ?? SheetModel.welcome).map { Entry(id: takeID(), text: $0) }
+        }
+        recalculate()
+        if let last = entries.last { requestFocus(last.id, caret: 0) }
+        viewport.changed = { [weak self] in self?.scheduleSave() }
+        if storage != nil {
+            terminationObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.saveNow() }
+            }
+        }
+    }
+
+    deinit {
+        if let terminationObserver { NotificationCenter.default.removeObserver(terminationObserver) }
+    }
+
+    // MARK: Typing and the keys of a line
+
+    /// The text of a line changed in its text field.
+    func type(_ text: String, in id: Int) {
+        guard let i = index(of: id), entries[i].text != text else { return }
+        let now = Date()
+        // Typing without a long pause, in the same line, is one step to undo.
+        let continuing =
+            lastTyping.map { $0.id == id && now.timeIntervalSince($0.time) < 1.5 } ?? false
+        if !continuing { remember("Typing") }
+        lastTyping = (id, now)
+        entries[i].text = text
+        sliderRanges[id] = nil
+        if typingID != id { typingID = id }
+        typingTimer?.cancel()
+        typingTimer = onMain(after: 0.8) { [weak self] in self?.typingID = nil }
+        changed()
+    }
+
+    /// Return: what follows the cursor goes to a new line below, which gets the cursor.
+    func newLine(at id: Int, selection: NSRange) {
+        guard let i = index(of: id) else { return }
+        let text = entries[i].text as NSString
+        let start = min(selection.location, text.length)
+        let end = min(max(NSMaxRange(selection), start), text.length)
+        let before = text.substring(to: start)
+        let after = text.substring(from: end)
+        if after.isEmpty && selection.length == 0 {
+            if i + 1 < entries.count && entries[i + 1].text.isEmpty {
+                requestFocus(entries[i + 1].id, caret: 0)  // the empty line below is used
+                return
+            }
+            if before.isEmpty && i == entries.count - 1 { return }  // already a new line
+        }
+        guard entries.count < SheetModel.maxLines else {
+            NSSound.beep()
+            return
+        }
+        remember("New Line")
+        if before.isEmpty && !after.isEmpty && selection.length == 0 {
+            // At the start of a line, an empty line goes above it, and the line keeps its color.
+            entries.insert(Entry(id: takeID(), text: ""), at: i)
+            changed()
+            requestFocus(id, caret: 0)
+        } else {
+            entries[i].text = before
+            let new = Entry(id: takeID(), text: after)
+            entries.insert(new, at: i + 1)
+            changed()
+            requestFocus(new.id, caret: 0)
+        }
+    }
+
+    /// ↑ and ↓ (and Tab): the cursor goes to the line above or below. False if there is none.
+    func moveFocus(from id: Int, by step: Int, caret: Int) -> Bool {
+        guard let i = index(of: id), entries.indices.contains(i + step) else { return false }
+        requestFocus(entries[i + step].id, caret: caret)
+        return true
+    }
+
+    /// Backspace at the start of a line: an empty line goes away, another one joins the line above.
+    /// False if nothing happens.
+    func backspaceAtStart(of id: Int) -> Bool {
+        guard let i = index(of: id) else { return false }
+        if entries[i].text.isEmpty {
+            guard i > 0 else { return false }
+            if i == entries.count - 1 {  // the last line stays; only the cursor goes up
+                requestFocus(entries[i - 1].id, caret: Int.max)
+                return true
+            }
+            remember("Delete Line")
+            entries.remove(at: i)
+            changed()
+            requestFocus(entries[i - 1].id, caret: Int.max)
+            return true
+        }
+        guard i > 0 else { return false }
+        let above = entries[i - 1]
+        if above.text.isEmpty {
+            remember("Delete Line")
+            entries.remove(at: i - 1)
+            changed()
+            requestFocus(id, caret: 0)
+            return true
+        }
+        remember("Join Lines")
+        entries[i - 1].text = above.text + entries[i].text
+        entries.remove(at: i)
+        changed()
+        requestFocus(above.id, caret: (above.text as NSString).length)
+        return true
+    }
+
+    /// Delete (fn-Backspace) at the end of a line: the line below joins it. False if there is none.
+    func deleteAtEnd(of id: Int) -> Bool {
+        guard let i = index(of: id), i + 1 < entries.count else { return false }
+        let below = entries[i + 1]
+        if below.text.isEmpty && i + 1 == entries.count - 1 { return false }
+        remember(below.text.isEmpty ? "Delete Line" : "Join Lines")
+        let caret = (entries[i].text as NSString).length
+        entries[i].text += below.text
+        entries.remove(at: i + 1)
+        changed()
+        requestFocus(id, caret: caret)
+        return true
+    }
+
+    /// Text of several lines pasted into a line: the first piece goes where the selection was, the
+    /// others become lines below it.
+    func paste(_ text: String, into id: Int, replacing selection: NSRange) {
+        guard let i = index(of: id) else { return }
+        var pieces = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+            .map(String.init)
+        if pieces.count > 1 && pieces.last == "" { pieces.removeLast() }
+        let room = max(1, SheetModel.maxLines - entries.count + 1)
+        if pieces.count > room {
+            pieces = Array(pieces.prefix(room))
+            NSSound.beep()
+        }
+        let current = entries[i].text as NSString
+        let start = min(selection.location, current.length)
+        let end = min(max(NSMaxRange(selection), start), current.length)
+        let before = current.substring(to: start)
+        let after = current.substring(from: end)
+        remember("Paste")
+        var added = pieces.dropFirst().map { Entry(id: takeID(), text: $0) }
+        var target = id
+        var caret = ((before + pieces[0]) as NSString).length
+        entries[i].text = before + pieces[0]
+        if added.isEmpty {
+            entries[i].text += after
+        } else {
+            caret = (added[added.count - 1].text as NSString).length
+            added[added.count - 1].text += after
+            target = added[added.count - 1].id
+            entries.insert(contentsOf: added, at: i + 1)
+        }
+        changed()
+        requestFocus(target, caret: caret)
+    }
+
+    // MARK: Lines
+
+    /// The buttons under a line such as y = m x + b: lines m = 1 and b = 1 above it.
+    func define(_ names: [String], before id: Int) {
+        guard let i = index(of: id), !names.isEmpty else { return }
+        guard entries.count + names.count <= SheetModel.maxLines else {
+            NSSound.beep()
+            return
+        }
+        remember(names.count == 1 ? "Add Slider" : "Add Sliders")
+        entries.insert(contentsOf: names.map { Entry(id: takeID(), text: "\($0) = 1") }, at: i)
+        changed()
+    }
+
+    func remove(_ id: Int) {
+        guard let i = index(of: id) else { return }
+        remember("Delete Line")
+        entries.remove(at: i)
+        changed()
+    }
+
+    func clear() {
+        guard entries.contains(where: { !$0.text.isEmpty }) else { return }
+        remember("Clear Sheet")
+        entries = []
+        changed()
+        if let first = entries.first { requestFocus(first.id, caret: 0) }
+    }
+
+    func setDegrees(_ on: Bool) {
+        guard degrees != on else { return }
+        degrees = on
+        changed()
+    }
+
+    // MARK: Sliders
+
+    /// The range of the slider of a line such as a = 3: −10 to 10, or wider for a larger value.
+    /// It changes only when typing takes the value out of it, so that it stays put under the
+    /// pointer while the slider is dragged.
+    func sliderRange(for id: Int, value: Double) -> ClosedRange<Double> {
+        if let range = sliderRanges[id], range.contains(value) { return range }
+        let size = max(10, pow(10, floor(log10(abs(value))) + 1))
+        let range = -size...size
+        sliderRanges[id] = range
+        return range
+    }
+
+    func slideStarted(_ id: Int) { sliding = (id, false) }
+    func slideEnded(_ id: Int) { sliding = nil }
+
+    /// The slider of a line moved: the number after = changes. One drag is one step to undo.
+    func slide(_ id: Int, to value: Double) {
+        guard let i = index(of: id), let range = sliderRanges[id] else { return }
+        let text = entries[i].text
+        guard let equals = text.firstIndex(where: { $0 == "=" || $0 == "＝" }) else { return }
+        let spaces = text[text.index(after: equals)...].prefix(while: { $0 == " " })
+        let new = String(text[...equals]) + spaces + SheetModel.sliderText(value, range: range)
+        guard new != text else { return }
+        if sliding?.id != id || sliding?.remembered != true {
+            remember("Slider")
+            sliding = (id, true)
+        }
+        entries[i].text = new
+        changed()
+    }
+
+    /// A value of a slider, rounded to a thousandth of its range: 3.71, -2.5, 0.
+    static func sliderText(_ value: Double, range: ClosedRange<Double>) -> String {
+        let step = pow(10, floor(log10((range.upperBound - range.lowerBound) / 1000)))
+        let decimals = max(0, Int((-log10(step)).rounded()))
+        var text = String(format: "%.*f", decimals, (value / step).rounded() * step)
+        if text.contains(".") {
+            while text.hasSuffix("0") { text.removeLast() }
+            if text.hasSuffix(".") { text.removeLast() }
+        }
+        return text == "-0" ? "0" : text
+    }
+
+    // MARK: Focus and selection
+
+    func requestFocus(_ id: Int, caret: Int) {
+        serial += 1
+        focusRequest = FocusRequest(id: id, caret: caret, serial: serial)
+        if selectedID != id { selectedID = id }
+    }
+
+    func focusRequestDone(_ request: FocusRequest) {
+        if focusRequest == request { focusRequest = nil }
+    }
+
+    func dropFocusRequest() { focusRequest = nil }
+
+    /// A text field got the cursor, by a click or by a request.
+    func fieldBegan(_ id: Int) {
+        if focusedID != id { focusedID = id }
+        if selectedID != id { selectedID = id }
+    }
+
+    func fieldEnded(_ id: Int) {
+        if focusedID == id { focusedID = nil }
+        if typingID == id { typingID = nil }
+    }
+
+    func select(_ id: Int?) {
+        if selectedID != id { selectedID = id }
+    }
+
+    // MARK: The graph
+
+    func zoom(by factor: Double) {
+        let middle = CGPoint(x: graphSize.width / 2, y: graphSize.height / 2)
+        viewport.plane.zoom(by: factor, at: middle, in: graphSize)
+    }
+
+    func standardView() { viewport.plane = Plane() }
+
+    /// Shows the curves from top to bottom, for the x that the graph shows now.
+    func fitCurves() {
+        let xs = viewport.plane.xRange(in: graphSize)
+        var low = Double.infinity
+        var high = -Double.infinity
+        for (i, line) in lines.enumerated() where line.hasCurve {
+            guard let range = sheet.goodRange(i, from: xs.lowerBound, to: xs.upperBound) else {
+                continue
+            }
+            low = min(low, range.lowerBound)
+            high = max(high, range.upperBound)
+        }
+        guard low.isFinite && high.isFinite else {
+            NSSound.beep()
+            return
+        }
+        if high - low < 1e-9 * max(1, abs(low)) {  // a flat line
+            low -= 1
+            high += 1
+        }
+        let margin = (high - low) * 0.08
+        viewport.plane.fitY((low - margin)...(high + margin), in: graphSize)
+    }
+
+    // MARK: Undo
+
+    func undo() {
+        guard let step = undoStack.popLast() else { return }
+        redoStack.append(Step(name: step.name, entries: entries, focus: currentFocus))
+        restore(step)
+    }
+
+    func redo() {
+        guard let step = redoStack.popLast() else { return }
+        undoStack.append(Step(name: step.name, entries: entries, focus: currentFocus))
+        restore(step)
+    }
+
+    private var currentFocus: Int? { focusedID ?? focusRequest?.id }
+
+    private func remember(_ name: String) {
+        undoStack.append(Step(name: name, entries: entries, focus: currentFocus))
+        if undoStack.count > SheetModel.undoLimit {
+            undoStack.removeFirst(undoStack.count - SheetModel.undoLimit)
+        }
+        redoStack = []
+        lastTyping = nil
+        showUndoNames()
+    }
+
+    private func restore(_ step: Step) {
+        entries = step.entries
+        lastTyping = nil
+        sliding = nil
+        sliderRanges = [:]
+        changed()
+        showUndoNames()
+        if let id = step.focus, let entry = entries.first(where: { $0.id == id }) {
+            requestFocus(id, caret: (entry.text as NSString).length)
+        }
+    }
+
+    private func showUndoNames() {
+        if undoName != undoStack.last?.name { undoName = undoStack.last?.name }
+        if redoName != redoStack.last?.name { redoName = redoStack.last?.name }
+    }
+
+    // MARK: Saving
+
+    func scheduleSave() {
+        guard storage != nil else { return }
+        saveTimer?.cancel()
+        saveTimer = onMain(after: 0.5) { [weak self] in self?.saveNow() }
+    }
+
+    func saveNow() {
+        saveTimer?.cancel()
+        saveTimer = nil
+        storage?.save(saved)
+    }
+
+    /// The sheet as it is saved; empty lines at the end are left out.
+    var saved: SavedSheet {
+        var kept = entries
+        while let last = kept.last, last.text.allSatisfy(\.isWhitespace) { kept.removeLast() }
+        return SavedSheet(
+            lines: kept.map { SavedLine(text: $0.text, color: $0.color) }, degrees: degrees,
+            view: viewport.plane)
+    }
+
+    // MARK: Calculating
+
+    private func changed() {
+        recalculate()
+        scheduleSave()
+    }
+
+    /// Calculates all lines again. There is always an empty line at the end to write in.
+    private func recalculate() {
+        if entries.last.map({ !$0.text.allSatisfy(\.isWhitespace) }) ?? true {
+            entries.append(Entry(id: takeID(), text: ""))
+        }
+        let sheet = Sheet(texts: entries.map(\.text), degrees: degrees)
+        var colored = entries
+        SheetModel.assignColors(&colored, sheet.lines)
+        if colored != entries { entries = colored }
+        self.sheet = sheet
+        lines = sheet.lines
+        version += 1
+    }
+
+    /// Each curve gets a color of its own while there are enough. Older lines keep theirs first,
+    /// so a new curve never takes the color of one that is already on the screen.
+    private static func assignColors(_ entries: inout [Entry], _ lines: [LineInfo]) {
+        var used = [Int](repeating: 0, count: Theme.curveCount)
+        let curves = entries.indices.filter { lines[$0].hasCurve }
+            .sorted { entries[$0].id < entries[$1].id }
+        var keeping = Set<Int>()
+        for i in curves {
+            if let color = entries[i].color, used[color] == 0 {
+                used[color] += 1
+                keeping.insert(i)
+            }
+        }
+        for i in curves where !keeping.contains(i) {
+            let color = used.indices.min { used[$0] < used[$1] } ?? 0  // the first least used
+            entries[i].color = color
+            used[color] += 1
+        }
+    }
+
+    private func index(of id: Int) -> Int? { entries.firstIndex { $0.id == id } }
+
+    private func takeID() -> Int {
+        defer { nextID += 1 }
+        return nextID
+    }
+}

@@ -4,8 +4,10 @@ A command-line calculator written in C++23. It started as an AS Computer Science
 project in November 2026; the goal now is simply a good calculator, built in stages toward a
 TI-84-style graphing calculator (see `docs/03-roadmap.md`).
 
-**What it does now** (2026-12-17): stage 1, a scientific calculator for the terminal, and the
-first parts of stage 3: functions, tables and graphs.
+**What it does now** (2026-12-18): a Mac app, [Calc.app](#the-mac-app), where you write
+mathematics as on paper and the graph is drawn while you type; and stage 1, a scientific
+calculator for the terminal, with the first parts of stage 3: functions, tables and graphs.
+The list below is the terminal program.
 
 - Arithmetic, powers, parentheses and numbers such as `2.5e-3`, worked out in the order that
   mathematics uses: `2^3^2` is 512 and `-2^2` is -4.
@@ -27,9 +29,8 @@ first parts of stage 3: functions, tables and graphs.
 `:help` in the program lists all of this. The results have been compared with a TI-84 Plus CE
 emulator ([the comparison](docs/tests.md#comparison-with-a-ti-84-u141); the differences are
 [below](#differences-from-a-ti-84)). One part of stage 1 is still to do: a trial by someone
-who has never used the program. The next steps are a Mac app with its own window, which draws
-functions while you type them ([the plan, in Chinese](docs/07-mac-app.md)); the terminal program
-stays as it is.
+who has never used the program. The next steps are in the Mac app
+([the plan, in Chinese](docs/07-mac-app.md)); the terminal program stays as it is.
 
 ## Requirements
 
@@ -40,6 +41,8 @@ stays as it is.
   the project on Ubuntu (GCC 15.2) and macOS (Apple clang 21), and runs AddressSanitizer and
   UBSan on Ubuntu; all three jobs passed for commit a856d67 on 2026-12-04.
 - CMake 3.25 or newer.
+- For the Mac app: macOS 14 or newer and `swiftc`, which comes with the Command Line Tools
+  (tested with Swift 6.4.2 on macOS 27). On Linux the app is not built.
 - Git, to download the code.
 - A browser, for graphs. On Linux, calc opens it with `xdg-open`; that was only tested with a
   stand-in for that program.
@@ -171,6 +174,64 @@ The installed `calc` and the one in `build/` use the same session file unless yo
 `--session`. A build of unfinished work may save lines that the installed `calc` cannot read
 yet; the installed `calc` would then treat your session file as damaged. To try such a build
 in the terminal, add `--session calc-session.txt`, as F5 does.
+
+## The Mac app
+
+Calc.app is one window: a sheet on the left, a graph on the right. Write mathematics as on
+paper, one thing on each line, and the answer appears while you type:
+
+```text
+f(x) = x^3 - a x        drawn
+a = 3                   gets a slider
+f(2)                    2
+radius = 3.7            gets a slider too
+pi radius^2             43.00840343
+y = m x + b             "m and b are not defined", with buttons that add them as sliders
+```
+
+Names can be as long as you like, the lines can come in any order, and a change to one line
+changes every line that uses it. The line with the cursor shows what you typed; the others
+are set as in a textbook. At the top, the angles can be switched between radians and degrees.
+
+On a Mac, the build commands above also build the app, as `build/debug/apps/mac/Calc.app`.
+To put the faster release version into Applications and open it:
+
+```bash
+cmake --preset release
+cmake --build --preset release
+ditto build/release/apps/mac/Calc.app /Applications/Calc.app
+open /Applications/Calc.app
+```
+
+| In the sheet | What it does |
+|---|---|
+| Return | a new line below; at the start of a line, a new line above |
+| Up, Down, Tab, Shift-Tab | the line above or below |
+| Backspace at the start of a line | joins it to the line above; an empty line is deleted |
+| Command-Z, Shift-Command-Z | undo and redo, also of slider drags and deleted lines |
+| Esc | leaves the line |
+
+| On the graph | What it does |
+|---|---|
+| drag, or two fingers on a trackpad | moves the graph |
+| pinch, or the mouse wheel | zooms, keeping the point under the pointer where it is |
+| Command-+, Command-−, or the buttons in the corner | zoom in or out at the middle |
+| Command-0 | the standard view: 0 in the middle, the same scale on both axes |
+| Option-Command-0 | fits the curves from top to bottom |
+| the pointer on a curve | shows its value there; a click chooses its line |
+
+The sheet is saved by itself half a second after each change, with the view of the graph and
+the angle unit, in `~/Library/Application Support/io.github.gavin20080521.calc/Sheet.json`.
+A file that the app cannot read is kept under another name, and the app starts with a new
+sheet. While a line has the cursor, the app types with Latin letters, even if a Chinese input
+method is on, and switches back afterwards.
+
+`Calc.app/Contents/MacOS/Calc --self-test` opens the window without showing it and checks
+typing, the keys, sliders, the graph's mouse and trackpad handling and saving; `ctest` runs it
+as the test `mac_app`. `--snapshot picture.png` draws the window into a picture.
+
+The app is signed only on the Mac that built it. Copied to another Mac, it is blocked the
+first time: open System Settings, Privacy & Security, and click Open Anyway.
 
 ## Saving and restoring
 
@@ -459,6 +520,8 @@ libs/sheet/    the sheet of the Mac app: lines read the way people write mathema
 apps/cli/      the read-evaluate-print loop, the commands for tables and graphs, the page that
                shows graphs, line editing in a terminal and the default session file's
                location (library calc_repl), and the calc program
+apps/mac/      the Mac app, Calc.app: its window, written in Swift with SwiftUI and AppKit;
+               all the mathematics comes from calc_sheet
 tests/         Catch2 unit tests; transcript tests (tests/transcripts/) and programs that
                run the real calc
 docs/          planning notes, test record, small experiments

@@ -1,9 +1,10 @@
 # 02 · 软件架构与技术选型
 
-> 状态：v0.27 · 2026-12-17
+> 状态：v0.28 · 2026-12-18
 > 标签（[已验证] / [公认] / [待核实] / [估计]）和阶段名（首个闭环、阶段 1–8）的含义见 [01 文档 §0](01-requirements.md#0-信息可信度标注)。
 >
 > **修订记录**
+> - 2026-12-18 v0.28：§2 和 §6 新增 Mac App `Calc.app`（`apps/mac`，第 18 步）：SwiftUI 写的窗口，用 `swiftc` 编译，计算全部交给 `calc_sheet`。
 > - 2026-12-17 v0.27：§2 新增 Mac App 的计算库 `calc_sheet`（`libs/sheet`，第 18 步）；`calc_expr` 的算术移到 `arithmetic.hpp`，终端版和 App 共用。
 > - 2026-12-17 v0.26：D11 改为已采纳的 SwiftUI Mac App，原来的帧缓冲 + SDL3 提议放下；D6 写上界面只用系统自带的框架，以及 NumWorks 的许可证。
 > - 2026-12-17 v0.25：加入图像（05 文档第 17 步）。D12 的第一版采纳并写出做法；新增 D25“图在一个会自己更新的网页里看”；D14 加入 `window` 行；§2 写上 `calc_graph` 的窗口、曲线和 SVG，`calc_repl` 的新文件，以及 `calc_session` 现在也依赖 `calc_graph`（窗口要存进存档）。
@@ -72,6 +73,9 @@
                      |
  libs/sheet     calc_sheet          <- the Mac app's sheet (step 18): its own reader, the
                                        arithmetic of calc_expr; a C interface for Swift
+                     |
+ apps/mac       Calc.app            <- the Mac app (step 18): SwiftUI and AppKit, the sheet on
+                                       the left, the graph on the right, saving
 ```
 
 | CMake target | 目录 | 职责 | 依赖 |
@@ -82,6 +86,7 @@
 | `calc_repl` | `apps/cli` | 读取一行（长度受限）、分派 `:` 命令和定义函数的行（`Y1=…`）、`:table` 的解析和打印（`table_command`，第 16 步加入）、`:graph`、`:window` 和 `:open`（`graph_command`）、显示图的网页（`graph_page`）和打开它（`open_file`，第 17 步加入，D25）、打印结果或错误（带位置标记，错在函数里时标在函数的定义上）；默认存档的位置，提示里把主目录写成 `~`（D16）；在终端里的行编辑（D17）：`line_editor` 只把按键的字节变成这一行和要送给终端的字节（空行上打运算符、打出 `->`、打 `>` 或打 `×` 这类符号时先插入 `Ans`），不读写终端，`terminal` 读写终端（只支持 POSIX） | `calc_session`、`calc_graph` |
 | `calc_sheet` | `libs/sheet` | Mac App 的一页纸（第 18 步，规则在 [07 文档 §3](07-mac-app.md#3-规则一行能写什么)）：按课本写法读一行（`reader.hpp`：省略的乘号、不写括号的函数、全角符号、任意长的名字）、代入名字的值后求值（`evaluator.hpp`，算术用 `calc_expr` 的，所以结果和终端版一样）、排成课本上的样子（`formula.hpp`）、曲线在断开和跳变处的点（`curve.hpp`）、整页的行互相引用、次序不限（`sheet.hpp`）；`c_interface/calc_sheet.h` 给 Swift 调用 | `calc_expr` |
 | `calc` | `apps/cli` | 可执行文件：解析 `--session` 等命令行参数；没有 `--session` 时找出默认存档、创建它的文件夹（D16）；然后运行 REPL，标准输入和输出都是终端时带行编辑（D17） | `calc_repl` |
+| `calc_app` | `apps/mac` | Mac App `Calc.app`（第 18 步，[07 文档](07-mac-app.md)）：窗口、一页纸的编辑（Return、↑↓、粘贴多行、撤销）、课本样式的公式、滑块、图的拖动和缩放、自动保存（`Sheet.json`）；`--self-test` 在不显示的窗口里自己检查，`--snapshot` 把窗口画成图片。SwiftUI 和 AppKit 写，`swiftc` 由 CMake 的 custom command 调用（Makefile 生成器不会编译 Swift） | `calc_sheet`、`calc_expr` |
 
 为什么把 REPL 做成库：测试可以把字符串流交给它，像用户一样输入、检查输出，而不必启动真实的程序。真实的程序另由一个 CTest 脚本启动和检查。
 
@@ -505,6 +510,7 @@ AS_CSC_FINAL/
 │   ├── session/               calc_session (same layout)
 │   └── sheet/                 calc_sheet (same layout, and c_interface/ for Swift)
 ├── apps/cli/                  calc_repl (library) + calc (executable)
+├── apps/mac/                  Calc.app: Swift sources (Sources/), Info.plist.in, CMakeLists.txt
 ├── tests/                     Catch2 tests; transcript tests (transcripts/) and programs that run the real calc
 ├── docs/                      00–04 planning documents (Chinese), tests.md (English), experiments/
 ├── .github/workflows/ci.yml

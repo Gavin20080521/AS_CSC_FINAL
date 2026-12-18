@@ -1,0 +1,138 @@
+// The sheet of libs/sheet as Swift values. Swift reaches the C++ through the C header
+// calc_sheet.h (module CalcSheetC), so the app never depends on how the C++ is written.
+import CalcSheetC
+import Foundation
+
+/// A formula the way a textbook sets it (CalcFormula in calc_sheet.h).
+struct Formula: Equatable {
+    enum Kind: Equatable {
+        case row, number, name, function, operatorSign, space, fraction, power, subscripted, root,
+            parentheses, absolute
+    }
+
+    var kind: Kind
+    var text = ""
+    var parts: [Formula] = []
+}
+
+enum LineKind: Equatable {
+    case empty, unfinished, wrong, number, variable, function, curve
+}
+
+/// What the sheet found out about one line (CalcLine in calc_sheet.h).
+struct LineInfo: Equatable {
+    var kind = LineKind.empty
+    var name = ""
+    var message = ""
+    var missing: [String] = []
+    var formula: Formula?
+    var result: Formula?
+    var resultText = ""
+    var value = Double.nan
+    var hasCurve = false
+    var adjustable = false
+
+    // NaN is not equal to itself, but two lines without a value are the same.
+    static func == (a: LineInfo, b: LineInfo) -> Bool {
+        a.kind == b.kind && a.name == b.name && a.message == b.message && a.missing == b.missing
+            && a.formula == b.formula && a.result == b.result && a.resultText == b.resultText
+            && (a.value == b.value || (a.value.isNaN && b.value.isNaN))
+            && a.hasCurve == b.hasCurve && a.adjustable == b.adjustable
+    }
+}
+
+/// All lines of a sheet, calculated. Like the C++ sheet it never changes: when a line changes, the
+/// app makes a new Sheet.
+final class Sheet {
+    let lines: [LineInfo]
+    private let pointer: OpaquePointer
+
+    init(texts: [String], degrees: Bool) {
+        let copies = texts.map { strdup($0) }
+        defer { copies.forEach { free($0) } }
+        let pointers = copies.map { UnsafePointer($0) }
+        let sheet: OpaquePointer = pointers.withUnsafeBufferPointer {
+            calc_sheet_create($0.baseAddress, $0.count, degrees)
+        }
+        pointer = sheet
+        lines = texts.indices.map { Sheet.info(calc_sheet_line(sheet, $0)) }
+    }
+
+    deinit { calc_sheet_destroy(pointer) }
+
+    /// The curve of a line at one x; NaN where it has no value.
+    func value(_ line: Int, at x: Double) -> Double { calc_sheet_value(pointer, line, x) }
+
+    /// The curve of a line from `from` to `to` as points to connect; a y that is not finite ends a
+    /// piece (calc_sheet_curve).
+    func curve(_ line: Int, from: Double, to: Double, count: Int, smallestJump: Double)
+        -> [CalcPoint]
+    {
+        var count_out = 0
+        guard
+            let points = calc_sheet_curve(
+                pointer, line, from, to, count, smallestJump, &count_out)
+        else { return [] }
+        return Array(UnsafeBufferPointer(start: points, count: count_out))
+    }
+
+    /// The y to show for x from `from` to `to`; nil if the curve has no values there.
+    func goodRange(_ line: Int, from: Double, to: Double) -> ClosedRange<Double>? {
+        var low = 0.0
+        var high = 0.0
+        guard calc_sheet_good_range(pointer, line, from, to, &low, &high), low <= high else {
+            return nil
+        }
+        return low...high
+    }
+
+    private static func info(_ line: CalcLine) -> LineInfo {
+        var info = LineInfo()
+        info.kind = kind(line.kind)
+        info.name = String(cString: line.name)
+        info.message = String(cString: line.message)
+        info.missing = (0..<line.missing_count).map { String(cString: line.missing[$0]!) }
+        info.formula = line.formula.map { formula($0) }
+        info.result = line.result.map { formula($0) }
+        info.resultText = String(cString: line.result_text)
+        info.value = line.value
+        info.hasCurve = line.has_curve
+        info.adjustable = line.adjustable
+        return info
+    }
+
+    private static func kind(_ kind: CalcLineKind) -> LineKind {
+        switch kind {
+        case CalcLineUnfinished: return .unfinished
+        case CalcLineWrong: return .wrong
+        case CalcLineNumber: return .number
+        case CalcLineVariable: return .variable
+        case CalcLineFunction: return .function
+        case CalcLineCurve: return .curve
+        default: return .empty
+        }
+    }
+
+    private static func formula(_ pointer: UnsafePointer<CalcFormula>) -> Formula {
+        let formula = pointer.pointee
+        let parts = (0..<formula.part_count).map { Sheet.formula(formula.parts + $0) }
+        return Formula(kind: kind(formula.kind), text: String(cString: formula.text), parts: parts)
+    }
+
+    private static func kind(_ kind: CalcFormulaKind) -> Formula.Kind {
+        switch kind {
+        case CalcFormulaNumber: return .number
+        case CalcFormulaName: return .name
+        case CalcFormulaFunction: return .function
+        case CalcFormulaOperator: return .operatorSign
+        case CalcFormulaSpace: return .space
+        case CalcFormulaFraction: return .fraction
+        case CalcFormulaPower: return .power
+        case CalcFormulaSubscript: return .subscripted
+        case CalcFormulaRoot: return .root
+        case CalcFormulaParentheses: return .parentheses
+        case CalcFormulaAbsolute: return .absolute
+        default: return .row
+        }
+    }
+}
