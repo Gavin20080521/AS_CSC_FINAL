@@ -1,8 +1,8 @@
 // The graph on the right of the window: grid, axes, the curves of the sheet, their names, their
 // zeros, maxima, minima and crossings, the solutions of equations as dashed vertical lines, the
-// value and slope under the pointer, and the zoom buttons.
+// shaded areas of integrals, the value and slope under the pointer, and the zoom buttons.
 // Dragging and two fingers move it; pinching and the mouse wheel zoom at the pointer. Dragging on a
-// curve moves a point along it.
+// curve moves a point along it; dragging an edge of a shaded area moves that end of the integral.
 import AppKit
 import SwiftUI
 
@@ -55,6 +55,9 @@ struct GraphPainter {
     func paint(_ g: GraphicsContext) {
         GraphPainter.paintCount += 1
         grid(g)
+        for shade in model.shades.shades(of: model, plane: plane, size: size) {
+            GraphPainter.fill(shade, chosen: shade.id == model.selectedID, g, theme)
+        }
         for line in SolutionLine.lines(of: model, plane: plane, size: size) {
             GraphPainter.stroke(
                 line, plane: plane, size: size, wide: line.id == model.selectedID, g, theme)
@@ -112,6 +115,38 @@ struct GraphPainter {
                 ellipseIn: CGRect(
                     x: q.x - radius, y: q.y - radius, width: 2 * radius, height: 2 * radius)),
             with: .color(mark.color.map { theme.curve($0) } ?? theme.ink))
+    }
+
+    /// The area of an integral, in the color of its line: lighter than the curves, so that the
+    /// grid shows through it. The curve that is integrated goes along its top, and its ends are
+    /// lines; an end that can be dragged has a handle (`Shade.Edge.handle`).
+    static func fill(_ shade: Shade, chosen: Bool, _ g: GraphicsContext, _ theme: Theme) {
+        let color = theme.curve(shade.color)
+        g.fill(shade.path, with: .color(color.opacity(theme.dark ? 0.3 : 0.22)))
+        for top in shade.tops {
+            var path = Path()
+            path.addLines(top)
+            g.stroke(
+                path, with: .color(color),
+                style: StrokeStyle(lineWidth: chosen ? 3 : 2, lineCap: .round, lineJoin: .round))
+        }
+        for edge in shade.edges {
+            stroke(edge, color: color, wide: false, g, theme)
+        }
+    }
+
+    static func stroke(
+        _ edge: Shade.Edge, color: Color, wide: Bool, _ g: GraphicsContext, _ theme: Theme
+    ) {
+        let reach = edge.draggable ? edge.reach : edge.top...edge.bottom
+        var line = Path()
+        line.move(to: CGPoint(x: edge.x, y: reach.lowerBound))
+        line.addLine(to: CGPoint(x: edge.x, y: reach.upperBound))
+        g.stroke(line, with: .color(color), lineWidth: wide ? 3 : 1.5)
+        guard edge.draggable else { return }
+        let handle = Path(roundedRect: edge.handle, cornerRadius: 3.5)
+        g.fill(handle, with: .color(color))
+        g.stroke(handle, with: .color(theme.paper), lineWidth: 1.5)
     }
 
     /// A dashed vertical line at a solution, in the color of its equation. The dashes move with
@@ -373,6 +408,16 @@ struct HoverLayer: View {
         Canvas { g, size in
             guard let location = hover.location else { return }
             let plane = viewport.plane
+            // While an end of an integral is dragged, its card follows the pointer.
+            if let id = hover.edge {
+                if let shade = model.shades.shades(of: model, plane: plane, size: size).first(
+                    where: { $0.id == id })
+                {
+                    highlight(shade, g)
+                    Card.draw(card(of: shade), near: location, g, size: size, theme: theme)
+                }
+                return
+            }
             // A marked point under the pointer says what it is.
             if hover.traced == nil,
                 let mark = model.points.mark(
@@ -385,18 +430,35 @@ struct HoverLayer: View {
                 }
                 return
             }
+            // An end that can be dragged says where it is.
+            if hover.traced == nil,
+                let (shade, edge) = model.shades.edge(
+                    near: location, of: model, plane: plane, size: size, within: 6)
+            {
+                GraphPainter.stroke(edge, color: theme.curve(shade.color), wide: true, g, theme)
+                let line = model.lines[safe: shade.line]
+                let label = Shade.label(
+                    of: edge, exact: !(line?.decimal ?? true),
+                    variable: line?.integral?.variable ?? "x")
+                Card.draw(
+                    [
+                        Text(label).font(.system(size: 13, weight: .semibold)),
+                        Text("Drag to move this end").font(.system(size: 12)),
+                    ], near: CGPoint(x: edge.x, y: location.y), g, size: size, theme: theme)
+                return
+            }
             let info = HoverInfo.find(
                 model, plane: plane, size: size, at: location, traced: hover.traced)
+            let curve = info.map {  // how far the curve under the pointer is
+                let q = plane.point($0.x, $0.y, in: size)
+                return hypot(q.x - location.x, q.y - location.y)
+            }
             // A solution line under the pointer says where it is, unless a curve is nearer.
             if hover.traced == nil,
                 let line = SolutionLine.nearest(
                     to: location, of: model, plane: plane, size: size, within: 6)
             {
                 let h = plane.point(line.x, 0, in: size).x
-                let curve = info.map {
-                    let q = plane.point($0.x, $0.y, in: size)
-                    return hypot(q.x - location.x, q.y - location.y)
-                }
                 if abs(h - location.x) <= curve ?? .infinity {
                     GraphPainter.stroke(line, plane: plane, size: size, wide: true, g, theme)
                     let q = CGPoint(x: h, y: location.y)
@@ -411,6 +473,15 @@ struct HoverLayer: View {
                         size: size, theme: theme)
                     return
                 }
+            }
+            // Inside a shaded area, its integral, unless the pointer is on a curve: a curve says
+            // what it is up to 24 points away, but a thin area must show its integral too.
+            if hover.traced == nil, (curve ?? .infinity) > 8,
+                let shade = model.shades.shade(at: location, of: model, plane: plane, size: size)
+            {
+                highlight(shade, g)
+                Card.draw(card(of: shade), near: location, g, size: size, theme: theme)
+                return
             }
             guard let info else { return }
             let q = plane.point(info.x, info.y, in: size)
@@ -443,6 +514,16 @@ struct HoverLayer: View {
         }
         .allowsHitTesting(false)
     }
+
+    private func highlight(_ shade: Shade, _ g: GraphicsContext) {
+        g.fill(shade.path, with: .color(theme.curve(shade.color).opacity(0.14)))
+    }
+
+    private func card(of shade: Shade) -> [Text] {
+        Shade.card(of: shade, in: model).enumerated().map { k, line in
+            Text(line).font(.system(size: k == 0 ? 13 : 12, weight: k == 0 ? .semibold : .regular))
+        }
+    }
 }
 
 /// The mouse and the trackpad on the graph.
@@ -452,6 +533,8 @@ final class GraphEventView: NSView {
     private var pressed: CGPoint?
     private var dragged = false
     private var tracing: Int?  // the line of the curve that was pressed: dragging follows it
+    private var edge: Int?  // the line of the integral whose end was pressed: dragging moves it
+    private var overEdge = false  // the pointer shows that an end can be dragged
 
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
@@ -479,6 +562,17 @@ final class GraphEventView: NSView {
         pressed = p
         dragged = false
         tracing = nil
+        edge = nil
+        // An end of an integral is dragged if the pointer moves; a click there is a click.
+        if let model,
+            let (shade, found) = model.shades.edge(
+                near: p, of: model, plane: model.viewport.plane, size: bounds.size, within: 6)
+        {
+            edge = shade.id
+            model.edgeDragStarted(
+                shade.id, end: found.end, plane: model.viewport.plane, size: bounds.size)
+            return
+        }
         if let model {
             let curves = model.curves.curves(
                 of: model, plane: model.viewport.plane, size: bounds.size)
@@ -488,6 +582,18 @@ final class GraphEventView: NSView {
 
     override func mouseDragged(with event: NSEvent) {
         let p = location(of: event)
+        if let edge, let model {
+            if !dragged {
+                guard let pressed, hypot(p.x - pressed.x, p.y - pressed.y) >= 3 else { return }
+                dragged = true
+                window?.makeFirstResponder(nil)
+                hover?.edge = edge
+            }
+            hover?.location = p
+            let plane = model.viewport.plane
+            model.dragEdge(to: plane.x(at: p.x, in: bounds.size), scale: plane.scaleX)
+            return
+        }
         if !dragged, let pressed, hypot(p.x - pressed.x, p.y - pressed.y) >= 3 {
             dragged = true
             if let tracing {
@@ -509,8 +615,18 @@ final class GraphEventView: NSView {
             pressed = nil
             dragged = false
             tracing = nil
+            edge = nil
         }
         guard let model else { return }
+        if let edge {
+            hover?.edge = nil
+            model.edgeDragEnded()
+            if dragged {
+                model.select(edge)
+                showCursor(at: location(of: event))
+                return
+            }
+        }
         if dragged {
             if let tracing {
                 hover?.traced = nil
@@ -530,6 +646,11 @@ final class GraphEventView: NSView {
         {
             model.points.togglePin(mark)
             model.select(mark.id)
+            return
+        }
+        // A click on an end of an integral chooses its line.
+        if let edge {
+            model.select(edge)
             return
         }
         // A click on a curve chooses its line, and so does a click on the line of a solution.
@@ -559,8 +680,34 @@ final class GraphEventView: NSView {
         zoom(by: 1 + event.magnification, at: location(of: event))
     }
 
-    override func mouseMoved(with event: NSEvent) { hover?.location = location(of: event) }
-    override func mouseExited(with event: NSEvent) { hover?.location = nil }
+    override func mouseMoved(with event: NSEvent) {
+        let p = location(of: event)
+        hover?.location = p
+        showCursor(at: p)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        hover?.location = nil
+        if overEdge {
+            overEdge = false
+            NSCursor.arrow.set()
+        }
+    }
+
+    /// ↔ over an end of an integral that can be dragged, the arrow elsewhere.
+    private func showCursor(at p: CGPoint) {
+        guard let model else { return }
+        let over =
+            model.shades.edge(
+                near: p, of: model, plane: model.viewport.plane, size: bounds.size, within: 6)
+            != nil
+        if over {
+            NSCursor.resizeLeftRight.set()
+        } else if overEdge {
+            NSCursor.arrow.set()
+        }
+        overEdge = over
+    }
 }
 
 struct GraphEvents: NSViewRepresentable {

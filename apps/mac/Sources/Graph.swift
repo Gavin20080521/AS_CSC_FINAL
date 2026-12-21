@@ -3,6 +3,7 @@
 import CalcSheetC
 import CoreGraphics
 import Foundation
+import SwiftUI  // Path
 
 /// The part of the plane that the graph shows: the point in its middle, and how many points on the
 /// screen one unit takes, for x and for y separately.
@@ -100,6 +101,8 @@ final class Hover: ObservableObject {
     @Published var location: CGPoint?
     /// The line whose curve the pointer is dragging a point along, while it does.
     @Published var traced: Int?
+    /// The line of the integral whose end the pointer is dragging, while it does (step 20).
+    @Published var edge: Int?
 }
 
 /// The curves on the screen, in points. The graph and the value under the pointer both need them,
@@ -185,6 +188,209 @@ final class CurveCache {
         guard length > 0 else { return a }
         let t = min(max(((p.x - a.x) * dx + (p.y - a.y) * dy) / length, 0), 1)
         return CGPoint(x: a.x + t * dx, y: a.y + t * dy)
+    }
+}
+
+/// One of the two ends of an integral.
+enum IntegralEnd: Equatable {
+    case from, to
+}
+
+/// The shaded area of a line that is just an integral (step 20): between the curve of what it
+/// integrates and the x axis, or between two curves for ∫(f(x) - g(x), …), from one end to the
+/// other. In points on the screen.
+struct Shade {
+    struct Edge {
+        var end: IntegralEnd
+        var value: Double  // the x of the end
+        var x: CGFloat
+        var top: CGFloat  // the edge goes down from top to bottom
+        var bottom: CGFloat
+        var draggable: Bool
+        // What the pointer takes to drag the end. On a tall edge, in its middle; on a short one,
+        // as at a zero, it hangs from the edge into the area, so that the point that the graph
+        // marks there does not hide it.
+        var handle = CGRect.zero
+
+        /// The edge and its handle: the line from the one to the other is drawn.
+        var reach: ClosedRange<CGFloat> { min(top, handle.minY)...max(bottom, handle.maxY) }
+    }
+
+    var id: Int  // of the line of the integral
+    var line: Int  // where it is in the sheet
+    var color: Int
+    var outlines: [[CGPoint]]  // closed, one for each piece where the curves have values
+    var tops: [[CGPoint]]  // the curve that is integrated, which may be on the sheet nowhere else
+    var edges: [Edge]  // the ends that the graph shows
+
+    var path: Path {
+        var path = Path()
+        for outline in outlines where outline.count > 2 {
+            path.addLines(outline)
+            path.closeSubpath()
+        }
+        return path
+    }
+
+    /// What the card of a shaded area says: "∫ = 1/3 ≈ 0.3333333333", or "A = 2" for
+    /// A = ∫(…); and the area when a part of it is below the x axis, where the integral counts it
+    /// negative: "Area = 4".
+    @MainActor static func card(of shade: Shade, in model: SheetModel) -> [String] {
+        guard let line = model.lines[safe: shade.line], let integral = line.integral else {
+            return []
+        }
+        let name = line.kind == .variable && !line.name.isEmpty ? line.name : "∫"
+        var card = ["\(name) = \(line.resultText)"]
+        if integral.below && !integral.areaText.isEmpty {
+            card.append("Area = \(integral.areaText)")
+        }
+        return card
+    }
+
+    /// An end as the card at its edge says it: "x = √3 ≈ 1.732051", "x = 1.25".
+    static func label(of edge: Edge, exact: Bool, variable: String) -> String {
+        let decimal = NumberText.short(edge.value, digits: 7)
+        if exact, let form = Sheet.exactLabel(edge.value), form != decimal {
+            return "\(variable) = \(form) ≈ \(decimal)"
+        }
+        return "\(variable) = \(decimal)"
+    }
+}
+
+/// The shaded integrals for each sheet, plane and size, as CurveCache keeps the curves.
+@MainActor
+final class ShadeCache {
+    private var key: (version: Int, plane: Plane, size: CGSize)?
+    private var cached: [Shade] = []
+    /// How often the shades were worked out: the self-test checks that a move of the pointer does
+    /// not do it again.
+    private(set) var builds = 0
+
+    func shades(of model: SheetModel, plane: Plane, size: CGSize) -> [Shade] {
+        if let key, key.version == model.version, key.plane == plane, key.size == size {
+            return cached
+        }
+        builds += 1
+        let count = min(model.entries.count, model.lines.count)
+        cached = (0..<count).compactMap {
+            ShadeCache.shade(of: $0, model, plane: plane, size: size)
+        }
+        key = (model.version, plane, size)
+        return cached
+    }
+
+    private static func shade(of i: Int, _ model: SheetModel, plane: Plane, size: CGSize)
+        -> Shade?
+    {
+        guard let integral = model.lines[i].integral, let color = model.entries[i].color else {
+            return nil
+        }
+        let left = min(integral.from, integral.to)
+        let right = max(integral.from, integral.to)
+        let xs = plane.xRange(in: size)
+        let low = max(left, xs.lowerBound)
+        let high = min(right, xs.upperBound)
+        guard low < high else { return nil }
+        // The curves at one x: what is integrated and 0, or the two curves.
+        let sheet = model.sheet
+        func ends(at x: Double) -> (Double, Double) {
+            if let first = integral.first, let second = integral.second {
+                return (sheet.value(first, at: x), sheet.value(second, at: x))
+            }
+            return (sheet.integrandValue(i, at: x), 0)
+        }
+        // One x for each point across, and the ends themselves. Far outside the view, y is
+        // clamped: Core Graphics draws badly with huge numbers.
+        let count = max(2, Int(((high - low) * plane.scaleX).rounded()) + 1)
+        let top = -10 * size.height
+        let bottom = 11 * size.height
+        var outlines: [[CGPoint]] = []
+        var tops: [[CGPoint]] = []
+        var upper: [CGPoint] = []
+        var lower: [CGPoint] = []
+        func close() {
+            if upper.count > 1 {
+                outlines.append(upper + lower.reversed())
+                tops.append(upper)
+            }
+            upper = []
+            lower = []
+        }
+        for k in 0..<count {
+            let x = k == count - 1 ? high : low + (high - low) * Double(k) / Double(count - 1)
+            let (a, b) = ends(at: x)
+            guard a.isFinite && b.isFinite else {
+                close()
+                continue
+            }
+            var p = plane.point(x, a, in: size)
+            var q = plane.point(x, b, in: size)
+            p.y = min(max(p.y, top), bottom)
+            q.y = min(max(q.y, top), bottom)
+            upper.append(p)
+            lower.append(q)
+        }
+        close()
+        // The edges at the ends that the graph shows, as high as the area there.
+        var edges: [Shade.Edge] = []
+        let axis = min(max(plane.point(0, 0, in: size).y, 0), size.height)
+        for (end, value) in [(IntegralEnd.from, integral.from), (.to, integral.to)] {
+            guard xs.contains(value) else { continue }
+            let h = plane.point(value, 0, in: size).x
+            let piece = outlines.indices.first { j in
+                let edgeX = value == left ? tops[j].first!.x : tops[j].last!.x
+                return abs(edgeX - h) < 2
+            }
+            var span = (axis, axis)
+            var inside = axis + 1  // the middle of the area a few points inside the end
+            if let j = piece {
+                let n = tops[j].count
+                let at = value == left ? 0 : n - 1
+                let near = value == left ? min(3, n - 1) : max(n - 4, 0)
+                let m = outlines[j].count
+                span = (tops[j][at].y, outlines[j][m - 1 - at].y)
+                inside = (tops[j][near].y + outlines[j][m - 1 - near].y) / 2
+            }
+            // Only what the graph shows, so that the handle is on the screen.
+            let shown = { (y: CGFloat) in min(max(y, 0), size.height) }
+            var edge = Shade.Edge(
+                end: end, value: value, x: h, top: shown(min(span.0, span.1)),
+                bottom: shown(max(span.0, span.1)),
+                draggable: end == .from ? integral.fromDraggable : integral.toDraggable)
+            var middle = (edge.top + edge.bottom) / 2
+            if edge.bottom - edge.top < 44 {
+                middle = inside < middle ? edge.top - 20 : edge.bottom + 20
+            }
+            middle = min(max(middle, 12), size.height - 12)
+            edge.handle = CGRect(x: h - 3.5, y: middle - 11, width: 7, height: 22)
+            edges.append(edge)
+        }
+        let between = integral.first != nil
+        return Shade(
+            id: model.entries[i].id, line: i, color: color, outlines: outlines,
+            tops: between ? [] : tops, edges: edges)
+    }
+
+    /// The shade whose area holds `p`: the one drawn last, if several do.
+    func shade(at p: CGPoint, of model: SheetModel, plane: Plane, size: CGSize) -> Shade? {
+        shades(of: model, plane: plane, size: size).last { $0.path.contains(p) }
+    }
+
+    /// The edge that can be dragged nearest to `p`, if one is at most `within` points beside it and
+    /// not far above or below it.
+    func edge(near p: CGPoint, of model: SheetModel, plane: Plane, size: CGSize, within: CGFloat)
+        -> (shade: Shade, edge: Shade.Edge)?
+    {
+        var best: (shade: Shade, edge: Shade.Edge, distance: CGFloat)?
+        for shade in shades(of: model, plane: plane, size: size) {
+            for edge in shade.edges where edge.draggable {
+                let reach = edge.reach
+                guard p.y >= reach.lowerBound - 6 && p.y <= reach.upperBound + 6 else { continue }
+                let distance = abs(p.x - edge.x)
+                if distance <= (best?.distance ?? within) { best = (shade, edge, distance) }
+            }
+        }
+        return best.map { ($0.shade, $0.edge) }
     }
 }
 

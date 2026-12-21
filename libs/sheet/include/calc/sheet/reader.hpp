@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <expected>
 #include <optional>
 #include <set>
@@ -43,6 +44,7 @@ enum class TokenKind {
     LessEqual,     // <= ≤
     Greater,       // >
     GreaterEqual,  // >= ≥
+    Integral,      // ∫ (step 20); the word int is one too
     End
 };
 
@@ -52,6 +54,10 @@ struct Token {
     // write the same character are one here: （ is (, ２ is 2.
     std::string text{};
     double value = 0;  // Number
+    // Where it is in the line, in bytes: from `from` up to `to`. The app changes the ends of an
+    // integral there when they are dragged on the graph.
+    std::size_t from = 0;
+    std::size_t to = 0;
 };
 
 struct Tokens {

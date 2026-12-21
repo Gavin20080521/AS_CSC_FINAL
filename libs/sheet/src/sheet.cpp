@@ -15,6 +15,7 @@
 #include "calc/sheet/derivative.hpp"
 #include "calc/sheet/equation.hpp"
 #include "calc/sheet/exact.hpp"
+#include "calc/sheet/integral.hpp"
 #include "calc/sheet/reader.hpp"
 
 namespace calc::sheet {
@@ -95,6 +96,7 @@ class Calculation {
     Calculation(const std::vector<std::string>& texts, expr::AngleMode angle_mode)
         : angle_mode_(angle_mode),
           curves_(texts.size()),
+          integrands_(texts.size()),
           work_(texts.size()),
           ans_line_(texts.size(), 0) {
         for (const std::string& text : texts) lines_.push_back({.text = text});
@@ -108,6 +110,7 @@ class Calculation {
 
     std::vector<Line> take_lines() { return std::move(lines_); }
     std::vector<Prepared> take_curves() { return std::move(curves_); }
+    std::vector<Prepared> take_integrands() { return std::move(integrands_); }
 
   private:
     enum class State { New, Active, Done };
@@ -158,7 +161,10 @@ class Calculation {
         if (!define(i, left)) {
             if (line.kind == LineKind::Wrong) return;
             if (left.empty()) return wrong(i, "Something is missing before =");
-            if (std::ranges::contains(left, TokenKind::Comma, &Token::kind)) {
+            // f(x, y) = …, but not an equation such as ∫(a x, 0, 1) = 2 or max(x, 1) = 2.
+            if (left.size() > 2 && left[0].kind == TokenKind::Word && left[0].text != "int" &&
+                left[1].kind == TokenKind::Open && !find_known_name(left[0].text) &&
+                std::ranges::contains(left, TokenKind::Comma, &Token::kind)) {
                 return wrong(i, "A function can only have one value yet, as in f(x) = x^2");
             }
             // Many people end a calculation with =, as in 2+3=.
@@ -241,10 +247,15 @@ class Calculation {
         const auto expression = read_expression(work.tokens, names_, work.parameter);
         if (!expression) return set_problem(i, expression.error());
         work.expression = *expression;
-        if (line.kind == LineKind::Number && uses_of(**expression).parameter) {
-            line.kind = LineKind::Curve;
-        }
+        const Uses uses = uses_of(**expression);
+        if (line.kind == LineKind::Number && uses.parameter) line.kind = LineKind::Curve;
         line.formula = formula_of_line(i);
+        if (uses.integral && line.has_curve()) {
+            work.expression.reset();  // nothing to calculate
+            return wrong(i, line.kind == LineKind::Function
+                                ? "An integral cannot be used in a function yet"
+                                : "An integral cannot be used in a curve yet");
+        }
     }
 
     // Whether a line that starts with this goes on from the result above. Not so with -: -2 is a
@@ -458,6 +469,18 @@ class Calculation {
         if (prepared.steps > kMaxSteps || prepared.depth > kMaxDepth) {
             return wrong(i, "This takes too long to calculate");
         }
+        if (expression.kind == Kind::Integral) {
+            integrands_[i] = measure(prepared.expression->parts[0]);
+            line.integral = LineIntegral{.variable = expression.name};
+        }
+        const auto computed = with_integrals(prepared.expression, line.integral);
+        if (!computed) {
+            line.integral.reset();
+            integrands_[i] = {};
+            return wrong(i, computed.error());
+        }
+        prepared = measure(*computed);
+        if (line.integral) describe_integral(i);
         if (line.has_curve()) {
             if (line.kind == LineKind::Function) values_.functions[line.name] = prepared;
             curves_[i] = std::move(prepared);
@@ -477,6 +500,116 @@ class Calculation {
         line.result = std::move(shown.formula);
         line.result_text = std::move(shown.text);
         line.copies = std::move(shown.copies);
+    }
+
+    // ---- Integrals (step 20) ----
+
+    // The expression, with the value of each integral in its place (integral.hpp). If the
+    // expression is one, `top` gets its ends and its area.
+    std::expected<ExpressionPtr, std::string> with_integrals(
+        const ExpressionPtr& e, std::optional<LineIntegral>& top) const {
+        if (e->kind == Kind::Integral) {
+            const auto from = evaluate(measure(e->parts[1]), angle_mode_);
+            if (!from) return std::unexpected(from.error());
+            const auto to = evaluate(measure(e->parts[2]), angle_mode_);
+            if (!to) return std::unexpected(to.error());
+            const Prepared integrand = measure(e->parts[0]);
+            // A long expression takes longer for each value: about 0.1 s at most in all.
+            const std::size_t most_values =
+                std::clamp<std::size_t>(20'000'000 / integrand.steps, 20'000, kMostIntegrandValues);
+            const auto value = integrate(integrand, angle_mode_, *from, *to, e->name, most_values);
+            if (!value) return std::unexpected(value.error());
+            if (top) {
+                top->from = *from;
+                top->to = *to;
+                top->area = value->area;
+                top->below = value->below;
+            }
+            return std::make_shared<const Expression>(Expression{.value = value->value});
+        }
+        Expression copy = *e;
+        bool changed = false;
+        std::optional<LineIntegral> none;
+        for (ExpressionPtr& part : copy.parts) {
+            const auto computed = with_integrals(part, none);
+            if (!computed) return computed;
+            changed = changed || *computed != part;
+            part = *computed;
+        }
+        return changed ? std::make_shared<const Expression>(std::move(copy)) : e;
+    }
+
+    // What the graph needs for the integral of line `i`, which is just an integral, and whose
+    // ends and area are known.
+    void describe_integral(std::size_t i) {
+        Line& line = lines_[i];
+        LineIntegral& integral = *line.integral;
+        const Work& work = work_[i];
+        const Expression& expression = *work.expression;
+        if (!std::isnan(integral.area)) {
+            integral.area_text = shown_value(integral.area, line.decimal).text;
+        }
+        // f(x) - g(x), for functions f and g of the sheet
+        const Expression& integrand = *expression.parts[0];
+        const auto function_line = [this](const Expression& e) -> std::optional<std::size_t> {
+            if (e.kind != Kind::Call || e.parts[0]->kind != Kind::Parameter) return std::nullopt;
+            const auto found = defined_in_.find(e.name);
+            if (found == defined_in_.end() || !curves_[found->second].expression) {
+                return std::nullopt;
+            }
+            return found->second;
+        };
+        if (integrand.kind == Kind::Subtract) {
+            const auto first = function_line(*integrand.parts[0]);
+            const auto second = function_line(*integrand.parts[1]);
+            if (first && second && *first != *second) {
+                integral.first = first;
+                integral.second = second;
+            }
+        }
+        // Where the ends are in the text: the last two parts between the commas of ∫( … ).
+        const std::vector<Token>& tokens = work.tokens;
+        const bool starts = tokens.size() > 2 &&
+                            (tokens[0].kind == TokenKind::Integral ||
+                             (tokens[0].kind == TokenKind::Word && tokens[0].text == "int")) &&
+                            tokens[1].kind == TokenKind::Open;
+        if (!starts) return;
+        std::vector<std::pair<std::size_t, std::size_t>> parts;  // tokens from, up to
+        int depth = 0;
+        std::size_t start = 2;
+        for (std::size_t k = 1; k < tokens.size(); ++k) {
+            const TokenKind kind = tokens[k].kind;
+            if (kind == TokenKind::Open) ++depth;
+            if (kind == TokenKind::Close) --depth;
+            if (kind == TokenKind::End || depth == 0) {
+                parts.emplace_back(start, k);
+                break;
+            }
+            if (kind == TokenKind::Comma && depth == 1) {
+                parts.emplace_back(start, k);
+                start = k + 1;
+            }
+        }
+        if (parts.size() < 3) return;
+        const auto place = [&](std::pair<std::size_t, std::size_t> part, const Expression& end,
+                               std::size_t& from, std::size_t& to, bool& draggable) {
+            if (part.first >= part.second) return;
+            from = tokens[part.first].from;
+            to = tokens[part.second - 1].to;
+            const Uses uses = uses_of(end);
+            draggable = uses.variables.empty() && uses.functions.empty() && !uses.ans;
+        };
+        place(parts[parts.size() - 2], *expression.parts[1], integral.from_start, integral.from_end,
+              integral.from_draggable);
+        place(parts.back(), *expression.parts[2], integral.to_start, integral.to_end,
+              integral.to_draggable);
+    }
+
+    // Whether `name` is used in an integral in the expression: a in ∫(a x, 0, 1).
+    static bool inside_integral(const Expression& e, std::string_view name) {
+        if (e.kind == Kind::Integral) return std::ranges::contains(uses_of(e).variables, name);
+        return std::ranges::any_of(
+            e.parts, [name](const ExpressionPtr& part) { return inside_integral(*part, name); });
     }
 
     // Whether line `i` has a number with a decimal point, or uses a line that has one. The lines
@@ -557,7 +690,15 @@ class Calculation {
                 }
             }
             if (undefined.size() == 1) {
-                work.parameter = undefined.front();
+                const std::string& unknown = undefined.front();
+                if (inside_integral(*work.expression, unknown) ||
+                    inside_integral(*work.right, unknown)) {
+                    work.expression.reset();  // nothing to calculate
+                    return wrong(i, std::format("{} is inside an integral, so this equation "
+                                                "cannot be solved yet",
+                                                unknown));
+                }
+                work.parameter = unknown;
                 line.unknown = work.parameter;
                 if (!read_sides(i)) return;
             }
@@ -572,13 +713,11 @@ class Calculation {
     bool read_sides(std::size_t i) {
         Work& work = work_[i];
         const auto left = read_expression(work.tokens, names_, work.parameter);
-        if (!left) {
-            set_problem(i, left.error());
-            return false;
-        }
         const auto right = read_expression(work.right_tokens, names_, work.parameter);
-        if (!right) {
-            set_problem(i, right.error());
+        if (!left || !right) {
+            set_problem(i, !left ? left.error() : right.error());
+            work.expression.reset();  // nothing to calculate, even if a first reading had
+            work.right.reset();
             return false;
         }
         work.expression = *left;
@@ -670,11 +809,17 @@ class Calculation {
         Line& line = lines_[i];
         const Work& work = work_[i];
         line.decimal = uses_decimal(i);
-        const Prepared left = prepare(*work.expression, values_);
-        const Prepared right = prepare(*work.right, values_);
+        Prepared left = prepare(*work.expression, values_);
+        Prepared right = prepare(*work.right, values_);
         if (left.steps + right.steps >= kMaxSteps ||
             std::max(left.depth, right.depth) >= kMaxDepth) {
             return wrong(i, "This takes too long to calculate");
+        }
+        std::optional<LineIntegral> none;
+        for (Prepared* side : {&left, &right}) {
+            const auto computed = with_integrals(side->expression, none);
+            if (!computed) return wrong(i, computed.error());
+            *side = measure(*computed);
         }
         if (line.unknown.empty()) {
             auto checked = check(left, right, angle_mode_);
@@ -685,7 +830,10 @@ class Calculation {
         for (const bool start : {true, false}) {
             const std::optional<End>& end = start ? work.from : work.to;
             if (!end) continue;
-            const auto value = evaluate(prepare(*end->expression, values_), angle_mode_);
+            const auto computed =
+                with_integrals(prepare(*end->expression, values_).expression, none);
+            if (!computed) return wrong(i, computed.error());
+            const auto value = evaluate(measure(*computed), angle_mode_);
             if (!value) return wrong(i, value.error());
             (start ? range.from : range.to) = *value;
             (start ? range.from_included : range.to_included) = end->included;
@@ -752,6 +900,7 @@ class Calculation {
     expr::AngleMode angle_mode_;
     std::vector<Line> lines_;
     std::vector<Prepared> curves_;
+    std::vector<Prepared> integrands_;
     std::vector<Work> work_;
     Names names_;
     std::map<std::string, std::size_t, std::less<>> defined_in_;  // the line of each name
@@ -768,6 +917,7 @@ Sheet::Sheet(const std::vector<std::string>& texts, expr::AngleMode angle_mode)
     Calculation calculation(texts, angle_mode);
     lines_ = calculation.take_lines();
     curves_ = calculation.take_curves();
+    integrands_ = calculation.take_integrands();
 }
 
 double Sheet::value_at(std::size_t i, double x) const {
@@ -783,11 +933,11 @@ std::vector<Point> Sheet::curve(std::size_t i, double from, double to, std::size
 }
 
 const Prepared* Sheet::slope_of(std::size_t i) const {
-    if (!lines_[i].has_curve()) return nullptr;
+    if (!lines_[i].has_curve() && !lines_[i].integral) return nullptr;
     if (slopes_.size() != lines_.size()) slopes_.resize(lines_.size());
     std::optional<Prepared>& slope = slopes_[i];
     if (!slope) {
-        const std::optional<ExpressionPtr> found = derivative(curves_[i].expression, angle_mode_);
+        const std::optional<ExpressionPtr> found = derivative(drawn(i).expression, angle_mode_);
         const Prepared prepared = found ? measure(*found) : Prepared{};
         const bool usable = found && prepared.steps <= kMaxSteps && prepared.depth <= kMaxDepth;
         slope = usable ? prepared : Prepared{};
@@ -807,8 +957,8 @@ std::vector<SpecialPoint> Sheet::points(std::span<const std::size_t> lines,
                                         const Search& search) const {
     std::vector<SpecialPoint> found;
     for (const std::size_t i : lines) {
-        if (!lines_[i].has_curve()) continue;
-        for (SpecialPoint point : special_points(curves_[i], slope_of(i), angle_mode_, search)) {
+        if (!lines_[i].has_curve() && !lines_[i].integral) continue;
+        for (SpecialPoint point : special_points(drawn(i), slope_of(i), angle_mode_, search)) {
             point.line = i;
             found.push_back(point);
         }
@@ -835,6 +985,22 @@ std::vector<SpecialPoint> Sheet::points(std::span<const std::size_t> lines,
 std::optional<Range> Sheet::good_range(std::size_t i, double from, double to) const {
     if (!lines_[i].has_curve()) return std::nullopt;
     return sheet::good_range(curves_[i], angle_mode_, from, to);
+}
+
+const Prepared& Sheet::drawn(std::size_t i) const {
+    return lines_[i].has_curve() ? curves_[i] : integrands_[i];
+}
+
+double Sheet::integrand_at(std::size_t i, double x) const {
+    constexpr double kNoValue = std::numeric_limits<double>::quiet_NaN();
+    if (!lines_[i].integral) return kNoValue;
+    return evaluate(integrands_[i], angle_mode_, x).value_or(kNoValue);
+}
+
+std::vector<Point> Sheet::integrand_curve(std::size_t i, double from, double to, std::size_t count,
+                                          double smallest_jump) const {
+    if (!lines_[i].integral) return {};
+    return trace(integrands_[i], angle_mode_, from, to, count, smallest_jump);
 }
 
 }  // namespace calc::sheet

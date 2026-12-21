@@ -143,6 +143,41 @@ enum FormulaLayout {
                 }
                 inside.draw(cg, CGPoint(x: p.x + size * 0.2, y: p.y))
             }
+        case .integral where parts.count == 4:
+            // ∫ with its ends at the right of its top and bottom, what it integrates, then dx. The
+            // sign is as tall as what it integrates, and its middle is on the axis, as the line
+            // of a fraction is. The ∫ of STIX Two Math reaches 0.477 of its size above and below
+            // its middle, which is 0.25 of its size above its baseline.
+            let small = max(9, size * 0.62)
+            let lower = child(parts[0], small)
+            let upper = child(parts[1], small)
+            let inside = child(parts[2], size)
+            let d = join([
+                text("d", font: upright(size), color: color, pad: size * 0.03),
+                child(parts[3], size),
+            ])
+            let reach = max(inside.ascent - axis, inside.descent + axis)
+            let big = max(size * 1.8, reach * 2.3)
+            let sign = text("∫", font: math(big), color: color)
+            let half = big * 0.477
+            let lift = big * 0.25 - axis  // how far the sign's baseline is below the line's
+            let top = axis + half  // the top of the sign, above the baseline
+            let bottom = half - axis  // its bottom, below the baseline
+            let upperX = big * 0.64
+            let lowerX = big * 0.34
+            let start = max(sign.width, upperX + upper.width, lowerX + lower.width) + size * 0.12
+            let gap = size * 0.17
+            return Box(
+                width: start + inside.width + gap + d.width,
+                ascent: max(top, inside.ascent, d.ascent) + size * 0.04,
+                descent: max(bottom + lower.descent, inside.descent, d.descent)
+            ) { cg, p in
+                sign.draw(cg, CGPoint(x: p.x, y: p.y + lift))
+                upper.draw(cg, CGPoint(x: p.x + upperX, y: p.y - top + upper.ascent * 0.8))
+                lower.draw(cg, CGPoint(x: p.x + lowerX, y: p.y + bottom - lower.descent * 0.3))
+                inside.draw(cg, CGPoint(x: p.x + start, y: p.y))
+                d.draw(cg, CGPoint(x: p.x + start + inside.width + gap, y: p.y))
+            }
         default:  // a row, or a part missing (which libs/sheet never sends)
             return join(parts.map { child($0, size) })
         }
@@ -181,6 +216,11 @@ enum FormulaLayout {
 
     private static func upright(_ size: CGFloat) -> NSFont {
         NSFont(name: "STIXTwoText", size: size) ?? NSFont.systemFont(ofSize: size)
+    }
+
+    /// For the ∫, which STIX Two Text does not have.
+    private static func math(_ size: CGFloat) -> NSFont {
+        NSFont(name: "STIXTwoMath-Regular", size: size) ?? upright(size)
     }
 
     private static func italic(_ size: CGFloat) -> NSFont {

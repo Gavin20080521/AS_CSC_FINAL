@@ -76,6 +76,9 @@ class Evaluator {
                 return call_function(e, parameter);
             case Kind::Power:
                 return power(e, parameter);
+            case Kind::Integral:  // the sheet calculates integrals first (integral.hpp)
+                return expr::fail(ErrorKind::Domain, "An integral cannot be calculated here yet",
+                                  {});
             default: {
                 const Result<double> left = value_of(*e.parts[0], parameter);
                 if (!left) return left;

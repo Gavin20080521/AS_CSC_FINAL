@@ -575,11 +575,12 @@ TEST_CASE("Sheet: nothing takes forever, and nothing overflows the stack") {
 
 TEST_CASE("Sheet: whatever is typed, each line has what its kind promises") {
     const std::vector<std::string> pieces{
-        "a",  "b", "x",  "f",    "y",   "(",    ")",          "=",    "+",       "-",    "*",
-        "/",  "^", ",",  "|",    " ",   "1",    "2",          ".",    "e",       "pi",   "√",
-        "²",  "'", "\"", "sin",  "!",   "（",   "f(",         "x)",   "Ans",     "_0",   "ln",
-        "θ",  "0", "∛",  "root", "\n",  "\xff", "\xe5",       "a = ", "f(x) = ", "f(2)", "y = ",
-        "角", "<", "≤",  ">=",   "tan", "cos",  ", 0 ≤ x ≤ 9"};
+        "a",           "b",       "x",    "f",    "y",   "(",   ")",    "=",  "+",    "-",
+        "*",           "/",       "^",    ",",    "|",   " ",   "1",    "2",  ".",    "e",
+        "pi",          "√",       "²",    "'",    "\"",  "sin", "!",    "（", "f(",   "x)",
+        "Ans",         "_0",      "ln",   "θ",    "0",   "∛",   "root", "\n", "\xff", "\xe5",
+        "a = ",        "f(x) = ", "f(2)", "y = ", "角",  "<",   "≤",    ">=", "tan",  "cos",
+        ", 0 ≤ x ≤ 9", "∫(",      "int(", "dx",   " dt", "t"};
     std::mt19937_64 random(20261218);
     const auto choose = [&random](std::size_t count) {
         return std::uniform_int_distribution<std::size_t>(0, count - 1)(random);
@@ -1458,6 +1459,211 @@ TEST_CASE("Equation: the unknown, the other lines, and a range") {
     CHECK(sheet::latex(*last_line({"x^2 = 4, -2 <= x < 2"}).formula) == "x^{2} = 4, -2 ≤ x < 2");
 }
 
+TEST_CASE("Integral: how it is written") {
+    const Names names{.variables = {"a", "b", "d"}, .functions = {"f"}};
+    struct Example {
+        std::string_view text;
+        std::string_view meaning;
+    };
+    const Example examples[] = {
+        {"∫(x^2, 0, 1)", "∫((x ^ 2) dx, 0, 1)"},
+        {"int(x^2, 0, 1)", "∫((x ^ 2) dx, 0, 1)"},
+        {"∫ (x^2, 0, 1)", "∫((x ^ 2) dx, 0, 1)"},
+        {"2∫(x, 0, 1)", "(2 * ∫(x dx, 0, 1))"},
+        {"∫(x, 0, 1)^2", "(∫(x dx, 0, 1) ^ 2)"},
+        {"∫(a x + b, 0, pi)", "∫(((a * x) + b) dx, 0, pi)"},
+        {"∫(f(x), a, b)", "∫(f(x) dx, a, b)"},
+        // The d of x
+        {"∫(x^2 dx, 0, 1)", "∫((x ^ 2) dx, 0, 1)"},
+        {"∫(x^2·dx, 0, 1)", "∫((x ^ 2) dx, 0, 1)"},
+        {"∫(2xdx, 0, 1)", "∫((2 * x) dx, 0, 1)"},
+        {"∫(sin(x)dx, 0, 1)", "∫(sin(x) dx, 0, 1)"},
+        {"∫(x d x, 0, 1)", "∫(x dx, 0, 1)"},
+        {"∫(dx, 0, 1)", "∫(1 dx, 0, 1)"},
+        {"∫(d x, 0, 1)", "∫(1 dx, 0, 1)"},
+        {"∫(x^2, 0, 1) dx", "∫((x ^ 2) dx, 0, 1)"},  // after it, as in a textbook
+        {"∫(t^2, 0, 1)dt + 1", "(∫((t ^ 2) dt, 0, 1) + 1)"},
+        {"∫(x^2, 0, 1) b", "(∫((x ^ 2) dx, 0, 1) * b)"},
+        {"∫(t dt, 0, 1) dx", "problem: This integral cannot be over both t and x"},
+        {"∫(x d, 0, 1)", "∫((x * d) dx, 0, 1)"},  // d is a name of the sheet
+        // Over another letter: written with dt, or the one name without a value
+        {"∫(4.9t^2, 0, 2)", "∫((4.9 * (t ^ 2)) dt, 0, 2)"},
+        {"∫(4.9t^2 dt, 0, 2)", "∫((4.9 * (t ^ 2)) dt, 0, 2)"},
+        {"∫(a t, 0, 1)", "∫((a * t) dt, 0, 1)"},
+        {"∫(a x t dt, 0, 1)", "problem: x cannot be used in an integral over t yet"},
+        {"∫(u v, 0, 1)",
+         "problem: Write du or dv after what is integrated, to say what the integral is over"},
+        {"∫(x^2, x, 0, 1)", "∫((x ^ 2) dx, 0, 1)"},  // as on a TI-84
+        {"∫(t^2, t, 0, 1)", "∫((t ^ 2) dt, 0, 1)"},
+        {"∫(t^2 dt, x, 0, 1)", "problem: This integral cannot be over both t and x"},
+        // What is wrong, or not finished
+        {"∫", "unfinished: "},
+        {"∫(", "unfinished: "},
+        {"∫(x^2, 0", "unfinished: "},
+        {"∫(x^2, 0, 1", "∫((x ^ 2) dx, 0, 1)"},  // closed at the end, as other parentheses
+        {"∫x", "problem: Write an integral as ∫(x^2, 0, 1)"},
+        {"∫(x^2)", "problem: An integral needs its two ends, as in ∫(x^2, 0, 1)"},
+        {"∫(x^2, 1)", "problem: An integral needs its two ends, as in ∫(x^2, 0, 1)"},
+        {"∫(x, 0, 1, 2, 3)", "problem: An integral has three parts, as in ∫(x^2, 0, 1)"},
+        {"∫(x, 1 + 1, 0, 1)", "problem: An integral has three parts, as in ∫(x^2, 0, 1)"},
+        {"∫(t, 0, x)", "problem: The ends of an integral cannot use x"},
+        {"∫(∫(x, 0, 1), 0, 1)", "problem: An integral inside an integral cannot be calculated yet"},
+    };
+    for (const Example& example : examples) {
+        INFO("text: " << example.text);
+        CHECK(read(example.text, names) == example.meaning);
+    }
+    CHECK(sheet::latex(*last_line({"∫(x^2, 0, 1)"}).formula) == "\\int_{0}^{1} x^{2} \\,dx");
+    CHECK(sheet::latex(*last_line({"A = ∫(4.9t^2, 0, 2)"}).formula) ==
+          "A = \\int_{0}^{2} 4.9t^{2} \\,dt");
+}
+
+TEST_CASE("Integral: its value in a line") {
+    struct Example {
+        std::string_view text;
+        std::string_view line;
+    };
+    const Example examples[] = {
+        {"∫(x^2, 0, 1)", "number 1/3 ≈ 0.3333333333"},
+        {"∫(1/(1 + x^2), 0, 1)", "number π/4 ≈ 0.7853981634"},
+        {"∫(x^2, 0, sqrt(3))", "number √3 ≈ 1.732050808"},
+        {"∫(sin(x), 0, pi)", "number 2"},
+        {"∫(sin(x), 0, 2pi)", "number 0"},
+        {"∫(ln(x), 0, 1)", "number -1"},
+        {"∫(x, 1, 0)", "number -1/2 = -0.5"},
+        {"∫(x, 0, 0)", "number 0"},
+        {"∫(4.9t^2, 0, 2)", "number 13.06666667"},  // 4.9 is a decimal
+        {"∫(e^(-x^2), -10, 10)", "number 1.772453851"},
+        {"2∫(x, 0, 1)", "number 1"},
+        {"∫(x, 0, 1) + ∫(x, 1, 2)", "number 2"},
+        {"∫(1/x, 0, 1)", "wrong: This integral is infinite"},
+        {"∫(tan(x), 0, 2)", "wrong: This integral is infinite"},
+        {"∫(sqrt(x), -1, 1)",
+         "wrong: There is no value at x = -1, so this integral cannot be calculated"},
+        {"∫(sqrt(t), -1, 1)",
+         "wrong: There is no value at t = -1, so this integral cannot be calculated"},
+        {"∫(x, 0, 1/0)", "wrong: Division by zero"},
+        // Not in this step (docs/07-mac-app.md, section 3)
+        {"y = ∫(x, 0, 1)", "wrong: An integral cannot be used in a curve yet"},
+        {"x + ∫(t, 0, 1)", "wrong: An integral cannot be used in a curve yet"},
+        {"h(x) = ∫(t, 0, 1) + x", "wrong: An integral cannot be used in a function yet"},
+        // In an equation
+        {"∫(x^2, 0, 1) = x", "equation x = 1/3 ≈ 0.3333333333"},
+        {"∫(x, 0, 2) = 2", "equation true"},
+        {"∫(a x, 0, 1) = 2",
+         "wrong: a is inside an integral, so this equation cannot be solved yet"},
+        {"∫(x, 0, b) = 2", "wrong: b is inside an integral, so this equation cannot be solved yet"},
+        {"f(x, y) = x", "wrong: A function can only have one value yet, as in f(x) = x^2"},
+    };
+    for (const Example& example : examples) {
+        INFO("line: " << example.text);
+        CHECK(describe(last_line({std::string(example.text)})) == example.line);
+    }
+    // The ends and what is integrated can use the other lines, and sliders.
+    CHECK(describe(sheet_of({"b = 2", "∫(x, 0, b)", "c = 3", "∫(c, 0, b)"})) ==
+          Texts{"variable", "number 2", "variable", "number 6"});
+    CHECK(describe(sheet_of({"f(x) = x^2", "g(x) = x", "∫(g(x) - f(x), 0, 1)"})).back() ==
+          "number 1/6 ≈ 0.1666666667");
+    CHECK(describe(sheet_of({"A = ∫(sin(x), 0, pi)", "A + 1"})) == Texts{"variable 2", "number 3"});
+    const Line missing = last_line({"∫(x, 0, b)"});
+    CHECK(describe(missing) == "unfinished: b is not defined");
+    CHECK(missing.missing == Texts{"b"});
+}
+
+TEST_CASE("Integral: what the graph needs to shade it") {
+    const Sheet sheet =
+        sheet_of({"∫(x^2, 0, 1)", "A = ∫(sin(x), 0, pi)", "f(x) = x^2", "g(x) = x",
+                  "∫(g(x) - f(x), 0, 1)", "b = 2", "∫(x, 0, b)", "∫(x^3, -1, 1)", "2∫(x, 0, 1)",
+                  "∫(sin(x), 0, 2pi)", "∫(4.9t^2, 0, 2)", "int(x, sqrt(3), 2pi)"});
+    const auto integral = [&sheet](std::size_t i) {
+        INFO("line " << i);
+        REQUIRE(sheet.lines()[i].integral.has_value());
+        return *sheet.lines()[i].integral;
+    };
+    // The ends, the area, and where the ends are in the text
+    const sheet::LineIntegral square = integral(0);
+    CHECK(square.from == 0);
+    CHECK(square.to == 1);
+    CHECK_THAT(square.area, WithinRel(1.0 / 3, 1e-14));
+    CHECK_FALSE(square.below);
+    CHECK(square.area_text == "1/3 ≈ 0.3333333333");
+    CHECK(square.variable == "x");
+    const std::string& text = sheet.lines()[0].text;
+    CHECK(text.substr(square.from_start, square.from_end - square.from_start) == "0");
+    CHECK(text.substr(square.to_start, square.to_end - square.to_start) == "1");
+    CHECK(square.from_draggable);
+    CHECK(square.to_draggable);
+    CHECK_FALSE(square.first.has_value());
+
+    const sheet::LineIntegral named = integral(1);  // A = ∫(sin(x), 0, pi)
+    CHECK(named.from_start == 16);
+    CHECK(named.to_start == 19);
+    CHECK(named.to_end == 21);
+    CHECK(named.to_draggable);  // pi is no name of the sheet
+
+    const sheet::LineIntegral between = integral(4);
+    CHECK(between.first == 3);  // g, then f
+    CHECK(between.second == 2);
+    CHECK_FALSE(integral(6).to_draggable);  // b
+    CHECK(integral(6).from_draggable);
+
+    // Below the axis, the area counts too.
+    const sheet::LineIntegral cube = integral(7);
+    CHECK(cube.below);
+    CHECK(cube.area_text == "1/2 = 0.5");
+    CHECK_FALSE(sheet.lines()[8].integral.has_value());  // not just an integral
+    const sheet::LineIntegral sine = integral(9);
+    CHECK(sheet.lines()[9].value == 0);
+    CHECK(sine.area_text == "4");
+    CHECK(sine.below);
+    CHECK(integral(10).variable == "t");
+    CHECK(integral(10).area_text == "13.06666667");
+    const sheet::LineIntegral root = integral(11);
+    CHECK(root.from == std::sqrt(3.0));
+    CHECK(root.to == 2 * std::numbers::pi);
+    CHECK(sheet.lines()[11].text.substr(root.from_start, root.from_end - root.from_start) ==
+          "sqrt(3)");
+
+    // What is integrated, as a value and as a curve
+    CHECK(sheet.integrand_at(0, 0.5) == 0.25);
+    CHECK(sheet.integrand_at(10, 1) == 4.9);
+    CHECK(std::isnan(sheet.integrand_at(2, 1)));  // f(x) = x^2 has no integral
+    const std::vector<Point> curve = sheet.integrand_curve(0, 0, 1, 11, 0.01);
+    REQUIRE(curve.size() == 11);
+    CHECK(curve[5].x == 0.5);
+    CHECK(curve[5].y == 0.25);
+    CHECK(sheet.integrand_curve(2, 0, 1, 11, 0.01).empty());
+
+    // Its zeros, maxima and minima, where a dragged end stops: those of x^3 from -1 to 1
+    const sheet::Search search{.from = -2, .to = 2, .count = 401, .y_scale = 4};
+    const std::size_t cube_line[] = {7};
+    const std::vector<sheet::SpecialPoint> found = sheet.points(cube_line, {}, search);
+    REQUIRE(found.size() == 1);
+    CHECK(found[0].kind == sheet::PointKind::Zero);
+    CHECK(found[0].x == 0);
+    CHECK(found[0].line == 7);
+    const std::size_t sine_line[] = {9};
+    // sin(x) from -2 to 2: a minimum, a zero and a maximum
+    CHECK(sheet.points(sine_line, {}, search).size() == 3);
+}
+
+TEST_CASE("Integral: the positions of the tokens") {
+    const sheet::Tokens read = sheet::tokenize("A = ∫(x², 0, 1)");
+    REQUIRE_FALSE(read.problem.has_value());
+    const std::vector<sheet::Token>& tokens = read.tokens;
+    REQUIRE(tokens.size() == 15);  // A = ∫ ( x ^ ( 2 ) , 0 , 1 ) and the end
+    CHECK(tokens[2].kind == sheet::TokenKind::Integral);
+    CHECK(tokens[2].from == 4);
+    CHECK(tokens[2].to == 7);  // ∫ has 3 bytes
+    CHECK(tokens[4].from == 8);
+    for (std::size_t i = 5; i < 9; ++i) {  // all of ^(2) is the ²
+        CHECK(tokens[i].from == 9);
+        CHECK(tokens[i].to == 11);
+    }
+    CHECK(tokens.back().kind == sheet::TokenKind::End);
+    CHECK(tokens.back().from == 18);
+}
+
 TEST_CASE("Sheet: the value under the pointer") {
     const Sheet sheet = sheet_of({"f(x) = 1/x", "y = x^2", "ln(x)"});
     CHECK(sheet.value_at(0, 4) == 0.25);
@@ -1588,4 +1794,48 @@ TEST_CASE("C interface: the same sheet, for Swift") {
     CHECK(label == std::string("√3"));
     CHECK_FALSE(calc_exact_label(1.5, label, sizeof label));  // written as a decimal
     CHECK_FALSE(calc_exact_label(std::sqrt(3.0), label, 3));  // √3 and its 0 need 5 bytes
+
+    char input[16] = "unchanged";
+    CHECK(calc_exact_input(std::sqrt(3.0), input, sizeof input));
+    CHECK(input == std::string("sqrt(3)"));
+    CHECK(calc_exact_input(std::numbers::pi / 2, input, sizeof input));
+    CHECK(input == std::string("pi/2"));
+    CHECK(calc_exact_input(-1.0 / 3, input, sizeof input));
+    CHECK(input == std::string("-1/3"));
+    CHECK_FALSE(calc_exact_input(std::numbers::e, input, sizeof input));
+
+    const char* const integrals[] = {"f(x) = x^2",    "g(x) = x", "∫(g(x) - f(x), 0, 1)",
+                                     "∫(x^3, -1, b)", "b = 1",    "2"};
+    CalcSheet* const shaded = calc_sheet_create(integrals, std::size(integrals), false);
+    const CalcLine between = calc_sheet_line(shaded, 2);
+    REQUIRE(between.integral != nullptr);
+    CHECK(between.integral->between);
+    CHECK(between.integral->first == 1);
+    CHECK(between.integral->second == 0);
+    CHECK(between.integral->area_text == std::string("1/6 ≈ 0.1666666667"));
+    CHECK(between.integral->variable == std::string("x"));
+    CHECK(between.formula->kind == CalcFormulaIntegral);
+    REQUIRE(between.formula->part_count == 4);
+    CHECK(between.formula->parts[3].text == std::string("x"));
+    const CalcLine cube = calc_sheet_line(shaded, 3);
+    REQUIRE(cube.integral != nullptr);
+    CHECK(cube.value == 0);
+    CHECK_FALSE(cube.integral->between);
+    CHECK(cube.integral->below);
+    CHECK_THAT(cube.integral->area, WithinRel(0.5, 1e-15));
+    CHECK(cube.integral->from == -1);
+    CHECK(cube.integral->from_draggable);
+    CHECK_FALSE(cube.integral->to_draggable);
+    CHECK(cube.integral->to_start == 13);  // the b of ∫(x^3, -1, b), whose ∫ has 3 bytes
+    CHECK(cube.integral->to_end == 14);
+    CHECK(calc_sheet_line(shaded, 5).integral == nullptr);
+    CHECK(calc_sheet_integrand_value(shaded, 3, 2) == 8);
+    CHECK(std::isnan(calc_sheet_integrand_value(shaded, 5, 2)));
+    std::size_t integrand_count = 0;
+    const CalcPoint* integrand =
+        calc_sheet_integrand_curve(shaded, 3, -1, 1, 3, 0.1, &integrand_count);
+    REQUIRE(integrand_count == 3);
+    CHECK(integrand[0].y == -1);
+    CHECK(integrand[2].y == 1);
+    calc_sheet_destroy(shaded);
 }

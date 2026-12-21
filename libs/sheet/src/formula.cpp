@@ -104,6 +104,9 @@ class Typesetter {
                 return builtin(e);
             case Kind::Call:
                 return row({function_name(e.name), arguments(e)});
+            case Kind::Integral:
+                return group(FormulaKind::Integral, {formula(*e.parts[1]), formula(*e.parts[2]),
+                                                     formula(*e.parts[0]), name_formula(e.name)});
         }
         return {};  // not reached
     }
@@ -319,6 +322,8 @@ std::string latex(const Formula& formula) {
             return "|" + part(0) + "|";
         case FormulaKind::Text:
             return "\\text{" + formula.text + "}";
+        case FormulaKind::Integral:
+            return "\\int_{" + part(0) + "}^{" + part(1) + "} " + part(2) + " \\,d" + part(3);
     }
     return {};  // not reached
 }

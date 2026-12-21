@@ -4,7 +4,7 @@ A command-line calculator written in C++23. It started as an AS Computer Science
 project in November 2026; the goal now is simply a good calculator, built in stages toward a
 TI-84-style graphing calculator (see `docs/03-roadmap.md`).
 
-**What it does now** (2026-12-18): a Mac app, [Calc.app](#the-mac-app), where you write
+**What it does now** (2026-12-21): a Mac app, [Calc.app](#the-mac-app), where you write
 mathematics as on paper and the graph is drawn while you type; and stage 1, a scientific
 calculator for the terminal, with the first parts of stage 3: functions, tables and graphs.
 The list below is the terminal program.
@@ -187,6 +187,7 @@ f(2)                    2
 sqrt(18)                3√2 ≈ 4.242640687
 f'(x)                   3x^2 - a, drawn too
 x^2 = a                 x = −√3 ≈ −1.732050808 and x = √3 ≈ 1.732050808, on two rows
+∫(f(x), 0, 2)           −2, and the graph shades the area
 radius = 3.7            gets a slider too
 pi radius^2             43.00840343
 y = m x + b             "m and b are not defined", with buttons that add them as sliders
@@ -217,6 +218,15 @@ the line below: `f'(x)`, with its formula as a textbook writes it, and its curve
 adds `f''(x)`; a curve without a name, such as `x^2`, first gets a free name, as in
 `g(x) = x^2`. `f'(2)` is the slope at 2, and `f'` can be used in other lines like any function.
 
+`∫(x^2, 0, 1)` is a definite integral, set as ∫₀¹ x² dx, with the value 1/3 ≈ 0.3333333333.
+Option-B types ∫, and `int(x^2, 0, 1)` is the same; `dx` may be written after what is
+integrated, or left out. Without x, it is over the one name that has no value
+(`∫(4.9t^2, 0, 2)`). The ends may be names, `pi` and sliders. Every digit that is shown is
+right; when that cannot be done, the line says so, and `∫(1/x, 0, 1)` says that the integral
+is infinite. The graph shades the area between the curve and the x axis, or between the two
+curves of `∫(f(x) - g(x), 0, 1)`, in the color of the line. Command-I, or the Integral button
+under a curve, adds its integral from one zero that the graph shows to the next one.
+
 On a Mac, the build commands above also build the app, as `build/debug/apps/mac/Calc.app`.
 To put the faster release version into Applications and open it:
 
@@ -234,6 +244,7 @@ open /Applications/Calc.app
 | Backspace at the start of a line | joins it to the line above; an empty line is deleted |
 | Command-Z, Shift-Command-Z | undo and redo, also of slider drags and deleted lines |
 | Command-D | the derivative of the curve on this line, on a new line below |
+| Command-I | the integral of the curve on this line, between the first two zeros that the graph shows, on a new line below |
 | Esc | leaves the line |
 
 | On the graph | What it does |
@@ -247,6 +258,8 @@ open /Applications/Calc.app
 | drag on a curve | moves the point along the curve |
 | the dots on the graph | zeros, maxima, minima and crossings of the chosen curve, or of all curves when no line is chosen; the pointer on a dot says what it is and where, a click keeps that label on the graph |
 | a dashed line | a solution of an equation; the pointer on it says which, as x = √2 ≈ 1.414214, and a click chooses its line |
+| a shaded area | an integral; the pointer in it shows the value, and the area too when a part is below the x axis |
+| drag an edge of a shaded area | moves that end of the integral to a round number, or onto a zero, maximum, minimum or crossing nearby, written exactly, as `sqrt(3)`; an end written with a name, such as `b`, is moved by its slider |
 | a click beside the curves | chooses no line |
 
 The sheet is saved by itself half a second after each change, with the view of the graph and
@@ -256,8 +269,8 @@ sheet. While a line has the cursor, the app types with Latin letters, even if a 
 method is on, and switches back afterwards.
 
 `Calc.app/Contents/MacOS/Calc --self-test` opens the window without showing it and checks
-typing, the keys, sliders, exact results, equations, derivatives, the graph's mouse and
-trackpad handling, its points and saving; `ctest` runs it as the test `mac_app`.
+typing, the keys, sliders, exact results, equations, derivatives, integrals, the graph's mouse
+and trackpad handling, its points and saving; `ctest` runs it as the test `mac_app`.
 `--snapshot picture.png` draws the window into a picture.
 
 The app is signed only on the Mac that built it. Copied to another Mac, it is blocked the

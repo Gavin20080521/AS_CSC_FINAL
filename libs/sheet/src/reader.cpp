@@ -37,7 +37,7 @@ ExpressionPtr make_builtin(const expr::BuiltinInfo& builtin, std::vector<Express
 
 // ---- Names ----
 
-enum class Meaning { Unknown, Variable, Parameter, Constant, Ans, Builtin, Function };
+enum class Meaning { Unknown, Variable, Parameter, Constant, Ans, Builtin, Function, Integral };
 
 // A token of the expression. A word that is several names written together, such as ax, has
 // become one piece for each name.
@@ -45,6 +45,7 @@ struct Piece {
     Token token{};
     Meaning meaning = Meaning::Unknown;          // of a Word
     const expr::BuiltinInfo* builtin = nullptr;  // Constant, Ans and Builtin
+    std::size_t source = 0;                      // the token that it is, or a piece of
 };
 
 std::size_t count_letters(std::string_view text) {
@@ -62,15 +63,19 @@ class NameFinder {
         std::vector<Piece> pieces;
         for (std::size_t i = 0; i < tokens.size(); ++i) {
             const Token& token = tokens[i];
+            const std::size_t first = pieces.size();
             if (token.kind != TokenKind::Word) {
                 pieces.push_back({token});
-                continue;
+            } else if (token.text == "int") {  // ∫, which no line can define
+                pieces.push_back({token, Meaning::Integral});
+            } else {
+                // Only a function can come before a (, so there f is f even if f is also the name
+                // of the parameter. A ' belongs to a function too.
+                const bool called = tokens[i + 1].kind == TokenKind::Open ||  // End is the last
+                                    tokens[i + 1].kind == TokenKind::Prime;
+                add_word(token, called, pieces);
             }
-            // Only a function can come before a (, so there f is f even if f is also the name of
-            // the parameter. A ' belongs to a function too.
-            const bool called = tokens[i + 1].kind == TokenKind::Open ||  // End is the last one
-                                tokens[i + 1].kind == TokenKind::Prime;
-            add_word(token, called, pieces);
+            for (std::size_t k = first; k < pieces.size(); ++k) pieces[k].source = i;
         }
         return pieces;
     }
@@ -237,9 +242,48 @@ bool is_minus_one(const Expression& expression) {
            expression.parts[0]->value == 1;
 }
 
+// Whether a name is one letter, maybe with digits after it: x, t, θ, x1. The x of dx.
+bool is_one_letter(std::string_view name) {
+    if (name.empty() || (name[0] >= '0' && name[0] <= '9') || name[0] == '_') return false;
+    const std::size_t length = expr::decode_utf8(name, 0).length;
+    return std::ranges::all_of(name.substr(length), [](char c) { return c >= '0' && c <= '9'; });
+}
+
+// Whether the expression has a Parameter, or a Variable with this name.
+bool has_name(const Expression& e, Kind kind, std::string_view name) {
+    if (e.kind == kind && e.name == name) return true;
+    return std::ranges::any_of(
+        e.parts, [&](const ExpressionPtr& part) { return has_name(*part, kind, name); });
+}
+
+bool has_parameter(const Expression& e) {
+    if (e.kind == Kind::Parameter) return true;
+    return std::ranges::any_of(e.parts,
+                               [](const ExpressionPtr& part) { return has_parameter(*part); });
+}
+
+// The names of the Variables in the expression that no line defines, each once.
+void add_undefined(const Expression& e, const Names& names, std::vector<std::string>& found) {
+    if (e.kind == Kind::Variable && !names.variables.contains(e.name) &&
+        !std::ranges::contains(found, e.name)) {
+        found.push_back(e.name);
+    }
+    for (const ExpressionPtr& part : e.parts) add_undefined(*part, names, found);
+}
+
+// The expression, with the Variable `name` as its Parameter: t in 4.9t^2, for ∫(4.9t^2, 0, 2).
+ExpressionPtr with_variable_as_parameter(const ExpressionPtr& e, std::string_view name) {
+    if (e->kind == Kind::Variable && e->name == name) return make_name(Kind::Parameter, e->name);
+    if (!has_name(*e, Kind::Variable, name)) return e;
+    Expression copy = *e;
+    for (ExpressionPtr& part : copy.parts) part = with_variable_as_parameter(part, name);
+    return std::make_shared<const Expression>(std::move(copy));
+}
+
 class Parser {
   public:
-    explicit Parser(std::vector<Piece> pieces) : pieces_(std::move(pieces)) {}
+    Parser(std::vector<Piece> pieces, const Names& names, std::string_view parameter)
+        : pieces_(std::move(pieces)), names_(&names), parameter_(parameter) {}
 
     // All of the tokens, as one expression.
     Reading read() {
@@ -283,6 +327,7 @@ class Parser {
             case TokenKind::Word:
             case TokenKind::Open:
             case TokenKind::Root:
+            case TokenKind::Integral:
                 return true;
             case TokenKind::Number:
                 return next_ > 0 && pieces_[next_ - 1].token.kind == TokenKind::Close;
@@ -337,6 +382,9 @@ class Parser {
                 if (!inside) return std::unexpected(inside.error());
                 return make_builtin(*expr::find_builtin("abs"), std::move(*inside));
             }
+            case TokenKind::Integral:
+                advance();
+                return read_integral();
             case TokenKind::End:
                 return unfinished();
             case TokenKind::Equals:
@@ -386,6 +434,8 @@ class Parser {
                 return read_builtin(*name.builtin);
             case Meaning::Function:
                 return read_call(name.token.text);
+            case Meaning::Integral:
+                return read_integral();
             case Meaning::Unknown:
                 if (peek().kind == TokenKind::Open || peek().kind == TokenKind::Prime) {
                     return read_unknown_call(name.token.text);
@@ -516,6 +566,173 @@ class Parser {
         return make(Kind::Negate, {*argument});
     }
 
+    // ---- Integrals (step 20) ----
+
+    // ∫(x^2, 0, 1), after the ∫ or int. Also ∫(x^2 dx, 0, 1), with the d of what it is over, and
+    // ∫(x^2, x, 0, 1), as fnInt on a TI-84. Without dx, it is over x; or if there is no x in it,
+    // over the one name that no line defines: ∫(4.9t^2, 0, 2) is over t.
+    Reading read_integral() {
+        static constexpr std::string_view kExample = "∫(x^2, 0, 1)";
+        if (peek().kind == TokenKind::End) return unfinished();
+        if (peek().kind != TokenKind::Open) {
+            return wrong(std::format("Write an integral as {}", kExample));
+        }
+        if (in_integral_) return wrong("An integral inside an integral cannot be calculated yet");
+        std::optional<std::string> written = take_differential();
+        in_integral_ = true;
+        open_.push_back(advance().token.kind);
+        std::vector<ExpressionPtr> parts;
+        while (true) {
+            const Reading part = read_expression(0);
+            if (!part) {
+                in_integral_ = false;
+                return part;
+            }
+            parts.push_back(*part);
+            if (peek().kind != TokenKind::Comma) break;
+            advance();
+        }
+        in_integral_ = false;
+        const bool closed = peek().kind == TokenKind::Close;
+        if (!closed && peek().kind != TokenKind::End) return unexpected_after_operand();
+        advance();
+        open_.pop_back();
+        if (parts.size() < 3) {
+            if (!closed) return unfinished();
+            return wrong(std::format("An integral needs its two ends, as in {}", kExample));
+        }
+        if (const std::optional<std::string> after = take_differential_after()) {
+            if (written && *written != *after) {
+                return wrong(
+                    std::format("This integral cannot be over both {} and {}", *written, *after));
+            }
+            written = after;
+        }
+        const bool four = parts.size() == 4;  // ∫(x^2, x, 0, 1)
+        if (parts.size() > 4 ||
+            (four && parts[1]->kind != Kind::Variable && parts[1]->kind != Kind::Parameter)) {
+            return wrong(std::format("An integral has three parts, as in {}", kExample));
+        }
+        std::optional<std::string> variable = written;
+        if (four) {
+            if (written && *written != parts[1]->name) {
+                return wrong(std::format("This integral cannot be over both {} and {}", *written,
+                                         parts[1]->name));
+            }
+            variable = parts[1]->name;
+        }
+        ExpressionPtr integrand = parts.front();
+        if (!variable) {
+            std::vector<std::string> undefined;
+            add_undefined(*integrand, *names_, undefined);
+            // x also where it is not the parameter: in an equation about a, as in ∫(a x, 0, 1) = 2.
+            if (has_name(*integrand, Kind::Parameter, "x") ||
+                has_name(*integrand, Kind::Variable, "x")) {
+                variable = "x";
+            } else if (undefined.size() == 1) {
+                variable = undefined.front();
+            } else if (undefined.empty()) {
+                variable = has_parameter(*integrand) ? std::string(parameter_) : "x";
+            } else {
+                return wrong(
+                    std::format("Write d{} or d{} after what is integrated, to say what "
+                                "the integral is over",
+                                undefined[0], undefined[1]));
+            }
+        }
+        if (*variable != parameter_) {
+            if (has_parameter(*integrand)) {
+                return wrong(std::format("{} cannot be used in an integral over {} yet", parameter_,
+                                         *variable));
+            }
+            integrand = with_variable_as_parameter(integrand, *variable);
+        }
+        const ExpressionPtr& from = parts[parts.size() - 2];
+        const ExpressionPtr& to = parts.back();
+        if (has_parameter(*from) || has_parameter(*to)) {
+            return wrong(std::format("The ends of an integral cannot use {}", parameter_));
+        }
+        return std::make_shared<const Expression>(
+            Expression{.kind = Kind::Integral, .name = *variable, .parts = {integrand, from, to}});
+    }
+
+    // The dx or dt at the end of what is integrated, before the first comma: takes it out of the
+    // pieces, and returns its letter. Nothing if there is none. The next piece is the (.
+    std::optional<std::string> take_differential() {
+        int depth = 0;
+        std::size_t end = next_;  // the comma, or the ) of the integral
+        for (; end < pieces_.size(); ++end) {
+            const TokenKind kind = pieces_[end].token.kind;
+            if (kind == TokenKind::Open) ++depth;
+            if (kind == TokenKind::Close) --depth;
+            if (kind == TokenKind::End || depth == 0 || (depth == 1 && kind == TokenKind::Comma)) {
+                break;
+            }
+        }
+        const std::size_t inside = next_ + 1;
+        if (end <= inside || pieces_[end - 1].token.kind != TokenKind::Word) return std::nullopt;
+        Piece& last = pieces_[end - 1];
+        std::string letter;
+        std::size_t first = end;  // the first piece to take out
+        if (end - 1 > inside && pieces_[end - 2].token.kind == TokenKind::Word &&
+            pieces_[end - 2].token.text == "d" && is_one_letter(last.token.text)) {
+            letter = last.token.text;  // dx, cut into d and x; or d x
+            first = end - 2;
+        } else {
+            // A word that could not be cut into names: dt, or tdt for t·dt.
+            const std::string& text = last.token.text;
+            std::size_t d = text.rfind('d');
+            while (d != std::string::npos && !is_one_letter(std::string_view(text).substr(d + 1))) {
+                d = d == 0 ? std::string::npos : text.rfind('d', d - 1);
+            }
+            if (d == std::string::npos) return std::nullopt;
+            letter = text.substr(d + 1);
+            if (d == 0) {
+                first = end - 1;
+            } else {  // what is before the d stays: x in xdt
+                last.token.text = text.substr(0, d);
+                last.meaning = last.token.text == parameter_                 ? Meaning::Parameter
+                               : names_->variables.contains(last.token.text) ? Meaning::Variable
+                                                                             : Meaning::Unknown;
+            }
+        }
+        if (first > inside && first < end && pieces_[first - 1].token.kind == TokenKind::Times) {
+            --first;  // x^2·dx
+        }
+        const auto at = [this](std::size_t k) {
+            return pieces_.begin() + static_cast<std::ptrdiff_t>(k);
+        };
+        if (first == inside) {  // ∫(dx, 0, 1) is ∫(1 dx, 0, 1)
+            Piece one{{TokenKind::Number, "1", 1}};
+            one.token.from = one.token.to = pieces_[first].token.from;
+            *at(first) = one;
+            ++first;
+        }
+        pieces_.erase(at(first), at(end));
+        return letter;
+    }
+
+    // The dx after the ) of an integral, as in ∫(x^2, 0, 1) dx: takes it out of the pieces, and
+    // returns its letter. Nothing if there is none.
+    std::optional<std::string> take_differential_after() {
+        std::size_t end = next_;
+        std::string word;
+        while (end < pieces_.size() && pieces_[end].token.kind == TokenKind::Word &&
+               pieces_[end].source == pieces_[next_].source) {
+            word += pieces_[end].token.text;
+            ++end;
+        }
+        // Not a name of the sheet, such as dx = 0.1; but d x, if d is one.
+        const bool named = end == next_ + 1 && pieces_[next_].meaning != Meaning::Unknown;
+        if (named || word.size() < 2 || word[0] != 'd' ||
+            !is_one_letter(std::string_view(word).substr(1))) {
+            return std::nullopt;
+        }
+        pieces_.erase(pieces_.begin() + static_cast<std::ptrdiff_t>(next_),
+                      pieces_.begin() + static_cast<std::ptrdiff_t>(end));
+        return word.substr(1);
+    }
+
     // What to say when a complete expression is followed by something that cannot come next.
     std::unexpected<Problem> unexpected_after_operand() const {
         switch (peek().kind) {
@@ -550,6 +767,9 @@ class Parser {
     }
 
     std::vector<Piece> pieces_;
+    const Names* names_;
+    std::string_view parameter_;
+    bool in_integral_ = false;
     std::size_t next_ = 0;         // index of the next piece to read
     std::vector<TokenKind> open_;  // the ( and | that are not closed yet, the last one at the end
     std::size_t depth_ = 0;        // operands that are inside each other
@@ -570,7 +790,7 @@ const expr::BuiltinInfo* find_known_name(std::string_view name, bool any_case) {
 std::expected<ExpressionPtr, Problem> read_expression(std::span<const Token> tokens,
                                                       const Names& names,
                                                       std::string_view parameter) {
-    return Parser(NameFinder(names, parameter).pieces_of(tokens)).read();
+    return Parser(NameFinder(names, parameter).pieces_of(tokens), names, parameter).read();
 }
 
 }  // namespace calc::sheet

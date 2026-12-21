@@ -20,6 +20,7 @@ struct CalcSheet {
     std::deque<std::vector<const char*>> names{};  // and copies
     std::deque<std::vector<CalcRow>> rows{};
     std::deque<std::vector<CalcSolution>> solutions{};
+    std::deque<CalcIntegral> integrals{};
     std::vector<CalcPoint> points{};                 // of the last curve
     std::vector<CalcSpecialPoint> special_points{};  // of the last calc_sheet_points()
 };
@@ -54,6 +55,8 @@ CalcFormulaKind c_kind(sheet::FormulaKind kind) {
             return CalcFormulaAbsolute;
         case sheet::FormulaKind::Text:
             return CalcFormulaText;
+        case sheet::FormulaKind::Integral:
+            return CalcFormulaIntegral;
     }
     return CalcFormulaRow;  // not reached
 }
@@ -139,6 +142,25 @@ CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degree
         for (const sheet::Solution& solution : line.solutions) {
             solutions.push_back({.value = solution.value, .period = solution.period});
         }
+        const CalcIntegral* integral = nullptr;
+        if (const std::optional<sheet::LineIntegral>& found = line.integral) {
+            integral =
+                &made->integrals.emplace_back(CalcIntegral{.from = found->from,
+                                                           .to = found->to,
+                                                           .area = found->area,
+                                                           .below = found->below,
+                                                           .area_text = found->area_text.c_str(),
+                                                           .variable = found->variable.c_str(),
+                                                           .between = found->first.has_value(),
+                                                           .first = found->first.value_or(0),
+                                                           .second = found->second.value_or(0),
+                                                           .from_start = found->from_start,
+                                                           .from_end = found->from_end,
+                                                           .to_start = found->to_start,
+                                                           .to_end = found->to_end,
+                                                           .from_draggable = found->from_draggable,
+                                                           .to_draggable = found->to_draggable});
+        }
         made->lines.push_back(
             {.kind = c_kind(line.kind),
              .name = line.name.c_str(),
@@ -158,7 +180,8 @@ CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degree
              .row_count = rows.size(),
              .solutions = solutions.data(),
              .solution_count = solutions.size(),
-             .unknown = line.unknown.c_str()});
+             .unknown = line.unknown.c_str(),
+             .integral = integral});
     }
     return made;
 }
@@ -210,6 +233,32 @@ const CalcSpecialPoint* calc_sheet_points(CalcSheet* sheet, const size_t* lines,
     }
     *point_count = sheet->special_points.size();
     return sheet->special_points.data();
+}
+
+double calc_sheet_integrand_value(const CalcSheet* sheet, size_t line, double x) {
+    return sheet->sheet.integrand_at(line, x);
+}
+
+const CalcPoint* calc_sheet_integrand_curve(CalcSheet* sheet, size_t line, double from, double to,
+                                            size_t count, double smallest_jump,
+                                            size_t* point_count) {
+    sheet->points.clear();
+    for (const sheet::Point& point :
+         sheet->sheet.integrand_curve(line, from, to, count, smallest_jump)) {
+        sheet->points.push_back({point.x, point.y});
+    }
+    *point_count = sheet->points.size();
+    return sheet->points.data();
+}
+
+bool calc_exact_input(double value, char* text, size_t size) {
+    const std::optional<sheet::ExactNumber> exact = sheet::find_exact(value);
+    if (!exact) return false;
+    const std::string input = sheet::exact_input(*exact);
+    if (size == 0 || input.size() >= size) return false;
+    input.copy(text, input.size());
+    text[input.size()] = 0;
+    return true;
 }
 
 bool calc_exact_label(double value, char* text, size_t size) {

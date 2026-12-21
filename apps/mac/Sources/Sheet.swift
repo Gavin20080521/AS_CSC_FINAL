@@ -7,7 +7,7 @@ import Foundation
 struct Formula: Equatable {
     enum Kind: Equatable {
         case row, number, name, function, operatorSign, space, fraction, power, subscripted, root,
-            parentheses, absolute, text
+            parentheses, absolute, text, integral
     }
 
     var kind: Kind
@@ -34,6 +34,36 @@ struct Solution: Equatable {
     var period: Double
 }
 
+/// A line that is just an integral, as ∫(x^2, 0, 1) or A = ∫(x^2, 0, 1) (CalcIntegral): what the
+/// graph shades, and where its ends are in the text, so that dragging an edge of the shaded area
+/// changes them (step 20).
+struct IntegralInfo: Equatable {
+    var from = 0.0  // the ends, as calculated
+    var to = 0.0
+    var area = Double.nan  // between the curve and the x axis, all positive; NaN if not known
+    var below = false  // part of the area is below the x axis
+    var areaText = ""  // "1/2 = 0.5"; "" if the area is not known
+    var variable = "x"
+    // ∫(f(x) - g(x), …) for functions f and g of the sheet: their lines. The graph shades between
+    // their curves.
+    var first: Int?
+    var second: Int?
+    // Where the ends are in the text of the line, in UTF-8 bytes, and whether they can be dragged:
+    // a number, or such as pi and sqrt(3), but not a name of the sheet.
+    var fromBytes = 0..<0
+    var toBytes = 0..<0
+    var fromDraggable = false
+    var toDraggable = false
+
+    static func == (a: IntegralInfo, b: IntegralInfo) -> Bool {
+        a.from == b.from && a.to == b.to && (a.area == b.area || (a.area.isNaN && b.area.isNaN))
+            && a.below == b.below && a.areaText == b.areaText && a.variable == b.variable
+            && a.first == b.first && a.second == b.second && a.fromBytes == b.fromBytes
+            && a.toBytes == b.toBytes && a.fromDraggable == b.fromDraggable
+            && a.toDraggable == b.toDraggable
+    }
+}
+
 /// What the sheet found out about one line (CalcLine in calc_sheet.h).
 struct LineInfo: Equatable {
     var kind = LineKind.empty
@@ -54,12 +84,14 @@ struct LineInfo: Equatable {
     var rows: [ResultRow] = []
     var solutions: [Solution] = []
     var unknown = ""
+    var integral: IntegralInfo?
 
     /// An equation for x with solutions: the graph draws a dashed vertical line at each.
     var hasSolutionLines: Bool { kind == .equation && unknown == "x" && !solutions.isEmpty }
-    /// The line draws on the graph in a color of its own: a curve, or an equation for x, which
-    /// keeps its color while a slider takes its solutions away for a moment.
-    var hasColor: Bool { hasCurve || (kind == .equation && unknown == "x") }
+    /// The line draws on the graph in a color of its own: a curve, an equation for x, which keeps
+    /// its color while a slider takes its solutions away for a moment, or an integral, whose area
+    /// the graph shades.
+    var hasColor: Bool { hasCurve || (kind == .equation && unknown == "x") || integral != nil }
 
     // NaN is not equal to itself, but two lines without a value are the same.
     static func == (a: LineInfo, b: LineInfo) -> Bool {
@@ -68,6 +100,7 @@ struct LineInfo: Equatable {
             && a.copies == b.copies && (a.value == b.value || (a.value.isNaN && b.value.isNaN))
             && a.hasCurve == b.hasCurve && a.adjustable == b.adjustable && a.decimal == b.decimal
             && a.rows == b.rows && a.solutions == b.solutions && a.unknown == b.unknown
+            && a.integral == b.integral
     }
 }
 
@@ -127,6 +160,12 @@ final class Sheet {
         return Array(UnsafeBufferPointer(start: points, count: count_out))
     }
 
+    /// What the integral of a line integrates, at one x; NaN where it has no value, and for a line
+    /// that is not an integral (calc_sheet_integrand_value).
+    func integrandValue(_ line: Int, at x: Double) -> Double {
+        calc_sheet_integrand_value(pointer, line, x)
+    }
+
     /// The y to show for x from `from` to `to`; nil if the curve has no values there.
     func goodRange(_ line: Int, from: Double, to: Double) -> ClosedRange<Double>? {
         var low = 0.0
@@ -162,6 +201,17 @@ final class Sheet {
             Solution(value: line.solutions[$0].value, period: line.solutions[$0].period)
         }
         info.unknown = String(cString: line.unknown)
+        if let found = line.integral?.pointee {
+            info.integral = IntegralInfo(
+                from: found.from, to: found.to, area: found.area, below: found.below,
+                areaText: String(cString: found.area_text),
+                variable: String(cString: found.variable),
+                first: found.between ? found.first : nil,
+                second: found.between ? found.second : nil,
+                fromBytes: found.from_start..<max(found.from_start, found.from_end),
+                toBytes: found.to_start..<max(found.to_start, found.to_end),
+                fromDraggable: found.from_draggable, toDraggable: found.to_draggable)
+        }
         return info
     }
 
@@ -171,6 +221,14 @@ final class Sheet {
     static func exactLabel(_ value: Double) -> String? {
         var text = [CChar](repeating: 0, count: 64)
         guard calc_exact_label(value, &text, text.count) else { return nil }
+        return String(cString: text)
+    }
+
+    /// A number as it can be typed into a line, if it has an exact form: "sqrt(3)", "pi/2",
+    /// "-1/3" (calc_exact_input). A dragged end of an integral that stops at a zero becomes this.
+    static func exactInput(_ value: Double) -> String? {
+        var text = [CChar](repeating: 0, count: 64)
+        guard calc_exact_input(value, &text, text.count) else { return nil }
         return String(cString: text)
     }
 
@@ -207,6 +265,7 @@ final class Sheet {
         case CalcFormulaParentheses: return .parentheses
         case CalcFormulaAbsolute: return .absolute
         case CalcFormulaText: return .text
+        case CalcFormulaIntegral: return .integral
         default: return .row
         }
     }

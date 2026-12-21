@@ -17,14 +17,14 @@ shows things and handles the keyboard, mouse and trackpad:
 | File | What it does |
 |---|---|
 | `CalcApp.swift` | Starts `--self-test`, `--snapshot` or the app; the window, menus (Edit, View, Math) and keyboard shortcuts |
-| `Sheet.swift` | Swift types around the C interface: `Sheet`, `LineInfo`, `Formula`, the rows and solutions of an equation (`ResultRow`, `Solution`); exact coordinates (`Sheet.exactLabel`) |
-| `SheetModel.swift` | The state of the window: lines, colors (of curves and of equations for x), focus, undo and redo, sliders, ⌘D (which curve, which name, which new line), saving |
+| `Sheet.swift` | Swift types around the C interface: `Sheet`, `LineInfo`, `Formula`, the rows and solutions of an equation (`ResultRow`, `Solution`), what the graph needs to shade an integral (`IntegralInfo`); exact coordinates (`Sheet.exactLabel`) and exact numbers to type (`Sheet.exactInput`) |
+| `SheetModel.swift` | The state of the window: lines, colors (of curves, equations for x and integrals), focus, undo and redo, sliders, ⌘D and ⌘I (which curve, which name, which new line), dragging the ends of integrals, saving |
 | `Storage.swift` | `Sheet.json`: where it is, its format, what happens to a file that cannot be read |
-| `SheetView.swift` | The left side: rows, results and the solutions of equations one under the other (`Shown`; a right click copies one), messages, sliders, "Add a slider", the Derivative button |
+| `SheetView.swift` | The left side: rows, results and the solutions of equations one under the other (`Shown`; a right click copies one), messages, sliders, "Add a slider", the Derivative and Integral buttons |
 | `LineField.swift` | The text field of a line: Return, arrows, Tab, Backspace, pasting, Latin input |
-| `FormulaView.swift` | Draws a `Formula` as in a textbook, with the STIX Two fonts of macOS |
-| `Graph.swift` | `Plane` (the view of the graph), curves for the screen (`CurveCache`), the marked points and their fixed labels (`PointCache`; `Mark.coordinates` writes them exactly, as (√3, 0)), the dashed lines at solutions (`SolutionLine`), grid steps, numbers as text |
-| `GraphView.swift` | The right side: painting curves, points and solution lines, mouse and trackpad (dragging along a curve, clicking a point or a solution line), the card under the pointer with value, slope and tangent, or with the solution, zoom buttons |
+| `FormulaView.swift` | Draws a `Formula` as in a textbook, with the STIX Two fonts of macOS (the ∫ from STIX Two Math) |
+| `Graph.swift` | `Plane` (the view of the graph), curves for the screen (`CurveCache`), the marked points and their fixed labels (`PointCache`; `Mark.coordinates` writes them exactly, as (√3, 0)), the dashed lines at solutions (`SolutionLine`), the shaded areas of integrals with their edges and handles (`ShadeCache`, `Shade`), grid steps, numbers as text |
+| `GraphView.swift` | The right side: painting curves, points, solution lines and shaded areas, mouse and trackpad (dragging along a curve or an end of an integral, clicking a point or a solution line), the card under the pointer with value, slope and tangent, the solution or the integral, zoom buttons |
 | `Theme.swift` | Colors for light and dark mode, and the 8 colors of curves |
 | `SelfTest.swift` | `--self-test`, the checks that CTest runs as `mac_app` |
 | `Snapshot.swift` | `--snapshot`, a picture of the window without showing it |
@@ -82,8 +82,11 @@ ditto build/release/apps/mac/Calc.app /Applications/Calc.app
   main thread, use `onMain(after:)` in `SheetModel.swift`.
 - Never change what SwiftUI shows while SwiftUI is updating the window: that is where its
   warnings come from. Focus changes wait until the update is over (`LineTextField.take`).
-  The caches that the graph fills while it is drawn (`CurveCache`, `PointCache`) publish
-  nothing then; `PointCache.revision` changes only on a click.
+  The caches that the graph fills while it is drawn (`CurveCache`, `PointCache`,
+  `ShadeCache`) publish nothing then; `PointCache.revision` changes only on a click. They are
+  keyed by the sheet's version, the view and the size, so the two canvases and the mouse must
+  ask with the same size: the self-test checks that a move of the pointer does not work out the
+  shades again (`ShadeCache.builds`).
 - The graph is two `Canvas`es. `GraphPainter` draws the grid, the curves, the points and the
   fixed labels, and is drawn again only when the sheet, the view or a label changes.
   `HoverLayer` on top draws what is under the pointer, and is drawn again at every move.
@@ -131,3 +134,11 @@ ditto build/release/apps/mac/Calc.app /Applications/Calc.app
   self-test.
 - `CGWindowListCopyWindowInfo` says that a new window is not on screen while another app is in
   full screen. That is not a bug in the app.
+- STIX Two Text has no ∫; it comes from STIX Two Math (`STIXTwoMath-Regular`), whose ∫ reaches
+  0.477 of the font size above and below its middle, 0.25 of the size above the baseline.
+- In the self-test, `open(...)` makes a new window and a new model: a view found before it
+  (`graphView`) belongs to the closed window, and events sent to it change nothing. Find it
+  again after each `open`.
+- A curve's card wins within 24 points of the curve. A thin shaded area (between x and x², at
+  most 19 points high) would then never show its integral, so inside a shaded area the curve
+  wins only within 8 points.

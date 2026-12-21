@@ -75,6 +75,7 @@ bool is_zero(const Expression& e) {
 bool depends(const Expression& e) {
     if (e.kind == Kind::Parameter) return true;
     if (e.kind == Kind::Call) return depends(*e.parts[0]);
+    if (e.kind == Kind::Integral) return depends(*e.parts[1]) || depends(*e.parts[2]);
     return std::ranges::any_of(e.parts, [](const ExpressionPtr& part) { return depends(*part); });
 }
 
@@ -93,6 +94,7 @@ bool equal(const Expression& a, const Expression& b) {
         case Kind::Variable:
         case Kind::Parameter:
         case Kind::Call:
+        case Kind::Integral:
             if (a.name != b.name) return false;
             break;
         default:
@@ -165,6 +167,8 @@ class Deriver {
                 return builtin_rule(pointer);
             case Kind::Call:
                 return chain_rule(e);
+            case Kind::Integral:  // its ends cannot use x
+                return integer(0);
         }
         return integer(0);  // not reached
     }
@@ -597,9 +601,11 @@ ExpressionPtr with_parameter(const ExpressionPtr& expression, std::string_view p
             Expression{.kind = Kind::Parameter, .name = std::string(parameter)});
     }
     Expression copy = *expression;
-    // A prepared call carries its function, whose parameter is its own.
+    // A prepared call carries its function, whose parameter is its own, and the x of what an
+    // integral integrates is its own too.
+    const std::size_t first = copy.kind == Kind::Integral ? 1 : 0;
     const std::size_t count = copy.kind == Kind::Call ? 1 : copy.parts.size();
-    for (std::size_t i = 0; i < count; ++i)
+    for (std::size_t i = first; i < count; ++i)
         copy.parts[i] = with_parameter(copy.parts[i], parameter);
     return std::make_shared<const Expression>(std::move(copy));
 }
@@ -658,6 +664,9 @@ std::string input_text(const Expression& e) {
             return wrapped(base, precedence(base) <= 4) + "^" +
                    wrapped(exponent, precedence(exponent) < 5);
         }
+        case Kind::Integral:  // ∫(x^2, 0, 1), or ∫(4.9t^2 dt, 0, 2)
+            return "∫(" + input_text(*e.parts[0]) + (e.name == "x" ? "" : " d" + e.name) + ", " +
+                   input_text(*e.parts[1]) + ", " + input_text(*e.parts[2]) + ")";
     }
     return {};  // not reached
 }

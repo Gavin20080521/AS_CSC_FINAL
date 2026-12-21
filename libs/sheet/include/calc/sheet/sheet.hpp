@@ -28,6 +28,31 @@ enum class LineKind {
     Equation     // x^2 = 2, or 2^10 = 1024: `rows` says what solves it, or whether it is true
 };
 
+// A line that is just an integral, as ∫(x^2, 0, 1) or A = ∫(x^2, 0, 1) are: what the graph needs
+// to shade it (step 20). The value is the line's `value`.
+struct LineIntegral {
+    double from = 0;  // the ends, as calculated
+    double to = 0;
+    // Between the curve and the x axis, all of it counted positive; NaN if it is not known, as
+    // when the curve crosses the axis too often.
+    double area = 0;
+    bool below = false;       // part of the area is below the x axis
+    std::string area_text{};  // "1/2 = 0.5"; empty if the area is not known
+    std::string variable = "x";
+    // For f(x) - g(x), where f and g are functions of the sheet: their lines. The graph shades
+    // between their curves.
+    std::optional<std::size_t> first{};
+    std::optional<std::size_t> second{};
+    // Where the ends are in the text of the line, in bytes, from `start` up to `end`; and whether
+    // they can be dragged on the graph: a number, or pi or sqrt(3), but not a name of the sheet.
+    std::size_t from_start = 0;
+    std::size_t from_end = 0;
+    std::size_t to_start = 0;
+    std::size_t to_end = 0;
+    bool from_draggable = false;
+    bool to_draggable = false;
+};
+
 // One line of a sheet, and everything that the app shows for it.
 struct Line {
     std::string text{};  // as it was typed
@@ -55,6 +80,7 @@ struct Line {
     std::vector<ShownValue> rows{};
     std::vector<Solution> solutions{};  // Equation: sorted
     std::string unknown{};  // Equation: "x", or the one name without a value; "" if there is none
+    std::optional<LineIntegral> integral{};
 
     bool has_curve() const { return kind == LineKind::Function || kind == LineKind::Curve; }
 };
@@ -80,19 +106,29 @@ class Sheet {
     std::vector<Point> curve(std::size_t i, double from, double to, std::size_t count,
                              double smallest_jump) const;
     std::optional<Range> good_range(std::size_t i, double from, double to) const;
+    // What the integral of line `i` integrates, at one x, or as a curve (see curve()): the graph
+    // shades between it and the x axis. NaN, or nothing, if the line has no `integral`.
+    double integrand_at(std::size_t i, double x) const;
+    std::vector<Point> integrand_curve(std::size_t i, double from, double to, std::size_t count,
+                                       double smallest_jump) const;
     // The zeros, maxima and minima of the curves of `lines`, and where they cross the curves of
-    // `others`, each pair once (see points.hpp). Lines without a curve are left out.
+    // `others`, each pair once (see points.hpp). For a line with an integral, the zeros, maxima
+    // and minima of what it integrates, where a dragged end of the integral stops. Other lines
+    // without a curve are left out.
     std::vector<SpecialPoint> points(std::span<const std::size_t> lines,
                                      std::span<const std::size_t> others,
                                      const Search& search) const;
 
   private:
-    // The derivative of the curve of line `i`, or null if there is none.
+    // The derivative of what line `i` draws, or null if there is none.
     const Prepared* slope_of(std::size_t i) const;
+    // What line `i` draws: its curve, or what its integral integrates.
+    const Prepared& drawn(std::size_t i) const;
 
     expr::AngleMode angle_mode_;
     std::vector<Line> lines_;
-    std::vector<Prepared> curves_;  // for each line, what its curve shows
+    std::vector<Prepared> curves_;      // for each line, what its curve shows
+    std::vector<Prepared> integrands_;  // for each line, what its integral integrates
     // For each line, the derivative of its curve, made when it is first needed. A Prepared without
     // an expression if there is none.
     mutable std::vector<std::optional<Prepared>> slopes_;

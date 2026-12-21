@@ -24,6 +24,18 @@ void add_uses(const Expression& expression, Uses& uses) {
         case Kind::Ans:
             uses.ans = true;
             break;
+        case Kind::Integral: {
+            uses.integral = true;
+            // The x of what is integrated is the integral's own.
+            Uses inside;
+            add_uses(*expression.parts[0], inside);
+            for (const std::string& name : inside.variables) add_name(uses.variables, name);
+            for (const std::string& name : inside.functions) add_name(uses.functions, name);
+            uses.ans = uses.ans || inside.ans;
+            add_uses(*expression.parts[1], uses);
+            add_uses(*expression.parts[2], uses);
+            return;
+        }
         default:
             break;
     }
@@ -78,6 +90,9 @@ std::string to_text(const Expression& expression) {
             }
             return text + ")";
         }
+        case Kind::Integral:
+            return "∫(" + to_text(*expression.parts[0]) + " d" + expression.name + ", " +
+                   to_text(*expression.parts[1]) + ", " + to_text(*expression.parts[2]) + ")";
         default:
             return expression.name;  // Number, Variable and Parameter
     }

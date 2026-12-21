@@ -34,7 +34,9 @@ typedef enum CalcFormulaKind {
     CalcFormulaRoot,         // 1 part; or 2, and the second is the 3 of a cube root
     CalcFormulaParentheses,  // 1 part, between ( and )
     CalcFormulaAbsolute,     // 1 part, between | and |
-    CalcFormulaText          // words, as in "No solution"
+    CalcFormulaText,         // words, as in "No solution"
+    CalcFormulaIntegral      // 4 parts: the lower end, the upper end, what is integrated, and the
+                             // name of its x, set as ∫ with the ends, then it, then dx
 } CalcFormulaKind;
 
 // A formula the way a textbook sets it.
@@ -72,6 +74,30 @@ typedef struct CalcSolution {
     double period;
 } CalcSolution;
 
+// A line that is just an integral, as ∫(x^2, 0, 1) or A = ∫(x^2, 0, 1): what the graph needs to
+// shade it. Its value is the line's `value`.
+typedef struct CalcIntegral {
+    double from;  // the ends, as calculated
+    double to;
+    double area;            // between the curve and the x axis, all positive; NaN if not known
+    bool below;             // part of the area is below the x axis
+    const char* area_text;  // "1/2 = 0.5", or "" if the area is not known
+    const char* variable;   // "x", or "t" in ∫(4.9t^2, 0, 2)
+    // For f(x) - g(x), where f and g are functions of the sheet: `between` is true, and `first`
+    // and `second` are their lines. The graph shades between their curves.
+    bool between;
+    size_t first;
+    size_t second;
+    // Where the ends are in the text of the line, in bytes: from `start` up to `end`. They can be
+    // dragged if they are numbers, or such as pi and sqrt(3), but not if they use names.
+    size_t from_start;
+    size_t from_end;
+    size_t to_start;
+    size_t to_end;
+    bool from_draggable;
+    bool to_draggable;
+} CalcIntegral;
+
 typedef struct CalcLine {
     CalcLineKind kind;
     const char* name;            // what the line defines, or ""
@@ -95,6 +121,7 @@ typedef struct CalcLine {
     const CalcSolution* solutions;
     size_t solution_count;
     const char* unknown;
+    const CalcIntegral* integral;  // NULL if the line is not just an integral
 } CalcLine;
 
 CalcLine calc_sheet_line(const CalcSheet* sheet, size_t line);
@@ -138,7 +165,8 @@ typedef struct CalcSpecialPoint {
 } CalcSpecialPoint;
 
 // The zeros, maxima and minima of the curves of `lines` from x = `from` to x = `to`, and where
-// they cross the curves of `others`. `count` values at equal distances are looked at, at least 3;
+// they cross the curves of `others`; for a line with an integral, the zeros, maxima and minima of
+// what it integrates. `count` values at equal distances are looked at, at least 3;
 // a change of y that is 10^9 times smaller than `y_scale`, the height of the graph, does not count.
 // Jumps are never points. The points are valid until the next call with this sheet.
 const CalcSpecialPoint* calc_sheet_points(CalcSheet* sheet, const size_t* lines, size_t line_count,
@@ -146,11 +174,24 @@ const CalcSpecialPoint* calc_sheet_points(CalcSheet* sheet, const size_t* lines,
                                           double to, size_t count, double y_scale,
                                           size_t* point_count);
 
+// What the integral of the line integrates, at one x, or from x = `from` to x = `to` as points,
+// as calc_sheet_curve() gives them. NaN, or no points, if the line has no `integral`. The graph
+// shades between it and the x axis. The points are valid until the next call with this sheet.
+double calc_sheet_integrand_value(const CalcSheet* sheet, size_t line, double x);
+const CalcPoint* calc_sheet_integrand_curve(CalcSheet* sheet, size_t line, double from, double to,
+                                            size_t count, double smallest_jump,
+                                            size_t* point_count);
+
 // The text for a coordinate of a point that the graph marks, if it should be exact, such as "√3",
 // "1/3" or "−π/2" (docs/07-mac-app.md, section 3, step 20). False if the graph should write it as a
 // decimal: if there is no exact number, or if it is a decimal of at most 6 digits, such as 1.5.
 // Only for lines that are not `decimal`. `text` gets at most `size` bytes, with a 0 at the end.
 bool calc_exact_label(double value, char* text, size_t size);
+
+// The number as it can be typed into a line, if it is exact: "sqrt(3)", "pi/2", "-1/3", "2". The
+// end of an integral that is dragged onto a zero such as √3 becomes this. False if there is none;
+// `text` gets at most `size` bytes, with a 0 at the end.
+bool calc_exact_input(double value, char* text, size_t size);
 
 #ifdef __cplusplus
 }

@@ -28,6 +28,7 @@ enum SelfTest {
         test.exact()
         test.equations()
         test.derivatives()
+        test.integrals()
         test.graph()
         test.saving()
         test.layout()
@@ -98,13 +99,17 @@ final class SelfTestRun {
     }
 
     /// A key, as the keyboard sends it to the field with the cursor.
-    private func press(_ keyCode: UInt16, _ characters: String) {
+    private func press(
+        _ keyCode: UInt16, _ characters: String, modifiers: NSEvent.ModifierFlags = [],
+        ignoring: String? = nil
+    ) {
         guard
             let event = NSEvent.keyEvent(
-                with: .keyDown, location: .zero, modifierFlags: [],
+                with: .keyDown, location: .zero, modifierFlags: modifiers,
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                context: nil, characters: characters, charactersIgnoringModifiers: characters,
-                isARepeat: false, keyCode: keyCode)
+                context: nil, characters: characters,
+                charactersIgnoringModifiers: ignoring ?? characters, isARepeat: false,
+                keyCode: keyCode)
         else { return }
         window.firstResponder?.keyDown(with: event)
         settle()
@@ -482,7 +487,7 @@ final class SelfTestRun {
         open(["f(x) = x^3 - 3x", "x^2", "2 + 3"])
         model.requestFocus(id(0), caret: 0)
         settle()
-        check("⌘D works on the line with the cursor", model.derivativeSource == id(0))
+        check("⌘D works on the line with the cursor", model.curveSource == id(0))
         check(
             "its button offers f'(x)",
             model.derivativePlan(for: id(0)) == SheetModel.DerivativePlan(added: "f'(x)"))
@@ -543,13 +548,223 @@ final class SelfTestRun {
         let h = texts.count - 2
         check(
             "from the empty line under a new curve, ⌘D works on that curve",
-            model.derivativeSource == id(h), "\(texts)")
+            model.curveSource == id(h), "\(texts)")
         model.addDerivative()
         settle()
         check(
             "and adds its derivative under it",
             texts[safe: h + 1] == "h'(x)" && model.lines[safe: h + 1]?.resultText == "cos(x)",
             "\(texts)")
+    }
+
+    // MARK: Integrals
+
+    func integrals() {
+        open([
+            "f(x) = x^2 - 2", "∫(f(x), -sqrt(2), sqrt(2))", "A = ∫(sin(x), 0, 2pi)", "g(x) = x",
+            "h(x) = x^2", "∫(g(x) - h(x), 0, 1)", "b = 1", "∫(x^3, -1, b)", "∫(1/x, 0, 1)", "",
+        ])
+        let results = model.lines.map(\.resultText)
+        check(
+            "an integral shows its exact value and its decimal",
+            results[safe: 1] == "-8√2/3 ≈ -3.771236166" && results[safe: 2] == "0"
+                && results[safe: 5] == "1/6 ≈ 0.1666666667" && results[safe: 7] == "0",
+            "\(results)")
+        check(
+            "an infinite one says so",
+            model.lines[safe: 8]?.message == "This integral is infinite",
+            model.lines[safe: 8]?.message)
+        let colored = [1, 2, 5, 7].compactMap { model.entries[safe: $0]?.color }
+        check(
+            "each integral has a color of its own", Set(colored).count == 4,
+            "\(model.entries.map(\.color))")
+        check(
+            "and is drawn as a textbook writes it",
+            model.lines[safe: 1]?.formula?.kind == .integral
+                && model.lines[safe: 2]?.formula?.parts.last?.kind == .integral)
+
+        guard let graph = graphView else {
+            check("the graph is in the window", false)
+            return
+        }
+        let size = graph.bounds.size
+        let plane = model.viewport.plane
+        let root2 = 2.0.squareRoot()
+        var shades = model.shades.shades(of: model, plane: plane, size: size)
+        func shade(_ i: Int) -> Shade? { shades.first { $0.id == id(i) } }
+        func across(_ shade: Shade?) -> ClosedRange<CGFloat>? {
+            let xs = shade?.outlines.joined().map(\.x) ?? []
+            guard let low = xs.min(), let high = xs.max() else { return nil }
+            return low...high
+        }
+        let wanted = plane.point(-root2, 0, in: size).x...plane.point(root2, 0, in: size).x
+        let shaded = across(shade(1))
+        check(
+            "the area of an integral is shaded from one end to the other",
+            shaded.map {
+                abs($0.lowerBound - wanted.lowerBound) < 0.5
+                    && abs($0.upperBound - wanted.upperBound) < 0.5
+            } ?? false, "\(String(describing: shaded)) for \(wanted)")
+        check(
+            "between the curve and the x axis",
+            shade(1)?.path.contains(plane.point(0, -1, in: size)) == true
+                && shade(1)?.path.contains(plane.point(0, 0.5, in: size)) == false
+                && shade(1)?.path.contains(plane.point(1.6, -0.1, in: size)) == false)
+        check(
+            "and for g(x) - h(x), between the two curves",
+            model.lines[safe: 5]?.integral?.first == 3
+                && model.lines[safe: 5]?.integral?.second == 4
+                && shade(5)?.path.contains(plane.point(0.5, 0.4, in: size)) == true
+                && shade(5)?.path.contains(plane.point(0.5, 0.2, in: size)) == false
+                && shade(5)?.tops.isEmpty == true)
+
+        func card(at x: Double, _ y: Double) -> [String] {
+            let p = plane.point(x, y, in: size)
+            graph.mouseMoved(with: mouse(.mouseMoved, at: p, in: graph))
+            settle()
+            guard let location = graph.hover?.location,
+                let found = model.shades.shade(at: location, of: model, plane: plane, size: size)
+            else { return [] }
+            return Shade.card(of: found, in: model)
+        }
+        check(
+            "the pointer in a shaded area shows its integral",
+            card(at: 0.5, 0.3) == ["∫ = 1/6 ≈ 0.1666666667"], "\(card(at: 0.5, 0.3))")
+        check(
+            "and its area, when a part is below the x axis",
+            card(at: 4.5, -0.5) == ["A = 0", "Area = 4"], "\(card(at: 4.5, -0.5))")
+        let builds = model.shades.builds
+        _ = card(at: 0.4, 0.3)
+        _ = card(at: -1, -1)
+        check(
+            "a move of the pointer does not work out the shades again",
+            model.shades.builds == builds, "\(model.shades.builds - builds) times")
+        graph.mouseExited(with: mouse(.mouseMoved, at: .zero, in: graph))
+
+        // The ends: ±√2 are draggable, b is not.
+        let ends = shade(1)?.edges ?? []
+        check(
+            "an end written as a number can be dragged",
+            ends.count == 2 && ends.allSatisfy(\.draggable), "\(ends.map(\.draggable))")
+        check(
+            "and its card says where it is",
+            ends.first.map { Shade.label(of: $0, exact: true, variable: "x") }
+                == "x = −√2 ≈ −1.414214",
+            ends.first.map { Shade.label(of: $0, exact: true, variable: "x") })
+        let cube = shade(7)?.edges ?? []
+        check(
+            "but one written with a name cannot",
+            cube.map(\.draggable) == [true, false], "\(cube.map(\.draggable))")
+        if let handle = cube.last?.handle {
+            let p = CGPoint(x: handle.midX, y: handle.midY)
+            check(
+                "and the pointer does not take it",
+                model.shades.edge(near: p, of: model, plane: plane, size: size, within: 6)?.shade
+                    .id != id(7))
+        }
+
+        // ⌘I
+        open(["f(x) = x^2 - 2", "x^2 - 1", "x^2 + 1", "2 + 3"])
+        model.requestFocus(id(0), caret: 0)
+        settle()
+        check("⌘I works on the line with the cursor", model.curveSource == id(0))
+        check(
+            "its button offers ∫ f(x) dx",
+            model.integralPlan(for: id(0)) == SheetModel.IntegralPlan(call: "f(x)"))
+        model.addIntegral()
+        settle()
+        check(
+            "⌘I adds the integral between the first two zeros that the graph shows",
+            texts[safe: 1] == "∫(f(x), -sqrt(2), sqrt(2))"
+                && model.lines[safe: 1]?.resultText == "-8√2/3 ≈ -3.771236166", "\(texts)")
+        check("and gives it the cursor", cursorLine == id(1), "\(String(describing: cursorLine))")
+        model.addIntegral(of: id(0))
+        settle()
+        check(
+            "when it is there already, ⌘I goes to it",
+            texts.filter { $0.hasPrefix("∫") }.count == 1 && cursorLine == id(1), "\(texts)")
+        check(
+            "a curve without a name gets one first",
+            model.integralPlan(for: id(2))
+                == SheetModel.IntegralPlan(renamed: "g(x) = x^2 - 1", call: "g(x)"))
+        model.addIntegral(of: id(2))
+        settle()
+        check(
+            "and its integral under it",
+            texts[safe: 2] == "g(x) = x^2 - 1" && texts[safe: 3] == "∫(g(x), -1, 1)"
+                && model.lines[safe: 3]?.resultText == "-4/3 ≈ -1.333333333", "\(texts)")
+        model.undo()
+        settle()
+        check(
+            "one Undo takes both back",
+            texts[safe: 2] == "x^2 - 1" && !texts.contains { $0.contains("g(x)") }, "\(texts)")
+        model.addIntegral(of: id(3))
+        settle()
+        check(
+            "without two zeros on the graph, from 0 to 1",
+            texts[safe: 3] == "g(x) = x^2 + 1" && texts[safe: 4] == "∫(g(x), 0, 1)", "\(texts)")
+        let before = texts
+        model.addIntegral(of: id(5))  // 2 + 3
+        settle()
+        check("a line without a curve has no integral", texts == before, "\(texts)")
+
+        let last = model.entries.count - 1
+        model.requestFocus(id(last), caret: 0)
+        settle()
+        press(11, "∫", modifiers: .option, ignoring: "b")  // ⌥B, as the keyboard sends it
+        type("(x^2, 0, 1)")
+        check(
+            "⌥B types ∫, and a typed integral is worked out at once",
+            texts[safe: last] == "∫(x^2, 0, 1)"
+                && model.lines[safe: last]?.resultText == "1/3 ≈ 0.3333333333",
+            "\(texts[safe: last] ?? "")")
+        pressEscape()
+
+        // Dragging an end.
+        open(["∫(x^2 - 2, 0, 1)", ""])
+        guard let graph = graphView else {
+            check("the graph is in the window", false)
+            return
+        }
+        let drawn = model.viewport.plane
+        func edge(_ end: IntegralEnd) -> Shade.Edge? {
+            model.shades.shades(of: model, plane: drawn, size: size).first?.edges.first {
+                $0.end == end
+            }
+        }
+        guard let to = edge(.to) else {
+            check("the end at 1 is on the graph", false)
+            return
+        }
+        let start = CGPoint(x: to.handle.midX, y: to.handle.midY)
+        func drag(to x: Double) {
+            let p = CGPoint(x: drawn.point(x, 0, in: size).x, y: start.y)
+            graph.mouseDragged(with: mouse(.leftMouseDragged, at: p, in: graph))
+            settle()
+        }
+        graph.mouseDown(with: mouse(.leftMouseDown, at: start, in: graph))
+        drag(to: 1.1)
+        drag(to: 2.5013)
+        check(
+            "dragging an end changes its number, to a neat one",
+            texts[safe: 0] == "∫(x^2 - 2, 0, 2.5)", "\(texts)")
+        check("while the card says the integral", graph.hover?.edge == id(0))
+        drag(to: 1.42)
+        check(
+            "near a zero of what is integrated, it stops there, written exactly",
+            texts[safe: 0] == "∫(x^2 - 2, 0, sqrt(2))", "\(texts)")
+        graph.mouseUp(with: mouse(.leftMouseUp, at: start, in: graph))
+        settle()
+        check(
+            "the value follows", model.lines[safe: 0]?.resultText == "-4√2/3 ≈ -1.885618083",
+            model.lines[safe: 0]?.resultText)
+        check(
+            "and the line is chosen", model.selectedID == id(0) && graph.hover?.edge == nil)
+        model.undo()
+        settle()
+        check("one Undo takes the drag back", texts[safe: 0] == "∫(x^2 - 2, 0, 1)", "\(texts)")
+        shades = model.shades.shades(of: model, plane: drawn, size: size)
+        check("and the shade with it", edge(.to).map { abs($0.value - 1) < 1e-12 } ?? false)
     }
 
     // MARK: The graph

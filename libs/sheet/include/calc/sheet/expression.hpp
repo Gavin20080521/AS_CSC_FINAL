@@ -21,7 +21,10 @@ enum class Kind {
     Divide,
     Power,
     Builtin,  // sqrt(2)
-    Call      // f(2), whether a line such as f(x) = x^2 defines it or not
+    Call,     // f(2), whether a line such as f(x) = x^2 defines it or not
+    // ∫(x^2, 0, 1): the parts are what is integrated, and its two ends. A Parameter in the first
+    // part is the x that the integral is over, whose name is `name` ("t" in ∫(4.9t^2, 0, 2)).
+    Integral
 };
 
 struct Expression;
@@ -33,8 +36,9 @@ struct Expression {
     Kind kind = Kind::Number;
     double value = 0;                            // Number and Constant; after prepare()
                                                  // (evaluator.hpp) also Variable and Ans
-    std::string name{};                          // Variable, Parameter and Call: "radius".
-                                                 // Number: its digits as they were typed, "2.50"
+    std::string name{};                          // Variable, Parameter, Call and Integral:
+                                                 // "radius". Number: its digits as they were
+                                                 // typed, "2.50"
     const expr::BuiltinInfo* builtin = nullptr;  // Constant and Builtin
     std::vector<ExpressionPtr> parts{};          // the operands, or the arguments
 };
@@ -44,8 +48,9 @@ struct Expression {
 struct Uses {
     std::vector<std::string> variables{};
     std::vector<std::string> functions{};
-    bool parameter = false;
+    bool parameter = false;  // not the x of an integral, which is its own
     bool ans = false;
+    bool integral = false;
 };
 Uses uses_of(const Expression& expression);
 

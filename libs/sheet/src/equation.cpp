@@ -140,6 +140,7 @@ struct Binding {
 bool has_parameter(const Expression& e) {
     if (e.kind == Kind::Parameter) return true;
     if (e.kind == Kind::Call) return has_parameter(*e.parts[0]);
+    if (e.kind == Kind::Integral) return has_parameter(*e.parts[1]) || has_parameter(*e.parts[2]);
     return std::ranges::any_of(e.parts,
                                [](const ExpressionPtr& part) { return has_parameter(*part); });
 }
@@ -202,6 +203,8 @@ class Expander {
                 const Binding inner{.argument = &e.parts[0], .outer = binding};
                 return expand(e.parts[1], &inner);
             }
+            case Kind::Integral:  // the sheet puts its value in its place first
+                return not_polynomial();
         }
         return not_polynomial();  // not reached
     }

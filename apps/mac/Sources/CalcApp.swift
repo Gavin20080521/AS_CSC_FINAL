@@ -110,7 +110,10 @@ struct CalcCommands: Commands {
         CommandMenu("Math") {
             Button("Add Derivative") { model.addDerivative() }
                 .keyboardShortcut("d", modifiers: .command)
-                .disabled(model.derivativeSource == nil)
+                .disabled(model.curveSource == nil)
+            Button("Add Integral") { model.addIntegral() }
+                .keyboardShortcut("i", modifiers: .command)
+                .disabled(model.curveSource == nil)
         }
         CommandGroup(before: .toolbar) {
             Button("Zoom In") { model.zoom(by: 1.5) }.keyboardShortcut("+", modifiers: .command)

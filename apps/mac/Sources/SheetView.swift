@@ -134,7 +134,9 @@ struct RowView: View {
     }
 
     @ViewBuilder private var dot: some View {
-        if line.hasCurve || line.hasSolutionLines, let color = entry.color {
+        if line.hasCurve || line.hasSolutionLines || line.integral != nil,
+            let color = entry.color
+        {
             Circle().fill(theme.curve(color)).frame(width: 11, height: 11)
                 .accessibilityLabel("Curve color")
         } else {
@@ -250,24 +252,47 @@ struct RowView: View {
             if !line.missing.isEmpty { addButtons }
         }
         if line.adjustable && line.value.isFinite { slider }
-        if (focused || selected) && line.hasCurve && !(focused && typing),
-            let plan = model.derivativePlan(for: entry.id)
-        {
-            derivativeButton(plan)
+        if (focused || selected) && line.hasCurve && !(focused && typing) {
+            mathButtons
         }
     }
 
-    /// Under a curve with the cursor: the button that does what ⌘D does.
-    private func derivativeButton(_ plan: SheetModel.DerivativePlan) -> some View {
-        let added = plan.added.replacingOccurrences(of: "'", with: "′")
-        var help = "Add the line \(added) (⌘D)"
-        if let renamed = plan.renamed {
-            help = "Name the curve \(renamed.prefix { $0 != "(" }), then add \(added) (⌘D)"
+    /// Under a curve with the cursor: the buttons that do what ⌘D and ⌘I do.
+    @ViewBuilder private var mathButtons: some View {
+        let derivative = model.derivativePlan(for: entry.id)
+        let integral = model.integralPlan(for: entry.id)
+        if derivative != nil || integral != nil {
+            HStack(spacing: 6) {
+                if let plan = derivative {
+                    let added = plan.added.replacingOccurrences(of: "'", with: "′")
+                    Text("Derivative:").font(.system(size: 11.5)).foregroundStyle(theme.quiet)
+                    chip(added, help: help(plan.renamed, then: "add \(added)", key: "⌘D")) {
+                        model.addDerivative(of: entry.id)
+                    }
+                }
+                if let plan = integral {
+                    let call = plan.call.replacingOccurrences(of: "'", with: "′")
+                    Text("Integral:").font(.system(size: 11.5)).foregroundStyle(theme.quiet)
+                        .padding(.leading, derivative == nil ? 0 : 6)
+                    chip(
+                        "∫ \(call) dx",
+                        help: help(
+                            plan.renamed,
+                            then: "add its integral between the first two zeros that the graph "
+                                + "shows", key: "⌘I")
+                    ) {
+                        model.addIntegral(of: entry.id)
+                    }
+                }
+            }
         }
-        return HStack(spacing: 6) {
-            Text("Derivative:").font(.system(size: 11.5)).foregroundStyle(theme.quiet)
-            chip(added, help: help) { model.addDerivative(of: entry.id) }
+    }
+
+    private func help(_ renamed: String?, then what: String, key: String) -> String {
+        guard let renamed else {
+            return what.prefix(1).uppercased() + what.dropFirst() + " (\(key))"
         }
+        return "Name the curve \(renamed.prefix { $0 != "(" }), then \(what) (\(key))"
     }
 
     private var addButtons: some View {

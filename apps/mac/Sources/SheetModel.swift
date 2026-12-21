@@ -1,6 +1,7 @@
 // The lines of the sheet and the state of the window. Every change of the lines goes through here,
 // so that each one can be undone and is saved.
 import AppKit
+import CalcSheetC
 import Foundation
 
 /// Runs `body` on the main thread after `seconds`, unless the returned item is cancelled first.
@@ -54,6 +55,7 @@ final class SheetModel: ObservableObject {
     let viewport = Viewport()
     let curves = CurveCache()
     let points = PointCache()
+    let shades = ShadeCache()
     private(set) var sheet = Sheet(texts: [], degrees: false)
     private(set) var version = 0  // counts the calculations, for CurveCache
     /// The size of the graph, for the zoom commands, which have no pointer to zoom at.
@@ -66,6 +68,9 @@ final class SheetModel: ObservableObject {
     private var redoStack: [Step] = []
     private var lastTyping: (id: Int, time: Date)?
     private var sliding: (id: Int, remembered: Bool)?
+    /// An end of a shaded integral being dragged on the graph: its line, which end, the x where it
+    /// stops (the points of the graph near it), and whether the drag is a step to undo yet.
+    private var edgeDrag: (id: Int, end: IntegralEnd, stops: [Double], remembered: Bool)?
     private var sliderRanges: [Int: ClosedRange<Double>] = [:]
     private var typingTimer: DispatchWorkItem?
     private var saveTimer: DispatchWorkItem?
@@ -295,9 +300,10 @@ final class SheetModel: ObservableObject {
 
     static let maxDerivativeOrder = 9  // as in libs/sheet (kMaxDerivativeOrder)
 
-    /// The line that ⌘D works on: the line with the cursor if it has a curve; from an empty line,
-    /// the nearest curve above it, which was most likely just typed; otherwise the chosen line.
-    var derivativeSource: Int? {
+    /// The line that ⌘D and ⌘I work on: the line with the cursor if it has a curve; from an empty
+    /// line, the nearest curve above it, which was most likely just typed; otherwise the chosen
+    /// line.
+    var curveSource: Int? {
         let count = min(entries.count, lines.count)
         if let id = focusedID ?? focusRequest?.id, let i = index(of: id), i < count {
             if lines[i].hasCurve { return id }
@@ -328,7 +334,7 @@ final class SheetModel: ObservableObject {
     /// ⌘D: adds the derivative of a line below it and gives it the cursor; one step to undo. If
     /// the derivative is on the sheet already, the cursor goes there.
     func addDerivative(of id: Int? = nil) {
-        guard let id = id ?? derivativeSource, let i = index(of: id),
+        guard let id = id ?? curveSource, let i = index(of: id),
             let plan = derivativePlan(for: id)
         else {
             NSSound.beep()
@@ -349,6 +355,155 @@ final class SheetModel: ObservableObject {
         entries.insert(new, at: i + 1)
         changed()
         requestFocus(new.id, caret: Int.max)
+    }
+
+    // MARK: Integrals
+
+    /// What ⌘I does for a line (step 20): what its integral integrates, f(x) or f'(x), and the
+    /// line's own new text if its curve needs a name first, as for ⌘D.
+    struct IntegralPlan: Equatable {
+        var renamed: String?
+        var call: String
+    }
+
+    func integralPlan(for id: Int) -> IntegralPlan? {
+        guard let i = index(of: id), i < lines.count, lines[i].hasCurve else { return nil }
+        let line = lines[i]
+        if line.kind == .function && !line.name.isEmpty {
+            return IntegralPlan(call: line.name + "(x)")
+        }
+        let body = SheetModel.curveBody(entries[i].text)
+        if let (name, order) = call(in: body) {  // f(x), f'(x) or y = f(x)
+            return IntegralPlan(call: name + String(repeating: "'", count: order) + "(x)")
+        }
+        let name = freeName()
+        return IntegralPlan(renamed: "\(name)(x) = \(body)", call: name + "(x)")
+    }
+
+    /// ⌘I: adds the integral of a line's curve below it, from the first zero that the graph shows
+    /// to the next one, or from 0 to 1, and gives it the cursor; one step to undo. If the same
+    /// line is on the sheet already, the cursor goes there.
+    func addIntegral(of id: Int? = nil) {
+        guard let id = id ?? curveSource, let i = index(of: id), let plan = integralPlan(for: id)
+        else {
+            NSSound.beep()
+            return
+        }
+        let (from, to) = integralEnds(of: i)
+        let added = "∫(\(plan.call), \(from), \(to))"
+        if let there = entries.first(where: {
+            SheetModel.compact($0.text) == SheetModel.compact(added)
+        }) {
+            requestFocus(there.id, caret: Int.max)
+            return
+        }
+        guard entries.count < SheetModel.maxLines else {
+            NSSound.beep()
+            return
+        }
+        remember("Add Integral")
+        if let renamed = plan.renamed { entries[i].text = renamed }
+        let new = Entry(id: takeID(), text: added)
+        entries.insert(new, at: i + 1)
+        changed()
+        requestFocus(new.id, caret: Int.max)
+    }
+
+    /// The ends for ⌘I: the first two zeros of the curve of line `i` that the graph shows, from
+    /// the left, written exactly if they can be; 0 and 1 if it shows fewer.
+    private func integralEnds(of i: Int) -> (String, String) {
+        let zeros = stops(for: i, kinds: [CalcPointZero], plane: viewport.plane, size: graphSize)
+        guard zeros.count >= 2 else { return ("0", "1") }
+        return (SheetModel.endText(zeros[0]), SheetModel.endText(zeros[1]))
+    }
+
+    /// The x of the points of line `i` that the graph shows, sorted: of its curve, or of what its
+    /// integral integrates.
+    private func stops(
+        for i: Int, kinds: [CalcPointKind]? = nil, plane: Plane, size: CGSize
+    ) -> [Double] {
+        let xs = plane.xRange(in: size)
+        return sheet.points(
+            of: [i], crossing: [], from: xs.lowerBound, to: xs.upperBound,
+            count: min(max(Int(size.width * 1.5), 30), 3000),
+            yScale: Double(size.height) / plane.scaleY
+        )
+        .filter { kinds?.contains($0.kind) ?? true }.map(\.x).sorted()
+    }
+
+    /// An end at a point of the graph, as it is written in the line: exactly if it can be,
+    /// as sqrt(2) or -pi/2, otherwise with 10 digits.
+    static func endText(_ x: Double) -> String {
+        if let exact = Sheet.exactInput(x) { return exact }
+        let text = String(format: "%.10g", x)
+        return text == "-0" ? "0" : text
+    }
+
+    /// An edge of a shaded integral is pressed: dragging it changes that end. It stops at the
+    /// zeros, maxima and minima of what is integrated, and at the points the graph marks.
+    func edgeDragStarted(_ id: Int, end: IntegralEnd, plane: Plane, size: CGSize) {
+        guard let i = index(of: id), i < lines.count else { return }
+        var stops = stops(for: i, plane: plane, size: size)
+        stops += points.marks(of: self, plane: plane, size: size).map(\.x)
+        edgeDrag = (id, end, stops, false)
+    }
+
+    /// The dragged end moves to x on the graph: the number in the line changes. One drag is one
+    /// step to undo.
+    func dragEdge(to x: Double, scale: Double) {
+        guard let drag = edgeDrag, let i = index(of: drag.id), i < lines.count,
+            let integral = lines[i].integral,
+            drag.end == .from ? integral.fromDraggable : integral.toDraggable
+        else { return }
+        let text = entries[i].text
+        let bytes = drag.end == .from ? integral.fromBytes : integral.toBytes
+        guard let range = SheetModel.range(of: bytes, in: text) else { return }
+        let new = text.replacingCharacters(
+            in: range, with: SheetModel.edgeText(x, stops: drag.stops, scale: scale))
+        guard new != text else { return }
+        if !drag.remembered {
+            remember("Drag Integral")
+            edgeDrag?.remembered = true
+        }
+        entries[i].text = new
+        changed()
+    }
+
+    func edgeDragEnded() { edgeDrag = nil }
+
+    /// The text for an end dragged to x: a stop within 8 points of it, exactly if it can be
+    /// (sqrt(3)); otherwise x rounded to a neat number that is at least 3 points on the graph from
+    /// the next one: 1.25 when one unit is 72 points.
+    static func edgeText(_ x: Double, stops: [Double], scale: Double) -> String {
+        if let stop = stops.min(by: { abs($0 - x) < abs($1 - x) }), abs(stop - x) * scale <= 8 {
+            return endText(stop)
+        }
+        let wanted = 3 / scale
+        let power = pow(10, floor(log10(wanted)))
+        let step = [1.0, 2, 5, 10].map { $0 * power }.first { $0 >= wanted * 0.999 } ?? 10 * power
+        let decimals = max(0, Int(-floor(log10(step) + 1e-9)))
+        var text = String(format: "%.*f", decimals, (x / step).rounded() * step)
+        if text.contains(".") {
+            while text.hasSuffix("0") { text.removeLast() }
+            if text.hasSuffix(".") { text.removeLast() }
+        }
+        return text == "-0" ? "0" : text
+    }
+
+    /// The part of `text` from UTF-8 byte `bytes.lowerBound` up to `bytes.upperBound`, if those
+    /// are where characters start.
+    static func range(of bytes: Range<Int>, in text: String) -> Range<String.Index>? {
+        let utf8 = text.utf8
+        guard !bytes.isEmpty, bytes.lowerBound >= 0, bytes.upperBound <= utf8.count else {
+            return nil
+        }
+        guard
+            let start = utf8.index(utf8.startIndex, offsetBy: bytes.lowerBound)
+                .samePosition(in: text),
+            let end = utf8.index(utf8.startIndex, offsetBy: bytes.upperBound)
+                .samePosition(in: text)
+        else { return nil }
+        return start..<end
     }
 
     /// What the graph calls the curve of line `i`: f for f(x) = …, f′ for f'(x); nil for a curve
@@ -552,6 +707,7 @@ final class SheetModel: ObservableObject {
         entries = step.entries
         lastTyping = nil
         sliding = nil
+        edgeDrag = nil
         sliderRanges = [:]
         changed()
         showUndoNames()
@@ -609,9 +765,9 @@ final class SheetModel: ObservableObject {
         version += 1
     }
 
-    /// Each curve, and each equation for x, gets a color of its own while there are enough. Older
-    /// lines keep theirs first, so a new curve never takes the color of one that is already on the
-    /// screen.
+    /// Each curve, each equation for x and each integral gets a color of its own while there are
+    /// enough. Older lines keep theirs first, so a new curve never takes the color of one that is
+    /// already on the screen.
     private static func assignColors(_ entries: inout [Entry], _ lines: [LineInfo]) {
         var used = [Int](repeating: 0, count: Theme.curveCount)
         let curves = entries.indices.filter { lines[$0].hasColor }

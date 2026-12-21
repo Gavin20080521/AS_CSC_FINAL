@@ -127,7 +127,7 @@
 - **终端版 `calc` 冻结**：只修 bug，不再加功能。它的规则（01 文档的 R、S、N）和测试都不变。
 - **不要付费的开发者账号**：App 只有本机签名，别人第一次打开时要在“系统设置 → 隐私与安全性”里点“仍要打开”。
 - **App 和终端版一起构建**（第 18 步）：`cmake --build --preset debug` 也编译 `Calc.app`（`apps/mac`），最低 macOS 14；整个项目在 Mac 上都按 macOS 14 编译，C++ 库才能链接进 App。带 sanitizer 的预设不编译 App。
-- **App 自己检查自己**（第 18 步）：`Calc --self-test` 在不显示的窗口里打字、按键、拖动、滚动、保存再打开，第 18 步时 54 项，第 19 步后 85 项，第 20 步的精确结果做完后 96 项，是 `ctest` 的 `mac_app` 测试。它把系统日志也打印出来，出现 SwiftUI 的界面警告（如原型里的 “Cycle detected”）时测试失败。
+- **App 自己检查自己**（第 18 步）：`Calc --self-test` 在不显示的窗口里打字、按键、拖动、滚动、保存再打开，第 18 步时 54 项，第 19 步后 85 项，第 20 步的精确结果、方程、积分做完后分别是 96、111、143 项，是 `ctest` 的 `mac_app` 测试。它把系统日志也打印出来，出现 SwiftUI 的界面警告（如原型里的 “Cycle detected”）时测试失败。
 - **图上的点由 C++ 找，App 只管画**（第 19 步）：一次找可见宽度三倍范围内的点；图移动不出这个范围、缩放不到两倍时不重新找，所以拖动图时点不会跳。拖滑块时每一步都重新找：release 版 5 条曲线每步 3.3 毫秒 [已验证]，一帧是 16.7 毫秒。
 - **指针移动只重画指针那一层**（第 19 步）：网格和曲线只在式子、图的范围或固定的标签变化时重画。以前每动一下指针，所有曲线都重画一遍。
 - **一页纸自动保存**：每次改动半秒后写进 `~/Library/Application Support/io.github.gavin20080521.calc/Sheet.json`，图的范围和角度单位一起保存；读不了的文件改名留下，不覆盖。
@@ -167,7 +167,7 @@
    - C++：`libs/sheet/src/exact.cpp` 认出精确形式（`find_exact`）、排成公式、写成文字（`exact_text`）和能输入的文字（`exact_input`，第 3 部分拖动积分上下限时用）；`shown_value()` 决定结果写什么。(a + b√r)/q 是在 −100 到 100 里找 A、B，使 Ax² + Bx 离整数 −C 足够近。`sheet.cpp` 的 `uses_decimal()` 让“写了小数”跟着名字、函数、导数和 Ans 传下去，存在 `Line::decimal`；`Line::copies` 是右键能复制的文字。C 接口多了 `CalcLine.decimal`、`copies` 和 `calc_exact_label()`（图上点的坐标）。
    - App：`SheetView.swift` 的 `resultView` 给结果加右键菜单（`SheetModel.copy` 写进剪贴板）；`Graph.swift` 的 `Mark.coordinates` 在曲线没有小数时写精确坐标，只在画标签时才算。
    - 测试：`tests/sheet_tests.cpp` 里的 “Exact: …”（19 个值认对，`e`、`ln(2)`、`√2 + √3`、`sin(pi/12)` 等不乱认，随机 2 万个数最多认出 2 个；复制的文字读回来是同一个数）；App 检查的 `exact()`，85 项增加到 96 项。原型时量过：认不出的数每个约 14 微秒 [已验证，原型]。
-2. **方程**：做完了（2026-12-21）。
+2. **方程**：做完了（2026-12-21，提交 0fb4062）。
    - C++ 读：`tokens.cpp`、`reader.cpp` 认得 `<`、`<=`、`≤`、`>`、`>=`、`≥`，它们只能写在方程后面的范围里。`sheet.cpp` 的 `read_equation()` 判断一行是不是方程、解的是谁（x，或者唯一没有值的名字），`read_range()` 读 `, 0 ≤ x ≤ 360`；同一个函数的第二行 `f(x) = …` 是方程。结果存在 `Line::rows`（每个解一行）、`Line::solutions`（值和周期，给图用）和 `Line::unknown`。
    - C++ 解：`libs/sheet/src/equation.cpp` 的 `solve()`，按 §3 分三种：
      - 多项式：`Expander` 把两边的差展开成多项式，系数是分数（`rational.hpp`，和 `derivative.cpp` 共用），最高 30 次。一次、二次用公式写精确解；更高次先求数值根，再试有理根和二次因子，认得的写精确形式。
@@ -188,4 +188,27 @@
      - 地址检查（`asan` 预设）也通过了。
      - release 版里 [已验证，2026-12-21]：大多数方程不到 2 毫秒，`tan(x) = x` 8 毫秒，`x/sin(x) = 0` 24 毫秒，最慢的例子（10 个 sin 的和 = 1/x，解太多）55 毫秒。
    - 已知的限制：两边在一段上完全相等、而这一段又不对称时，解取中点，只准到 8–9 位。例如 `(e^x - 2)^4 + 1 = 1`：相等的一段宽约 10⁻⁴，得 0.6931471792，应为 ln 2 = 0.6931471806。
-3. **积分**：双指数（tanh-sinh）求积，在跳变处分段；原型里 ∫₀¹ x²、∫₀^π sin x、∫₀¹ 1/(1+x²)、∫₀¹ √x、∫₀¹ 1/√x、∫₀¹ ln x 等 11 个积分都准到 15 位以上，认出 1/3、2、π/4、2/3、2、−1；发散的 ∫₀¹ 1/x 两次加密的结果差 1.4，能看出来 [已验证，原型]。
+3. **积分**：做完了（2026-12-21）。
+   - C++ 读：`tokens.cpp` 认得 `∫` 和 `int`，并给每个记号记下它在这一行里的字节位置（`Token::from`、`to`，拖动上下限时用）。`reader.cpp` 的 `read_integral()` 读 `∫(式子, 下限, 上限)`，`dx` 可以写在式子后面或括号后面，也认 TI 的写法 `∫(式子, x, 下限, 上限)`。积分变量：写了 dx 就是它；否则是 x；没有 x 时是唯一没有值的名字。它在式子里变成参数（`Kind::Integral`）。上下限里不能有积分变量；积分里套积分、在函数和曲线里用积分，都说出来。
+   - C++ 算：`libs/sheet/src/integral.cpp` 的 `integrate()`。
+     - 先等距看一遍，在没有值的地方、跳变、尖顶和零点处分段。
+     - 每段用双指数（tanh-sinh）求积，一层层加密，直到相对差 10⁻¹²。
+     - 端点附近按 c·s^p 拟合：p ≤ −1 时是无穷大（“This integral is infinite”）。
+     - 最后检查误差不超过 max(10⁻¹¹ × |值|, 舍入噪声)；做不到时说 “This integral cannot be calculated accurately”。
+     - 面积（都算正的）只在每段都不变号时才知道。
+     - 取值次数有上限：一页上按每次取值的步数分配，`clamp(2×10⁷ / 步数, 2×10⁴, 10⁶)`。
+   - `sheet.cpp`：值按第 1 部分的规则写精确值和小数。一行就是一个积分时，`Line::integral`（`LineIntegral`）记下这些：上下限、面积、`f(x) - g(x)` 的两条曲线、上下限在文字里的字节位置和能不能拖。只有数和 `pi`、`sqrt(3)` 这样的才能拖，名字、函数和 Ans 不能。`Sheet::integrand_at()`、`integrand_curve()` 给图取值；`points()` 对积分行给出被积函数的零点和最值，拖动时吸附用。
+   - C 接口：`CalcFormulaIntegral`、`CalcIntegral`（`CalcLine.integral`）、`calc_sheet_integrand_value`、`calc_sheet_integrand_curve`，还有 `calc_exact_input()`，把数写成能输入的精确形式（`sqrt(3)`、`-pi/2`）。
+   - App：
+     - `Sheet.swift`：`IntegralInfo`（`LineInfo.integral`）、`Sheet.integrandValue`、`Sheet.exactInput`。
+     - `FormulaView.swift`：∫ 用 STIX Two Math 的字形（STIX Two Text 里没有 ∫），和式子一样高，上下限在右上和右下。
+     - `Graph.swift`：`ShadeCache` 算出涂色的区域，每个屏幕点取一个值，没有值的地方断开。它还算出两条边和边上的把手（`Shade.Edge.handle`）：边够高时把手在中间；矮的边（比如在零点）把手挂到涂色的一侧，不被零点挡住。`Shade.card` 是卡片的文字。
+     - `GraphView.swift`：在曲线下面涂色；指针在涂色的地方显示积分的值，离曲线 8 点以内时仍显示曲线的卡片；指针在能拖的边上变成 ↔，卡片写边的位置；拖动边时卡片跟着指针。
+     - `SheetModel.swift`：⌘I（`curveSource`，原来叫 `derivativeSource`；`integralPlan`、`addIntegral`）。拖动边：`edgeDragStarted`、`dragEdge`、`edgeDragEnded`；`edgeText` 取整齐的数，或吸附到 8 点以内的点；一次拖动是一步撤销。
+     - `SheetView.swift`：曲线下面的 Integral 按钮。`CalcApp.swift`：Math → Add Integral（⌘I）。
+   - 测试：
+     - `tests/integral_tests.cpp`：42 个积分显示的 10 位都对（相对误差小于 10⁻¹¹）；无穷大的、中间没有值的；算不准时一定说出来；面积。
+     - `tests/sheet_tests.cpp` 里的 “Integral: …”：约 40 种写法、一行的值、涂色要的数据、记号的位置；C 接口的测试；随机生成的式子里也有积分。
+     - App 检查的 `integrals()`：111 项增加到 143 项。
+     - 压力测试 [已验证，2026-12-21]：145 个 sin(kx) 一类的积分，81 个给出值，最大相对误差 9.81 × 10⁻¹²；64 个说算不准；没有算错的。
+   - 已知的限制：`∫(1/sqrt(1 - x^2), -1, 1)` 得 3.141592653589445。显示的 10 位都对，但 1 − x² 在 ±1 附近丢了位数，差 3.5 × 10⁻¹³，所以认不出 π。积分的值不在两次计算之间保存，拖滑块时每一步都重新算。

@@ -18,6 +18,7 @@ struct Character {
     char32_t code = 0;         // a plain one: ( for （
     std::string_view typed{};  // as it is in the line
     bool raised = false;       // true for the 2 of x², whose code is 2
+    std::size_t at = 0;        // where it is in the line, in bytes
 };
 
 bool is_digit(char32_t c) { return c >= U'0' && c <= U'9'; }
@@ -84,17 +85,20 @@ std::vector<Character> characters_of(std::string_view line) {
     for (std::size_t i = 0; i < line.size();) {
         const expr::Utf8Char c = expr::decode_utf8(line, i);
         const std::string_view typed = line.substr(i, c.length);
+        const std::size_t at = i;
         i += c.length;
         if (is_space(c.code_point)) {
-            if (!characters.empty() && characters.back().code != 0) characters.push_back({0});
+            if (!characters.empty() && characters.back().code != 0) {
+                characters.push_back({0, typed, false, at});
+            }
             continue;
         }
         const auto* raised =
             std::ranges::find(kRaised, c.code_point, &std::pair<char32_t, char32_t>::first);
         if (raised != std::end(kRaised)) {
-            characters.push_back({raised->second, typed, true});
+            characters.push_back({raised->second, typed, true, at});
         } else {
-            characters.push_back({plain_character(c.code_point), typed});
+            characters.push_back({plain_character(c.code_point), typed, false, at});
         }
     }
     return characters;
@@ -134,18 +138,31 @@ constexpr char32_t kCubeRoot = 0x221B;    // ∛
 
 constexpr char32_t kLessEqual = 0x2264;     // ≤
 constexpr char32_t kGreaterEqual = 0x2265;  // ≥
+constexpr char32_t kIntegral = 0x222B;      // ∫
 
 // What later steps of docs/07-mac-app.md will give a meaning.
-constexpr std::u32string_view kLater = U"!%°≠[]{}∞∑∏∫";
+constexpr std::u32string_view kLater = U"!%°≠[]{}∞∑∏";
 
 class Tokenizer {
   public:
-    explicit Tokenizer(std::string_view line) : characters_(characters_of(line)) {}
+    explicit Tokenizer(std::string_view line)
+        : characters_(characters_of(line)), size_(line.size()) {}
 
     Tokens tokens() {
         Tokens all;
-        while (next_ < characters_.size() && !all.problem) all.problem = read_token();
+        while (next_ < characters_.size() && !all.problem) {
+            const std::size_t first_token = tokens_.size();
+            const std::size_t first = next_;
+            all.problem = read_token();
+            // The tokens of one character, such as the ^ ( 2 ) of ², are all where it is.
+            const Character& last = characters_[next_ - 1];
+            for (std::size_t k = first_token; k < tokens_.size(); ++k) {
+                tokens_[k].from = characters_[first].at;
+                tokens_[k].to = last.at + last.typed.size();
+            }
+        }
         add(TokenKind::End);
+        tokens_.back().from = tokens_.back().to = size_;
         all.tokens = std::move(tokens_);
         return all;
     }
@@ -191,6 +208,8 @@ class Tokenizer {
             add(TokenKind::Prime);
         } else if (c == kSquareRoot || c == kCubeRoot) {
             add(TokenKind::Root, c == kSquareRoot ? "sqrt" : "cbrt");
+        } else if (c == kIntegral) {
+            add(TokenKind::Integral, "int");
         } else if (c == U'.') {  // a number can start with it
             return Problem{"A point needs a digit next to it", next_ == characters_.size()};
         } else if (kLater.contains(c)) {
@@ -275,6 +294,7 @@ class Tokenizer {
     }
 
     std::vector<Character> characters_;
+    std::size_t size_;      // of the line, in bytes
     std::size_t next_ = 0;  // index of the next character to read
     std::vector<Token> tokens_;
 };
