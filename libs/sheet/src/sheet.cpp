@@ -1,6 +1,8 @@
 #include "calc/sheet/sheet.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <format>
 #include <limits>
 #include <map>
@@ -11,6 +13,7 @@
 #include "calc/expr/display.hpp"
 #include "calc/expr/limits.hpp"
 #include "calc/sheet/derivative.hpp"
+#include "calc/sheet/equation.hpp"
 #include "calc/sheet/exact.hpp"
 #include "calc/sheet/reader.hpp"
 
@@ -47,6 +50,43 @@ bool is_plain_number(const Expression& expression) {
     return expression.kind == Kind::Number;
 }
 
+// <, ≤, > and ≥, which give the range of an equation, as in x^2 = 2, x > 0.
+bool is_comparison(TokenKind kind) {
+    return kind == TokenKind::Less || kind == TokenKind::LessEqual || kind == TokenKind::Greater ||
+           kind == TokenKind::GreaterEqual;
+}
+bool is_less(TokenKind kind) { return kind == TokenKind::Less || kind == TokenKind::LessEqual; }
+
+std::string_view comparison_sign(TokenKind kind) {
+    switch (kind) {
+        case TokenKind::Less:
+            return "<";
+        case TokenKind::LessEqual:
+            return "≤";
+        case TokenKind::Greater:
+            return ">";
+        default:
+            return "≥";
+    }
+}
+
+// All the names, functions and other things that the expressions use.
+Uses uses_of_all(std::span<const Expression* const> expressions) {
+    Uses all;
+    for (const Expression* expression : expressions) {
+        const Uses uses = uses_of(*expression);
+        for (const std::string& name : uses.variables) {
+            if (!std::ranges::contains(all.variables, name)) all.variables.push_back(name);
+        }
+        for (const std::string& name : uses.functions) {
+            if (!std::ranges::contains(all.functions, name)) all.functions.push_back(name);
+        }
+        all.parameter = all.parameter || uses.parameter;
+        all.ans = all.ans || uses.ans;
+    }
+    return all;
+}
+
 // Reads and calculates the lines of a sheet, in three rounds: what each line defines; what it
 // calculates, which can only be read when all the names are known; and the results, in the order in
 // which the lines need each other.
@@ -71,14 +111,29 @@ class Calculation {
 
   private:
     enum class State { New, Active, Done };
+    // An end of the range of an equation: 0 in 0 ≤ x ≤ 2pi.
+    struct End {
+        ExpressionPtr expression{};
+        bool included = true;  // ≤ and ≥, not < and >
+    };
     struct Work {
-        // What the line calculates: all of it, or what is after the =. Empty if there is nothing
-        // to calculate, because the line is empty or wrong.
+        // What the line calculates: all of it, or what is after the =; for an equation, what is
+        // before the =. Empty if there is nothing to calculate, because the line is empty or wrong.
         std::vector<Token> tokens{};
-        std::string parameter = "x";
-        bool starts_with_y = false;  // y = x^2
+        std::string parameter = "x";  // for an equation, its unknown
+        bool starts_with_y = false;   // y = x^2
         ExpressionPtr expression{};
         State state = State::New;
+
+        // An equation, such as sin(x) = 1/2, 0 ≤ x ≤ 2pi (step 20): what is after the =, and the
+        // range after the comma, if there is one.
+        bool equation = false;
+        std::vector<Token> right_tokens{};
+        std::vector<Token> range_tokens{};
+        ExpressionPtr right{};
+        std::optional<End> from{};
+        std::optional<End> to{};
+        std::optional<Formula> range_formula{};
     };
 
     // ---- First round: what is before the = ----
@@ -102,68 +157,71 @@ class Calculation {
         const bool nothing_after = tokens.end() - equals == 2 && !read.problem;
         if (!define(i, left)) {
             if (line.kind == LineKind::Wrong) return;
-            // Many people end a calculation with =, as in 2+3=.
-            if (!nothing_after || left.empty()) {
-                if (std::ranges::contains(left, TokenKind::Comma, &Token::kind)) {
-                    return wrong(i, "A function can only have one value yet, as in f(x) = x^2");
-                }
-                return wrong(i,
-                             "Equations cannot be solved yet. Before = there can be a name, as "
-                             "in a = 3 or f(x) = x^2");
+            if (left.empty()) return wrong(i, "Something is missing before =");
+            if (std::ranges::contains(left, TokenKind::Comma, &Token::kind)) {
+                return wrong(i, "A function can only have one value yet, as in f(x) = x^2");
             }
-            line.kind = LineKind::Number;
-            tokens.erase(equals);
-            work.tokens = std::move(tokens);
-            return;
+            // Many people end a calculation with =, as in 2+3=.
+            if (nothing_after) {
+                line.kind = LineKind::Number;
+                tokens.erase(equals);
+                work.tokens = std::move(tokens);
+                return;
+            }
+            line.kind = LineKind::Equation;
+            work.equation = true;
+            if (read.problem) return set_problem(i, *read.problem);
+            const auto at = static_cast<std::size_t>(equals - tokens.begin());
+            return split_equation(i, std::move(tokens), at);
         }
         // From here on the name is defined, even if it has no value.
         if (read.problem) return set_problem(i, *read.problem);
         work.tokens.assign(equals + 1, tokens.end());
     }
 
-    // Reads what is before the =: a, f(x) or y. Returns false if it is none of them, or if the
+    // Reads what is before the =: a, f(x) or y. Returns false if it is none of them, as for the
+    // equations x = 2, sin(x) = 1/2 and f'(x) = 0, and a second f(x) = … for the same f; or if the
     // line is wrong.
     bool define(std::size_t i, std::span<const Token> left) {
         const bool function = left.size() == 4 && left[1].kind == TokenKind::Open &&
                               left[2].kind == TokenKind::Word && left[3].kind == TokenKind::Close;
-        if (left.size() >= 2 && left[0].kind == TokenKind::Word &&
-            left[1].kind == TokenKind::Prime) {
-            wrong(i, std::format("{}' is the derivative of {}, so it cannot be defined",
-                                 left[0].text, left[0].text));
-            return false;
-        }
         if (left.empty() || left[0].kind != TokenKind::Word || !(function || left.size() == 1)) {
             return false;
         }
         Line& line = lines_[i];
         const std::string& name = left[0].text;
+        if (name == "x" && function) {
+            wrong(i, "x is the horizontal axis. Use another name for the function");
+            return false;
+        }
+        if (name == "x") return false;  // a vertical line
+        if (find_known_name(name)) {
+            if (function) return false;  // sin(x) = 1/2
+            wrong(i, std::format("{} already has a meaning, so it cannot be defined", name));
+            return false;
+        }
+        if (name != "y") {
+            const auto found = defined_in_.find(name);
+            if (found != defined_in_.end()) {
+                if (function && lines_[found->second].kind == LineKind::Function) return false;
+                wrong(i, std::format("{} is already defined in another line", name));
+                return false;
+            }
+        }
         if (function) {
-            work_[i].parameter = left[2].text;
             if (find_known_name(left[2].text)) {
                 wrong(i, std::format("{} already has a meaning. Use another letter, as in {}(x)",
                                      left[2].text, name));
                 return false;
             }
+            work_[i].parameter = left[2].text;
         }
         if (name == "y") {
             line.kind = LineKind::Curve;
             work_[i].starts_with_y = true;
             return true;
         }
-        if (name == "x") {
-            wrong(i, function ? "x is the horizontal axis. Use another name for the function"
-                              : "A line such as x = 2 cannot be drawn yet");
-            return false;
-        }
-        if (find_known_name(name)) {
-            wrong(i, std::format("{} already has a meaning, so it cannot be defined", name));
-            return false;
-        }
-        const auto [defined, is_new] = defined_in_.emplace(name, i);
-        if (!is_new) {
-            wrong(i, std::format("{} is already defined in another line", name));
-            return false;
-        }
+        defined_in_.emplace(name, i);
         line.name = name;
         line.kind = function ? LineKind::Function : LineKind::Variable;
         (function ? names_.functions : names_.variables).insert(name);
@@ -175,6 +233,7 @@ class Calculation {
     void read_right_side(std::size_t i) {
         Work& work = work_[i];
         if (work.tokens.empty()) return;
+        if (work.equation) return read_equation(i);
         Line& line = lines_[i];
         if (line.kind == LineKind::Number && goes_on(work.tokens.front().kind)) {
             work.tokens.insert(work.tokens.begin(), {TokenKind::Word, "Ans"});
@@ -197,6 +256,16 @@ class Calculation {
 
     Formula formula_of_line(std::size_t i) const {
         const Line& line = lines_[i];
+        const Work& work = work_[i];
+        if (work.equation) {
+            std::vector<Formula> parts{formula_of(*work.expression), sign("="),
+                                       formula_of(*work.right)};
+            if (work.range_formula) {
+                parts.push_back({.kind = FormulaKind::Number, .text = ", "});
+                parts.push_back(*work.range_formula);
+            }
+            return row(std::move(parts));
+        }
         std::vector<Formula> parts;
         if (work_[i].starts_with_y) parts.push_back(name_formula("y"));
         if (!line.name.empty()) parts.push_back(name_formula(line.name));
@@ -225,7 +294,7 @@ class Calculation {
     // Finds the values of all the names in line `i`. Returns false if one has none; then the line
     // says so.
     bool fill_in(std::size_t i) {
-        const Uses uses = uses_of(*work_[i].expression);
+        const Uses uses = uses_of_line(i);
         if (lines_[i].kind == LineKind::Variable && uses.parameter) {
             wrong(i, std::format("For a function, write {}(x) = …", lines_[i].name));
             return false;
@@ -247,6 +316,12 @@ class Calculation {
             }
         }
         if (!undefined.empty()) {
+            if (work_[i].equation && uses.parameter && std::ranges::contains(undefined, "y")) {
+                wrong(i,
+                      "An equation with both x and y, such as x^2 + y^2 = 25, cannot be drawn "
+                      "yet");
+                return false;
+            }
             set_problem(i, {not_defined(undefined), true});
             if (only_variables && std::ranges::none_of(undefined, cannot_be_defined)) {
                 lines_[i].missing = std::move(undefined);
@@ -347,7 +422,9 @@ class Calculation {
     bool find_ans(std::size_t i) {
         for (std::size_t other = i; other-- > 0;) {
             const LineKind kind = lines_[other].kind;
-            if (kind == LineKind::Empty || lines_[other].has_curve()) continue;
+            if (kind == LineKind::Empty || lines_[other].has_curve() || work_[other].equation) {
+                continue;
+            }
             if (!need(i, other, "The line above")) return false;
             values_.ans = *lines_[other].value;
             ans_line_[i] = other;
@@ -373,6 +450,7 @@ class Calculation {
 
     // The names in line `i` have their values now.
     void find_result(std::size_t i) {
+        if (work_[i].equation) return solve_equation(i);
         Line& line = lines_[i];
         const Expression& expression = *work_[i].expression;
         line.decimal = uses_decimal(i);
@@ -404,9 +482,11 @@ class Calculation {
     // Whether line `i` has a number with a decimal point, or uses a line that has one. The lines
     // that it uses are calculated already.
     bool uses_decimal(std::size_t i) const {
-        const Expression& expression = *work_[i].expression;
-        if (has_decimal(expression)) return true;
-        const Uses uses = uses_of(expression);
+        const std::vector<const Expression*> expressions = expressions_of(i);
+        if (std::ranges::any_of(expressions, [](const Expression* e) { return has_decimal(*e); })) {
+            return true;
+        }
+        const Uses uses = uses_of_all(expressions);
         const auto decimal_in = [this](std::string_view name) {
             const auto found = defined_in_.find(name);
             return found != defined_in_.end() && lines_[found->second].decimal;
@@ -416,6 +496,248 @@ class Calculation {
             if (decimal_in(split_derivative_name(name).function)) return true;
         }
         return uses.ans && lines_[ans_line_[i]].decimal;
+    }
+
+    // The expressions of line `i`: what it calculates; for an equation, its sides and the ends of
+    // its range.
+    std::vector<const Expression*> expressions_of(std::size_t i) const {
+        const Work& work = work_[i];
+        std::vector<const Expression*> expressions{work.expression.get()};
+        if (work.right) expressions.push_back(work.right.get());
+        if (work.from) expressions.push_back(work.from->expression.get());
+        if (work.to) expressions.push_back(work.to->expression.get());
+        return expressions;
+    }
+
+    Uses uses_of_line(std::size_t i) const { return uses_of_all(expressions_of(i)); }
+
+    // ---- Equations (step 20) ----
+
+    // Line `i` is an equation, whose = is tokens[equals]. What is after it can end with a range,
+    // after a comma that is not inside parentheses: sin(x) = 1/2, 0 ≤ x ≤ 2pi.
+    void split_equation(std::size_t i, std::vector<Token> tokens, std::size_t equals) {
+        Work& work = work_[i];
+        const Token end = tokens.back();
+        std::size_t comma = tokens.size() - 1;
+        int depth = 0;
+        for (std::size_t k = equals + 1; k + 1 < tokens.size(); ++k) {
+            if (tokens[k].kind == TokenKind::Open) ++depth;
+            if (tokens[k].kind == TokenKind::Close) --depth;
+            if (tokens[k].kind == TokenKind::Comma && depth == 0) {
+                comma = k;
+                break;
+            }
+        }
+        const auto at = [&tokens](std::size_t k) {
+            return tokens.begin() + static_cast<std::ptrdiff_t>(k);
+        };
+        work.tokens.assign(tokens.begin(), at(equals));
+        work.tokens.push_back(end);
+        work.right_tokens.assign(at(equals + 1), at(comma));
+        work.right_tokens.push_back(end);
+        if (comma + 1 < tokens.size()) work.range_tokens.assign(at(comma + 1), tokens.end());
+    }
+
+    // Reads the sides of equation `i`, and its range. The unknown is x, or else the one name in
+    // the sides that no line defines: 2r + 3 = 11 is about r. Then the sides are read again, with
+    // it as their parameter.
+    void read_equation(std::size_t i) {
+        Line& line = lines_[i];
+        Work& work = work_[i];
+        if (!read_sides(i)) return;
+        const std::array<const Expression*, 2> sides{work.expression.get(), work.right.get()};
+        const Uses uses = uses_of_all(sides);
+        if (uses.parameter) {
+            line.unknown = "x";
+        } else {
+            std::vector<std::string> undefined;
+            for (const std::string& name : uses.variables) {
+                if (!names_.variables.contains(name) && !looks_like_power(name)) {
+                    undefined.push_back(name);
+                }
+            }
+            if (undefined.size() == 1) {
+                work.parameter = undefined.front();
+                line.unknown = work.parameter;
+                if (!read_sides(i)) return;
+            }
+        }
+        if (!work.range_tokens.empty() && !read_range(i)) {
+            work.expression.reset();  // nothing to calculate
+            return;
+        }
+        line.formula = formula_of_line(i);
+    }
+
+    bool read_sides(std::size_t i) {
+        Work& work = work_[i];
+        const auto left = read_expression(work.tokens, names_, work.parameter);
+        if (!left) {
+            set_problem(i, left.error());
+            return false;
+        }
+        const auto right = read_expression(work.right_tokens, names_, work.parameter);
+        if (!right) {
+            set_problem(i, right.error());
+            return false;
+        }
+        work.expression = *left;
+        work.right = *right;
+        return true;
+    }
+
+    // Reads the range of equation `i`: 0 ≤ x ≤ 2pi, x > 0, 0 < x, 2pi ≥ x ≥ 0. Returns false if it
+    // cannot be read; then the line says why.
+    bool read_range(std::size_t i) {
+        Line& line = lines_[i];
+        Work& work = work_[i];
+        // The pieces between the signs <, ≤, > and ≥.
+        std::vector<std::vector<Token>> pieces(1);
+        std::vector<TokenKind> signs;
+        int depth = 0;
+        for (const Token& token : work.range_tokens) {
+            if (token.kind == TokenKind::End) break;
+            if (token.kind == TokenKind::Open) ++depth;
+            if (token.kind == TokenKind::Close) --depth;
+            if (depth == 0 && is_comparison(token.kind)) {
+                signs.push_back(token.kind);
+                pieces.emplace_back();
+            } else {
+                pieces.back().push_back(token);
+            }
+        }
+        if (std::ranges::any_of(pieces, &std::vector<Token>::empty)) {
+            set_problem(i, {"", true});  // 0 ≤ x ≤ is not finished
+            return false;
+        }
+        const std::string unknown = line.unknown.empty() ? "x" : line.unknown;
+        const std::string example = std::format("0 ≤ {} ≤ 10", unknown);
+        if (signs.empty() || signs.size() > 2) {
+            wrong(i, std::format("After the comma goes a range, as in {}", example));
+            return false;
+        }
+        if (line.unknown.empty()) {
+            wrong(i, "This equation has no unknown, so it needs no range");
+            return false;
+        }
+        const auto is_unknown = [&line](const std::vector<Token>& piece) {
+            return piece.size() == 1 && piece[0].kind == TokenKind::Word &&
+                   piece[0].text == line.unknown;
+        };
+        std::size_t at = pieces.size();  // the piece that is the unknown
+        if (is_unknown(pieces[1])) at = 1;
+        if (signs.size() == 1 && at == pieces.size() && is_unknown(pieces[0])) at = 0;
+        if (at == pieces.size()) {
+            wrong(i, std::format("The range must be for {}, as in {}", unknown, example));
+            return false;
+        }
+        if (signs.size() == 2 && is_less(signs[0]) != is_less(signs[1])) {
+            wrong(i, std::format("A range goes one way, as in {}", example));
+            return false;
+        }
+        std::vector<Formula> parts;
+        for (std::size_t k = 0; k < pieces.size(); ++k) {
+            if (k > 0) parts.push_back(sign(comparison_sign(signs[k - 1])));
+            if (k == at) {
+                parts.push_back(name_formula(unknown));
+                continue;
+            }
+            pieces[k].push_back({TokenKind::End});
+            const auto end = read_expression(pieces[k], names_, work.parameter);
+            if (!end) {
+                set_problem(i, end.error());
+                return false;
+            }
+            if (uses_of(**end).parameter) {
+                wrong(i, std::format("An end of the range cannot use {}", unknown));
+                return false;
+            }
+            parts.push_back(formula_of(**end));
+            // The sign between this end and the unknown: 0 < x is a start, and so is x > 0.
+            const TokenKind between = k < at ? signs[k] : signs[k - 1];
+            const bool start = is_less(between) == (k < at);
+            (start ? work.from : work.to) =
+                End{.expression = *end,
+                    .included = !(between == TokenKind::Less || between == TokenKind::Greater)};
+        }
+        work.range_formula = row(std::move(parts));
+        return true;
+    }
+
+    // The solutions of equation `i`, whose names have their values now; or for an equation
+    // without an unknown, whether it is true.
+    void solve_equation(std::size_t i) {
+        Line& line = lines_[i];
+        const Work& work = work_[i];
+        line.decimal = uses_decimal(i);
+        const Prepared left = prepare(*work.expression, values_);
+        const Prepared right = prepare(*work.right, values_);
+        if (left.steps + right.steps >= kMaxSteps ||
+            std::max(left.depth, right.depth) >= kMaxDepth) {
+            return wrong(i, "This takes too long to calculate");
+        }
+        if (line.unknown.empty()) {
+            auto checked = check(left, right, angle_mode_);
+            if (!checked) return wrong(i, checked.error());
+            return show_rows(i, {std::move(*checked)});
+        }
+        Interval range;
+        for (const bool start : {true, false}) {
+            const std::optional<End>& end = start ? work.from : work.to;
+            if (!end) continue;
+            const auto value = evaluate(prepare(*end->expression, values_), angle_mode_);
+            if (!value) return wrong(i, value.error());
+            (start ? range.from : range.to) = *value;
+            (start ? range.from_included : range.to_included) = end->included;
+        }
+        if (!(range.from < range.to) &&
+            !(range.from == range.to && range.from_included && range.to_included)) {
+            return wrong(i, "There is no number in this range");
+        }
+        const auto solved = solve(left, right, angle_mode_, range);
+        if (!solved) return wrong(i, solved.error());
+        if (solved->outcome == Solutions::Outcome::TooMany) {
+            return set_problem(i, {too_many(line.unknown, range), true});
+        }
+        if (solved->outcome == Solutions::Outcome::Along) {
+            return wrong(i, std::format("Some solutions are all the numbers along a piece of the "
+                                        "{} axis, which cannot be shown yet",
+                                        line.unknown));
+        }
+        line.solutions = solved->list;
+        // x = 2 says its solution itself.
+        if (work.expression->kind == Kind::Parameter && is_plain_number(*work.right) &&
+            !work.range_formula) {
+            return;
+        }
+        show_rows(i, solution_rows(*solved, line.unknown, line.decimal));
+    }
+
+    static std::string too_many(const std::string& unknown, const Interval& range) {
+        if (range.bounded()) {
+            return "There are too many solutions in this range to list. Make it smaller";
+        }
+        const std::string example = std::format("0 ≤ {} ≤ 10", unknown);
+        if (std::isfinite(range.from) || std::isfinite(range.to)) {
+            return std::format(
+                "There are too many solutions to list. Give the range two ends, "
+                "as in {}",
+                example);
+        }
+        return std::format(
+            "There are too many solutions to list. After a comma, add a range "
+            "such as {}",
+            example);
+    }
+
+    void show_rows(std::size_t i, std::vector<ShownValue> rows) {
+        Line& line = lines_[i];
+        line.result_text.clear();
+        for (const ShownValue& shown : rows) {
+            if (!line.result_text.empty()) line.result_text += "; ";
+            line.result_text += shown.text;
+        }
+        line.rows = std::move(rows);
     }
 
     // ---- Problems ----

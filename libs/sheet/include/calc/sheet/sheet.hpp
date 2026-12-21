@@ -8,7 +8,9 @@
 
 #include "calc/expr/trig.hpp"
 #include "calc/sheet/curve.hpp"
+#include "calc/sheet/equation.hpp"
 #include "calc/sheet/evaluator.hpp"
+#include "calc/sheet/exact.hpp"
 #include "calc/sheet/formula.hpp"
 #include "calc/sheet/points.hpp"
 
@@ -22,7 +24,8 @@ enum class LineKind {
     Number,      // 2 + 3 or f(2)
     Variable,    // a = 3
     Function,    // f(x) = x^2
-    Curve        // y = x^2, or only x^2
+    Curve,       // y = x^2, or only x^2
+    Equation     // x^2 = 2, or 2^10 = 1024: `rows` says what solves it, or whether it is true
 };
 
 // One line of a sheet, and everything that the app shows for it.
@@ -46,6 +49,12 @@ struct Line {
     // The line, or a line that it uses, has a number with a decimal point, such as 2.5, or one
     // with an exponent, such as 2e5: its results are only decimals, never 3√2 or 1/3 (step 20).
     bool decimal = false;
+    // Equation: what is known about it, one row under the other: "x = −√2 ≈ −1.414213562", "No
+    // solution", "true"; or nothing if the line says it already, as x = 2 does. `result_text`
+    // has them all, with "; " between them.
+    std::vector<ShownValue> rows{};
+    std::vector<Solution> solutions{};  // Equation: sorted
+    std::string unknown{};  // Equation: "x", or the one name without a value; "" if there is none
 
     bool has_curve() const { return kind == LineKind::Function || kind == LineKind::Curve; }
 };

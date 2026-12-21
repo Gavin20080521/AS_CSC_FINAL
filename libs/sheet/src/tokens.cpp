@@ -54,6 +54,8 @@ constexpr std::pair<char32_t, char32_t> kSameMeaning[] = {
     {0x2033, U'"'},
     {0x201C, U'"'},
     {0x201D, U'"'},
+    {0x2A7D, 0x2264},  // ⩽ and ⩾, slanted ≤ and ≥
+    {0x2A7E, 0x2265},
 };
 
 // Raised characters, as in x² and 10⁻³.
@@ -130,8 +132,11 @@ std::optional<TokenKind> sign_kind(char32_t c) {
 constexpr char32_t kSquareRoot = 0x221A;  // √
 constexpr char32_t kCubeRoot = 0x221B;    // ∛
 
+constexpr char32_t kLessEqual = 0x2264;     // ≤
+constexpr char32_t kGreaterEqual = 0x2265;  // ≥
+
 // What later steps of docs/07-mac-app.md will give a meaning.
-constexpr std::u32string_view kLater = U"!%°<>≤≥≠[]{}∞∑∏∫";
+constexpr std::u32string_view kLater = U"!%°≠[]{}∞∑∏∫";
 
 class Tokenizer {
   public:
@@ -171,6 +176,14 @@ class Tokenizer {
         if (c == U'*' && peek() == U'*') {  // 2**3, as in Python
             ++next_;
             add(TokenKind::Caret);
+        } else if ((c == U'<' || c == U'>') && peek() == U'=') {  // <= and >=
+            ++next_;
+            add(c == U'<' ? TokenKind::LessEqual : TokenKind::GreaterEqual);
+        } else if (c == U'<' || c == U'>' || c == kLessEqual || c == kGreaterEqual) {
+            add(c == U'<'         ? TokenKind::Less
+                : c == U'>'       ? TokenKind::Greater
+                : c == kLessEqual ? TokenKind::LessEqual
+                                  : TokenKind::GreaterEqual);
         } else if (const std::optional<TokenKind> kind = sign_kind(c)) {
             add(*kind);
         } else if (c == U'"') {  // f''(x)

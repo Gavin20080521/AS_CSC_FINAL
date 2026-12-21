@@ -56,13 +56,15 @@ bool shows_exactly(const ExactNumber& number);
 // A value as a result of the sheet: the exact number first, then the decimal, as in
 // "3√2 ≈ 4.242640687" and "−9/4 = −2.25". Only the decimal if `decimal` (the line uses a number
 // with a decimal point), if there is no exact number, if it is a whole number, or if its formula
-// is `typed` (what the line says already, as for sqrt(2) and 9/4).
+// is `typed` (what the line says already, as for sqrt(2) and 9/4). `known` is the exact number,
+// if it was calculated exactly; otherwise it is looked for with find_exact().
 struct ShownValue {
     Formula formula;
     std::string text;                 // "3√2 ≈ 4.242640687", with "-" for minus
     std::vector<std::string> copies;  // what a copy gives: "3√2", then "4.242640687"
 };
-ShownValue shown_value(double value, bool decimal, const Formula* typed = nullptr);
+ShownValue shown_value(double value, bool decimal, const Formula* typed = nullptr,
+                       const std::optional<ExactNumber>& known = std::nullopt);
 
 // The text for a coordinate of a point that the graph marks, if it should be exact: "√3", "1/3",
 // "−π/2". Nothing if there is no exact number, or if it is a fraction with at most 6 digits as a

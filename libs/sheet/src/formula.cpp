@@ -317,6 +317,8 @@ std::string latex(const Formula& formula) {
             return "(" + part(0) + ")";
         case FormulaKind::Absolute:
             return "|" + part(0) + "|";
+        case FormulaKind::Text:
+            return "\\text{" + formula.text + "}";
     }
     return {};  // not reached
 }

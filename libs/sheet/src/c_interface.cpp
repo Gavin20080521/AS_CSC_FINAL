@@ -17,7 +17,9 @@ struct CalcSheet {
     std::vector<CalcLine> lines{};
     // What the pointers in `lines` point to. A deque, because its elements never move.
     std::deque<std::vector<CalcFormula>> formulas{};
-    std::deque<std::vector<const char*>> names{};    // and copies
+    std::deque<std::vector<const char*>> names{};  // and copies
+    std::deque<std::vector<CalcRow>> rows{};
+    std::deque<std::vector<CalcSolution>> solutions{};
     std::vector<CalcPoint> points{};                 // of the last curve
     std::vector<CalcSpecialPoint> special_points{};  // of the last calc_sheet_points()
 };
@@ -50,6 +52,8 @@ CalcFormulaKind c_kind(sheet::FormulaKind kind) {
             return CalcFormulaParentheses;
         case sheet::FormulaKind::Absolute:
             return CalcFormulaAbsolute;
+        case sheet::FormulaKind::Text:
+            return CalcFormulaText;
     }
     return CalcFormulaRow;  // not reached
 }
@@ -84,6 +88,8 @@ CalcLineKind c_kind(sheet::LineKind kind) {
             return CalcLineFunction;
         case sheet::LineKind::Curve:
             return CalcLineCurve;
+        case sheet::LineKind::Equation:
+            return CalcLineEquation;
     }
     return CalcLineEmpty;  // not reached
 }
@@ -98,11 +104,15 @@ CalcFormula c_formula(const sheet::Formula& formula,
     return {c_kind(formula.kind), formula.text.c_str(), kept.data(), kept.size()};
 }
 
+const CalcFormula* c_formula_kept(const sheet::Formula& formula,
+                                  std::deque<std::vector<CalcFormula>>& storage) {
+    const CalcFormula whole = c_formula(formula, storage);
+    return storage.emplace_back(1, whole).data();
+}
+
 const CalcFormula* c_formula(const std::optional<sheet::Formula>& formula,
                              std::deque<std::vector<CalcFormula>>& storage) {
-    if (!formula) return nullptr;
-    const CalcFormula whole = c_formula(*formula, storage);
-    return storage.emplace_back(1, whole).data();
+    return formula ? c_formula_kept(*formula, storage) : nullptr;
 }
 
 }  // namespace
@@ -116,6 +126,19 @@ CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degree
         for (const std::string& name : line.missing) missing.push_back(name.c_str());
         std::vector<const char*>& copies = made->names.emplace_back();
         for (const std::string& copy : line.copies) copies.push_back(copy.c_str());
+        std::vector<CalcRow>& rows = made->rows.emplace_back();
+        for (const sheet::ShownValue& row : line.rows) {
+            std::vector<const char*>& row_copies = made->names.emplace_back();
+            for (const std::string& copy : row.copies) row_copies.push_back(copy.c_str());
+            rows.push_back({.formula = c_formula_kept(row.formula, made->formulas),
+                            .text = row.text.c_str(),
+                            .copies = row_copies.data(),
+                            .copy_count = row_copies.size()});
+        }
+        std::vector<CalcSolution>& solutions = made->solutions.emplace_back();
+        for (const sheet::Solution& solution : line.solutions) {
+            solutions.push_back({.value = solution.value, .period = solution.period});
+        }
         made->lines.push_back(
             {.kind = c_kind(line.kind),
              .name = line.name.c_str(),
@@ -130,7 +153,12 @@ CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degree
              .value = line.value.value_or(std::numeric_limits<double>::quiet_NaN()),
              .has_curve = line.has_curve(),
              .adjustable = line.adjustable,
-             .decimal = line.decimal});
+             .decimal = line.decimal,
+             .rows = rows.data(),
+             .row_count = rows.size(),
+             .solutions = solutions.data(),
+             .solution_count = solutions.size(),
+             .unknown = line.unknown.c_str()});
     }
     return made;
 }

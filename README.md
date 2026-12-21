@@ -186,6 +186,7 @@ a = 3                   gets a slider
 f(2)                    2
 sqrt(18)                3√2 ≈ 4.242640687
 f'(x)                   3x^2 - a, drawn too
+x^2 = a                 x = −√3 ≈ −1.732050808 and x = √3 ≈ 1.732050808, on two rows
 radius = 3.7            gets a slider too
 pi radius^2             43.00840343
 y = m x + b             "m and b are not defined", with buttons that add them as sliders
@@ -200,6 +201,16 @@ Results are exact where a textbook writes them exactly: `1/3 + 1/4` gives 7/12 �
 point, such as `2.5 * 3`, or one that uses such a line, gets only the decimal, as `pi radius^2`
 does above. A right click on a result copies it, exactly or as a decimal. The points on the
 graph are exact too, as in (√3, 0).
+
+A line with one `=` that is not a definition is an equation, and the sheet solves it: each
+solution on a row of its own, from small to large, exact where it can be. `2x^2 + 3x - 7 = 0`
+gives x = (−3 − √65)/4 ≈ −2.765564437 and x = (−3 + √65)/4 ≈ 1.265564437, and
+`sin(x) = 1/2` gives x = π/6 + 2kπ and x = 5π/6 + 2kπ for every whole number k. After a comma,
+a range such as `0 ≤ x ≤ 2pi` (or `0 <= x <= 2pi`) keeps the solutions in it. A polynomial has
+all its real solutions; other equations are searched from −1000 to 1000, and farther if there
+are none. Without x, an equation solves for the one name that has no value (`2r + 3 = 11`
+gives r = 4); with nothing to solve for, it says whether it is true (`2^10 = 1024`). The graph
+draws a dashed line at each solution for x, so `x = 2` is a vertical line.
 
 Command-D (in the Math menu), or the Derivative button under a curve, adds its derivative on
 the line below: `f'(x)`, with its formula as a textbook writes it, and its curve. On `f'(x)` it
@@ -235,6 +246,7 @@ open /Applications/Calc.app
 | the pointer on a curve | shows its value and its slope there, with the tangent; a click chooses its line |
 | drag on a curve | moves the point along the curve |
 | the dots on the graph | zeros, maxima, minima and crossings of the chosen curve, or of all curves when no line is chosen; the pointer on a dot says what it is and where, a click keeps that label on the graph |
+| a dashed line | a solution of an equation; the pointer on it says which, as x = √2 ≈ 1.414214, and a click chooses its line |
 | a click beside the curves | chooses no line |
 
 The sheet is saved by itself half a second after each change, with the view of the graph and
@@ -244,9 +256,9 @@ sheet. While a line has the cursor, the app types with Latin letters, even if a 
 method is on, and switches back afterwards.
 
 `Calc.app/Contents/MacOS/Calc --self-test` opens the window without showing it and checks
-typing, the keys, sliders, exact results, derivatives, the graph's mouse and trackpad handling,
-its points and saving; `ctest` runs it as the test `mac_app`. `--snapshot picture.png` draws the window into a
-picture.
+typing, the keys, sliders, exact results, equations, derivatives, the graph's mouse and
+trackpad handling, its points and saving; `ctest` runs it as the test `mac_app`.
+`--snapshot picture.png` draws the window into a picture.
 
 The app is signed only on the Mac that built it. Copied to another Mac, it is blocked the
 first time: open System Settings, Privacy & Security, and click Open Anyway.

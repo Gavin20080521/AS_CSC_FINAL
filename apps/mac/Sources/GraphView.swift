@@ -1,5 +1,6 @@
 // The graph on the right of the window: grid, axes, the curves of the sheet, their names, their
-// zeros, maxima, minima and crossings, the value and slope under the pointer, and the zoom buttons.
+// zeros, maxima, minima and crossings, the solutions of equations as dashed vertical lines, the
+// value and slope under the pointer, and the zoom buttons.
 // Dragging and two fingers move it; pinching and the mouse wheel zoom at the pointer. Dragging on a
 // curve moves a point along it.
 import AppKit
@@ -54,6 +55,10 @@ struct GraphPainter {
     func paint(_ g: GraphicsContext) {
         GraphPainter.paintCount += 1
         grid(g)
+        for line in SolutionLine.lines(of: model, plane: plane, size: size) {
+            GraphPainter.stroke(
+                line, plane: plane, size: size, wide: line.id == model.selectedID, g, theme)
+        }
         let curves = model.curves.curves(of: model, plane: plane, size: size)
         // The chosen curve last, so that it is on top.
         for curve in curves.sorted(by: {
@@ -107,6 +112,23 @@ struct GraphPainter {
                 ellipseIn: CGRect(
                     x: q.x - radius, y: q.y - radius, width: 2 * radius, height: 2 * radius)),
             with: .color(mark.color.map { theme.curve($0) } ?? theme.ink))
+    }
+
+    /// A dashed vertical line at a solution, in the color of its equation. The dashes move with
+    /// the graph.
+    static func stroke(
+        _ line: SolutionLine, plane: Plane, size: CGSize, wide: Bool, _ g: GraphicsContext,
+        _ theme: Theme
+    ) {
+        let origin = plane.point(line.x, 0, in: size)
+        var path = Path()
+        path.move(to: CGPoint(x: origin.x, y: 0))
+        path.addLine(to: CGPoint(x: origin.x, y: size.height))
+        g.stroke(
+            path, with: .color(theme.curve(line.color)),
+            style: StrokeStyle(
+                lineWidth: wide ? 3 : 2, dash: [8, 6],
+                dashPhase: -origin.y.truncatingRemainder(dividingBy: 14)))
     }
 
     static func label(of mark: PointCache.Mark) -> [Text] {
@@ -363,10 +385,34 @@ struct HoverLayer: View {
                 }
                 return
             }
-            guard
-                let info = HoverInfo.find(
-                    model, plane: plane, size: size, at: location, traced: hover.traced)
-            else { return }
+            let info = HoverInfo.find(
+                model, plane: plane, size: size, at: location, traced: hover.traced)
+            // A solution line under the pointer says where it is, unless a curve is nearer.
+            if hover.traced == nil,
+                let line = SolutionLine.nearest(
+                    to: location, of: model, plane: plane, size: size, within: 6)
+            {
+                let h = plane.point(line.x, 0, in: size).x
+                let curve = info.map {
+                    let q = plane.point($0.x, $0.y, in: size)
+                    return hypot(q.x - location.x, q.y - location.y)
+                }
+                if abs(h - location.x) <= curve ?? .infinity {
+                    GraphPainter.stroke(line, plane: plane, size: size, wide: true, g, theme)
+                    let q = CGPoint(x: h, y: location.y)
+                    g.fill(
+                        Path(ellipseIn: CGRect(x: q.x - 7, y: q.y - 7, width: 14, height: 14)),
+                        with: .color(theme.paper))
+                    g.fill(
+                        Path(ellipseIn: CGRect(x: q.x - 5, y: q.y - 5, width: 10, height: 10)),
+                        with: .color(theme.curve(line.color)))
+                    Card.draw(
+                        [Text(line.label).font(.system(size: 13, weight: .semibold))], near: q, g,
+                        size: size, theme: theme)
+                    return
+                }
+            }
+            guard let info else { return }
             let q = plane.point(info.x, info.y, in: size)
             guard q.y > -20 && q.y < size.height + 20 else { return }
             let color = theme.curve(info.curve.color)
@@ -486,8 +532,15 @@ final class GraphEventView: NSView {
             model.select(mark.id)
             return
         }
-        // A click on a curve chooses its line. Elsewhere it chooses none, and the graph marks the
-        // points of all curves.
+        // A click on a curve chooses its line, and so does a click on the line of a solution.
+        // Elsewhere it chooses none, and the graph marks the points of all curves.
+        if tracing == nil,
+            let line = SolutionLine.nearest(
+                to: p, of: model, plane: plane, size: bounds.size, within: 6)
+        {
+            model.select(line.id)
+            return
+        }
         model.select(tracing)
     }
 

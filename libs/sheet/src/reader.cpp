@@ -529,6 +529,11 @@ class Parser {
                 return wrong("' is only for functions, as in f'(2)");
             case TokenKind::Equals:
                 return wrong("A line can have only one =");
+            case TokenKind::Less:
+            case TokenKind::LessEqual:
+            case TokenKind::Greater:
+            case TokenKind::GreaterEqual:
+                return wrong("< and > only give a range after an equation, as in x^2 = 2, x > 0");
             default:
                 return wrong("Something is missing here");
         }

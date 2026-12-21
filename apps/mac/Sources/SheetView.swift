@@ -134,7 +134,7 @@ struct RowView: View {
     }
 
     @ViewBuilder private var dot: some View {
-        if line.hasCurve, let color = entry.color {
+        if line.hasCurve || line.hasSolutionLines, let color = entry.color {
             Circle().fill(theme.curve(color)).frame(width: 11, height: 11)
                 .accessibilityLabel("Curve color")
         } else {
@@ -142,39 +142,66 @@ struct RowView: View {
         }
     }
 
+    /// What the line shows on the right: its result, or the rows of an equation, one under the
+    /// other (step 20). A right click on one copies it.
+    private struct Shown {
+        var box: Box
+        var text: String
+        var copies: [String]
+    }
+
+    private var shown: [Shown] {
+        if line.kind == .equation {
+            return line.rows.map {
+                Shown(
+                    box: FormulaLayout.box($0.formula, size: RowView.mathSize, color: theme.inkCG),
+                    text: $0.text, copies: $0.copies)
+            }
+        }
+        guard let result = line.result else { return [] }
+        return [
+            Shown(
+                box: FormulaLayout.box(result, size: RowView.mathSize, color: theme.inkCG),
+                text: line.resultText, copies: line.copies)
+        ]
+    }
+
     /// The line itself and its result.
     @ViewBuilder private func main(_ width: CGFloat) -> some View {
-        let result = line.result.map {
-            FormulaLayout.box($0, size: RowView.mathSize, color: theme.inkCG)
-        }
+        let shown = shown
         if focused {
-            let beside = result.map { $0.width + 12 <= width * 0.45 } ?? false
+            let beside = shown.count == 1 && shown[0].box.width + 12 <= width * 0.45
             VStack(alignment: .trailing, spacing: 4) {
                 HStack(spacing: 12) {
                     LineField(
                         model: model, id: entry.id, text: entry.text,
                         placeholder: isLast ? RowView.placeholder : "", request: request,
                         theme: theme)
-                    if beside, let result { resultView(result) }
+                    if beside { resultView(shown[0]) }
                 }
                 .frame(minHeight: 28)
-                if !beside, let result { resultView(result, maxWidth: width) }
+                if !beside { results(shown, maxWidth: width) }
             }
         } else if let formula = line.formula, !entry.text.isEmpty {
             let box = FormulaLayout.box(formula, size: RowView.mathSize, color: theme.inkCG)
-            if let result, box.width + 16 + result.width <= width {
-                let ascent = max(box.ascent, result.ascent)
+            let widest = shown.map(\.box.width).max() ?? 0
+            if let first = shown.first, box.width + 16 + widest <= width {
+                // The first row on the baseline of the line, the others under it.
+                let ascent = max(box.ascent, first.box.ascent)
                 HStack(alignment: .top, spacing: 0) {
                     BoxView(box: box, ascent: ascent, label: entry.text)
                     Spacer(minLength: 16)
-                    resultView(result, ascent: ascent)
+                    VStack(alignment: .trailing, spacing: 4) {
+                        resultView(first, ascent: ascent)
+                        results(Array(shown.dropFirst()), maxWidth: width)
+                    }
                 }
                 .frame(minHeight: 28)
             } else {
                 VStack(alignment: .trailing, spacing: 4) {
                     BoxView(box: box, maxWidth: width, label: entry.text)
                         .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-                    if let result { resultView(result, maxWidth: width) }
+                    results(shown, maxWidth: width)
                 }
             }
         } else if entry.text.isEmpty {
@@ -190,13 +217,18 @@ struct RowView: View {
         }
     }
 
-    /// The result, which a right click copies: as the exact number or as the decimal (step 20).
-    private func resultView(_ box: Box, maxWidth: CGFloat = .infinity, ascent: CGFloat? = nil)
+    private func results(_ shown: [Shown], maxWidth: CGFloat) -> some View {
+        ForEach(shown.indices, id: \.self) { i in resultView(shown[i], maxWidth: maxWidth) }
+    }
+
+    /// A result, or a row of an equation, which a right click copies: as the exact number or as
+    /// the decimal (step 20).
+    private func resultView(_ shown: Shown, maxWidth: CGFloat = .infinity, ascent: CGFloat? = nil)
         -> some View
     {
-        BoxView(box: box, ascent: ascent, maxWidth: maxWidth, label: line.resultText)
+        BoxView(box: shown.box, ascent: ascent, maxWidth: maxWidth, label: shown.text)
             .contextMenu {
-                ForEach(line.copies, id: \.self) { text in
+                ForEach(shown.copies, id: \.self) { text in
                     Button("Copy \(text)") { model.copy(text) }
                 }
             }

@@ -46,4 +46,20 @@ std::vector<SpecialPoint> intersections(const Prepared& f, const Prepared* f_slo
 
 inline constexpr std::size_t kMostPoints = 64;
 
+// Where left = right, for an equation that has no formula for its solutions (step 20): where
+// left - right changes sign, where it ends at 0, as √x does, and where it only touches 0, as
+// cos(x) - 1 does. What counts is the difference relative to the size of the sides, so sides that
+// are the same to 9 digits are equal, however large they are, as x^100 and 2 are near 1.007.
+// `slope` is the derivative of left - right, if there is one: it finds a touching 0 to the last
+// digit, and the zeros next to a pole, as tan(x) - x has them. The y_scale of `search` is not used.
+struct Zeros {
+    std::vector<double> xs{};  // sorted; empty if there are too many
+    bool too_many = false;     // more than kMostPoints
+    // f is as good as 0 wherever it has a value, as sin(x)^2 + cos(x)^2 - 1 is
+    bool everywhere = false;
+    bool along = false;  // f is 0 along a piece, as |x| - x is for x ≥ 0: then `xs` is empty
+};
+Zeros zeros_of(const Prepared& left, const Prepared& right, const Prepared* slope,
+               expr::AngleMode angle_mode, const Search& search);
+
 }  // namespace calc::sheet

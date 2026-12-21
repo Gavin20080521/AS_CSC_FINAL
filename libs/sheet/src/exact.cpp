@@ -268,11 +268,12 @@ bool shows_exactly(const ExactNumber& number) {
     return digits && *digits <= 10;
 }
 
-ShownValue shown_value(double value, bool decimal, const Formula* typed) {
+ShownValue shown_value(double value, bool decimal, const Formula* typed,
+                       const std::optional<ExactNumber>& known) {
     const std::string decimal_text = expr::format_for_display(value);
     ShownValue plain{number_formula(value), decimal_text, {decimal_text}};
     if (decimal) return plain;
-    const std::optional<ExactNumber> exact = find_exact(value);
+    const std::optional<ExactNumber> exact = known ? known : find_exact(value);
     if (!exact || (exact->form == Form::Fraction && exact->below == 1)) return plain;
     Formula formula = exact_formula(*exact);
     if (typed != nullptr && same_formula(formula, *typed)) return plain;

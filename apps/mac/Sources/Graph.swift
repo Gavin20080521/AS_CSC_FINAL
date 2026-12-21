@@ -370,6 +370,71 @@ final class PointCache: ObservableObject {
     }
 }
 
+/// A dashed vertical line at a solution of an equation for x (step 20): one for x = 2, two for
+/// x^2 = 2, and for sin(x) = 0 one at each kπ that the graph shows.
+struct SolutionLine: Equatable {
+    var id: Int  // of the line of the equation
+    var color: Int
+    var x: Double
+    var exact: Bool  // the equation has no decimal such as 2.5, so x can be written exactly
+
+    /// What the pointer on the line shows: "x = √2 ≈ 1.414214", "x = 2.5", "x ≈ 1.259921".
+    var label: String {
+        let decimal = NumberText.short(x, digits: 7)
+        if exact, let form = Sheet.exactLabel(x), form != decimal {
+            return "x = \(form) ≈ \(decimal)"
+        }
+        let read = Double(decimal.replacingOccurrences(of: NumberText.minus, with: "-"))
+        let same = read.map { abs($0 - x) <= 1e-12 * abs(x) } ?? false
+        return "x \(same ? "=" : "≈") \(decimal)"
+    }
+
+    /// The lines that the graph shows. A solution that comes again after each period has a line in
+    /// each period, unless they would be closer than 4 points: then it has none.
+    @MainActor
+    static func lines(of model: SheetModel, plane: Plane, size: CGSize) -> [SolutionLine] {
+        let xs = plane.xRange(in: size)
+        var found: [SolutionLine] = []
+        let count = min(model.entries.count, model.lines.count)
+        for i in 0..<count where model.lines[i].hasSolutionLines {
+            let line = model.lines[i]
+            let entry = model.entries[i]
+            for solution in line.solutions {
+                var at: [Double] = []
+                if solution.period > 0 {
+                    guard solution.period * plane.scaleX >= 4 else { continue }
+                    let first = ceil((xs.lowerBound - solution.value) / solution.period)
+                    let last = floor((xs.upperBound - solution.value) / solution.period)
+                    if first <= last {
+                        at = stride(from: first, through: last, by: 1).map {
+                            solution.value + $0 * solution.period
+                        }
+                    }
+                } else if xs.contains(solution.value) {
+                    at = [solution.value]
+                }
+                found += at.map {
+                    SolutionLine(id: entry.id, color: entry.color ?? 0, x: $0, exact: !line.decimal)
+                }
+            }
+        }
+        return found
+    }
+
+    /// The line nearest to `p`, if one is at most `within` points away from it.
+    @MainActor
+    static func nearest(
+        to p: CGPoint, of model: SheetModel, plane: Plane, size: CGSize, within: CGFloat
+    ) -> SolutionLine? {
+        var best: (line: SolutionLine, distance: CGFloat)?
+        for line in lines(of: model, plane: plane, size: size) {
+            let distance = abs(plane.point(line.x, 0, in: size).x - p.x)
+            if distance <= (best?.distance ?? within) { best = (line, distance) }
+        }
+        return best?.line
+    }
+}
+
 /// The distance between grid lines for `scale` points per unit: 1, 2 or 5 times a power of ten,
 /// at least 90 points apart. The thin lines split a step in 5, or a step of 2 in 4.
 func gridSteps(scale: Double) -> (major: Double, minor: Double) {

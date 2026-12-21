@@ -25,7 +25,7 @@ enum FormulaLayout {
             box(part, size: partSize, color: color)
         }
         switch formula.kind {
-        case .number, .function:
+        case .number, .function, .text:  // text: words, as in "No solution"
             return text(formula.text, font: upright(size), color: color)
         case .name:
             return text(formula.text, font: italic(size), color: color, pad: size * 0.03)

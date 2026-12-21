@@ -74,6 +74,8 @@ std::string kind_name(LineKind kind) {
             return "function";
         case LineKind::Curve:
             return "curve";
+        case LineKind::Equation:
+            return "equation";
     }
     return "?";
 }
@@ -395,15 +397,16 @@ TEST_CASE("Sheet: the kinds of lines") {
         // Names that cannot be defined
         {"e = 5", "wrong: e already has a meaning, so it cannot be defined"},
         {"π = 3", "wrong: π already has a meaning, so it cannot be defined"},
-        {"sin(x) = x", "wrong: sin already has a meaning, so it cannot be defined"},
         {"f(e) = 2e", "wrong: e already has a meaning. Use another letter, as in f(x)"},
         {"x(t) = t", "wrong: x is the horizontal axis. Use another name for the function"},
         {"a = x^2", "wrong: For a function, write a(x) = …"},
+        // Equations (step 20; more of them below)
+        {"x^2 = 2", "equation x = -√2 ≈ -1.414213562; x = √2 ≈ 1.414213562"},
+        {"sin(x) = x", "equation x = 0"},
+        {"x = 2", "equation"},
+        {"= 2", "wrong: Something is missing before ="},
+        {"x < 3", "wrong: < and > only give a range after an equation, as in x^2 = 2, x > 0"},
         // Later steps
-        {"x = 2", "wrong: A line such as x = 2 cannot be drawn yet"},
-        {"x^2 = 2",
-         "wrong: Equations cannot be solved yet. Before = there can be a name, as in a = 3 or "
-         "f(x) = x^2"},
         {"f(x,y) = x", "wrong: A function can only have one value yet, as in f(x) = x^2"},
         {"a = 3 = 3", "wrong: A line can have only one ="},
         // Errors of the calculation
@@ -572,10 +575,11 @@ TEST_CASE("Sheet: nothing takes forever, and nothing overflows the stack") {
 
 TEST_CASE("Sheet: whatever is typed, each line has what its kind promises") {
     const std::vector<std::string> pieces{
-        "a",    "b",   "x",    "f",    "y",    "(",       ")",    "=",    "+",  "-", "*", "/",
-        "^",    ",",   "|",    " ",    "1",    "2",       ".",    "e",    "pi", "√", "²", "'",
-        "\"",   "sin", "!",    "（",   "f(",   "x)",      "Ans",  "_0",   "ln", "θ", "0", "∛",
-        "root", "\n",  "\xff", "\xe5", "a = ", "f(x) = ", "f(2)", "y = ", "角"};
+        "a",  "b", "x",  "f",    "y",   "(",    ")",          "=",    "+",       "-",    "*",
+        "/",  "^", ",",  "|",    " ",   "1",    "2",          ".",    "e",       "pi",   "√",
+        "²",  "'", "\"", "sin",  "!",   "（",   "f(",         "x)",   "Ans",     "_0",   "ln",
+        "θ",  "0", "∛",  "root", "\n",  "\xff", "\xe5",       "a = ", "f(x) = ", "f(2)", "y = ",
+        "角", "<", "≤",  ">=",   "tan", "cos",  ", 0 ≤ x ≤ 9"};
     std::mt19937_64 random(20261218);
     const auto choose = [&random](std::size_t count) {
         return std::uniform_int_distribution<std::size_t>(0, count - 1)(random);
@@ -596,6 +600,21 @@ TEST_CASE("Sheet: whatever is typed, each line has what its kind promises") {
             CHECK((line.kind != LineKind::Wrong || !line.message.empty()));
             CHECK((!(number || line.has_curve()) || (line.formula && line.message.empty())));
             CHECK((!line.adjustable || line.kind == LineKind::Variable));
+            if (line.kind == LineKind::Equation) {
+                CHECK((line.formula && line.message.empty()));
+                std::string rows;
+                for (const sheet::ShownValue& row : line.rows) {
+                    rows += (rows.empty() ? "" : "; ") + row.text;
+                }
+                CHECK(rows == line.result_text);
+                CHECK(std::ranges::is_sorted(line.solutions, {}, &sheet::Solution::value));
+                for (const sheet::Solution& solution : line.solutions) {
+                    CHECK(std::isfinite(solution.value));
+                    CHECK((std::isfinite(solution.period) && solution.period >= 0));
+                }
+            } else {
+                CHECK((line.rows.empty() && line.solutions.empty()));
+            }
             if (line.has_curve()) {
                 CHECK(sheet.curve(k, -10, 10, 50, 0.1).size() >= 50);
                 const auto range = sheet.good_range(k, -10, 10);
@@ -802,7 +821,7 @@ TEST_CASE("Derivative: f'', f'(2), and what cannot be done") {
         "g(x) = f'(x) + 1",  // 7
         "g'(x)",             // 8
         "g(2)",              // 9
-        "f'(x) = 2",         // 10
+        "f'(x) = 2",         // 10: an equation
         "h'(x)",             // 11
         "k(x) = k'(x)",      // 12
         "m(x) = |x|",        // 13
@@ -820,7 +839,7 @@ TEST_CASE("Derivative: f'', f'(2), and what cannot be done") {
     CHECK(described[7] == "function");
     CHECK(described[8] == "curve f''(x)");
     CHECK(described[9] == "number 10");
-    CHECK(described[10] == "wrong: f' is the derivative of f, so it cannot be defined");
+    CHECK(described[10] == "equation x = -√15/3 ≈ -1.290994449; x = √15/3 ≈ 1.290994449");
     CHECK(described[11] == "unfinished: h is not defined");
     CHECK(described[12].starts_with("wrong: "));
     CHECK(described[14] == "wrong: m'(0): Division by zero");
@@ -1175,6 +1194,270 @@ TEST_CASE("Exact: the coordinates of points on the graph") {
     CHECK_FALSE(sheet::exact_label(std::numbers::e).has_value());
 }
 
+TEST_CASE("Equation: a polynomial has all its real solutions, exact where they can be") {
+    struct Example {
+        std::string_view text;
+        std::string_view line;
+    };
+    const Example examples[] = {
+        {"x^2 = 2", "equation x = -√2 ≈ -1.414213562; x = √2 ≈ 1.414213562"},
+        {"2x^2 + 3x - 7 = 0",
+         "equation x = (-3 - √65)/4 ≈ -2.765564437; x = (-3 + √65)/4 ≈ 1.265564437"},
+        {"x^2 + x = 1", "equation x = (-1 - √5)/2 ≈ -1.618033989; x = (-1 + √5)/2 ≈ 0.6180339887"},
+        {"x^2/4 + x/6 = 1/9",
+         "equation x = (-1 - √5)/3 ≈ -1.078689326; x = (-1 + √5)/3 ≈ 0.4120226592"},
+        {"3x^2 = 5", "equation x = -√15/3 ≈ -1.290994449; x = √15/3 ≈ 1.290994449"},
+        {"2x + 1 = 0", "equation x = -1/2 = -0.5"},
+        {"10^6 x^2 = 1", "equation x = -1/1000 = -0.001; x = 1/1000 = 0.001"},
+        {"(x + 1/3)(x - 1/7) = 0", "equation x = -1/3 ≈ -0.3333333333; x = 1/7 ≈ 0.1428571429"},
+        // Above degree 2: fractions exactly, and so a parabola that is left after them
+        {"x^3 = 2x", "equation x = -√2 ≈ -1.414213562; x = 0; x = √2 ≈ 1.414213562"},
+        {"2x^3 - x^2 = 0", "equation x = 0; x = 1/2 = 0.5"},
+        {"x^4 - 5x^2 + 6 = 0",
+         "equation x = -√3 ≈ -1.732050808; x = -√2 ≈ -1.414213562; x = √2 ≈ 1.414213562; "
+         "x = √3 ≈ 1.732050808"},
+        {"x^3 = 2", "equation x = 1.25992105"},
+        {"x^5 - x - 1 = 0", "equation x = 1.167303978"},
+        {"x^30 = 2", "equation x = -1.023373892; x = 1.023373892"},
+        // A solution that is there twice is written once.
+        {"x^2 - 2x + 1 = 0", "equation x = 1"},
+        {"(x-1)^2 (x+2) = 0", "equation x = -2; x = 1"},
+        {"(x^2-2)^2 = 0", "equation x = -√2 ≈ -1.414213562; x = √2 ≈ 1.414213562"},
+        // No solution, or every x
+        {"x^2 = -1", "equation No real solution"},
+        {"x^4 + 1 = 0", "equation No real solution"},
+        {"x + 1 = x", "equation No solution"},
+        {"2(x + 1) = 2x + 2", "equation Every x is a solution"},
+        // With a decimal in the line, only decimals; π makes the numbers decimals too.
+        {"x^2 = 0.5", "equation x = -0.7071067812; x = 0.7071067812"},
+        {"0.5x = 1", "equation x = 2"},
+        {"x^2 = pi", "equation x = -1.772453851; x = 1.772453851"},
+    };
+    for (const Example& example : examples) {
+        INFO("line: " << example.text);
+        CHECK(describe(last_line({std::string(example.text)})) == example.line);
+    }
+    const Line line = last_line({"2x^2 + 3x - 7 = 0"});
+    CHECK(line.unknown == "x");
+    REQUIRE(line.solutions.size() == 2);
+    CHECK_THAT(line.solutions[0].value, WithinRel((-3 - std::sqrt(65.0)) / 4, 1e-15));
+    CHECK_THAT(line.solutions[1].value, WithinRel((-3 + std::sqrt(65.0)) / 4, 1e-15));
+    CHECK(line.solutions[0].period == 0);
+    REQUIRE(line.rows.size() == 2);
+    CHECK(sheet::latex(line.rows[0].formula) == "x = \\frac{-3 - \\sqrt{65}}{4} ≈ -2.765564437");
+    CHECK(line.rows[0].copies == Texts{"(-3 - √65)/4", "-2.765564437"});
+    // What a copy gives is read back as the same number.
+    CHECK_THAT(last_line({line.rows[1].copies[0]}).value.value_or(0),
+               WithinRel(line.solutions[1].value, 1e-15));
+}
+
+TEST_CASE("Equation: with sin, cos and tan of a x + b, the solutions in one period and k periods") {
+    struct Example {
+        std::string_view text;
+        std::string_view line;
+    };
+    const Example examples[] = {
+        {"sin(x) = 1/2", "equation x = π/6 + 2kπ; x = 5π/6 + 2kπ; k ∈ ℤ"},
+        {"sin(x) = 0", "equation x = kπ; k ∈ ℤ"},
+        {"cos(x) = 1", "equation x = 2kπ; k ∈ ℤ"},
+        {"cos(x) = -1", "equation x = π + 2kπ; k ∈ ℤ"},
+        {"tan(x) = 1", "equation x = π/4 + kπ; k ∈ ℤ"},
+        {"sin(x) = cos(x)", "equation x = π/4 + kπ; k ∈ ℤ"},
+        {"sin(x/2) = 1", "equation x = π + 4kπ; k ∈ ℤ"},
+        {"tan(2x) = sqrt(3)", "equation x = π/6 + kπ/2; k ∈ ℤ"},
+        {"sin(pi x) = 0", "equation x = k; k ∈ ℤ"},
+        // Solutions at equal distances are one.
+        {"2cos(x)^2 = cos(x) + 1", "equation x = 2kπ/3; k ∈ ℤ"},
+        {"sin(2x) = sin(x)", "equation x = kπ; x = π/3 + 2kπ; x = 5π/3 + 2kπ; k ∈ ℤ"},
+        {"sin(3x + 1) = 1/2", "equation x = 0.5393312927 + 2kπ/3; x = 1.935594694 + 2kπ/3; k ∈ ℤ"},
+        {"sin(x)^2 + cos(x)^2 = 1", "equation Every x is a solution"},
+        {"sin(x) = 2", "equation No solution"},
+        // Where the sides only touch, or where halving x stops just short of 0
+        {"1 - sin(x) = 0", "equation x = π/2 + 2kπ; k ∈ ℤ"},
+        {"cos(x)^2 = 0", "equation x = π/2 + kπ; k ∈ ℤ"},
+        {"sin(x)^2 = 0", "equation x = kπ; k ∈ ℤ"},
+        {"(sin(x) - 1)^2 = 0", "equation x = π/2 + 2kπ; k ∈ ℤ"},
+        {"sin(1000x) = 0", "equation x = kπ/1000; k ∈ ℤ"},
+        // Where the sides are exactly equal for a stretch, here within 1.45 * 10^-4 of the
+        // solution, as 1 + 10^-16 is 1 for a double: the middle of it.
+        {"(sin(x) - 1)^2 + 1 = 1", "equation x = π/2 + 2kπ; k ∈ ℤ"},
+        {"cos(x - 1)^4 + 1 = 1", "equation x = 2.570796327 + kπ; k ∈ ℤ"},
+        // Solutions at almost equal distances are two.
+        {"sin(x) = 10^-12", "equation x = 1e-12 + 2kπ; x = 3.141592654 + 2kπ; k ∈ ℤ"},
+        // With a range, the solutions in it
+        {"sin(x) = 1/2, 0 ≤ x ≤ 2pi", "equation x = π/6 ≈ 0.5235987756; x = 5π/6 ≈ 2.617993878"},
+        {"sin(x) = 0, 0 <= x <= 2pi", "equation x = 0; x = π ≈ 3.141592654; x = 2π ≈ 6.283185307"},
+        {"sin(x) = 0, 0 < x < 2pi", "equation x = π ≈ 3.141592654"},
+        {"sin(x) = 0, -10 ≤ x ≤ 10",
+         "equation x = -3π ≈ -9.424777961; x = -2π ≈ -6.283185307; x = -π ≈ -3.141592654; x = 0; "
+         "x = π ≈ 3.141592654; x = 2π ≈ 6.283185307; x = 3π ≈ 9.424777961"},
+        {"sin(x) = 0, 0 ≤ x ≤ 100",
+         "equation x = 0; x = π ≈ 3.141592654; x = 2π ≈ 6.283185307; x = 3π ≈ 9.424777961; "
+         "x = 4π ≈ 12.56637061; x = 5π ≈ 15.70796327; x = 6π ≈ 18.84955592; "
+         "x = 7π ≈ 21.99114858; x = 8π ≈ 25.13274123; x = 9π ≈ 28.27433388; and 22 more"},
+        {"sin(x) = 1/2, x > 0",
+         "unfinished: There are too many solutions to list. Give the range two ends, as in "
+         "0 ≤ x ≤ 10"},
+        {"sin(x) = 0, 0 ≤ x ≤ 10000",
+         "unfinished: There are too many solutions in this range to list. Make it smaller"},
+    };
+    for (const Example& example : examples) {
+        INFO("line: " << example.text);
+        CHECK(describe(last_line({std::string(example.text)})) == example.line);
+    }
+    const Line line = last_line({"sin(x) = 1/2"});
+    REQUIRE(line.solutions.size() == 2);
+    CHECK_THAT(line.solutions[1].value, WithinRel(5 * std::numbers::pi / 6, 1e-15));
+    CHECK_THAT(line.solutions[1].period, WithinRel(2 * std::numbers::pi, 1e-15));
+    REQUIRE(line.rows.size() == 3);
+    CHECK(sheet::latex(line.rows[0].formula) == "x = \\frac{\\pi }{6} + 2k\\pi ");
+    CHECK(sheet::latex(line.rows[2].formula) == "k ∈ ℤ");
+    CHECK(sheet::latex(*last_line({"sin(x) = 1/2, 0 ≤ x ≤ 2pi"}).formula) ==
+          "\\operatorname{sin}(x) = \\frac{1}{2}, 0 ≤ x ≤ 2\\pi ");
+
+    CHECK(describe(
+              sheet_of({"sin(x) = 1/2", "tan(x) = 1", "cos(x) = -1/2, 0 ≤ x ≤ 360", "sin(x) = 0"},
+                       expr::AngleMode::Degrees)) ==
+          Texts{"equation x = 30 + 360k; x = 150 + 360k; k ∈ ℤ", "equation x = 45 + 180k; k ∈ ℤ",
+                "equation x = 120; x = 240", "equation x = 180k; k ∈ ℤ"});
+}
+
+TEST_CASE("Equation: other equations are searched, farther than 1000 if need be") {
+    struct Example {
+        std::string_view text;
+        std::string_view line;
+    };
+    const Example examples[] = {
+        {"e^x = x + 2", "equation x = -1.84140566; x = 1.146193221"},
+        {"sqrt(x + 5) = x - 1", "equation x = 4"},
+        {"cos(x) = x", "equation x = 0.7390851332"},
+        {"sin(x) = x", "equation x = 0"},  // where both sides are as flat as x^3
+        {"2^x = 1024", "equation x = 10"},
+        {"abs(x) = 3", "equation x = -3; x = 3"},
+        {"sqrt(x) = 0", "equation x = 0"},  // where √x ends
+        {"x^100 = 2", "equation x = -1.00695555; x = 1.00695555"},
+        {"x^x = 10^100", "equation x = 56.96124843"},
+        {"ln(x) = 20", "equation x = 485165195.4"},
+        {"sqrt(x) = 2000", "equation x = 4000000"},
+        {"1/x = 0", "equation No solution"},
+        {"e^(-x) = 0", "equation No solution"},  // though e^(-x) is 0 for a double beyond 745
+        {"sqrt(x) = -1", "equation No solution"},
+        {"x/x = 1", "equation Every x is a solution"},
+        // Where the sides only touch, or meet twice between two of the values looked at
+        {"(e^x - 1)^2 = 0", "equation x = 0"},
+        {"(e^x - 1)^2 + 10^-12 = 0", "equation No solution"},
+        {"abs(x - 1.005) = 0.000001", "equation x = 1.004999; x = 1.005001"},
+        // A pole at each kπ is no solution; 1 + 10^-12 is 1.0000000000010000889 as a double.
+        {"x/sin(x) = 0", "equation No solution"},
+        {"e^x = 1 + 10^-12", "equation x = 1.000088901e-12"},
+        // tan(x) = x has a solution next to each pole, and 1/sin(x) = x/1000 has them beyond 1000;
+        // sin(1/x) = 0 has more and more of them closer to 0.
+        {"tan(x) = x",
+         "unfinished: There are too many solutions to list. After a comma, add a range such as "
+         "0 ≤ x ≤ 10"},
+        {"tan(x) = x, 0 ≤ x ≤ 10", "equation x = 0; x = 4.493409458; x = 7.725251837"},
+        {"1/sin(x) = x/1000",
+         "unfinished: There are too many solutions to list. After a comma, add a range such as "
+         "0 ≤ x ≤ 10"},
+        {"sin(1/x) = 0",
+         "unfinished: There are too many solutions to list. After a comma, add a range such as "
+         "0 ≤ x ≤ 10"},
+        {"abs(x) = x",
+         "wrong: Some solutions are all the numbers along a piece of the x axis, which cannot be "
+         "shown yet"},
+        {"sin(x) + sqrt(-1) = 0", "wrong: A negative number has no real square root"},
+    };
+    for (const Example& example : examples) {
+        INFO("line: " << example.text);
+        CHECK(describe(last_line({std::string(example.text)})) == example.line);
+    }
+    // From 0 to 100, tan(x) = x has 32 solutions, the last one 0.02 before a pole.
+    const Line line = last_line({"tan(x) = x, 0 ≤ x ≤ 100"});
+    REQUIRE(line.solutions.size() == 32);
+    CHECK_THAT(line.solutions.back().value, WithinRel(98.95006282433188, 1e-14));
+    CHECK(line.rows.back().text == "and 22 more");
+    // sin(1/x) = 0 at x = 1/(kπ): from 0.01 to 1, for k from 1 to 31
+    const Line near_0 = last_line({"sin(1/x) = 0, 0.01 ≤ x ≤ 1"});
+    REQUIRE(near_0.solutions.size() == 31);
+    CHECK_THAT(near_0.solutions.front().value, WithinRel(1 / (31 * std::numbers::pi), 1e-14));
+    CHECK_THAT(near_0.solutions.back().value, WithinRel(1 / std::numbers::pi, 1e-14));
+    CHECK_THAT(last_line({"ln(x) = 20"}).solutions.at(0).value,
+               WithinRel(std::exp(20.0), 1e-14));  // ln is flat there: x is known to 4e-15
+}
+
+TEST_CASE("Equation: the unknown, the other lines, and a range") {
+    // The unknown is x, or the one name without a value. A second f(x) = … is an equation.
+    CHECK(describe(sheet_of(
+              {"f(x) = x^2 - 3x", "f(x) = 2", "f(t) = 2", "f'(x) = 0", "f(2) = -2", "f(2) = 2"})) ==
+          Texts{"function",
+                "equation x = (3 - √17)/2 ≈ -0.5615528128; x = (3 + √17)/2 ≈ 3.561552813",
+                "equation t = (3 - √17)/2 ≈ -0.5615528128; t = (3 + √17)/2 ≈ 3.561552813",
+                "equation x = 3/2 = 1.5", "equation true", "equation false: -2 ≠ 2"});
+    CHECK(describe(sheet_of({"2r + 3 = 11", "s(t) = 4.9t^2", "s(t) = 20"})) ==
+          Texts{"equation r = 4", "function", "equation t = -2.020305089; t = 2.020305089"});
+    CHECK(last_line({"2r + 3 = 11"}).unknown == "r");
+    CHECK(last_line({"2^10 = 1024"}).unknown.empty());
+    const Line two = last_line({"a r = b"});
+    CHECK(describe(two) == "unfinished: a, r and b are not defined");
+    CHECK(two.missing == Texts{"a", "r", "b"});
+    CHECK(describe(last_line({"x^2 + y^2 = 25"})) ==
+          "wrong: An equation with both x and y, such as x^2 + y^2 = 25, cannot be drawn yet");
+
+    // A slider changes the solutions.
+    CHECK(describe(sheet_of({"a = 2", "x^2 = a"})).back() ==
+          "equation x = -√2 ≈ -1.414213562; x = √2 ≈ 1.414213562");
+    CHECK(describe(sheet_of({"a = 2.5", "x^2 = a"})).back() ==
+          "equation x = -1.58113883; x = 1.58113883");
+
+    // x = 2 is a vertical line, and says its solution itself.
+    const Line vertical = last_line({"x = 2"});
+    CHECK(describe(vertical) == "equation");
+    REQUIRE(vertical.solutions.size() == 1);
+    CHECK(vertical.solutions[0].value == 2);
+    CHECK(describe(last_line({"2 = x"})) == "equation x = 2");
+    CHECK(describe(last_line({"x = 1/2"})) == "equation x = 1/2 = 0.5");
+
+    // An equation has no result for Ans.
+    CHECK(describe(sheet_of({"5", "x = 3", "Ans + 1", "2^10 = 1024", "Ans", "2^10 = 1000"})) ==
+          Texts{"number 5", "equation", "number 6", "equation true", "number 6",
+                "equation false: 1024 ≠ 1000"});
+
+    struct Example {
+        std::string_view text;
+        std::string_view line;
+    };
+    const Example ranges[] = {
+        {"x^2 = 2, x > 0", "equation x = √2 ≈ 1.414213562"},
+        {"x^2 = 2, 0 > x", "equation x = -√2 ≈ -1.414213562"},
+        {"x^2 = 2, x ⩾ 0", "equation x = √2 ≈ 1.414213562"},
+        {"x^2 = 4, -2 <= x < 2", "equation x = -2"},
+        {"x^2 = 4, 2 ≥ x > -2", "equation x = 2"},
+        {"x^2 = 2, 3 ≤ x ≤ 4", "equation No solution"},
+        {"x = 2, x > 3", "equation No solution"},
+        {"2r = 1, r > 0", "equation r = 1/2 = 0.5"},
+        {"x^2 = 2,", "unfinished"},
+        {"x^2 = 2, 0 ≤ x ≤", "unfinished"},
+        {"x^2 = 2, 3 ≤ x ≤ 1", "wrong: There is no number in this range"},
+        {"x^2 = 2, x", "wrong: After the comma goes a range, as in 0 ≤ x ≤ 10"},
+        {"x^2 = 2, 1 < x < 2 < 3", "wrong: After the comma goes a range, as in 0 ≤ x ≤ 10"},
+        {"x^2 = 2, 0 < y", "wrong: The range must be for x, as in 0 ≤ x ≤ 10"},
+        {"x^2 = 2, 0 < x > 1", "wrong: A range goes one way, as in 0 ≤ x ≤ 10"},
+        {"x^2 = 2, x < x", "wrong: An end of the range cannot use x"},
+        {"x^2 = 2, x > 1/0", "wrong: Division by zero"},
+        {"2^10 = 1024, x > 0", "wrong: This equation has no unknown, so it needs no range"},
+    };
+    for (const Example& example : ranges) {
+        INFO("line: " << example.text);
+        CHECK(describe(last_line({std::string(example.text)})) == example.line);
+    }
+    CHECK(describe(sheet_of({"b = 2", "x^2 = 2, 0 ≤ x ≤ b"})).back() ==
+          "equation x = √2 ≈ 1.414213562");
+    const Line missing = last_line({"x^2 = 2, 0 ≤ x ≤ b"});
+    CHECK(describe(missing) == "unfinished: b is not defined");
+    CHECK(missing.missing == Texts{"b"});
+    CHECK(sheet::latex(*last_line({"x^2 = 4, -2 <= x < 2"}).formula) == "x^{2} = 4, -2 ≤ x < 2");
+}
+
 TEST_CASE("Sheet: the value under the pointer") {
     const Sheet sheet = sheet_of({"f(x) = 1/x", "y = x^2", "ln(x)"});
     CHECK(sheet.value_at(0, 4) == 0.25);
@@ -1263,6 +1546,34 @@ TEST_CASE("C interface: the same sheet, for Swift") {
 
     CalcSheet* const empty = calc_sheet_create(nullptr, 0, true);
     calc_sheet_destroy(empty);
+
+    const char* const equations[] = {"x^2 = 2", "sin(x) = 0", "2r = 1", "2^10 = 1024"};
+    CalcSheet* const solved = calc_sheet_create(equations, std::size(equations), false);
+    const CalcLine square = calc_sheet_line(solved, 0);
+    CHECK(square.kind == CalcLineEquation);
+    CHECK(square.result == nullptr);
+    CHECK(square.unknown == std::string("x"));
+    REQUIRE(square.row_count == 2);
+    CHECK(square.rows[1].text == std::string("x = √2 ≈ 1.414213562"));
+    REQUIRE(square.rows[1].formula != nullptr);
+    CHECK(square.rows[1].formula->kind == CalcFormulaRow);
+    REQUIRE(square.rows[1].copy_count == 2);
+    CHECK(square.rows[1].copies[0] == std::string("√2"));
+    REQUIRE(square.solution_count == 2);
+    CHECK(square.solutions[1].value == std::sqrt(2.0));
+    CHECK(square.solutions[1].period == 0);
+    const CalcLine periodic = calc_sheet_line(solved, 1);
+    REQUIRE(periodic.solution_count == 1);
+    CHECK(periodic.solutions[0].period == std::numbers::pi);
+    REQUIRE(periodic.row_count == 2);
+    CHECK(periodic.rows[1].copy_count == 0);  // k ∈ ℤ
+    CHECK(calc_sheet_line(solved, 2).unknown == std::string("r"));
+    const CalcLine check = calc_sheet_line(solved, 3);
+    CHECK(check.unknown == std::string(""));
+    REQUIRE(check.row_count == 1);
+    CHECK(check.rows[0].formula->kind == CalcFormulaText);
+    CHECK(check.rows[0].text == std::string("true"));
+    calc_sheet_destroy(solved);
 
     const char* const decimals[] = {"2.5 * 3", "sqrt(18)"};
     CalcSheet* const decimal = calc_sheet_create(decimals, std::size(decimals), false);

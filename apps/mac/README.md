@@ -17,14 +17,14 @@ shows things and handles the keyboard, mouse and trackpad:
 | File | What it does |
 |---|---|
 | `CalcApp.swift` | Starts `--self-test`, `--snapshot` or the app; the window, menus (Edit, View, Math) and keyboard shortcuts |
-| `Sheet.swift` | Swift types around the C interface: `Sheet`, `LineInfo`, `Formula`; exact coordinates (`Sheet.exactLabel`) |
-| `SheetModel.swift` | The state of the window: lines, colors, focus, undo and redo, sliders, ⌘D (which curve, which name, which new line), saving |
+| `Sheet.swift` | Swift types around the C interface: `Sheet`, `LineInfo`, `Formula`, the rows and solutions of an equation (`ResultRow`, `Solution`); exact coordinates (`Sheet.exactLabel`) |
+| `SheetModel.swift` | The state of the window: lines, colors (of curves and of equations for x), focus, undo and redo, sliders, ⌘D (which curve, which name, which new line), saving |
 | `Storage.swift` | `Sheet.json`: where it is, its format, what happens to a file that cannot be read |
-| `SheetView.swift` | The left side: rows, results (a right click copies one), messages, sliders, "Add a slider", the Derivative button |
+| `SheetView.swift` | The left side: rows, results and the solutions of equations one under the other (`Shown`; a right click copies one), messages, sliders, "Add a slider", the Derivative button |
 | `LineField.swift` | The text field of a line: Return, arrows, Tab, Backspace, pasting, Latin input |
 | `FormulaView.swift` | Draws a `Formula` as in a textbook, with the STIX Two fonts of macOS |
-| `Graph.swift` | `Plane` (the view of the graph), curves for the screen (`CurveCache`), the marked points and their fixed labels (`PointCache`; `Mark.coordinates` writes them exactly, as (√3, 0)), grid steps, numbers as text |
-| `GraphView.swift` | The right side: painting curves and points, mouse and trackpad (dragging along a curve, clicking a point), the card under the pointer with value, slope and tangent, zoom buttons |
+| `Graph.swift` | `Plane` (the view of the graph), curves for the screen (`CurveCache`), the marked points and their fixed labels (`PointCache`; `Mark.coordinates` writes them exactly, as (√3, 0)), the dashed lines at solutions (`SolutionLine`), grid steps, numbers as text |
+| `GraphView.swift` | The right side: painting curves, points and solution lines, mouse and trackpad (dragging along a curve, clicking a point or a solution line), the card under the pointer with value, slope and tangent, or with the solution, zoom buttons |
 | `Theme.swift` | Colors for light and dark mode, and the 8 colors of curves |
 | `SelfTest.swift` | `--self-test`, the checks that CTest runs as `mac_app` |
 | `Snapshot.swift` | `--snapshot`, a picture of the window without showing it |

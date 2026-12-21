@@ -20,13 +20,14 @@ enum class FormulaKind {
     Subscript,    // two parts: the name, and what is lowered
     Root,         // one part; or two, and the second is the 3 of a cube root
     Parentheses,  // one part, between ( and )
-    Absolute      // one part, between | and |
+    Absolute,     // one part, between | and |
+    Text          // words, as in "No solution": upright, in the font of the window (step 20)
 };
 
 // A formula the way a textbook sets it. The window draws it; here it is only a description.
 struct Formula {
     FormulaKind kind = FormulaKind::Row;
-    std::string text{};            // Number, Name, Function and Operator
+    std::string text{};            // Number, Name, Function, Operator and Text
     std::vector<Formula> parts{};  // the other kinds
 
     bool operator==(const Formula&) const = default;

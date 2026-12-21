@@ -33,7 +33,8 @@ typedef enum CalcFormulaKind {
     CalcFormulaSubscript,    // 2 parts: the name, and what is lowered
     CalcFormulaRoot,         // 1 part; or 2, and the second is the 3 of a cube root
     CalcFormulaParentheses,  // 1 part, between ( and )
-    CalcFormulaAbsolute      // 1 part, between | and |
+    CalcFormulaAbsolute,     // 1 part, between | and |
+    CalcFormulaText          // words, as in "No solution"
 } CalcFormulaKind;
 
 // A formula the way a textbook sets it.
@@ -51,8 +52,25 @@ typedef enum CalcLineKind {
     CalcLineNumber,    // 2 + 3
     CalcLineVariable,  // a = 3
     CalcLineFunction,  // f(x) = x^2
-    CalcLineCurve      // y = x^2 or x^2
+    CalcLineCurve,     // y = x^2 or x^2
+    CalcLineEquation   // x^2 = 2 or 2^10 = 1024
 } CalcLineKind;
+
+// A row of what an equation shows, one under the other: "x = −√2 ≈ −1.414213562", "k ∈ ℤ",
+// "No solution", "true".
+typedef struct CalcRow {
+    const CalcFormula* formula;
+    const char* text;           // the same as plain text
+    const char* const* copies;  // what a copy gives: "-sqrt(2)", then "-1.414213562"
+    size_t copy_count;
+} CalcRow;
+
+// A solution of an equation: `value`, or if `period` is not 0, value + k · period for every whole
+// number k, as for sin(x) = 1/2.
+typedef struct CalcSolution {
+    double value;
+    double period;
+} CalcSolution;
 
 typedef struct CalcLine {
     CalcLineKind kind;
@@ -69,6 +87,14 @@ typedef struct CalcLine {
     bool has_curve;
     bool adjustable;  // a = 3: a slider can change it
     bool decimal;     // the line uses a number such as 2.5: its values are only decimals
+    // An equation: the rows that it shows instead of `result`, its solutions, sorted, and what it
+    // solves for: "x", another name, or "" if it has no unknown and the row says whether it is
+    // true.
+    const CalcRow* rows;
+    size_t row_count;
+    const CalcSolution* solutions;
+    size_t solution_count;
+    const char* unknown;
 } CalcLine;
 
 CalcLine calc_sheet_line(const CalcSheet* sheet, size_t line);

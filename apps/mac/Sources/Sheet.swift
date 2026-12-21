@@ -7,7 +7,7 @@ import Foundation
 struct Formula: Equatable {
     enum Kind: Equatable {
         case row, number, name, function, operatorSign, space, fraction, power, subscripted, root,
-            parentheses, absolute
+            parentheses, absolute, text
     }
 
     var kind: Kind
@@ -16,7 +16,22 @@ struct Formula: Equatable {
 }
 
 enum LineKind: Equatable {
-    case empty, unfinished, wrong, number, variable, function, curve
+    case empty, unfinished, wrong, number, variable, function, curve, equation
+}
+
+/// A row of what an equation shows, one under the other (CalcRow): "x = −√2 ≈ −1.414213562",
+/// "k ∈ ℤ", "No solution", "true".
+struct ResultRow: Equatable {
+    var formula: Formula
+    var text: String
+    var copies: [String]  // what a copy gives: "-√2", then "-1.414213562"
+}
+
+/// A solution of an equation (CalcSolution): `value`, or value + k · period for every whole number
+/// k if `period` is not 0, as for sin(x) = 1/2.
+struct Solution: Equatable {
+    var value: Double
+    var period: Double
 }
 
 /// What the sheet found out about one line (CalcLine in calc_sheet.h).
@@ -33,6 +48,18 @@ struct LineInfo: Equatable {
     var hasCurve = false
     var adjustable = false
     var decimal = false  // the line uses a number such as 2.5, so its values are only decimals
+    // An equation: the rows it shows instead of `result`, its solutions from small to large, and
+    // what it solves for: "x", another name, or "" for 2^10 = 1024, whose row says whether it is
+    // true (step 20).
+    var rows: [ResultRow] = []
+    var solutions: [Solution] = []
+    var unknown = ""
+
+    /// An equation for x with solutions: the graph draws a dashed vertical line at each.
+    var hasSolutionLines: Bool { kind == .equation && unknown == "x" && !solutions.isEmpty }
+    /// The line draws on the graph in a color of its own: a curve, or an equation for x, which
+    /// keeps its color while a slider takes its solutions away for a moment.
+    var hasColor: Bool { hasCurve || (kind == .equation && unknown == "x") }
 
     // NaN is not equal to itself, but two lines without a value are the same.
     static func == (a: LineInfo, b: LineInfo) -> Bool {
@@ -40,6 +67,7 @@ struct LineInfo: Equatable {
             && a.formula == b.formula && a.result == b.result && a.resultText == b.resultText
             && a.copies == b.copies && (a.value == b.value || (a.value.isNaN && b.value.isNaN))
             && a.hasCurve == b.hasCurve && a.adjustable == b.adjustable && a.decimal == b.decimal
+            && a.rows == b.rows && a.solutions == b.solutions && a.unknown == b.unknown
     }
 }
 
@@ -123,6 +151,17 @@ final class Sheet {
         info.hasCurve = line.has_curve
         info.adjustable = line.adjustable
         info.decimal = line.decimal
+        info.rows = (0..<line.row_count).map { i in
+            let row = line.rows[i]
+            let text = String(cString: row.text)
+            return ResultRow(
+                formula: row.formula.map { formula($0) } ?? Formula(kind: .text, text: text),
+                text: text, copies: (0..<row.copy_count).map { String(cString: row.copies[$0]!) })
+        }
+        info.solutions = (0..<line.solution_count).map {
+            Solution(value: line.solutions[$0].value, period: line.solutions[$0].period)
+        }
+        info.unknown = String(cString: line.unknown)
         return info
     }
 
@@ -143,6 +182,7 @@ final class Sheet {
         case CalcLineVariable: return .variable
         case CalcLineFunction: return .function
         case CalcLineCurve: return .curve
+        case CalcLineEquation: return .equation
         default: return .empty
         }
     }
@@ -166,6 +206,7 @@ final class Sheet {
         case CalcFormulaRoot: return .root
         case CalcFormulaParentheses: return .parentheses
         case CalcFormulaAbsolute: return .absolute
+        case CalcFormulaText: return .text
         default: return .row
         }
     }

@@ -609,11 +609,12 @@ final class SheetModel: ObservableObject {
         version += 1
     }
 
-    /// Each curve gets a color of its own while there are enough. Older lines keep theirs first,
-    /// so a new curve never takes the color of one that is already on the screen.
+    /// Each curve, and each equation for x, gets a color of its own while there are enough. Older
+    /// lines keep theirs first, so a new curve never takes the color of one that is already on the
+    /// screen.
     private static func assignColors(_ entries: inout [Entry], _ lines: [LineInfo]) {
         var used = [Int](repeating: 0, count: Theme.curveCount)
-        let curves = entries.indices.filter { lines[$0].hasCurve }
+        let curves = entries.indices.filter { lines[$0].hasColor }
             .sorted { entries[$0].id < entries[$1].id }
         var keeping = Set<Int>()
         for i in curves {

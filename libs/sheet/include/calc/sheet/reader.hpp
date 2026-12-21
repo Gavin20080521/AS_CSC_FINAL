@@ -39,6 +39,10 @@ enum class TokenKind {
     Bar,    // | of |x|
     Prime,  // ' of f'(x)
     Equals,
+    Less,          // <, in a range such as 0 < x < 1 (step 20)
+    LessEqual,     // <= ≤
+    Greater,       // >
+    GreaterEqual,  // >= ≥
     End
 };
 

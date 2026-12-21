@@ -26,6 +26,7 @@ enum SelfTest {
         test.keys()
         test.changes()
         test.exact()
+        test.equations()
         test.derivatives()
         test.graph()
         test.saving()
@@ -359,6 +360,120 @@ final class SelfTestRun {
         check(
             "but not on a curve with a decimal",
             zeros.contains("(1.41421, 0)") && !zeros.contains("(√2, 0)"), "\(zeros)")
+    }
+
+    // MARK: Equations
+
+    func equations() {
+        open(["x^2 = 2", "sin(x) = 1/2", "2r + 3 = 11", "x = 2", "a = 2", "x^2 = a", "y = x", ""])
+        let rows = model.lines.map { $0.rows.map(\.text) }
+        check(
+            "an equation shows its solutions, one in each row",
+            rows[safe: 0] == ["x = -√2 ≈ -1.414213562", "x = √2 ≈ 1.414213562"],
+            "\(rows[safe: 0] ?? [])")
+        check(
+            "each can be copied exactly or as a decimal",
+            model.lines[safe: 0]?.rows[safe: 1]?.copies == ["√2", "1.414213562"],
+            "\(model.lines[safe: 0]?.rows[safe: 1]?.copies ?? [])")
+        check(
+            "sin(x) = 1/2 has its solutions in one period, and k periods",
+            rows[safe: 1] == ["x = π/6 + 2kπ", "x = 5π/6 + 2kπ", "k ∈ ℤ"], "\(rows[safe: 1] ?? [])")
+        check(
+            "2r + 3 = 11 solves for r",
+            rows[safe: 2] == ["r = 4"] && model.lines[safe: 2]?.unknown == "r",
+            "\(rows[safe: 2] ?? [])")
+        check(
+            "x = 2 shows no rows: it is a vertical line",
+            rows[safe: 3] == []
+                && model.lines[safe: 3]?.solutions == [Solution(value: 2, period: 0)],
+            "\(rows[safe: 3] ?? [])")
+        let colors = [0, 1, 3, 5, 6].compactMap { model.entries[safe: $0]?.color }
+        check(
+            "each equation for x has a color of its own, but 2r + 3 = 11 has none",
+            Set(colors).count == 5 && model.entries[safe: 2]?.color == nil, "\(colors)")
+
+        guard let graph = graphView else {
+            check("the graph is in the window", false)
+            return
+        }
+        let size = graph.bounds.size
+        var plane = model.viewport.plane
+        func lines(of i: Int) -> [Double] {
+            SolutionLine.lines(of: model, plane: model.viewport.plane, size: size)
+                .filter { $0.id == id(i) }.map(\.x).sorted()
+        }
+        func near(_ xs: [Double], _ wanted: [Double]) -> Bool {
+            xs.count == wanted.count && zip(xs, wanted).allSatisfy { abs($0 - $1) < 1e-12 }
+        }
+        let root2 = 2.0.squareRoot()
+        check(
+            "the graph has a dashed line at each solution",
+            near(lines(of: 0), [-root2, root2]) && near(lines(of: 3), [2])
+                && near(lines(of: 5), [-root2, root2]), "\(lines(of: 0)), \(lines(of: 3))")
+        let sixth = Double.pi / 6
+        check(
+            "and at each one of sin(x) = 1/2 that it shows",
+            near(lines(of: 1), [5 * sixth - 2 * .pi, sixth, 5 * sixth]), "\(lines(of: 1))")
+        check("but none for r", lines(of: 2).isEmpty)
+
+        let onLine = plane.point(root2, 3, in: size)
+        graph.mouseMoved(with: mouse(.mouseMoved, at: onLine, in: graph))
+        settle()
+        let hovered = graph.hover?.location.flatMap {
+            SolutionLine.nearest(to: $0, of: model, plane: plane, size: size, within: 6)
+        }
+        check(
+            "the pointer on a line says where it is", hovered?.label == "x = √2 ≈ 1.414214",
+            hovered?.label ?? "nothing")
+        let periodic = SolutionLine.lines(of: model, plane: plane, size: size).first {
+            $0.id == id(1) && $0.x < 0
+        }
+        check(
+            "also for a solution a period away", periodic?.label == "x = −7π/6 ≈ −3.665191",
+            periodic?.label ?? "nothing")
+        graph.mouseExited(with: mouse(.mouseMoved, at: onLine, in: graph))
+        let below = plane.point(2, -3, in: size)
+        graph.mouseDown(with: mouse(.leftMouseDown, at: below, in: graph))
+        graph.mouseUp(with: mouse(.leftMouseUp, at: below, in: graph))
+        settle()
+        check("a click on a line chooses its equation", model.selectedID == id(3))
+
+        let aID = id(4)
+        _ = model.sliderRange(for: aID, value: 2)
+        model.slideStarted(aID)
+        model.slide(aID, to: 3)
+        model.slideEnded(aID)
+        settle()
+        let root3 = 3.0.squareRoot()
+        check(
+            "the solutions follow a slider",
+            model.lines[safe: 5]?.rows.map(\.text) == [
+                "x = -√3 ≈ -1.732050808", "x = √3 ≈ 1.732050808",
+            ]
+                && near(lines(of: 5), [-root3, root3]),
+            "\(model.lines[safe: 5]?.rows.map(\.text) ?? [])")
+        model.slideStarted(aID)
+        model.slide(aID, to: 2.5)
+        model.slideEnded(aID)
+        settle()
+        plane = model.viewport.plane
+        let decimal = SolutionLine.lines(of: model, plane: plane, size: size).first {
+            $0.id == id(5) && $0.x > 0
+        }
+        check(
+            "and are only decimals when it is at 2.5",
+            model.lines[safe: 5]?.rows.map(\.text) == ["x = -1.58113883", "x = 1.58113883"]
+                && decimal?.label == "x ≈ 1.581139", decimal?.label ?? "no line")
+
+        model.requestFocus(id(7), caret: 0)
+        settle()
+        type("x^3 = x")
+        check(
+            "a typed equation is solved at once",
+            model.lines[safe: 7]?.rows.map(\.text) == ["x = -1", "x = 0", "x = 1"]
+                && near(lines(of: 7), [-1, 0, 1]),
+            "\(model.lines[safe: 7]?.rows.map(\.text) ?? [])")
+        pressEscape()
     }
 
     // MARK: Derivatives

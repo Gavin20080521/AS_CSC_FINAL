@@ -9,6 +9,7 @@ add_library(calc_sheet STATIC
     src/c_interface.cpp
     src/curve.cpp
     src/derivative.cpp
+    src/equation.cpp
     src/evaluator.cpp
     src/exact.cpp
     src/expression.cpp
