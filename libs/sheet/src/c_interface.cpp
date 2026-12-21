@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "calc/sheet/exact.hpp"
 #include "calc/sheet/formula.hpp"
 #include "calc/sheet/sheet.hpp"
 #include "calc_sheet.h"
@@ -16,7 +17,7 @@ struct CalcSheet {
     std::vector<CalcLine> lines{};
     // What the pointers in `lines` point to. A deque, because its elements never move.
     std::deque<std::vector<CalcFormula>> formulas{};
-    std::deque<std::vector<const char*>> names{};
+    std::deque<std::vector<const char*>> names{};    // and copies
     std::vector<CalcPoint> points{};                 // of the last curve
     std::vector<CalcSpecialPoint> special_points{};  // of the last calc_sheet_points()
 };
@@ -113,6 +114,8 @@ CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degree
     for (const sheet::Line& line : made->sheet.lines()) {
         std::vector<const char*>& missing = made->names.emplace_back();
         for (const std::string& name : line.missing) missing.push_back(name.c_str());
+        std::vector<const char*>& copies = made->names.emplace_back();
+        for (const std::string& copy : line.copies) copies.push_back(copy.c_str());
         made->lines.push_back(
             {.kind = c_kind(line.kind),
              .name = line.name.c_str(),
@@ -122,9 +125,12 @@ CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degree
              .formula = c_formula(line.formula, made->formulas),
              .result = c_formula(line.result, made->formulas),
              .result_text = line.result_text.c_str(),
+             .copies = copies.data(),
+             .copy_count = copies.size(),
              .value = line.value.value_or(std::numeric_limits<double>::quiet_NaN()),
              .has_curve = line.has_curve(),
-             .adjustable = line.adjustable});
+             .adjustable = line.adjustable,
+             .decimal = line.decimal});
     }
     return made;
 }
@@ -176,4 +182,12 @@ const CalcSpecialPoint* calc_sheet_points(CalcSheet* sheet, const size_t* lines,
     }
     *point_count = sheet->special_points.size();
     return sheet->special_points.data();
+}
+
+bool calc_exact_label(double value, char* text, size_t size) {
+    const std::optional<std::string> label = sheet::exact_label(value);
+    if (!label || size == 0 || label->size() >= size) return false;
+    label->copy(text, label->size());
+    text[label->size()] = 0;
+    return true;
 }

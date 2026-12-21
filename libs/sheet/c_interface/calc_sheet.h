@@ -63,9 +63,12 @@ typedef struct CalcLine {
     const CalcFormula* formula;  // the line; NULL if it cannot be read
     const CalcFormula* result;   // the value for the user; NULL if there is none to show
     const char* result_text;     // the same as plain text, or ""
+    const char* const* copies;   // the result as a copy gives it: "3√2", then "4.242640687"
+    size_t copy_count;           // how many texts `copies` has
     double value;                // of a number or a variable, or else NaN
     bool has_curve;
     bool adjustable;  // a = 3: a slider can change it
+    bool decimal;     // the line uses a number such as 2.5: its values are only decimals
 } CalcLine;
 
 CalcLine calc_sheet_line(const CalcSheet* sheet, size_t line);
@@ -116,6 +119,12 @@ const CalcSpecialPoint* calc_sheet_points(CalcSheet* sheet, const size_t* lines,
                                           const size_t* others, size_t other_count, double from,
                                           double to, size_t count, double y_scale,
                                           size_t* point_count);
+
+// The text for a coordinate of a point that the graph marks, if it should be exact, such as "√3",
+// "1/3" or "−π/2" (docs/07-mac-app.md, section 3, step 20). False if the graph should write it as a
+// decimal: if there is no exact number, or if it is a decimal of at most 6 digits, such as 1.5.
+// Only for lines that are not `decimal`. `text` gets at most `size` bytes, with a 0 at the end.
+bool calc_exact_label(double value, char* text, size_t size);
 
 #ifdef __cplusplus
 }

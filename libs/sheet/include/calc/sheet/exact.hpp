@@ -1,0 +1,72 @@
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "calc/sheet/formula.hpp"
+
+namespace calc::sheet {
+
+// A number as a textbook writes it exactly (docs/07-mac-app.md, section 3, step 20):
+//   Fraction:  whole / below                     3, −9/4
+//   Root:      whole / below · √root             3√2, √3/2
+//   Pi:        whole / below · π                 π/6, 2π
+//   RootSum:   (whole + times · √root) / below   (1 + √5)/2, 2 − √3
+// whole/below is in lowest terms, and so are whole, times and below together.
+struct ExactNumber {
+    enum class Form { Fraction, Root, Pi, RootSum };
+    Form form = Form::Fraction;
+    std::int64_t whole = 0;
+    std::int64_t below = 1;  // at least 1
+    std::int64_t root = 1;   // Root and RootSum: at least 2, without a square factor
+    std::int64_t times = 0;  // RootSum: the number before √root, never 0
+
+    bool operator==(const ExactNumber&) const = default;
+};
+
+// The largest number under a root: √1000, but not √1001.
+inline constexpr std::int64_t kMaxRoot = 1000;
+// A RootSum is a root of A x² + B x + C = 0 with whole numbers A, B and C up to this, without the
+// sign. (1 + √5)/2 is a root of x² − x − 1 = 0.
+inline constexpr std::int64_t kMaxQuadratic = 100;
+
+// The exact number that `value` is, if it is one of the forms above. Values are calculated as
+// decimals (doubles), so a form counts if it is at most 10^-14 times |value| away, as with >Frac
+// (calc/expr/fraction.hpp; decision D19 in docs/02-architecture.md). A fraction, and the fraction
+// before π or √root, has at most 6 digits above and 4 below, as with >Frac; for a root, whole² ·
+// root does. So 3√2 is found for 4.242640687119285, but nothing for e, ln(2) or √2 + √3.
+std::optional<ExactNumber> find_exact(double value);
+
+// The number set as a textbook sets it: √3 over 2 for √3/2.
+Formula exact_formula(const ExactNumber& number);
+
+// The number as text: "3√2", "-9/4", "π/6", "(1 + √5)/2". The minus is "−" (U+2212) with
+// `real_minus`, as the graph writes it, or else "-", as the text of a result has it.
+std::string exact_text(const ExactNumber& number, bool real_minus = false);
+
+// The number as it could be typed into a line: "3sqrt(2)", "-9/4", "pi/6", "(1+sqrt(5))/2".
+std::string exact_input(const ExactNumber& number);
+
+// Whether the decimal that a result shows (at most 10 digits) is exactly the number: 2.25 for
+// 9/4, but not 0.3333333333 for 1/3, nor any decimal for a root or π.
+bool shows_exactly(const ExactNumber& number);
+
+// A value as a result of the sheet: the exact number first, then the decimal, as in
+// "3√2 ≈ 4.242640687" and "−9/4 = −2.25". Only the decimal if `decimal` (the line uses a number
+// with a decimal point), if there is no exact number, if it is a whole number, or if its formula
+// is `typed` (what the line says already, as for sqrt(2) and 9/4).
+struct ShownValue {
+    Formula formula;
+    std::string text;                 // "3√2 ≈ 4.242640687", with "-" for minus
+    std::vector<std::string> copies;  // what a copy gives: "3√2", then "4.242640687"
+};
+ShownValue shown_value(double value, bool decimal, const Formula* typed = nullptr);
+
+// The text for a coordinate of a point that the graph marks, if it should be exact: "√3", "1/3",
+// "−π/2". Nothing if there is no exact number, or if it is a fraction with at most 6 digits as a
+// decimal, such as 1.5 and −2.25: the graph writes those as decimals.
+std::optional<std::string> exact_label(double value);
+
+}  // namespace calc::sheet

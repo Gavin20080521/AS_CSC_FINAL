@@ -39,7 +39,13 @@ struct Line {
     // The value for the user. Nothing if the line only says the value itself, as a = 3 does.
     std::optional<Formula> result{};
     std::string result_text{};  // the same as plain text, such as "2.25" or "1.5e20"
-    bool adjustable = false;    // a = 3: a name and a plain number, so a slider can change it
+    // The result as a copy gives it, each of which reads back as the same: "3√2" and
+    // "4.242640687", or "3x^2 - 3" for f'(x). Empty if there is no result.
+    std::vector<std::string> copies{};
+    bool adjustable = false;  // a = 3: a name and a plain number, so a slider can change it
+    // The line, or a line that it uses, has a number with a decimal point, such as 2.5, or one
+    // with an exponent, such as 2e5: its results are only decimals, never 3√2 or 1/3 (step 20).
+    bool decimal = false;
 
     bool has_curve() const { return kind == LineKind::Function || kind == LineKind::Curve; }
 };

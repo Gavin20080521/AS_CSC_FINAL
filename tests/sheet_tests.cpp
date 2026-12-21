@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <format>
+#include <limits>
 #include <numbers>
 #include <optional>
 #include <random>
@@ -18,6 +19,7 @@
 #include "calc/expr/trig.hpp"
 #include "calc/sheet/curve.hpp"
 #include "calc/sheet/derivative.hpp"
+#include "calc/sheet/exact.hpp"
 #include "calc/sheet/expression.hpp"
 #include "calc/sheet/formula.hpp"
 #include "calc/sheet/points.hpp"
@@ -361,7 +363,7 @@ TEST_CASE("Sheet: the kinds of lines") {
         {"   ", "empty"},
         {"2 + 3", "number 5"},
         {"2+3=", "number 5"},
-        {"1/3+1/6", "number 0.5"},
+        {"1/3+1/6", "number 1/2 = 0.5"},
         {"1.5e20", "number 1.5e20"},
         {"a = 3", "variable"},
         {"a = -3", "variable"},
@@ -425,9 +427,9 @@ TEST_CASE("Sheet: the kinds of lines") {
 
 TEST_CASE("Sheet: lines use the names of other lines, in any order") {
     CHECK(describe(sheet_of({"f(2)", "area", "f(x) = x^3 - a x", "a = 3", "area = pi radius^2",
-                             "radius = 2a"})) == Texts{"number 2", "number 113.0973355", "function",
-                                                       "variable", "variable 113.0973355",
-                                                       "variable 6"});
+                             "radius = 2a"})) == Texts{"number 2", "number 36π ≈ 113.0973355",
+                                                       "function", "variable",
+                                                       "variable 36π ≈ 113.0973355", "variable 6"});
     // A function can use another one.
     CHECK(describe(sheet_of({"f(x) = x^2", "g(x) = f(x+1) - f(x)", "g(3)", "f(f(3))"})) ==
           Texts{"function", "function", "number 7", "number 81"});
@@ -521,7 +523,7 @@ TEST_CASE("Sheet: a power with a fraction is a root") {
 TEST_CASE("Sheet: degrees") {
     const Texts texts{"sin 30", "f(x) = cos(x)", "f(90)", "sin^-1(1)"};
     CHECK(describe(sheet_of(texts, expr::AngleMode::Degrees)) ==
-          Texts{"number 0.5", "function", "number 0", "number 90"});
+          Texts{"number 1/2 = 0.5", "function", "number 0", "number 90"});
     CHECK(describe(sheet_of(texts))[0] == "number -0.9880316241");
     CHECK(sheet_of(texts, expr::AngleMode::Degrees).value_at(1, 180) == -1);
 }
@@ -999,6 +1001,180 @@ TEST_CASE("Curve: the range to show") {
     CHECK_FALSE(sheet_of({"2+3"}).good_range(0, -10, 10).has_value());  // not a curve
 }
 
+TEST_CASE("Exact: the numbers that a textbook writes exactly") {
+    using std::numbers::pi;
+    struct Example {
+        std::string_view text;
+        double value;
+        std::string_view exact;  // as a result writes it
+        std::string_view input;  // as it could be typed
+    };
+    const Example examples[] = {
+        {"sqrt(18)", std::sqrt(18.0), "3√2", "3sqrt(2)"},
+        {"sin(pi/4)", std::sin(pi / 4), "√2/2", "sqrt(2)/2"},
+        {"cos(pi/6)", std::cos(pi / 6), "√3/2", "sqrt(3)/2"},
+        {"tan(pi/3)", std::tan(pi / 3), "√3", "sqrt(3)"},
+        {"-2sqrt(3)", -2 * std::sqrt(3.0), "-2√3", "-2sqrt(3)"},
+        {"sqrt(1000)", std::sqrt(1000.0), "10√10", "10sqrt(10)"},
+        {"tan(pi/8)", std::tan(pi / 8), "-1 + √2", "-1+sqrt(2)"},
+        {"1/(1 + sqrt(2))", 1 / (1 + std::sqrt(2.0)), "-1 + √2", "-1+sqrt(2)"},
+        {"cos(pi/5)", std::cos(pi / 5), "(1 + √5)/4", "(1+sqrt(5))/4"},
+        {"(1 + sqrt(5))/2", (1 + std::sqrt(5.0)) / 2, "(1 + √5)/2", "(1+sqrt(5))/2"},
+        {"(-3 + sqrt(65))/4", (-3 + std::sqrt(65.0)) / 4, "(-3 + √65)/4", "(-3+sqrt(65))/4"},
+        {"(-3 - sqrt(65))/4", (-3 - std::sqrt(65.0)) / 4, "(-3 - √65)/4", "(-3-2sqrt(65))/4"},
+        {"pi/4", pi / 4, "π/4", "pi/4"},
+        {"asin(1/2)", std::asin(0.5), "π/6", "pi/6"},
+        {"acos(-1/2)", std::acos(-0.5), "2π/3", "2pi/3"},
+        {"4 atan(1)", 4 * std::atan(1.0), "π", "pi"},
+        {"-pi/2", -pi / 2, "-π/2", "-pi/2"},
+        {"ln(8)/ln(2)", std::log(8.0) / std::log(2.0), "3", "3"},
+        {"1/3 + 1/4", 1.0 / 3 + 1.0 / 4, "7/12", "7/12"},
+        {"1/4 - 5/2", 0.25 - 2.5, "-9/4", "-9/4"},
+        {"0.1 + 0.2", 0.1 + 0.2, "3/10", "3/10"},
+        {"0", 0, "0", "0"},
+    };
+    for (const Example& example : examples) {
+        INFO("value: " << example.text);
+        const std::optional<sheet::ExactNumber> exact = sheet::find_exact(example.value);
+        REQUIRE(exact.has_value());
+        CHECK(sheet::exact_text(*exact) == example.exact);
+        if (example.text != "(-3 - sqrt(65))/4") CHECK(sheet::exact_input(*exact) == example.input);
+        // What could be typed is the same number again.
+        const Line typed = last_line({sheet::exact_input(*exact)});
+        REQUIRE(typed.value.has_value());
+        CHECK_THAT(*typed.value, WithinRel(example.value, 1e-15));
+    }
+    CHECK(sheet::exact_input(*sheet::find_exact((-3 - std::sqrt(65.0)) / 4)) == "(-3-sqrt(65))/4");
+    CHECK(sheet::exact_text(*sheet::find_exact(-pi / 2), true) == "−π/2");
+
+    // Decimals that are no such number
+    const double none[] = {std::numbers::e,
+                           std::sqrt(2.0) + std::sqrt(3.0),
+                           pi * pi,
+                           std::log(2.0),
+                           std::sin(pi / 12),  // (√6 − √2)/4 has two roots
+                           std::sqrt(1003.0),  // more than 1000 under the root
+                           std::pow(2.0, 50),  // more than 6 digits
+                           std::sqrt(2.0) + 1e-13,
+                           std::numeric_limits<double>::quiet_NaN(),
+                           std::numeric_limits<double>::infinity()};
+    for (const double value : none) {
+        INFO("value: " << value);
+        CHECK_FALSE(sheet::find_exact(value).has_value());
+    }
+    // Within 10^-14 of √2 is √2: a decimal cannot tell them apart.
+    CHECK(sheet::find_exact(std::sqrt(2.0) + 1e-15).has_value());
+
+    // Random decimals are almost never taken for such a number: about 1 in 100000, from the
+    // fractions, as with >Frac.
+    std::mt19937_64 random(20261221);
+    std::uniform_real_distribution<double> between(-10, 10);
+    int found = 0;
+    for (int i = 0; i < 20000; ++i) found += sheet::find_exact(between(random)).has_value();
+    CHECK(found <= 2);
+}
+
+TEST_CASE("Exact: a result shows the exact number, then the decimal") {
+    struct Example {
+        std::string_view text;
+        std::string_view line;
+    };
+    const Example examples[] = {
+        {"sqrt(18)", "number 3√2 ≈ 4.242640687"},
+        {"1/3 + 1/4", "number 7/12 ≈ 0.5833333333"},
+        {"sin(pi/4)", "number √2/2 ≈ 0.7071067812"},
+        {"1/4 - 5/2", "number -9/4 = -2.25"},
+        {"2/6", "number 1/3 ≈ 0.3333333333"},
+        {"2^(1/2)", "number √2 ≈ 1.414213562"},
+        {"pi*2", "number 2π ≈ 6.283185307"},
+        {"a = sqrt(8)", "variable 2√2 ≈ 2.828427125"},
+        // A decimal in the line: only decimals
+        {"2.5 * 3", "number 7.5"},
+        {"0.1 + 0.2", "number 0.3"},
+        {"2e5/3", "number 66666.66667"},
+        {"sqrt(18.0)", "number 4.242640687"},
+        // Whole numbers, and numbers that are written exactly already
+        {"sqrt(16)", "number 4"},
+        {"ln(8)/ln(2)", "number 3"},
+        {"sqrt(2)", "number 1.414213562"},
+        {"3sqrt(2)", "number 4.242640687"},
+        {"9/4", "number 2.25"},
+        {"-9/4", "number -2.25"},
+        {"1/3", "number 0.3333333333"},
+        {"2pi", "number 6.283185307"},
+        {"pi/6", "number 0.5235987756"},
+        {"-sqrt(3)/2", "number -0.8660254038"},
+        {"(1 + sqrt(5))/2", "number 1.618033989"},
+        // No exact number
+        {"e", "number 2.718281828"},
+        {"sqrt(2) + sqrt(3)", "number 3.14626437"},
+    };
+    for (const Example& example : examples) {
+        INFO("line: " << example.text);
+        const Line line = last_line({std::string(example.text)});
+        CHECK(describe(line) == example.line);
+        // A copy of the result reads back as the same number: the exact one exactly, the
+        // decimal to its 10 digits.
+        REQUIRE(line.value.has_value());
+        REQUIRE(!line.copies.empty());
+        for (const std::string& copy : line.copies) {
+            INFO("copy: " << copy);
+            const Line read_back = last_line({copy});
+            REQUIRE(read_back.value.has_value());
+            const bool exact = line.copies.size() == 2 && copy == line.copies.front();
+            CHECK_THAT(*read_back.value, WithinRel(*line.value, exact ? 1e-15 : 5e-10));
+        }
+    }
+    CHECK(last_line({"sqrt(18)"}).copies == Texts{"3√2", "4.242640687"});
+    CHECK(last_line({"1/4 - 5/2"}).copies == Texts{"-9/4", "-2.25"});
+    CHECK(last_line({"2.5 * 3"}).copies == Texts{"7.5"});
+    CHECK(sheet_of({"f(x) = x^3 - 3x", "f'(x)"}).lines()[1].copies == Texts{"3x^2 - 3"});
+    CHECK(last_line({"f(x) = x^2"}).copies.empty());
+
+    // Decimals come with the names that a line uses.
+    CHECK(describe(sheet_of({"r = 2", "pi r^2"}))[1] == "number 4π ≈ 12.56637061");
+    CHECK(describe(sheet_of({"r = 3.7", "pi r^2"}))[1] == "number 43.00840343");
+    CHECK(describe(sheet_of({"f(x) = x/2", "f(1/3)"}))[1] == "number 1/6 ≈ 0.1666666667");
+    CHECK(describe(sheet_of({"f(x) = 0.5x", "f(1/3)"}))[1] == "number 0.1666666667");
+    CHECK(describe(sheet_of({"f(x) = 0.5x", "f'(1/3)"}))[1] == "number 0.5");
+    CHECK(describe(sheet_of({"f(x) = x^3", "f'(1/3)"}))[1] == "number 1/3 ≈ 0.3333333333");
+    CHECK(describe(sheet_of({"1/2", "*1/3"}))[1] == "number 1/6 ≈ 0.1666666667");
+    CHECK(describe(sheet_of({"0.5", "*1/3"}))[1] == "number 0.1666666667");
+    const Sheet names = sheet_of({"a = 2.5", "b = a + 1", "c = 3", "b c", "c/7"});
+    CHECK(names.lines()[0].decimal);
+    CHECK(names.lines()[1].decimal);
+    CHECK_FALSE(names.lines()[2].decimal);
+    CHECK(names.lines()[3].decimal);
+    CHECK_FALSE(names.lines()[4].decimal);
+    CHECK(describe(names)[4] == "number 3/7 ≈ 0.4285714286");
+
+    // The result as a formula: √2 over 2, then ≈ and the decimal.
+    const Line line = last_line({"sin(pi/4)"});
+    REQUIRE(line.result.has_value());
+    CHECK(latex(*line.result) == "\\frac{\\sqrt{2}}{2} ≈ 0.7071067812");
+    CHECK(latex(*last_line({"1/4 - 5/2"}).result) == "-\\frac{9}{4} = -2.25");
+    CHECK(latex(*last_line({"cos(pi/5)"}).result) == "\\frac{1 + \\sqrt{5}}{4} ≈ 0.8090169944");
+    CHECK(latex(*last_line({"tan(pi/8)"}).result) == "-1 + \\sqrt{2} ≈ 0.4142135624");
+    CHECK(latex(*last_line({"pi*5/6"}).result) == "\\frac{5\\pi }{6} ≈ 2.617993878");
+}
+
+TEST_CASE("Exact: the coordinates of points on the graph") {
+    using std::numbers::pi;
+    CHECK(sheet::exact_label(std::sqrt(3.0)) == "√3");
+    CHECK(sheet::exact_label(1.0 / 3) == "1/3");
+    CHECK(sheet::exact_label(4.0 / 27) == "4/27");
+    CHECK(sheet::exact_label(-pi / 2) == "−π/2");
+    CHECK(sheet::exact_label(-1 - std::sqrt(2.0)) == "−1 − √2");
+    CHECK(sheet::exact_label(1.0 / 1024) == "1/1024");  // 0.0009765625 has 7 digits
+    // Decimals of at most 6 digits are written as decimals.
+    CHECK_FALSE(sheet::exact_label(1.5).has_value());
+    CHECK_FALSE(sheet::exact_label(-2.25).has_value());
+    CHECK_FALSE(sheet::exact_label(1.0 / 128).has_value());  // 0.0078125
+    CHECK_FALSE(sheet::exact_label(2).has_value());
+    CHECK_FALSE(sheet::exact_label(1.4999999999999998).has_value());  // 1.5 after rounding
+    CHECK_FALSE(sheet::exact_label(std::numbers::e).has_value());
+}
+
 TEST_CASE("Sheet: the value under the pointer") {
     const Sheet sheet = sheet_of({"f(x) = 1/x", "y = x^2", "ln(x)"});
     CHECK(sheet.value_at(0, 4) == 0.25);
@@ -1034,9 +1210,17 @@ TEST_CASE("C interface: the same sheet, for Swift") {
     CHECK(calc_sheet_line(made, 1).value == 3);
     const CalcLine number = calc_sheet_line(made, 2);
     CHECK(number.kind == CalcLineNumber);
-    CHECK(number.result_text == std::string("1.5"));
+    CHECK(number.result_text == std::string("3/2 = 1.5"));
     REQUIRE(number.result != nullptr);
-    CHECK(number.result->text == std::string("1.5"));
+    CHECK(number.result->kind == CalcFormulaRow);  // 3/2 = 1.5
+    REQUIRE(number.result->part_count == 3);
+    CHECK(number.result->parts[0].kind == CalcFormulaFraction);
+    CHECK(number.result->parts[1].text == std::string("="));
+    CHECK(number.result->parts[2].text == std::string("1.5"));
+    CHECK_FALSE(number.decimal);
+    REQUIRE(number.copy_count == 2);
+    CHECK(number.copies[0] == std::string("3/2"));
+    CHECK(number.copies[1] == std::string("1.5"));
     const CalcLine unfinished = calc_sheet_line(made, 3);
     CHECK(unfinished.kind == CalcLineUnfinished);
     CHECK(unfinished.message == std::string("m and b are not defined"));
@@ -1079,4 +1263,18 @@ TEST_CASE("C interface: the same sheet, for Swift") {
 
     CalcSheet* const empty = calc_sheet_create(nullptr, 0, true);
     calc_sheet_destroy(empty);
+
+    const char* const decimals[] = {"2.5 * 3", "sqrt(18)"};
+    CalcSheet* const decimal = calc_sheet_create(decimals, std::size(decimals), false);
+    CHECK(calc_sheet_line(decimal, 0).decimal);
+    CHECK(calc_sheet_line(decimal, 0).result_text == std::string("7.5"));
+    CHECK_FALSE(calc_sheet_line(decimal, 1).decimal);
+    CHECK(calc_sheet_line(decimal, 1).result_text == std::string("3√2 ≈ 4.242640687"));
+    calc_sheet_destroy(decimal);
+
+    char label[16] = "unchanged";
+    CHECK(calc_exact_label(std::sqrt(3.0), label, sizeof label));
+    CHECK(label == std::string("√3"));
+    CHECK_FALSE(calc_exact_label(1.5, label, sizeof label));  // written as a decimal
+    CHECK_FALSE(calc_exact_label(std::sqrt(3.0), label, 3));  // √3 and its 0 need 5 bytes
 }

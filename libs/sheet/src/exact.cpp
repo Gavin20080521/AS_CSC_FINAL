@@ -1,0 +1,294 @@
+#include "calc/sheet/exact.hpp"
+
+#include <cmath>
+#include <cstdlib>
+#include <numbers>
+#include <numeric>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "calc/expr/display.hpp"
+#include "calc/expr/fraction.hpp"
+
+namespace calc::sheet {
+namespace {
+
+using Form = ExactNumber::Form;
+
+constexpr double kTolerance = expr::kFractionTolerance;  // 10^-14, as for >Frac
+
+// m = outside² · inside, where inside has no square factor and is at most kMaxRoot; nothing if
+// m has no such inside. m is at least 1. The first inside that leaves a square has no square
+// factor: if 12 = 4 · 3 did, 3 would have, before it. At most 1000 tries, however large m is.
+std::optional<std::pair<std::int64_t, std::int64_t>> split_square(std::int64_t m) {
+    for (std::int64_t inside = 1; inside <= kMaxRoot && inside <= m; ++inside) {
+        if (m % inside != 0) continue;
+        const std::int64_t rest = m / inside;
+        const std::int64_t outside = std::llround(std::sqrt(static_cast<double>(rest)));
+        if (outside * outside == rest) return std::pair{outside, inside};
+    }
+    return std::nullopt;
+}
+
+// ±(whole/below)·√root, found from the square of the value: 18 for 3√2, 3/4 for √3/2.
+std::optional<ExactNumber> find_root(double value) {
+    const std::optional<expr::Fraction> square = expr::find_fraction(value * value);
+    if (!square || square->numerator == 0) return std::nullopt;
+    // |value| = √(n/d) = √(n·d)/d. n has at most 6 digits and d 4, so n·d cannot overflow.
+    const auto split = split_square(square->numerator * square->denominator);
+    if (!split || split->second == 1) return std::nullopt;  // 1: a fraction, found before
+    const auto [outside, inside] = *split;
+    const std::int64_t divisor = std::gcd(outside, square->denominator);
+    return ExactNumber{.form = Form::Root,
+                       .whole = (value < 0 ? -1 : 1) * (outside / divisor),
+                       .below = square->denominator / divisor,
+                       .root = inside};
+}
+
+// (whole + times·√root)/below: a root of A x² + B x + C = 0. For each A and B, the C that is
+// nearest is tried. A root alone (B = 0) was looked for before, as were fractions.
+std::optional<ExactNumber> find_root_sum(double value) {
+    const double square = value * value;
+    for (std::int64_t a = 1; a <= kMaxQuadratic; ++a) {
+        for (std::int64_t b = -kMaxQuadratic; b <= kMaxQuadratic; ++b) {
+            if (b == 0) continue;
+            const double sum = static_cast<double>(a) * square + static_cast<double>(b) * value;
+            const double nearest = -std::round(sum);
+            if (std::fabs(nearest) > static_cast<double>(kMaxQuadratic)) continue;
+            const double scale = std::fabs(static_cast<double>(a) * square) +
+                                 std::fabs(static_cast<double>(b) * value) + std::fabs(nearest);
+            if (std::fabs(sum + nearest) > 2 * kTolerance * scale) continue;
+            const auto c = static_cast<std::int64_t>(nearest);
+            if (std::gcd(std::gcd(a, b), c) != 1) continue;  // 2x² − 4 is x² − 2 again
+            const std::int64_t discriminant = b * b - 4 * a * c;
+            if (discriminant <= 0) continue;
+            const auto split = split_square(discriminant);
+            if (!split || split->second == 1) continue;  // 1: a fraction
+            const auto [outside, inside] = *split;
+            // value = (−b ± outside·√inside) / 2a: + for the larger of the two roots
+            const bool larger = value > -static_cast<double>(b) / (2.0 * static_cast<double>(a));
+            const std::int64_t whole = -b;
+            const std::int64_t times = larger ? outside : -outside;
+            const std::int64_t below = 2 * a;
+            const std::int64_t divisor = std::gcd(std::gcd(whole, times), below);
+            return ExactNumber{.form = Form::RootSum,
+                               .whole = whole / divisor,
+                               .below = below / divisor,
+                               .root = inside,
+                               .times = times / divisor};
+        }
+    }
+    return std::nullopt;
+}
+
+// ---- Formulas ----
+
+Formula whole_number(std::int64_t n) {  // n is at least 0
+    return {.kind = FormulaKind::Number, .text = std::to_string(n)};
+}
+Formula minus() { return {.kind = FormulaKind::Number, .text = "−"}; }
+Formula pi() { return {.kind = FormulaKind::Number, .text = "π"}; }
+Formula root_of(std::int64_t radicand) {
+    return {.kind = FormulaKind::Root, .parts = {whole_number(radicand)}};
+}
+Formula fraction(Formula above, Formula below) {
+    return {.kind = FormulaKind::Fraction, .parts = {std::move(above), std::move(below)}};
+}
+// k·symbol, as in 3√2 and 2π; the symbol alone for k = 1.
+Formula times_symbol(std::int64_t k, Formula symbol) {
+    return k == 1 ? symbol : row({whole_number(k), std::move(symbol)});
+}
+
+// A formula as it is compared: rows inside rows are one row, thin spaces are left out, and the
+// minus of −9 over 4 is in front of the fraction, as in −(9/4). So 3 sqrt(2), whose formula has
+// a thin space, is the same as 3√2.
+Formula normalized(const Formula& formula) {
+    if (formula.kind == FormulaKind::Row) {
+        std::vector<Formula> parts;
+        for (const Formula& part : formula.parts) {
+            Formula inner = normalized(part);
+            if (inner.kind == FormulaKind::Space) continue;
+            if (inner.kind == FormulaKind::Row) {
+                for (Formula& piece : inner.parts) parts.push_back(std::move(piece));
+            } else {
+                parts.push_back(std::move(inner));
+            }
+        }
+        if (parts.size() == 1) return std::move(parts.front());
+        return {.kind = FormulaKind::Row, .parts = std::move(parts)};
+    }
+    Formula result{.kind = formula.kind, .text = formula.text};
+    for (const Formula& part : formula.parts) result.parts.push_back(normalized(part));
+    if (result.kind == FormulaKind::Fraction && result.parts[0].kind == FormulaKind::Row &&
+        result.parts[0].parts.size() >= 2 && result.parts[0].parts[0] == minus()) {
+        Formula& above = result.parts[0];
+        above.parts.erase(above.parts.begin());
+        if (above.parts.size() == 1) above = Formula(above.parts.front());
+        return {.kind = FormulaKind::Row, .parts = {minus(), std::move(result)}};
+    }
+    return result;
+}
+
+bool same_formula(const Formula& a, const Formula& b) { return normalized(a) == normalized(b); }
+
+std::int64_t power_of_ten(int exponent) {
+    std::int64_t power = 1;
+    for (int i = 0; i < exponent; ++i) power *= 10;
+    return power;
+}
+
+// The digits after the point of a fraction as a decimal, if it ends: 2 for 9/4. Nothing for 1/3.
+std::optional<int> decimals_of(const ExactNumber& number) {
+    if (number.form != Form::Fraction) return std::nullopt;
+    std::int64_t rest = number.below;
+    int twos = 0;
+    int fives = 0;
+    while (rest % 2 == 0) {
+        rest /= 2;
+        ++twos;
+    }
+    while (rest % 5 == 0) {
+        rest /= 5;
+        ++fives;
+    }
+    if (rest != 1) return std::nullopt;
+    return std::max(twos, fives);
+}
+
+// The significant digits of a fraction as a decimal, if it ends: 3 for 9/4 (2.25), 5 for 1/128
+// (0.0078125). Nothing if it does not end, or if it has more than 12 digits after the point.
+std::optional<int> digits_of(const ExactNumber& number) {
+    const std::optional<int> decimals = decimals_of(number);
+    if (!decimals || *decimals > 12) return std::nullopt;
+    // The decimal without its point. At most 6 digits times 10^12 fits into 64 bits.
+    std::int64_t all = std::llabs(number.whole) * (power_of_ten(*decimals) / number.below);
+    if (all == 0) return 1;
+    while (all % 10 == 0) all /= 10;
+    int count = 0;
+    for (; all > 0; all /= 10) ++count;
+    return count;
+}
+
+// How a number is written as text: for people, as "(1 + √5)/2", or to be typed, as
+// "(1+sqrt(5))/2".
+struct Spelling {
+    std::string_view minus;          // in front: "-" or "−"
+    std::string_view plus;           // between: " + " or "+"
+    std::string_view minus_between;  // " − ", " - " or "-"
+    std::string_view pi;             // "π" or "pi"
+    bool typed = false;              // sqrt(5) instead of √5
+};
+
+std::string spelled(const ExactNumber& number, const Spelling& spelling) {
+    const auto times = [](std::int64_t k, std::string_view symbol) {
+        return (k == 1 ? std::string() : std::to_string(k)) + std::string(symbol);
+    };
+    const std::string radicand = std::to_string(number.root);
+    const std::string root = spelling.typed ? "sqrt(" + radicand + ")" : "√" + radicand;
+    const std::string sign = number.whole < 0 ? std::string(spelling.minus) : "";
+    const std::int64_t whole = std::llabs(number.whole);
+    const std::string below = number.below == 1 ? "" : "/" + std::to_string(number.below);
+    switch (number.form) {
+        case Form::Fraction:
+            return sign + std::to_string(whole) + below;
+        case Form::Root:
+            return sign + times(whole, root) + below;
+        case Form::Pi:
+            return sign + times(whole, spelling.pi) + below;
+        case Form::RootSum: {
+            const std::string sum =
+                sign + std::to_string(whole) +
+                std::string(number.times < 0 ? spelling.minus_between : spelling.plus) +
+                times(std::llabs(number.times), root);
+            return number.below == 1 ? sum : "(" + sum + ")" + below;
+        }
+    }
+    return {};  // not reached
+}
+
+}  // namespace
+
+std::optional<ExactNumber> find_exact(double value) {
+    if (!std::isfinite(value)) return std::nullopt;
+    if (const std::optional<expr::Fraction> fraction = expr::find_fraction(value)) {
+        return ExactNumber{.whole = fraction->numerator, .below = fraction->denominator};
+    }
+    if (const std::optional<expr::Fraction> times = expr::find_fraction(value / std::numbers::pi)) {
+        return ExactNumber{
+            .form = Form::Pi, .whole = times->numerator, .below = times->denominator};
+    }
+    if (std::optional<ExactNumber> root = find_root(value)) return root;
+    return find_root_sum(value);
+}
+
+Formula exact_formula(const ExactNumber& number) {
+    const std::int64_t whole = std::llabs(number.whole);
+    switch (number.form) {
+        case Form::Fraction:
+        case Form::Root:
+        case Form::Pi: {
+            Formula above = number.form == Form::Fraction ? whole_number(whole)
+                            : number.form == Form::Root ? times_symbol(whole, root_of(number.root))
+                                                        : times_symbol(whole, pi());
+            Formula magnitude = number.below == 1
+                                    ? std::move(above)
+                                    : fraction(std::move(above), whole_number(number.below));
+            return number.whole < 0 ? row({minus(), std::move(magnitude)}) : magnitude;
+        }
+        case Form::RootSum: {
+            std::vector<Formula> parts;
+            if (number.whole < 0) parts.push_back(minus());
+            parts.push_back(whole_number(whole));
+            parts.push_back(sign(number.times < 0 ? "−" : "+"));
+            parts.push_back(times_symbol(std::llabs(number.times), root_of(number.root)));
+            Formula sum = row(std::move(parts));
+            if (number.below == 1) return sum;
+            return fraction(std::move(sum), whole_number(number.below));
+        }
+    }
+    return {};  // not reached
+}
+
+std::string exact_text(const ExactNumber& number, bool real_minus) {
+    return spelled(number, {.minus = real_minus ? "−" : "-",
+                            .plus = " + ",
+                            .minus_between = real_minus ? " − " : " - ",
+                            .pi = "π",
+                            .typed = false});
+}
+
+std::string exact_input(const ExactNumber& number) {
+    return spelled(number,
+                   {.minus = "-", .plus = "+", .minus_between = "-", .pi = "pi", .typed = true});
+}
+
+bool shows_exactly(const ExactNumber& number) {
+    const std::optional<int> digits = digits_of(number);
+    return digits && *digits <= 10;
+}
+
+ShownValue shown_value(double value, bool decimal, const Formula* typed) {
+    const std::string decimal_text = expr::format_for_display(value);
+    ShownValue plain{number_formula(value), decimal_text, {decimal_text}};
+    if (decimal) return plain;
+    const std::optional<ExactNumber> exact = find_exact(value);
+    if (!exact || (exact->form == Form::Fraction && exact->below == 1)) return plain;
+    Formula formula = exact_formula(*exact);
+    if (typed != nullptr && same_formula(formula, *typed)) return plain;
+    const bool equal = shows_exactly(*exact);
+    const std::string text = exact_text(*exact);
+    return {row({std::move(formula), sign(equal ? "=" : "≈"), std::move(plain.formula)}),
+            text + (equal ? " = " : " ≈ ") + decimal_text,
+            {text, decimal_text}};
+}
+
+std::optional<std::string> exact_label(double value) {
+    const std::optional<ExactNumber> exact = find_exact(value);
+    if (!exact) return std::nullopt;
+    const std::optional<int> digits = digits_of(*exact);
+    if (digits && *digits <= 6) return std::nullopt;
+    return exact_text(*exact, true);
+}
+
+}  // namespace calc::sheet

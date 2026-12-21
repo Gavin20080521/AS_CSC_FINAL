@@ -25,6 +25,7 @@ enum SelfTest {
         let test = SelfTestRun(folder: folder, pasteboard: pasteboard)
         test.keys()
         test.changes()
+        test.exact()
         test.derivatives()
         test.graph()
         test.saving()
@@ -270,7 +271,7 @@ final class SelfTestRun {
         model.setDegrees(true)
         settle()
         check(
-            "in degrees, sin(30) = 0.5", model.lines[safe: 2]?.resultText == "0.5",
+            "in degrees, sin(30) = 1/2", model.lines[safe: 2]?.resultText == "1/2 = 0.5",
             model.lines[safe: 2]?.resultText)
         model.setDegrees(false)
 
@@ -288,6 +289,76 @@ final class SelfTestRun {
         check(
             "with the colors it had", model.entries[safe: 1]?.color == 0,
             "\(model.entries.map(\.color))")
+    }
+
+    // MARK: Exact results (step 20)
+
+    func exact() {
+        open(["sqrt(18)", "1/4 - 5/2", "2.5 * 3", "r = 2", "pi r^2", "a = 3", "sqrt(a)", ""])
+        let results = model.lines.map(\.resultText)
+        check(
+            "a root is written exactly, then as a decimal",
+            results[safe: 0] == "3√2 ≈ 4.242640687", results[safe: 0])
+        check(
+            "a fraction too, with = when the decimal is exact",
+            results[safe: 1] == "-9/4 = -2.25", results[safe: 1])
+        check(
+            "a line with a decimal point gets only a decimal", results[safe: 2] == "7.5",
+            results[safe: 2])
+        check(
+            "and so does a line that uses one", results[safe: 4] == "4π ≈ 12.56637061",
+            results[safe: 4])
+
+        let copies = model.lines[safe: 0]?.copies ?? []
+        check(
+            "a result can be copied exactly or as a decimal", copies == ["3√2", "4.242640687"],
+            "\(copies)")
+        model.copy(copies.first ?? "")
+        check(
+            "Copy puts it on the pasteboard", pasteboard.string(forType: .string) == "3√2",
+            pasteboard.string(forType: .string))
+        model.requestFocus(id(7), caret: 0)
+        settle()
+        type(pasteboard.string(forType: .string) ?? "")
+        let pasted = model.lines[safe: 7]?.value ?? .nan
+        let copied = model.lines[safe: 0]?.value ?? .nan
+        check(
+            "and in a line it is the same number again",
+            abs(pasted - copied) <= 1e-15 * abs(copied), "\(pasted) for \(copied)")
+        pressEscape()
+
+        let aID = id(5)
+        _ = model.sliderRange(for: aID, value: 3)
+        model.slideStarted(aID)
+        model.slide(aID, to: 2.5)
+        model.slideEnded(aID)
+        settle()
+        check(
+            "a slider at 2.5 makes what uses it decimal",
+            model.lines[safe: 6]?.resultText == "1.58113883", model.lines[safe: 6]?.resultText)
+        model.slideStarted(aID)
+        model.slide(aID, to: 3)
+        model.slideEnded(aID)
+        settle()
+        check(
+            "and exact again at 3", model.lines[safe: 6]?.resultText == "√3 ≈ 1.732050808",
+            model.lines[safe: 6]?.resultText)
+
+        // Points on the graph: exact coordinates, unless the curve has a decimal.
+        open(["y = x^2 - 3", "y = 0.5x^2 - 1"])
+        guard let graph = graphView else {
+            check("the graph is in the window", false)
+            return
+        }
+        let marks = model.points.marks(
+            of: model, plane: model.viewport.plane, size: graph.bounds.size)
+        let zeros = marks.filter { $0.kinds == [.zero] }.map(\.coordinates)
+        check(
+            "a zero at √3 is written exactly",
+            zeros.contains("(√3, 0)") && zeros.contains("(−√3, 0)"), "\(zeros)")
+        check(
+            "but not on a curve with a decimal",
+            zeros.contains("(1.41421, 0)") && !zeros.contains("(√2, 0)"), "\(zeros)")
     }
 
     // MARK: Derivatives

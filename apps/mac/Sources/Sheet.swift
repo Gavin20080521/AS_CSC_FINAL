@@ -28,16 +28,18 @@ struct LineInfo: Equatable {
     var formula: Formula?
     var result: Formula?
     var resultText = ""
+    var copies: [String] = []  // what a copy of the result gives: "3√2", then "4.242640687"
     var value = Double.nan
     var hasCurve = false
     var adjustable = false
+    var decimal = false  // the line uses a number such as 2.5, so its values are only decimals
 
     // NaN is not equal to itself, but two lines without a value are the same.
     static func == (a: LineInfo, b: LineInfo) -> Bool {
         a.kind == b.kind && a.name == b.name && a.message == b.message && a.missing == b.missing
             && a.formula == b.formula && a.result == b.result && a.resultText == b.resultText
-            && (a.value == b.value || (a.value.isNaN && b.value.isNaN))
-            && a.hasCurve == b.hasCurve && a.adjustable == b.adjustable
+            && a.copies == b.copies && (a.value == b.value || (a.value.isNaN && b.value.isNaN))
+            && a.hasCurve == b.hasCurve && a.adjustable == b.adjustable && a.decimal == b.decimal
     }
 }
 
@@ -116,10 +118,21 @@ final class Sheet {
         info.formula = line.formula.map { formula($0) }
         info.result = line.result.map { formula($0) }
         info.resultText = String(cString: line.result_text)
+        info.copies = (0..<line.copy_count).map { String(cString: line.copies[$0]!) }
         info.value = line.value
         info.hasCurve = line.has_curve
         info.adjustable = line.adjustable
+        info.decimal = line.decimal
         return info
+    }
+
+    /// A coordinate of a point on the graph, if it should be written exactly: "√3", "1/3", "−π/2".
+    /// Nil for a decimal of at most 6 digits, such as 1.5, and for a number with no exact form
+    /// (calc_exact_label).
+    static func exactLabel(_ value: Double) -> String? {
+        var text = [CChar](repeating: 0, count: 64)
+        guard calc_exact_label(value, &text, text.count) else { return nil }
+        return String(cString: text)
     }
 
     private static func kind(_ kind: CalcLineKind) -> LineKind {

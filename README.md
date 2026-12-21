@@ -184,6 +184,7 @@ paper, one thing on each line, and the answer appears while you type:
 f(x) = x^3 - a x        drawn
 a = 3                   gets a slider
 f(2)                    2
+sqrt(18)                3√2 ≈ 4.242640687
 f'(x)                   3x^2 - a, drawn too
 radius = 3.7            gets a slider too
 pi radius^2             43.00840343
@@ -193,6 +194,12 @@ y = m x + b             "m and b are not defined", with buttons that add them as
 Names can be as long as you like, the lines can come in any order, and a change to one line
 changes every line that uses it. The line with the cursor shows what you typed; the others
 are set as in a textbook. At the top, the angles can be switched between radians and degrees.
+
+Results are exact where a textbook writes them exactly: `1/3 + 1/4` gives 7/12 ≈ 0.5833333333,
+`sin(pi/4)` gives √2/2 ≈ 0.7071067812, `1/4 - 5/2` gives −9/4 = −2.25. A line with a decimal
+point, such as `2.5 * 3`, or one that uses such a line, gets only the decimal, as `pi radius^2`
+does above. A right click on a result copies it, exactly or as a decimal. The points on the
+graph are exact too, as in (√3, 0).
 
 Command-D (in the Math menu), or the Derivative button under a curve, adds its derivative on
 the line below: `f'(x)`, with its formula as a textbook writes it, and its curve. On `f'(x)` it
@@ -237,8 +244,8 @@ sheet. While a line has the cursor, the app types with Latin letters, even if a 
 method is on, and switches back afterwards.
 
 `Calc.app/Contents/MacOS/Calc --self-test` opens the window without showing it and checks
-typing, the keys, sliders, derivatives, the graph's mouse and trackpad handling, its points and
-saving; `ctest` runs it as the test `mac_app`. `--snapshot picture.png` draws the window into a
+typing, the keys, sliders, exact results, derivatives, the graph's mouse and trackpad handling,
+its points and saving; `ctest` runs it as the test `mac_app`. `--snapshot picture.png` draws the window into a
 picture.
 
 The app is signed only on the Mac that built it. Copied to another Mac, it is blocked the

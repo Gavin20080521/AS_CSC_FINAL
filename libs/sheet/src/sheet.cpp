@@ -11,6 +11,7 @@
 #include "calc/expr/display.hpp"
 #include "calc/expr/limits.hpp"
 #include "calc/sheet/derivative.hpp"
+#include "calc/sheet/exact.hpp"
 #include "calc/sheet/reader.hpp"
 
 namespace calc::sheet {
@@ -29,6 +30,17 @@ std::string listed(const std::vector<std::string>& names) {
 // Lines can need each other one after the other, which is recursive, so a sheet has a limit.
 constexpr std::size_t kMaxLines = 1000;
 
+// Whether a number in the expression is written with a decimal point or an exponent, as 2.5 and
+// 2e5 are: then its results are decimals (docs/07-mac-app.md, section 3, step 20).
+bool has_decimal(const Expression& expression) {
+    if (expression.kind == Kind::Number &&
+        expression.name.find_first_of(".eE") != std::string::npos) {
+        return true;
+    }
+    return std::ranges::any_of(expression.parts,
+                               [](const ExpressionPtr& part) { return has_decimal(*part); });
+}
+
 // 3 or -3, as it was typed.
 bool is_plain_number(const Expression& expression) {
     if (expression.kind == Kind::Negate) return expression.parts[0]->kind == Kind::Number;
@@ -41,7 +53,10 @@ bool is_plain_number(const Expression& expression) {
 class Calculation {
   public:
     Calculation(const std::vector<std::string>& texts, expr::AngleMode angle_mode)
-        : angle_mode_(angle_mode), curves_(texts.size()), work_(texts.size()) {
+        : angle_mode_(angle_mode),
+          curves_(texts.size()),
+          work_(texts.size()),
+          ans_line_(texts.size(), 0) {
         for (const std::string& text : texts) lines_.push_back({.text = text});
         for (std::size_t i = kMaxLines; i < lines_.size(); ++i)
             wrong(i, "There are too many lines");
@@ -281,6 +296,7 @@ class Calculation {
         const ExpressionPtr shown = with_parameter(written, expression.parts[0]->name);
         lines_[i].result = formula_of(*shown);
         lines_[i].result_text = input_text(*shown);
+        lines_[i].copies = {lines_[i].result_text};
     }
 
     // The derivative as a textbook writes it, with the names of the sheet: for g(x) = f(2x), g' is
@@ -334,6 +350,7 @@ class Calculation {
             if (kind == LineKind::Empty || lines_[other].has_curve()) continue;
             if (!need(i, other, "The line above")) return false;
             values_.ans = *lines_[other].value;
+            ans_line_[i] = other;
             return true;
         }
         set_problem(i, {"There is no result above to go on from", true});
@@ -358,6 +375,7 @@ class Calculation {
     void find_result(std::size_t i) {
         Line& line = lines_[i];
         const Expression& expression = *work_[i].expression;
+        line.decimal = uses_decimal(i);
         Prepared prepared = prepare(expression, values_);
         if (prepared.steps > kMaxSteps || prepared.depth > kMaxDepth) {
             return wrong(i, "This takes too long to calculate");
@@ -376,8 +394,28 @@ class Calculation {
             line.adjustable = is_plain_number(expression);
         }
         if (line.adjustable) return;
-        line.result = number_formula(*value);
-        line.result_text = expr::format_for_display(*value);
+        const Formula typed = formula_of(expression);
+        ShownValue shown = shown_value(*value, line.decimal, &typed);
+        line.result = std::move(shown.formula);
+        line.result_text = std::move(shown.text);
+        line.copies = std::move(shown.copies);
+    }
+
+    // Whether line `i` has a number with a decimal point, or uses a line that has one. The lines
+    // that it uses are calculated already.
+    bool uses_decimal(std::size_t i) const {
+        const Expression& expression = *work_[i].expression;
+        if (has_decimal(expression)) return true;
+        const Uses uses = uses_of(expression);
+        const auto decimal_in = [this](std::string_view name) {
+            const auto found = defined_in_.find(name);
+            return found != defined_in_.end() && lines_[found->second].decimal;
+        };
+        if (std::ranges::any_of(uses.variables, decimal_in)) return true;
+        for (const std::string& name : uses.functions) {
+            if (decimal_in(split_derivative_name(name).function)) return true;
+        }
+        return uses.ans && lines_[ans_line_[i]].decimal;
     }
 
     // ---- Problems ----
@@ -397,6 +435,7 @@ class Calculation {
     std::map<std::string, std::size_t, std::less<>> defined_in_;  // the line of each name
     Values values_;
     std::vector<std::size_t> active_;  // lines being calculated right now, each needed by the last
+    std::vector<std::size_t> ans_line_;  // for each line with Ans, the line of its value
     std::map<std::string, ExpressionPtr, std::less<>> written_;  // see written_derivative()
 };
 

@@ -221,12 +221,16 @@ final class PointCache: ObservableObject {
         var id: Int  // of the line of the curve
         var otherID: Int?  // of the line of the other curve, at a crossing
         var color: Int?  // of the curve; nil at a crossing
+        var exact = true  // no line of its curves has a decimal such as 2.5 (step 20)
 
         /// "Maximum", "Minimum · Zero"
         var title: String { kinds.map(\.name).joined(separator: " · ") }
-        /// "(−1, 2)", with 6 digits: as exact as a number that someone reads off
-        var coordinates: String {
-            "(\(NumberText.short(x, digits: 6)), \(NumberText.short(y, digits: 6)))"
+        /// "(−1, 2)", "(√3, 0)", "(1/3, 4/27)": a decimal of at most 6 digits if it is exact, else
+        /// the exact number if there is one, else 6 digits, as exact as a number someone reads off.
+        var coordinates: String { "(\(text(x)), \(text(y)))" }
+
+        private func text(_ value: Double) -> String {
+            (exact ? Sheet.exactLabel(value) : nil) ?? NumberText.short(value, digits: 6)
         }
     }
 
@@ -293,10 +297,12 @@ final class PointCache: ObservableObject {
                 marks[same].kinds.sort { $0.rawValue < $1.rawValue }
                 continue
             }
+            let exact =
+                !model.lines[point.line].decimal && !(crossing && model.lines[point.other].decimal)
             marks.append(
                 Mark(
                     x: point.x, y: point.y, kinds: [kind], id: entry.id, otherID: other,
-                    color: crossing ? nil : entry.color))
+                    color: crossing ? nil : entry.color, exact: exact))
         }
         found = marks
         follow(marks, curves: Set(all.map { model.entries[$0].id }), within: width / 5)

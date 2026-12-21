@@ -155,12 +155,10 @@ struct RowView: View {
                         model: model, id: entry.id, text: entry.text,
                         placeholder: isLast ? RowView.placeholder : "", request: request,
                         theme: theme)
-                    if beside, let result { BoxView(box: result, label: line.resultText) }
+                    if beside, let result { resultView(result) }
                 }
                 .frame(minHeight: 28)
-                if !beside, let result {
-                    BoxView(box: result, maxWidth: width, label: line.resultText)
-                }
+                if !beside, let result { resultView(result, maxWidth: width) }
             }
         } else if let formula = line.formula, !entry.text.isEmpty {
             let box = FormulaLayout.box(formula, size: RowView.mathSize, color: theme.inkCG)
@@ -169,16 +167,14 @@ struct RowView: View {
                 HStack(alignment: .top, spacing: 0) {
                     BoxView(box: box, ascent: ascent, label: entry.text)
                     Spacer(minLength: 16)
-                    BoxView(box: result, ascent: ascent, label: line.resultText)
+                    resultView(result, ascent: ascent)
                 }
                 .frame(minHeight: 28)
             } else {
                 VStack(alignment: .trailing, spacing: 4) {
                     BoxView(box: box, maxWidth: width, label: entry.text)
                         .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-                    if let result {
-                        BoxView(box: result, maxWidth: width, label: line.resultText)
-                    }
+                    if let result { resultView(result, maxWidth: width) }
                 }
             }
         } else if entry.text.isEmpty {
@@ -192,6 +188,18 @@ struct RowView: View {
                 .lineLimit(1).truncationMode(.tail)
                 .frame(height: 28)
         }
+    }
+
+    /// The result, which a right click copies: as the exact number or as the decimal (step 20).
+    private func resultView(_ box: Box, maxWidth: CGFloat = .infinity, ascent: CGFloat? = nil)
+        -> some View
+    {
+        BoxView(box: box, ascent: ascent, maxWidth: maxWidth, label: line.resultText)
+            .contextMenu {
+                ForEach(line.copies, id: \.self) { text in
+                    Button("Copy \(text)") { model.copy(text) }
+                }
+            }
     }
 
     /// Under the line: how it is read while it is typed, why it has no result, and its slider.

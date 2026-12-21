@@ -209,6 +209,12 @@ final class SheetModel: ObservableObject {
         return true
     }
 
+    /// A result, as a right click on it copies it: "3√2" or "4.242640687" (step 20).
+    func copy(_ text: String) {
+        LineEditor.pasteboard.clearContents()
+        LineEditor.pasteboard.setString(text, forType: .string)
+    }
+
     /// Text of several lines pasted into a line: the first piece goes where the selection was, the
     /// others become lines below it.
     func paste(_ text: String, into id: Int, replacing selection: NSRange) {
