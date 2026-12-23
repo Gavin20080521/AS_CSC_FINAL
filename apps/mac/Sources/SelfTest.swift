@@ -562,7 +562,8 @@ final class SelfTestRun {
     func integrals() {
         open([
             "f(x) = x^2 - 2", "∫(f(x), -sqrt(2), sqrt(2))", "A = ∫(sin(x), 0, 2pi)", "g(x) = x",
-            "h(x) = x^2", "∫(g(x) - h(x), 0, 1)", "b = 1", "∫(x^3, -1, b)", "∫(1/x, 0, 1)", "",
+            "h(x) = x^2", "∫(g(x) - h(x), 0, 1)", "b = 1", "∫(x^3, -1, b)", "∫(1/(x + 4), -4, -3)",
+            "",
         ])
         let results = model.lines.map(\.resultText)
         check(
@@ -574,9 +575,9 @@ final class SelfTestRun {
             "an infinite one says so",
             model.lines[safe: 8]?.message == "This integral is infinite",
             model.lines[safe: 8]?.message)
-        let colored = [1, 2, 5, 7].compactMap { model.entries[safe: $0]?.color }
+        let colored = [1, 2, 5, 7, 8].compactMap { model.entries[safe: $0]?.color }
         check(
-            "each integral has a color of its own", Set(colored).count == 4,
+            "each integral has a color of its own", Set(colored).count == 5,
             "\(model.entries.map(\.color))")
         check(
             "and is drawn as a textbook writes it",
@@ -633,6 +634,9 @@ final class SelfTestRun {
         check(
             "and its area, when a part is below the x axis",
             card(at: 4.5, -0.5) == ["A = 0", "Area = 4"], "\(card(at: 4.5, -0.5))")
+        check(
+            "in an infinite one, the pointer says so",
+            card(at: -3.5, 0.5) == ["This integral is infinite"], "\(card(at: -3.5, 0.5))")
         let builds = model.shades.builds
         _ = card(at: 0.4, 0.3)
         _ = card(at: -1, -1)
@@ -765,6 +769,80 @@ final class SelfTestRun {
         check("one Undo takes the drag back", texts[safe: 0] == "∫(x^2 - 2, 0, 1)", "\(texts)")
         shades = model.shades.shades(of: model, plane: drawn, size: size)
         check("and the shade with it", edge(.to).map { abs($0.value - 1) < 1e-12 } ?? false)
+        dragWithoutValue(size: size)
+    }
+
+    /// An end dragged where the integral has no value, or onto the other end, can be dragged back.
+    private func dragWithoutValue(size: CGSize) {
+        open(["∫(1/x, 1, 2)", "∫(x^2, 0, 3)", ""])
+        guard let graph = graphView else {
+            check("the graph is in the window", false)
+            return
+        }
+        let plane = model.viewport.plane
+        func handle(_ i: Int, _ end: IntegralEnd) -> CGPoint? {
+            model.shades.shades(of: model, plane: plane, size: size).first { $0.id == id(i) }?
+                .edges.first { $0.end == end }
+                .map { CGPoint(x: $0.handle.midX, y: $0.handle.midY) }
+        }
+        var y = 0.0
+        func press(_ point: CGPoint?) {
+            guard let point else { return }
+            y = point.y
+            graph.mouseDown(with: mouse(.leftMouseDown, at: point, in: graph))
+        }
+        func drag(to x: Double) {
+            let p = CGPoint(x: plane.point(x, 0, in: size).x, y: y)
+            graph.mouseDragged(with: mouse(.leftMouseDragged, at: p, in: graph))
+            settle()
+        }
+        func letGo() {
+            graph.mouseUp(with: mouse(.leftMouseUp, at: CGPoint(x: 5, y: 5), in: graph))
+            settle()
+        }
+
+        press(handle(0, .from))
+        drag(to: 0)
+        check(
+            "an end can be dragged to where the integral is infinite",
+            texts[safe: 0] == "∫(1/x, 0, 2)"
+                && model.lines[safe: 0]?.message == "This integral is infinite", "\(texts)")
+        drag(to: 0.5)
+        check(
+            "and back again",
+            texts[safe: 0] == "∫(1/x, 0.5, 2)"
+                && model.lines[safe: 0]?.resultText == "1.386294361", "\(texts)")
+        drag(to: 0)
+        letGo()
+        check("its ends stay on the graph", handle(0, .from) != nil && handle(0, .to) != nil)
+        press(handle(0, .from))
+        drag(to: 1)
+        letGo()
+        check("so that they can be taken again", texts[safe: 0] == "∫(1/x, 1, 2)", "\(texts)")
+
+        press(handle(1, .to))
+        drag(to: 0)
+        letGo()
+        check(
+            "an end can be dragged onto the other one",
+            texts[safe: 1] == "∫(x^2, 0, 0)" && model.lines[safe: 1]?.resultText == "0",
+            "\(texts)")
+        press(handle(1, .to))
+        drag(to: 2)
+        letGo()
+        check("and away from it", texts[safe: 1] == "∫(x^2, 0, 2)", "\(texts)")
+
+        // Both start at 0: the chosen one is in front.
+        open(["∫(x^2, 0, 1)", "∫(x^2, 0, 2)", ""])
+        let both = handle(0, .from)
+        let taken = { (i: Int) -> Bool in
+            self.model.select(self.id(i))
+            guard let both else { return false }
+            return self.model.shades.edge(
+                near: both, of: self.model, plane: plane, size: size, within: 6)?.shade.id
+                == self.id(i)
+        }
+        check("where two integrals end, the pointer takes the chosen one", taken(0) && taken(1))
     }
 
     // MARK: The graph

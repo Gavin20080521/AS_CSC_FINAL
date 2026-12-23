@@ -1624,6 +1624,31 @@ TEST_CASE("Integral: what the graph needs to shade it") {
     CHECK(sheet.lines()[11].text.substr(root.from_start, root.from_end - root.from_start) ==
           "sqrt(3)");
 
+    // An integral without a value is on the graph too: a dragged end can be dragged back.
+    const Sheet without = sheet_of({"∫(1/x, 0, 2)", "∫(sqrt(x), -1, 1)", "A = ∫(tan(x), 0, 2)",
+                                    "∫(x, 1, 1)", "∫(x, 0, 1/0)", "∫(x, ln(-1), 1)"});
+    for (const std::size_t i : {0UZ, 1UZ, 2UZ}) {
+        INFO("line " << i);
+        const sheet::Line& line = without.lines()[i];
+        CHECK(line.kind == LineKind::Wrong);
+        CHECK_FALSE(line.value.has_value());
+        REQUIRE(line.integral.has_value());
+        CHECK(std::isnan(line.integral->area));
+        CHECK(line.integral->area_text.empty());
+        CHECK(line.integral->from_draggable);
+        CHECK(line.integral->to_draggable);
+    }
+    CHECK(without.lines()[0].message == "This integral is infinite");
+    CHECK(without.lines()[0].integral->from == 0);
+    CHECK(without.lines()[0].integral->to == 2);
+    CHECK(without.lines()[0].integral->from_start == 9);  // the 0 in ∫(1/x, 0, 2); ∫ has 3 bytes
+    CHECK(without.lines()[1].integral->from == -1);
+    CHECK(without.integrand_at(0, 0.5) == 2);
+    CHECK(without.lines()[3].value == 0);
+    CHECK(without.lines()[3].integral->from == without.lines()[3].integral->to);
+    CHECK_FALSE(without.lines()[4].integral.has_value());  // an end without a value
+    CHECK_FALSE(without.lines()[5].integral.has_value());
+
     // What is integrated, as a value and as a curve
     CHECK(sheet.integrand_at(0, 0.5) == 0.25);
     CHECK(sheet.integrand_at(10, 1) == 4.9);

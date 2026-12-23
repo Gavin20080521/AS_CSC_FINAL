@@ -176,6 +176,22 @@ TEST_CASE("Integral: when the digits cannot all be right, it says so") {
     CHECK(fast.error() == kInaccurate);
 }
 
+// People write a large number where a textbook has ∞. The bell is then a tiny part of the range:
+// its integral is right or refused, but never wrong.
+TEST_CASE("Integral: a large number in place of infinity") {
+    const auto bell = [](double x) { return std::exp(-(x - 7.3) * (x - 7.3)); };
+    for (const double far : {1e2, 1e4, 1e6, 1e9, 1e12}) {
+        INFO("from " << -far << " to " << far);
+        const auto value = integrate(bell, -far, far);
+        if (value) {
+            CHECK(difference(value->value, std::sqrt(kPi)) < 1e-11);
+        } else {
+            CHECK(far > 1e6);
+            CHECK(value.error() == kInaccurate);
+        }
+    }
+}
+
 TEST_CASE("Integral: the area between the curve and the x axis") {
     const auto area_of = [](const Integrand& f, double from, double to) {
         const auto found = integrate(f, from, to);

@@ -55,7 +55,7 @@ struct GraphPainter {
     func paint(_ g: GraphicsContext) {
         GraphPainter.paintCount += 1
         grid(g)
-        for shade in model.shades.shades(of: model, plane: plane, size: size) {
+        for shade in model.shades.drawn(of: model, plane: plane, size: size) {
             GraphPainter.fill(shade, chosen: shade.id == model.selectedID, g, theme)
         }
         for line in SolutionLine.lines(of: model, plane: plane, size: size) {

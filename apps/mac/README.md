@@ -139,6 +139,10 @@ ditto build/release/apps/mac/Calc.app /Applications/Calc.app
 - In the self-test, `open(...)` makes a new window and a new model: a view found before it
   (`graphView`) belongs to the closed window, and events sent to it change nothing. Find it
   again after each `open`.
+- While an end of an integral is dragged, the integral can lose its value (∫(1/x, 1, 2) dragged
+  to 0). The drag must not depend on it: `SheetModel.edgeDrag` keeps the text before and after
+  the number, and an integral without a value still has its ends (`CalcLine.integral`), so the
+  graph shows them and they can be dragged back.
 - A curve's card wins within 24 points of the curve. A thin shaded area (between x and x², at
   most 19 points high) would then never show its integral, so inside a shaded area the curve
   wins only within 8 points.

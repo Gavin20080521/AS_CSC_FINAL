@@ -68,9 +68,11 @@ final class SheetModel: ObservableObject {
     private var redoStack: [Step] = []
     private var lastTyping: (id: Int, time: Date)?
     private var sliding: (id: Int, remembered: Bool)?
-    /// An end of a shaded integral being dragged on the graph: its line, which end, the x where it
-    /// stops (the points of the graph near it), and whether the drag is a step to undo yet.
-    private var edgeDrag: (id: Int, end: IntegralEnd, stops: [Double], remembered: Bool)?
+    /// An end of a shaded integral being dragged on the graph: its line, the text before and after
+    /// the end, the x where it stops (the points of the graph near it), and whether the drag is a
+    /// step to undo yet.
+    private var edgeDrag:
+        (id: Int, before: String, after: String, stops: [Double], remembered: Bool)?
     private var sliderRanges: [Int: ClosedRange<Double>] = [:]
     private var typingTimer: DispatchWorkItem?
     private var saveTimer: DispatchWorkItem?
@@ -442,25 +444,26 @@ final class SheetModel: ObservableObject {
     /// An edge of a shaded integral is pressed: dragging it changes that end. It stops at the
     /// zeros, maxima and minima of what is integrated, and at the points the graph marks.
     func edgeDragStarted(_ id: Int, end: IntegralEnd, plane: Plane, size: CGSize) {
-        guard let i = index(of: id), i < lines.count else { return }
+        guard let i = index(of: id), i < lines.count, let integral = lines[i].integral else {
+            return
+        }
+        let text = entries[i].text
+        let bytes = end == .from ? integral.fromBytes : integral.toBytes
+        guard let range = SheetModel.range(of: bytes, in: text) else { return }
         var stops = stops(for: i, plane: plane, size: size)
         stops += points.marks(of: self, plane: plane, size: size).map(\.x)
-        edgeDrag = (id, end, stops, false)
+        edgeDrag = (
+            id, String(text[..<range.lowerBound]), String(text[range.upperBound...]), stops, false
+        )
     }
 
     /// The dragged end moves to x on the graph: the number in the line changes. One drag is one
     /// step to undo.
     func dragEdge(to x: Double, scale: Double) {
-        guard let drag = edgeDrag, let i = index(of: drag.id), i < lines.count,
-            let integral = lines[i].integral,
-            drag.end == .from ? integral.fromDraggable : integral.toDraggable
-        else { return }
-        let text = entries[i].text
-        let bytes = drag.end == .from ? integral.fromBytes : integral.toBytes
-        guard let range = SheetModel.range(of: bytes, in: text) else { return }
-        let new = text.replacingCharacters(
-            in: range, with: SheetModel.edgeText(x, stops: drag.stops, scale: scale))
-        guard new != text else { return }
+        guard let drag = edgeDrag, let i = index(of: drag.id) else { return }
+        let end = SheetModel.edgeText(x, stops: drag.stops, scale: scale)
+        let new = drag.before + end + drag.after
+        guard new != entries[i].text else { return }
         if !drag.remembered {
             remember("Drag Integral")
             edgeDrag?.remembered = true

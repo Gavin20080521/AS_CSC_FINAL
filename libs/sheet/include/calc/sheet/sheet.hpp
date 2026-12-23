@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -31,11 +32,13 @@ enum class LineKind {
 // A line that is just an integral, as ∫(x^2, 0, 1) or A = ∫(x^2, 0, 1) are: what the graph needs
 // to shade it (step 20). The value is the line's `value`.
 struct LineIntegral {
-    double from = 0;  // the ends, as calculated
-    double to = 0;
+    // The ends, as calculated. An integral without a value, such as an infinite one, has them too:
+    // the graph shows them, so that an end that was dragged too far can be dragged back.
+    double from = std::numeric_limits<double>::quiet_NaN();
+    double to = std::numeric_limits<double>::quiet_NaN();
     // Between the curve and the x axis, all of it counted positive; NaN if it is not known, as
     // when the curve crosses the axis too often.
-    double area = 0;
+    double area = std::numeric_limits<double>::quiet_NaN();
     bool below = false;       // part of the area is below the x axis
     std::string area_text{};  // "1/2 = 0.5"; empty if the area is not known
     std::string variable = "x";

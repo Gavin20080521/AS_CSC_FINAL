@@ -36,7 +36,8 @@ struct Solution: Equatable {
 
 /// A line that is just an integral, as ∫(x^2, 0, 1) or A = ∫(x^2, 0, 1) (CalcIntegral): what the
 /// graph shades, and where its ends are in the text, so that dragging an edge of the shaded area
-/// changes them (step 20).
+/// changes them (step 20). An integral without a value, such as an infinite one, has them too: an
+/// end that was dragged too far can be dragged back.
 struct IntegralInfo: Equatable {
     var from = 0.0  // the ends, as calculated
     var to = 0.0

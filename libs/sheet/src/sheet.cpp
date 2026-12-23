@@ -474,13 +474,13 @@ class Calculation {
             line.integral = LineIntegral{.variable = expression.name};
         }
         const auto computed = with_integrals(prepared.expression, line.integral);
-        if (!computed) {
+        if (line.integral && std::isnan(line.integral->to)) {  // an end has no value
             line.integral.reset();
             integrands_[i] = {};
-            return wrong(i, computed.error());
         }
-        prepared = measure(*computed);
         if (line.integral) describe_integral(i);
+        if (!computed) return wrong(i, computed.error());
+        prepared = measure(*computed);
         if (line.has_curve()) {
             if (line.kind == LineKind::Function) values_.functions[line.name] = prepared;
             curves_[i] = std::move(prepared);
@@ -505,7 +505,7 @@ class Calculation {
     // ---- Integrals (step 20) ----
 
     // The expression, with the value of each integral in its place (integral.hpp). If the
-    // expression is one, `top` gets its ends and its area.
+    // expression is one, `top` gets its ends, also when it has no value, and its area.
     std::expected<ExpressionPtr, std::string> with_integrals(
         const ExpressionPtr& e, std::optional<LineIntegral>& top) const {
         if (e->kind == Kind::Integral) {
@@ -513,6 +513,10 @@ class Calculation {
             if (!from) return std::unexpected(from.error());
             const auto to = evaluate(measure(e->parts[2]), angle_mode_);
             if (!to) return std::unexpected(to.error());
+            if (top) {
+                top->from = *from;
+                top->to = *to;
+            }
             const Prepared integrand = measure(e->parts[0]);
             // A long expression takes longer for each value: about 0.1 s at most in all.
             const std::size_t most_values =
@@ -520,8 +524,6 @@ class Calculation {
             const auto value = integrate(integrand, angle_mode_, *from, *to, e->name, most_values);
             if (!value) return std::unexpected(value.error());
             if (top) {
-                top->from = *from;
-                top->to = *to;
                 top->area = value->area;
                 top->below = value->below;
             }
@@ -540,7 +542,7 @@ class Calculation {
     }
 
     // What the graph needs for the integral of line `i`, which is just an integral, and whose
-    // ends and area are known.
+    // ends are known.
     void describe_integral(std::size_t i) {
         Line& line = lines_[i];
         LineIntegral& integral = *line.integral;

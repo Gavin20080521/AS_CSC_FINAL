@@ -239,6 +239,7 @@ struct Shade {
         guard let line = model.lines[safe: shade.line], let integral = line.integral else {
             return []
         }
+        guard line.message.isEmpty else { return [line.message] }  // "This integral is infinite"
         let name = line.kind == .variable && !line.name.isEmpty ? line.name : "∫"
         var card = ["\(name) = \(line.resultText)"]
         if integral.below && !integral.areaText.isEmpty {
@@ -290,7 +291,8 @@ final class ShadeCache {
         let xs = plane.xRange(in: size)
         let low = max(left, xs.lowerBound)
         let high = min(right, xs.upperBound)
-        guard low < high else { return nil }
+        // From a to a there is no area, but the ends are there, to drag them apart again.
+        guard low < high || (left == right && xs.contains(left)) else { return nil }
         // The curves at one x: what is integrated and 0, or the two curves.
         let sheet = model.sheet
         func ends(at x: Double) -> (Double, Double) {
@@ -371,23 +373,37 @@ final class ShadeCache {
             tops: between ? [] : tops, edges: edges)
     }
 
-    /// The shade whose area holds `p`: the one drawn last, if several do.
-    func shade(at p: CGPoint, of model: SheetModel, plane: Plane, size: CGSize) -> Shade? {
-        shades(of: model, plane: plane, size: size).last { $0.path.contains(p) }
+    /// The shades from the back to the front, as they are drawn: that of the chosen line is in
+    /// front of the others.
+    func drawn(of model: SheetModel, plane: Plane, size: CGSize) -> [Shade] {
+        var shades = shades(of: model, plane: plane, size: size)
+        if let i = shades.firstIndex(where: { $0.id == model.selectedID }) {
+            shades.append(shades.remove(at: i))
+        }
+        return shades
     }
 
-    /// The edge that can be dragged nearest to `p`, if one is at most `within` points beside it and
-    /// not far above or below it.
+    /// The shade whose area holds `p`: the one in front, if several do.
+    func shade(at p: CGPoint, of model: SheetModel, plane: Plane, size: CGSize) -> Shade? {
+        drawn(of: model, plane: plane, size: size).last { $0.path.contains(p) }
+    }
+
+    /// The edge that can be dragged at `p`, if one is at most `within` points beside it and not far
+    /// above or below it: the one whose handle is under `p`, then the nearest, then the one in
+    /// front.
     func edge(near p: CGPoint, of model: SheetModel, plane: Plane, size: CGSize, within: CGFloat)
         -> (shade: Shade, edge: Shade.Edge)?
     {
-        var best: (shade: Shade, edge: Shade.Edge, distance: CGFloat)?
-        for shade in shades(of: model, plane: plane, size: size) {
+        var best: (shade: Shade, edge: Shade.Edge, rank: (Int, CGFloat))?
+        for shade in drawn(of: model, plane: plane, size: size) {
             for edge in shade.edges where edge.draggable {
                 let reach = edge.reach
-                guard p.y >= reach.lowerBound - 6 && p.y <= reach.upperBound + 6 else { continue }
                 let distance = abs(p.x - edge.x)
-                if distance <= (best?.distance ?? within) { best = (shade, edge, distance) }
+                guard distance <= within, p.y >= reach.lowerBound - 6, p.y <= reach.upperBound + 6
+                else { continue }
+                let onHandle = edge.handle.insetBy(dx: -4, dy: -4).contains(p)
+                let rank = (onHandle ? 1 : 0, -distance.rounded())
+                if best.map({ rank >= $0.rank }) ?? true { best = (shade, edge, rank) }
             }
         }
         return best.map { ($0.shade, $0.edge) }

@@ -75,7 +75,8 @@ typedef struct CalcSolution {
 } CalcSolution;
 
 // A line that is just an integral, as ∫(x^2, 0, 1) or A = ∫(x^2, 0, 1): what the graph needs to
-// shade it. Its value is the line's `value`.
+// shade it. Its value is the line's `value`. One without a value, such as an infinite one, is here
+// too if its ends have values: the line's `message` says what is wrong with it.
 typedef struct CalcIntegral {
     double from;  // the ends, as calculated
     double to;
