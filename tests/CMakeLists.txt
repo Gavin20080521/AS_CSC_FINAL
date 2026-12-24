@@ -19,6 +19,7 @@ add_executable(calc_tests
     graph_tests.cpp
     integral_tests.cpp
     line_editor_tests.cpp
+    near_tests.cpp
     repl_tests.cpp
     session_path_tests.cpp
     session_tests.cpp

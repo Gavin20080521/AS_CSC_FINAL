@@ -13,6 +13,8 @@
 #include <vector>
 
 #include "calc/expr/display.hpp"
+#include "calc/sheet/near.hpp"
+#include "calc/sheet/places.hpp"
 
 namespace calc::sheet {
 namespace {
@@ -33,24 +35,36 @@ constexpr std::size_t kMostJumps = 200;
 constexpr std::size_t kMostTops = 200;
 // With more zeros, it is not cut at them, and its area is not known.
 constexpr std::size_t kMostZeros = 1000;
-// The quadrature of a piece doubles its values at each level, up to 2 * 7 * 2^7 of them.
+// The quadrature of a piece doubles its values at each level, up to 2 * 7 * 2^8 of them.
 constexpr int kLeastLevel = 3;
 // The nodes are for t up to this: next to a pole, as for x^-0.999 at 0, they still matter at t
 // = 10.
 constexpr double kLastNode = 12;
-constexpr int kMostLevel = 7;
+constexpr int kMostLevel = 8;
 // The levels of a piece stop when its error is at most this times the integral of |f| over it.
 constexpr double kTolerance = 1e-14;
+// The error is an estimate, which is too small if a part of the curve settles more slowly than the
+// rest. It is taken to be at least this times what the last level changed.
+constexpr double kLeastOfChange = 0.01;
 // The pieces with the largest errors are cut in half until the error is at most this times the
-// integral.
+// integral, or until that was in vain this often in a row. (Once does not say much: the error of
+// the whole piece can be too small by luck.)
 constexpr double kAim = 1e-12;
+constexpr int kMostInVain = 3;
 // The sheet shows 10 digits: the error must be smaller than this times the integral.
 constexpr double kShownDigits = 1e-11;
-// Each value of the curve can be wrong in its last digits, so the integral can be wrong by this
-// times the integral of |f|.
+// Each value of the curve can be wrong in its last digits, so the integral over a piece can be
+// wrong by this times the integral of |f| over it.
 constexpr double kNoise = 16 * kEpsilon;
 // Where the curve goes like s^power at an end, with power at most this, it is infinite: 1/x.
 constexpr double kMostPower = -1 + 1e-3;
+// With a power below this, much of the integral can be next to the end: ∫(x^-0.9, 0, 1) is 10, and
+// 1 of that is between 0 and 10^-10.
+constexpr double kPole = -0.1;
+// A very long piece, as from 0 to 10^99, is cut at distances from its ends that shrink by this
+// factor. The quadrature finds the shape of the curve next to an end only down to about 10^-10 of
+// the length of the piece.
+constexpr double kShrink = 1e-5;
 
 // 1 - tanh(π/2 sinh(t)), the distance of the node for t from the end of [-1, 1], without the
 // rounding of 1 - tanh: it is 10^-300 for t = 6.
@@ -65,11 +79,15 @@ double weight_at(double t, double r) { return std::numbers::pi / 2 * std::cosh(t
 struct End {
     bool known = false;
     double power = 0;
-    double drift = 0;  // how much the power changes, for each factor e in the distance
-    bool infinite = false;
+    double drift = 0;         // how much the power changes, for each factor e in the distance
     double value = kNoValue;  // at `distance` from the end
     double distance = 0;
-    double unknown = 0;  // the integral next to the end where the values have lost their digits
+    double least = 0;    // nearer to the end than this, the values have lost their digits
+    double unknown = 0;  // the integral over a part next to the end where they have too
+    Place kind = Place::Itself;
+
+    bool is_pole() const { return known && power < kPole; }
+    bool is_infinite() const { return known && power <= kMostPower; }
 };
 
 // A piece of the integral, between two places where the curve is cut, or half of one.
@@ -81,7 +99,7 @@ struct Piece {
     double value = 0;
     double absolute = 0;  // the integral of |f|
     double error = kInfinity;
-    bool done = false;  // cutting it in half does not make its error smaller
+    int in_vain = 0;  // how often it was cut in half in a row without halving its error too
 };
 
 // A place where the curve is cut: the larger the rank, the more exactly it is known.
@@ -91,56 +109,59 @@ struct Cut {
 };
 constexpr int kZero = 0;
 constexpr int kTop = 1;
-constexpr int kJump = 2;
-constexpr int kNoValueThere = 3;
+constexpr int kPlace = 2;  // where a part of the formula is 0 or turns around
+constexpr int kJump = 3;
+constexpr int kNoValueThere = 4;
 
 class Integrator {
   public:
-    Integrator(const Integrand& f, double a, double b, std::string_view variable,
-               std::size_t most_values)
-        : f_(f), a_(a), b_(b), variable_(variable), most_values_(most_values) {}
+    Integrator(const Prepared& f, expr::AngleMode angle_mode, double a, double b,
+               std::string_view variable, std::size_t most_values)
+        : f_(f),
+          angle_mode_(angle_mode),
+          a_(a),
+          b_(b),
+          variable_(variable),
+          most_values_(most_values) {}
 
     std::expected<IntegralValue, std::string> run() {
         if (!std::isfinite(b_ - a_)) return std::unexpected(kInaccurate);
         if (!look()) return std::unexpected(*problem_);
-        std::vector<double> points{a_};
-        for (const Cut& cut : cuts_) points.push_back(cut.x);
-        points.push_back(b_);
+        std::vector<Cut> points{{a_, kPlace}};
+        points.insert(points.end(), cuts_.begin(), cuts_.end());
+        points.push_back({b_, kPlace});
         std::vector<Piece> pieces;
+        double unknown = 0;
         for (std::size_t i = 0; i + 1 < points.size(); ++i) {
-            Piece piece{.from = points[i], .to = points[i + 1]};
-            piece.left = end_at(piece.from, 1, piece.to - piece.from);
-            piece.right = end_at(piece.to, -1, piece.to - piece.from);
-            if (piece.left.infinite || piece.right.infinite) return std::unexpected(kInfinite);
-            add_uncertainty(piece.from, piece.left);
-            add_uncertainty(piece.to, piece.right);
-            uncertainty_ += piece.left.unknown + piece.right.unknown;
+            Piece piece{.from = points[i].x, .to = points[i + 1].x};
+            piece.left = end_at(points[i], 1, piece.to - piece.from);
+            piece.right = end_at(points[i + 1], -1, piece.to - piece.from);
+            if (piece.left.is_infinite() || piece.right.is_infinite()) {
+                return std::unexpected(kInfinite);
+            }
+            unknown += piece.left.unknown + piece.right.unknown;
             pieces.push_back(piece);
         }
         for (Piece& piece : pieces) quadrature(piece);
         if (problem_) return std::unexpected(*problem_);
+        const auto is_too_wrong = [&](double error) {
+            double value = 0;
+            for (const Piece& piece : pieces) value += piece.value;
+            return !(error <= std::max(kShownDigits * std::fabs(value), noise_of(pieces)));
+        };
+        if (is_too_wrong(unknown)) return std::unexpected(kInaccurate);
         refine(pieces);
         if (problem_) return std::unexpected(*problem_);
 
         double value = 0;
-        double absolute = 0;
-        double error = uncertainty_;
+        double error = unknown;
         for (const Piece& piece : pieces) {
             value += piece.value;
-            absolute += piece.absolute;
             error += piece.error;
         }
-        const double noise = kNoise * absolute;
-        if (!(error <= std::max(kShownDigits * std::fabs(value), noise))) {
-            return std::unexpected(kInaccurate);
-        }
-        IntegralValue result{.value = value, .area = kNoValue};
-        if (std::fabs(value) <= noise) {
-            result.value = 0;  // as ∫(sin(x), 0, 2pi) is
-        } else if (noise > kShownDigits * std::fabs(value)) {
-            // The positive and negative parts are equal up to the last digits of the values.
-            return std::unexpected(kInaccurate);
-        }
+        if (is_too_wrong(error)) return std::unexpected(kInaccurate);
+        const double noise = noise_of(pieces);
+        IntegralValue result{.value = known_digits(value, noise), .area = kNoValue};
         // The area is the sum of the pieces between the zeros, if each keeps its sign: the integral
         // of |f| over it is the integral of f, or its negative.
         const bool signs_kept =
@@ -164,10 +185,43 @@ class Integrator {
     }
 
   private:
-    double at(double x) {
+    // How wrong the sum of the pieces can be because their values are rounded. These errors are
+    // sometimes positive and sometimes negative, so in the sum they grow like the square root of
+    // the number of pieces.
+    static double noise_of(const std::vector<Piece>& pieces) {
+        double squares = 0;
+        for (const Piece& piece : pieces) squares += piece.absolute * piece.absolute;
+        return kNoise * std::sqrt(squares);
+    }
+
+    // A value that can be wrong by `noise`, without the digits that are not known. That matters
+    // where the positive and the negative parts are almost equal: ∫(sin(x), 0, 6.28) is
+    // 0.0000050730866, the difference of two numbers next to 2. And ∫(sin(x), 0, 2pi) is 0.
+    static double known_digits(double value, double noise) {
+        if (std::fabs(value) <= noise) return 0;
+        const double first = std::floor(std::log10(std::fabs(value)));
+        const double last = std::ceil(std::log10(noise));  // the last digit that is known
+        if (first - last >= 9) return value;               // the 10 digits that are shown
+        if (first < last) return 0;
+        return std::stod(std::format("{:.{}e}", value, static_cast<int>(first - last)));
+    }
+
+    // The value at place + distance, also where the distance is much smaller than a digit of the
+    // place (near.hpp).
+    double near(double place, double distance, Place kind = Place::Meant) {
         ++values_;
-        const double y = f_(x);
-        return std::isfinite(y) ? y : kNoValue;
+        return evaluate_near(f_, angle_mode_, place, distance, kind, TooSmall::Zero);
+    }
+
+    // The value at x, with all its digits also right next to an end or a place: 1 - cos(x) is not 0
+    // at 10^-9.
+    double at(double x) {
+        const auto after = std::ranges::lower_bound(known_, x);
+        const auto closest =
+            after == known_.end() || (after != known_.begin() && x - after[-1] < *after - x)
+                ? after - 1
+                : after;
+        return near(*closest, x - *closest);
     }
 
     // The value at x, or at the x next to it: sin(x)/x has none at 0, but next to it.
@@ -196,6 +250,13 @@ class Integrator {
     // Looks at the curve in kSamples + 1 places, and finds where to cut it. Returns false if the
     // integral cannot be calculated; then problem_ says why.
     bool look() {
+        const auto places = special_places(f_, angle_mode_, a_, b_);
+        if (places) places_ = *places;
+        known_ = places_;
+        known_.insert(known_.end(), {a_, b_});
+        if (a_ < 0 && 0 < b_) known_.push_back(0);
+        std::ranges::sort(known_);
+
         const double step = (b_ - a_) / kSamples;
         for (int i = 0; i <= kSamples; ++i) {
             double x = i == kSamples ? b_ : a_ + step * i;
@@ -208,18 +269,25 @@ class Integrator {
         }
         find_places_without_value(step);
         if (!problem_) find_jumps(step);
-        if (!problem_) find_tops();
         if (problem_) return false;
+        if (!places) {
+            problem_ = kInaccurate;
+            return false;
+        }
+        for (const double x : places_) {
+            cuts_.push_back({x, std::isnan(at(x)) ? kNoValueThere : kPlace});
+        }
+        find_tops();
         std::vector<Cut> zeros = find_zeros();
         cut_at_zeros_ = zeros.size() <= kMostZeros;
         if (cut_at_zeros_) cuts_.insert(cuts_.end(), zeros.begin(), zeros.end());
 
         // In order; of two cuts at almost the same place, the one known more exactly.
         std::ranges::sort(cuts_, {}, &Cut::x);
-        const double close = 1e-12 * (b_ - a_);
         std::vector<Cut> kept;
         for (Cut cut : cuts_) {
             if (std::fabs(cut.x) < 1e-290) cut.x = 0;
+            const double close = 1e-12 * std::min(b_ - a_, 1000 * std::max(1.0, std::fabs(cut.x)));
             if (cut.x - a_ <= close || b_ - cut.x <= close) continue;
             if (!kept.empty() && cut.x - kept.back().x <= close) {
                 if (cut.rank > kept.back().rank) kept.back() = cut;
@@ -228,7 +296,34 @@ class Integrator {
             kept.push_back(cut);
         }
         cuts_ = std::move(kept);
+        cut_long_pieces();
         return true;
+    }
+
+    // A large number may stand for ∞, as in ∫(e^(-x^2), -10^99, 10^99): next to the place at 0,
+    // the curve is a tiny part of the piece.
+    void cut_long_pieces() {
+        std::vector<Cut> cuts;
+        double from = a_;
+        const auto cut_piece = [&](double to) {
+            const double length = to - from;
+            // The shape next to an end is about as large as its x, or 1.
+            for (double d = length * kShrink; d > 10 * std::max(1.0, std::fabs(from));
+                 d *= kShrink) {
+                cuts.push_back({from + d, kPlace});
+            }
+            for (double d = length * kShrink; d > 10 * std::max(1.0, std::fabs(to)); d *= kShrink) {
+                cuts.push_back({to - d, kPlace});
+            }
+        };
+        for (const Cut& cut : cuts_) {
+            cut_piece(cut.x);
+            cuts.push_back(cut);
+            from = cut.x;
+        }
+        cut_piece(b_);
+        std::ranges::sort(cuts, {}, &Cut::x);
+        cuts_ = std::move(cuts);
     }
 
     // Where the curve has no value: at a single x, as sin(x)/x at 0, it is cut there. Along a
@@ -342,6 +437,9 @@ class Integrator {
             const bool lowest = y <= before && y < after;
             if (!highest && !lowest) continue;
             if (has_jump(xs_[i - 1], xs_[i + 1])) continue;
+            // The curve is cut at its places already, and these are exact.
+            const auto place = std::ranges::lower_bound(places_, xs_[i - 1]);
+            if (place != places_.end() && *place <= xs_[i + 1]) continue;
             found.emplace_back(i, highest);
         }
         const std::size_t every = (found.size() + kMostTops - 1) / kMostTops;
@@ -421,61 +519,73 @@ class Integrator {
 
     // ---- Next to the ends ----
 
-    // How the curve behaves next to `end`, on the side of `sign`, in a piece `width` wide. The
-    // smallest distance is 10^4 times the rounding of x at the end, so that it hardly matters
-    // where exactly between two digits of x a pole is; at 0, x has digits enough. Near a pole
-    // where the values overflow, the distances are larger.
-    End end_at(double end, double sign, double width) {
-        double s = std::max(std::fabs(end) * 0x1p-50 * 1e4, 1e-296);
-        for (int k = 0; k < 160 && s * 1e4 <= width / 4; ++k, s *= 1e4) {
-            double distances[3];
-            double values[3];
-            for (int i = 0; i < 3; ++i) {
-                const double x = end + sign * s * (i == 0 ? 1 : i == 1 ? 1e2 : 1e4);
-                distances[i] = std::fabs(x - end);  // exactly
-                values[i] = at(x);
-            }
-            if (std::ranges::any_of(values, [](double y) { return std::isnan(y); })) continue;
-            End found{.value = values[0], .distance = distances[0]};
-            if (values[0] == 0 && values[1] == 0 && values[2] == 0) {
-                found.unknown = zero_part(end, sign, distances[2], width / 4);
+    // How the curve behaves next to a cut, on the side of `sign`, in a piece `width` wide.
+    End end_at(const Cut& cut, double sign, double width) {
+        const double end = cut.x;
+        End found = shape_at(end, sign, width);
+        // Next to a pole at √2, it matters that √2 is meant, and not the double next to it. For
+        // another curve, that would only move it by the rounding of the place.
+        constexpr double kTiny = 1e-290;
+        const double meant = near(end, sign * kTiny);
+        const double itself = near(end, sign * kTiny, Place::Itself);
+        const double size = std::max(std::fabs(meant), std::fabs(near(end, sign * width / 2)));
+        found.kind = std::fabs(meant - itself) <= 1e-9 * size ? Place::Itself : Place::Meant;
+        return found;
+    }
+
+    End shape_at(double end, double sign, double width) {
+        const End close = law(end, sign, 1e-296, width);
+        if (close.known && !close.is_pole()) return close;
+        // Next to a place where a part of the formula is 0 and turns around, as x^3 - 3x + 2 does
+        // at 1, the values are only rounding. Then the curve follows another law farther away.
+        End farther = law(end, sign, 1e-12 * std::max(std::fabs(end), std::min(width, 1.0)), width);
+        if (farther.known && farther.drift < 1e-3 &&
+            (!close.known || std::fabs(farther.power - close.power) > 0.01)) {
+            farther.least = farther.distance;
+            return farther;
+        }
+        return close;
+    }
+
+    // The law of the curve at distances of `s` or more. Next to a pole where the values overflow,
+    // the distances are larger.
+    End law(double end, double sign, double s, double width) {
+        for (; s * 1e4 <= width / 4; s *= 1e4) {
+            const double first = near(end, sign * s);
+            const double second = near(end, sign * s * 1e2);
+            const double third = near(end, sign * s * 1e4);
+            if (std::isnan(first) || std::isnan(second) || std::isnan(third)) continue;
+            End found{.value = first, .distance = s};
+            if (first == 0 && second == 0 && third == 0) {
+                found.unknown = zero_part(end, sign, s * 1e4, width / 4);
                 return found;
             }
-            const bool same_sign = values[0] != 0 && values[1] != 0 && values[2] != 0 &&
-                                   (values[0] < 0) == (values[1] < 0) &&
-                                   (values[1] < 0) == (values[2] < 0);
-            if (!same_sign) return found;
-            const auto power = [&](int i) {
-                return std::log(values[i + 1] / values[i]) /
-                       std::log(distances[i + 1] / distances[i]);
-            };
+            if (!(second / first > 0 && third / second > 0)) return found;
             found.known = true;
-            found.power = power(0);
-            found.drift = std::fabs(power(0) - power(1)) / std::log(100.0);
-            found.infinite = std::min(power(0), power(1)) <= kMostPower;
+            found.power = std::log(second / first) / std::log(1e2);
+            const double farther_power = std::log(third / second) / std::log(1e2);
+            found.drift = std::fabs(farther_power - found.power) / std::log(1e2);
             return found;
         }
         return {};
     }
 
     // Where the curve is 0 next to an end but not farther away, its values next to the end may
-    // have lost their digits: 1 - cos(x) is 0 for x < 10^-8, so (1 - cos(x))/x^2 is 0 there
-    // instead of 1/2. The integral over that part is not known: about its width times the first
-    // value that is not 0. (For x^100 or e^(-1/x), that value is too small to matter.)
+    // have lost all their digits. The integral over that part is not known: about its width times
+    // the first value that is not 0. (For x^100 or e^(-1/x), that value is too small to matter.)
     double zero_part(double end, double sign, double zero, double farthest) {
         double nonzero = zero;
         double y = 0;
         while (y == 0 && nonzero < farthest) {
-            nonzero = std::min(nonzero * 10, farthest);
-            y = at(end + sign * nonzero);
+            nonzero = std::min(nonzero * 1e10, farthest);
+            y = near(end, sign * nonzero);
             if (std::isnan(y)) return 0;
             if (y == 0) zero = nonzero;
         }
         if (y == 0) return 0;
-        for (int k = 0; k < 200 && zero < nonzero; ++k) {
-            const double middle = zero + (nonzero - zero) / 2;
-            if (middle == zero || middle == nonzero) break;
-            const double value = at(end + sign * middle);
+        while (nonzero > 1.01 * zero) {
+            const double middle = zero * std::sqrt(nonzero / zero);
+            const double value = near(end, sign * middle);
             if (std::isnan(value)) break;
             if (value == 0) {
                 zero = middle;
@@ -487,81 +597,64 @@ class Integrator {
         return nonzero * std::fabs(y);
     }
 
-    // A pole next to an end that is not exactly there, as 1/√(sin(x)) next to x = pi, which is
-    // π rounded: the integral is not known better than its part between two digits of x. (Where
-    // the curve only rises a little, as at its highest points, this part is too small to matter.)
-    void add_uncertainty(double end, const End& near) {
-        if (!near.known || near.power > -0.1 || end == 0 || std::isnan(at(end))) return;
-        // The integral of c·s^power from 0 to u is c·u^a / a, for a = power + 1.
-        const double a = near.power + 1;
-        const double u = std::fabs(end) * kEpsilon;
-        uncertainty_ += std::fabs(near.value * near.distance * std::pow(u / near.distance, a) / a);
-    }
-
     // ---- The quadrature ----
 
     // The tanh-sinh quadrature of a piece: its value, and how wrong that can be.
     void quadrature(Piece& piece) {
         const double c = piece.from / 2 + piece.to / 2;
         const double d = piece.to / 2 - piece.from / 2;
-        // For each end: the nodes before `limit` are good. A node is not, where it is the end
-        // itself, as x has no more digits, or where the curve goes to infinity. Beyond it, where
-        // the curve goes to infinity like c·s^power, the values come from that.
+        // For each end: the nodes before `limit` have values. Beyond it, x is too close to the end
+        // for a double; there, or where the values have lost their digits, those next to a pole
+        // come from c·s^power.
         struct Side {
             double end;
             double sign;  // the way from the end into the piece
             const End* near;
-            bool model;
             double limit = kInfinity;
-            double last = 0;  // |y| at the last good node
+            double last = 0;  // |y| at the last node with a value
         };
-        const auto has_model = [](const End& end) { return end.known && end.power < 0; };
-        Side sides[] = {{piece.from, 1, &piece.left, has_model(piece.left)},
-                        {piece.to, -1, &piece.right, has_model(piece.right)}};
+        Side sides[] = {{piece.from, 1, &piece.left}, {piece.to, -1, &piece.right}};
         double sum = 0;
         double absolute = 0;
         double modeled = 0;  // the part of `absolute` from c·s^power
-        const auto add = [&](double w, double y) {
-            sum += w * y;
-            absolute += w * std::fabs(y);
+        const auto add = [&](double term) {
+            sum += term;
+            absolute += std::fabs(term);
         };
         const auto add_node = [&](double t, Side& side) {
             if (t < side.limit) {
                 const double r = distance_at(t);
                 const double w = weight_at(t, r);
-                const double x = side.end + side.sign * (d * r);
+                const double s = d * r;
                 double y = kNoValue;
-                if (w != 0 && x != side.end) {
-                    y = at(x);
-                    if (std::isnan(y) && r >= 1e-3) {  // not next to the end
-                        y = value_near(x);
-                        if (std::isnan(y)) no_value_between(x, x, x);
-                    }
+                if (w != 0 && s > side.near->least) {
+                    y = near(side.end, side.sign * s, side.near->kind);
+                }
+                if (std::isnan(y) && r >= 1e-3) {  // not next to the end
+                    const double x = side.end + side.sign * s;
+                    y = value_near(x);
+                    if (std::isnan(y)) no_value_between(x, x, x);
                 }
                 if (!std::isnan(y)) {
-                    // x is rounded, which matters next to a pole that is not at 0, as for
-                    // 1/√(1 - x) at 1: the value is moved to where the node should be.
-                    if (side.near->known) {
-                        y *= std::pow(d * r / std::fabs(x - side.end), side.near->power);
-                    }
-                    add(w, y);
+                    add(w * y);
                     side.last = std::fabs(y);
                     return;
                 }
                 side.limit = t;
             }
-            if (side.model) {
+            if (side.near->is_pole()) {
                 const double term = model_term(*side.near, t, d);
-                sum += term;
-                absolute += std::fabs(term);
+                add(term);
                 modeled += std::fabs(term);
             }
         };
-        const double middle = value_near(c);
+        // From the left end, as c is rounded: next to 10^9, by up to 6·10^-8.
+        double middle = near(piece.from, d, piece.left.kind);
+        if (std::isnan(middle)) middle = value_near(c);
         if (std::isnan(middle)) {
             no_value_between(c, c, c);
         } else {
-            add(std::numbers::pi / 2, middle);
+            add(std::numbers::pi / 2 * middle);
         }
         double h = 1;
         for (double t = 1; t < kLastNode; ++t) {
@@ -578,7 +671,7 @@ class Integrator {
             piece.absolute = d * h * absolute;
             piece.error = error_of(levels, piece.absolute);
             for (const Side& side : sides) {
-                if (side.model) {
+                if (side.near->is_pole()) {
                     // c·s^power is right only as far as the power does not drift.
                     const double a = side.near->power + 1;
                     piece.error += d * h * modeled * std::min(1.0, 2 * side.near->drift / (a * a));
@@ -616,7 +709,7 @@ class Integrator {
         const double e1 = std::log(d1 / absolute);
         const double e2 = std::log(std::max(d2, d1) / absolute);
         if (e1 >= 0 || e2 >= 0) return d1;
-        return absolute * std::exp(std::max(e1 * e1 / e2, 2 * e1));
+        return std::max(absolute * std::exp(std::max(e1 * e1 / e2, 2 * e1)), kLeastOfChange * d1);
     }
 
     // Cuts the piece with the largest error in half, again and again, until the error of the
@@ -624,70 +717,63 @@ class Integrator {
     void refine(std::vector<Piece>& pieces) {
         while (values_ <= most_values_ && !problem_) {
             double value = 0;
-            double absolute = 0;
             double error = 0;
             for (const Piece& piece : pieces) {
                 value += piece.value;
-                absolute += piece.absolute;
                 error += piece.error;
             }
-            if (error <= std::max(kAim * std::fabs(value), kNoise * absolute)) return;
-            const auto worst = std::ranges::max_element(
-                pieces, {}, [](const Piece& piece) { return piece.done ? -1.0 : piece.error; });
-            if (worst->done) return;
+            if (error <= std::max(kAim * std::fabs(value), noise_of(pieces))) return;
+            const auto worst = std::ranges::max_element(pieces, {}, [](const Piece& piece) {
+                return piece.in_vain >= kMostInVain ? -1.0 : piece.error;
+            });
+            if (worst->in_vain >= kMostInVain) return;
             const double middle = worst->from / 2 + worst->to / 2;
             if (!(worst->from < middle && middle < worst->to)) {
-                worst->done = true;
+                worst->in_vain = kMostInVain;
                 continue;
             }
             Piece left{.from = worst->from, .to = middle, .left = worst->left};
             Piece right{.from = middle, .to = worst->to, .right = worst->right};
             quadrature(left);
             quadrature(right);
-            if (!(left.error + right.error < worst->error)) {
-                worst->done = true;
-                continue;
+            if (!(left.error + right.error < worst->error / 2)) {
+                left.in_vain = right.in_vain = worst->in_vain + 1;
             }
             *worst = left;
             pieces.insert(worst + 1, right);
         }
     }
 
-    const Integrand& f_;
+    const Prepared& f_;
+    expr::AngleMode angle_mode_;
     double a_;
     double b_;
     std::string_view variable_;
     std::size_t most_values_;
+    std::vector<double> places_;  // where something narrow can be (places.hpp)
+    std::vector<double> known_;   // these, the ends and 0
     std::vector<double> xs_;
     std::vector<double> ys_;
     double scale_ = 0;  // the largest |y|
     std::vector<Cut> cuts_;
     bool cut_at_zeros_ = true;
-    double uncertainty_ = 0;
     std::size_t values_ = 0;
     std::optional<std::string> problem_;
 };
 
 }  // namespace
 
-std::expected<IntegralValue, std::string> integrate(const Integrand& f, double from, double to,
+std::expected<IntegralValue, std::string> integrate(const Prepared& f, expr::AngleMode angle_mode,
+                                                    double from, double to,
                                                     std::string_view variable,
                                                     std::size_t most_values) {
     if (from == to) return IntegralValue{.area = 0};
     const double sign = from < to ? 1 : -1;
     auto result =
-        Integrator(f, std::min(from, to), std::max(from, to), variable, most_values).run();
+        Integrator(f, angle_mode, std::min(from, to), std::max(from, to), variable, most_values)
+            .run();
     if (result && result->value != 0) result->value *= sign;
     return result;
-}
-
-std::expected<IntegralValue, std::string> integrate(const Prepared& f, expr::AngleMode angle_mode,
-                                                    double from, double to,
-                                                    std::string_view variable,
-                                                    std::size_t most_values) {
-    return integrate(
-        [&f, angle_mode](double x) { return evaluate(f, angle_mode, x).value_or(kNoValue); }, from,
-        to, variable, most_values);
 }
 
 }  // namespace calc::sheet

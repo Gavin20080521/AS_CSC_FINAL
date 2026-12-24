@@ -222,12 +222,12 @@ adds `f''(x)`; a curve without a name, such as `x^2`, first gets a free name, as
 Option-B types ∫, and `int(x^2, 0, 1)` is the same; `dx` may be written after what is
 integrated, or left out. Without x, it is over the one name that has no value
 (`∫(4.9t^2, 0, 2)`). The ends may be names, `pi` and sliders. The digits that are shown are
-right; when that cannot be done, the line says so, and `∫(1/x, 0, 1)` says that the integral
-is infinite. (One thing no numerical method sees: a spike a million times narrower than the
-range from end to end is missed.) The graph shades the area between the curve and the x axis,
-or between the two curves of `∫(f(x) - g(x), 0, 1)`, in the color of the line. Command-I, or
-the Integral button under a curve, adds its integral from one zero that the graph shows to the
-next one.
+right: ten of them, or fewer where the parts above and below the x axis almost cancel, as for
+`∫(sin(x), 0, 6.28)`. When not even those can be calculated, the line says so, and
+`∫(1/x, 0, 1)` says that the integral is infinite. The graph shades the area between the curve
+and the x axis, or between the two curves of `∫(f(x) - g(x), 0, 1)`, in the color of the line.
+Command-I, or the Integral button under a curve, adds its integral from one zero that the graph
+shows to the next one.
 
 On a Mac, the build commands above also build the app, as `build/debug/apps/mac/Calc.app`.
 To put the faster release version into Applications and open it:

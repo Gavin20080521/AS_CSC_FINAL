@@ -3,8 +3,9 @@
 # (formula.cpp), exact results such as 3√2 (exact.cpp), where its curve goes (curve.cpp),
 # derivatives (derivative.cpp), the points that a graph marks (points.cpp), equations
 # (equation.cpp), integrals (integral.cpp), and the sheet itself, whose lines can use each other's
-# names (sheet.cpp). c_interface/ is the same for Swift, which can
-# call C but not this C++.
+# names (sheet.cpp). For integrals, places.cpp says where to look closely, and near.cpp calculates
+# values there with all their digits.
+# c_interface/ is the same for Swift, which can call C but not this C++.
 # Depends on calc_expr for the arithmetic, so the app and the terminal program give the same results.
 add_library(calc_sheet STATIC
     src/c_interface.cpp
@@ -16,6 +17,8 @@ add_library(calc_sheet STATIC
     src/expression.cpp
     src/formula.cpp
     src/integral.cpp
+    src/near.cpp
+    src/places.cpp
     src/points.cpp
     src/reader.cpp
     src/sheet.cpp

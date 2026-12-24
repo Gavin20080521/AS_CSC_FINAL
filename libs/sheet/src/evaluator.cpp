@@ -6,13 +6,13 @@
 #include <limits>
 #include <map>
 #include <memory>
-#include <numeric>
 #include <optional>
 #include <utility>
 #include <vector>
 
 #include "calc/expr/arithmetic.hpp"
 #include "calc/expr/display.hpp"
+#include "root_exponent.hpp"
 
 namespace calc::sheet {
 namespace {
@@ -34,22 +34,6 @@ expr::NodeKind operator_kind(Kind kind) {
         default:
             return expr::NodeKind::Power;
     }
-}
-
-// above/below in lowest terms, with below at least 1.
-struct Fraction {
-    double above;
-    double below;
-};
-
-std::optional<Fraction> whole_fraction(double above, double below) {
-    const auto fits = [](double number) {
-        return std::trunc(number) == number && number != 0 && std::fabs(number) <= 1000;
-    };
-    if (!fits(above) || !fits(below)) return std::nullopt;
-    const int divisor = std::gcd(static_cast<int>(above), static_cast<int>(below));
-    const double sign = below < 0 ? -1 : 1;
-    return Fraction{sign * above / divisor, sign * below / divisor};
 }
 
 class Evaluator {
@@ -93,27 +77,24 @@ class Evaluator {
     const std::string& failed_in() const { return failed_in_; }
 
   private:
-    // base^exponent. If the exponent is written as a fraction of whole numbers, it means a root:
-    // (-8)^(1/3) is -2, and 8^(2/3) is exactly 4. The terminal program only looks at the value of
-    // the exponent (rule N7), where 1/3 is a decimal like any other.
+    // base^exponent, which is a root if the exponent is written as a fraction (root_exponent.hpp).
     Result<double> power(const Expression& e, double parameter) {
         const Result<double> base = value_of(*e.parts[0], parameter);
         if (!base) return base;
 
         const Expression& written = *e.parts[1];
-        const bool minus = written.kind == Kind::Negate && written.parts[0]->kind == Kind::Divide;
-        const Expression& quotient = minus ? *written.parts[0] : written;
-        if (quotient.kind != Kind::Divide) {
+        const Expression* const quotient = written_quotient(written);
+        if (quotient == nullptr) {
             const Result<double> exponent = value_of(written, parameter);
             if (!exponent) return exponent;
             return real_power(*base, *exponent);
         }
-        Result<double> above = value_of(*quotient.parts[0], parameter);
+        Result<double> above = value_of(*quotient->parts[0], parameter);
         if (!above) return above;
-        if (minus) above = -*above;
-        const Result<double> below = value_of(*quotient.parts[1], parameter);
+        if (quotient != &written) above = -*above;
+        const Result<double> below = value_of(*quotient->parts[1], parameter);
         if (!below) return below;
-        if (const std::optional<Fraction> fraction = whole_fraction(*above, *below)) {
+        if (const auto fraction = root_exponent(*above, *below)) {
             return root_power(*base, *fraction);
         }
         const Result<double> exponent =
@@ -130,7 +111,7 @@ class Evaluator {
         return expr::apply_operator(expr::NodeKind::Power, base, exponent, {}, {});
     }
 
-    Result<double> root_power(double base, Fraction exponent) const {
+    Result<double> root_power(double base, RootExponent exponent) const {
         if (base < 0 && std::fmod(exponent.below, 2) == 0) {
             return expr::fail(ErrorKind::Domain,
                               "An even root of a negative number is not a real number", {});
@@ -229,6 +210,11 @@ std::expected<double, std::string> evaluate(const Prepared& prepared, expr::Angl
     if (value) return *value;
     if (evaluator.failed_in().empty()) return std::unexpected(std::move(value.error().message));
     return std::unexpected(evaluator.failed_in() + ": " + value.error().message);
+}
+
+bool is_too_large(const Prepared& prepared, expr::AngleMode angle_mode, double parameter) {
+    const Result<double> value = Evaluator(angle_mode).value_of(*prepared.expression, parameter);
+    return !value && value.error().kind == ErrorKind::Overflow;
 }
 
 }  // namespace calc::sheet

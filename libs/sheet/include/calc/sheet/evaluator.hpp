@@ -46,4 +46,8 @@ Prepared measure(const ExpressionPtr& expression);
 std::expected<double, std::string> evaluate(const Prepared& prepared, expr::AngleMode angle_mode,
                                             double parameter = 0);
 
+// Whether there is no value because a number on the way is too large for a double, as x^-2 is in
+// ln(x^-2) at 10^-200.
+bool is_too_large(const Prepared& prepared, expr::AngleMode angle_mode, double parameter);
+
 }  // namespace calc::sheet
