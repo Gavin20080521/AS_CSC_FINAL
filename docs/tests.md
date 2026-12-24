@@ -18,7 +18,8 @@ cmake --build --preset debug
 ctest --preset debug
 ```
 
-Or all three as one command: `cmake --workflow --preset debug`.
+Or all three as one command: `cmake --workflow --preset debug`. With `--parallel 8`, `ctest`
+runs the tests at the same time, which takes about half as long.
 `cmake --workflow --preset asan` does the same with AddressSanitizer and UBSan.
 
 GitHub Actions runs the same tests on every push: on Ubuntu and macOS, and on Ubuntu also

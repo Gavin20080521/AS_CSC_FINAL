@@ -32,11 +32,14 @@ target_link_libraries(calc_tests PRIVATE
     calc_repl calc_session calc_sheet calc_graph calc_expr Catch2::Catch2WithMain)
 calc_enable_warnings(calc_tests)
 
-# The whole Catch2 program is one CTest test; on failure CTest shows Catch2's report of
-# each failed check. (Catch2's catch_discover_tests would run the program during the build
+# The Catch2 program is three CTest tests, which can run at the same time (ctest --parallel 8): the
+# test cases for equations and for integrals take the longest. On failure CTest shows Catch2's
+# report of each failed check. (Catch2's catch_discover_tests would run the program during the build
 # to list its test cases, with no time limit; on this Mac an AddressSanitizer build of the
 # program did not finish, which would hang the build. See docs/04-first-loop.md.)
-add_test(NAME unit_tests COMMAND calc_tests)
+add_test(NAME unit_tests.equations COMMAND calc_tests "Equation: *")
+add_test(NAME unit_tests.integrals COMMAND calc_tests "Integral: *")
+add_test(NAME unit_tests.others COMMAND calc_tests "~Equation: *" "~Integral: *")
 
 # Two calc programs on one session file at the same time, as in two terminal windows.
 # POSIX only: it keeps one program running with popen() while the other one runs.

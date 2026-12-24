@@ -39,4 +39,4 @@ jobs:
       - name: Build
         run: cmake --build --preset asan --parallel
       - name: Test
-        run: ctest --preset asan
+        run: ctest --preset asan --parallel 4

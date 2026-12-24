@@ -56,7 +56,12 @@
     { "name": "debug", "inherits": "base", "configurePreset": "debug" },
     { "name": "release", "inherits": "base", "configurePreset": "release" },
     { "name": "ubsan", "inherits": "base", "configurePreset": "ubsan" },
-    { "name": "asan", "inherits": "base", "configurePreset": "asan" }
+    {
+      "name": "asan",
+      "inherits": "base",
+      "configurePreset": "asan",
+      "execution": { "noTestsAction": "error", "timeout": 300 }
+    }
   ],
   "workflowPresets": [
     {
