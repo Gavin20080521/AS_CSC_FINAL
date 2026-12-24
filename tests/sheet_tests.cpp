@@ -196,7 +196,7 @@ TEST_CASE("Sheet: expressions are read as people write them") {
         {"distance", "distance"},
         {"index", "index"},
         {"max(2)", "max(2)"},
-        {"arcsin(2)", "arcsin(2)"},
+        {"arcsinh(2)", "arcsinh(2)"},
         {"x2", "x2"},
         {"h(2)", "h(2)"},
         // Functions of the sheet, and the built-in ones with and without parentheses
@@ -214,7 +214,7 @@ TEST_CASE("Sheet: expressions are read as people write them") {
         {"sin^-1 x", "asin(x)"},
         {"tan^(-1)(x)", "atan(x)"},
         {"ln^-1 x", "(ln(x) ^ (-1))"},
-        {"sqrt 2 x", "sqrt((2 * x))"},
+        {"ln 2 x", "ln((2 * x))"},
         {"root(x, 3)", "root(x, 3)"},
         // e after a number
         {"2e5", "2e5"},
@@ -236,7 +236,7 @@ TEST_CASE("Sheet: expressions are read as people write them") {
         {"（1＋2）×3÷４", "(((1 + 2) * 3) / 4)"},
         {"1。5−１", "(1.5 - 1)"},
         {"root（8，3）", "root(8, 3)"},
-        {"√2x", "(sqrt(2) * x)"},
+        {"√2x", "sqrt((2 * x))"},
         {"√(x+1)", "sqrt((x + 1))"},
         {"√x²", "sqrt((x ^ 2))"},
         {"∛8", "cbrt(8)"},
@@ -280,10 +280,11 @@ TEST_CASE("Sheet: what cannot be read, and what is only not finished") {
         std::string_view problem;
     };
     const Example examples[] = {
-        {"()", "unfinished: There is nothing between ( and )"},
+        {"()", "unfinished: "},
+        {"root(,3)", "unfinished: "},
+        {"(2+)", "unfinished: Something is missing before )"},
+        {"2*/3", "unfinished: Something is missing between two signs"},
         {"(1+2))", "problem: There is no ( for this )"},
-        {"(2+)", "problem: Something is missing before )"},
-        {"2*/3", "problem: Something is missing between two signs"},
         {"2 3", "problem: Something is missing before 3"},
         {"x 2", "problem: Something is missing before 2"},
         {"1,5", "problem: A comma only separates the values of a function"},

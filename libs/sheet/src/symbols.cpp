@@ -1,0 +1,631 @@
+#include "symbols.hpp"
+
+#include <algorithm>
+#include <limits>
+#include <optional>
+#include <string>
+#include <utility>
+
+#include "calc/expr/limits.hpp"
+#include "calc/expr/number.hpp"
+#include "calc/expr/utf8.hpp"
+
+namespace calc::sheet {
+namespace {
+
+using expr::Builtin;
+
+bool is_digit(char byte) { return byte >= '0' && byte <= '9'; }
+
+std::size_t count_letters(std::string_view text) {
+    return static_cast<std::size_t>(
+        std::ranges::count_if(text, [](char byte) { return !expr::is_continuation_byte(byte); }));
+}
+
+// Whether a name is one letter, maybe with digits after it: x, t, θ, x1. The x of dx.
+bool is_one_letter(std::string_view name) {
+    if (name.empty() || is_digit(name[0]) || name[0] == '_') return false;
+    return std::ranges::all_of(name.substr(expr::decode_utf8(name, 0).length), is_digit);
+}
+
+// The part of a word from `begin` on. It is where it is in the line, unless the line has a
+// character that is not the plain one, such as ｘ: then every part is where the word is.
+Token part_of(const Token& word, std::size_t begin, std::size_t length) {
+    Token part = word;
+    part.text = word.text.substr(begin, length);
+    part.space = begin == 0 && word.space;
+    if (word.to - word.from == word.text.size()) {
+        part.from = word.from + begin;
+        part.to = part.from + length;
+    }
+    return part;
+}
+
+// ---- Names ----
+
+// Finds out what the words of an expression mean.
+class NameFinder {
+  public:
+    NameFinder(const Names& names, std::string_view parameter)
+        : names_(&names), parameter_(parameter) {}
+
+    std::vector<Symbol> symbols_of(std::span<const Token> tokens) const {
+        std::vector<Symbol> symbols;
+        for (std::size_t i = 0; i < tokens.size(); ++i) {
+            const Token& token = tokens[i];
+            const std::size_t first = symbols.size();
+            if (token.kind != TokenKind::Word) {
+                symbols.push_back({token});
+            } else if (token.text == "int") {  // ∫, which no line can define
+                symbols.push_back({token, Meaning::Integral});
+            } else {
+                // Only a function can come before a (, so there f is f even if f is also the name
+                // of the parameter. A ' belongs to a function too.
+                const bool called = tokens[i + 1].kind == TokenKind::Open ||  // End is the last
+                                    tokens[i + 1].kind == TokenKind::Prime;
+                add_word(token, called, symbols);
+                if (add_decimals(symbols, first, tokens[i + 1])) ++i;
+            }
+            for (std::size_t k = first; k < symbols.size(); ++k) symbols[k].source = i;
+        }
+        return symbols;
+    }
+
+    // Adds the symbols of one word. `called` says whether a ( or a ' follows it.
+    void add_word(const Token& word, bool called, std::vector<Symbol>& symbols) const {
+        const Symbol whole = symbol(word, called);
+        if (whole.meaning != Meaning::Unknown) {
+            symbols.push_back(whole);
+            return;
+        }
+        if (const expr::BuiltinInfo* builtin = find_known_name(word.text, true)) {  // Sin, PI
+            Token token = word;
+            token.text = builtin->name;
+            symbols.push_back(symbol(token, called));
+            return;
+        }
+        const std::vector<std::size_t> lengths = cut(word.text, called);
+        if (lengths.empty()) {
+            symbols.push_back(whole);
+            return;
+        }
+        std::size_t begin = 0;
+        for (const std::size_t length : lengths) {
+            Token token = part_of(word, begin, length);
+            begin += length;
+            if (is_digit(token.text[0])) {  // the 2 of sin2x
+                token.kind = TokenKind::Number;
+                token.value = expr::parse_exact(token.text).value_or(0);
+                symbols.push_back({token});
+            } else {
+                symbols.push_back(symbol(token, called && begin == word.text.size()));
+            }
+        }
+    }
+
+  private:
+    Symbol symbol(const Token& token, bool called) const {
+        if (called && names_->functions.contains(token.text)) return {token, Meaning::Function};
+        if (token.text == parameter_) return {token, Meaning::Parameter};
+        if (names_->variables.contains(token.text)) return {token, Meaning::Variable};
+        if (names_->functions.contains(token.text)) return {token, Meaning::Function};
+        const expr::BuiltinInfo* builtin = find_known_name(token.text);
+        if (builtin == nullptr) return {token, Meaning::Unknown};
+        if (builtin->id == Builtin::Ans) return {token, Meaning::Ans, builtin};
+        return {token, builtin->arguments == 0 ? Meaning::Constant : Meaning::Builtin, builtin};
+    }
+
+    // sin2.5 is the word sin2 and the number .5: makes one number of the digits. Returns whether it
+    // did.
+    static bool add_decimals(std::vector<Symbol>& symbols, std::size_t first, const Token& next) {
+        if (symbols.size() < first + 2 || next.kind != TokenKind::Number || next.space ||
+            next.text[0] != '.') {
+            return false;
+        }
+        Token& digits = symbols.back().token;
+        if (digits.kind != TokenKind::Number) return false;
+        const std::optional<double> value = expr::parse_exact(digits.text + next.text);
+        if (!value) return false;
+        digits.text += next.text;
+        digits.value = *value;
+        digits.to = next.to;
+        return true;
+    }
+
+    // Cuts a word into as few names as possible: xsinx into x, sin and x. One letter that is no
+    // name yet can be left over: mx is m and x, also when nothing defines m. Digits right after a
+    // function are a number: sin2x is sin, 2 and x. Returns how long each symbol is, or nothing if
+    // the word is not made of names.
+    std::vector<std::size_t> cut(std::string_view word, bool called) const {
+        constexpr std::size_t kLongest = 64;      // bytes of one name
+        constexpr std::size_t kLeftOver = 10000;  // the cost of a letter that is no name
+        constexpr std::size_t kNever = std::numeric_limits<std::size_t>::max();
+        const std::size_t size = word.size();
+        const auto meaning = [&](std::size_t begin, std::size_t length) {
+            const Token part{TokenKind::Word, std::string(word.substr(begin, length))};
+            return symbol(part, called && begin + length == size).meaning;
+        };
+        std::vector<std::size_t> cost(size + 1, kNever);  // from here to the end: 1 for each name
+        std::vector<std::size_t> first(size + 1, 0);      // the length of the first symbol
+        std::vector<std::size_t> digits(size + 1, 0);     // the length of the number after it
+        cost[size] = 0;
+        for (std::size_t i = size; i-- > 0;) {
+            const std::size_t single = letter_with_digits(word, i);
+            for (std::size_t length = std::min(size - i, kLongest); length > 0; --length) {
+                const std::size_t number = digits_after_function(word, i, length, called);
+                const std::size_t rest = cost[i + length + number];
+                if (rest == kNever) continue;
+                const Meaning found = meaning(i, length);
+                const bool is_last = i + length == size;
+                const bool is_name =
+                    found != Meaning::Unknown && (found != Meaning::Function || is_last);
+                if (!is_name && length != single) continue;
+                const std::size_t total = rest + (is_name ? 1 : kLeftOver);
+                if (total >= cost[i]) continue;
+                cost[i] = total;
+                first[i] = length;
+                digits[i] = number;
+            }
+        }
+        if (cost[0] == kNever || cost[0] >= 2 * kLeftOver) return {};
+
+        std::vector<std::size_t> lengths;
+        bool next_to_value = false;  // whether x, a variable, pi or a number is in the word
+        Meaning last = Meaning::Unknown;
+        for (std::size_t i = 0; i < size; i += first[i] + digits[i]) {
+            last = meaning(i, first[i]);
+            next_to_value |= last == Meaning::Variable || last == Meaning::Parameter ||
+                             word.substr(i, first[i]) == "pi";
+            lengths.push_back(first[i]);
+            if (digits[i] > 0) {
+                next_to_value = true;
+                lengths.push_back(digits[i]);
+            }
+        }
+        // A letter that is left over must make sense: in mx and in ksin(x), but not in cost, which
+        // is not cos(t), and not in max(2).
+        const bool calls_function = last == Meaning::Function || last == Meaning::Builtin;
+        if (cost[0] >= kLeftOver &&
+            (lengths.size() > 3 || !(called ? calls_function : next_to_value))) {
+            return {};
+        }
+        // A longer word of single letters only, such as area, is a name that is not defined, and
+        // not a times r times e times a.
+        if (count_letters(word) >= 4 && lengths.size() == count_letters(word)) return {};
+        return lengths;
+    }
+
+    // How long the letter at word[i] is, with the digits after it: 2 for v0. 0 if there is none.
+    static std::size_t letter_with_digits(std::string_view word, std::size_t i) {
+        if (is_digit(word[i]) || word[i] == '_' || expr::is_continuation_byte(word[i])) return 0;
+        std::size_t end = i + 1;
+        while (end < word.size() && expr::is_continuation_byte(word[end])) ++end;
+        while (end < word.size() && is_digit(word[end])) ++end;
+        return end - i;
+    }
+
+    // How many digits are after the function in word[i, i + length): 1 for the sin of sin2x. Not
+    // after log, because log2 can also be the logarithm with base 2; and not in sin2(x), which can
+    // also be sin²(x), but √2(x+1) is clear.
+    static std::size_t digits_after_function(std::string_view word, std::size_t i,
+                                             std::size_t length, bool called) {
+        std::size_t end = i + length;
+        while (end < word.size() && is_digit(word[end])) ++end;
+        const std::size_t count = end - i - length;
+        if (count == 0) return 0;
+        const expr::BuiltinInfo* function = find_known_name(word.substr(i, length));
+        if (function == nullptr || function->arguments != 1 || function->id == Builtin::Log ||
+            (called && end == word.size() && !is_drawn_as_sign(*function))) {
+            return 0;
+        }
+        return count;
+    }
+
+    const Names* names_;
+    std::string_view parameter_;
+};
+
+// ---- The dx of an integral ----
+
+bool is_integral(const Symbol& symbol) {
+    return symbol.token.kind == TokenKind::Integral ||
+           (symbol.token.kind == TokenKind::Word && symbol.meaning == Meaning::Integral);
+}
+
+// The ) for the ( at `open`, or End.
+std::size_t closing_of(const std::vector<Symbol>& symbols, std::size_t open) {
+    int depth = 0;
+    std::size_t k = open;
+    for (; symbols[k].token.kind != TokenKind::End; ++k) {
+        if (symbols[k].token.kind == TokenKind::Open) ++depth;
+        if (symbols[k].token.kind == TokenKind::Close && --depth == 0) break;
+    }
+    return k;
+}
+
+// The first comma that is right inside the ( at `open`, or else the symbol that closes it.
+std::size_t first_comma(const std::vector<Symbol>& symbols, std::size_t open) {
+    int depth = 0;
+    std::size_t k = open;
+    for (; symbols[k].token.kind != TokenKind::End; ++k) {
+        const TokenKind kind = symbols[k].token.kind;
+        if (kind == TokenKind::Open) ++depth;
+        if (kind == TokenKind::Close) --depth;
+        if (depth == 0 || (depth == 1 && kind == TokenKind::Comma)) break;
+    }
+    return k;
+}
+
+// Makes a word that ends with a d and one letter, such as xdt, into x, d and t. Does nothing with
+// other words.
+void split_differential(std::vector<Symbol>& symbols, std::size_t word, const NameFinder& finder) {
+    const Symbol whole = symbols[word];
+    const std::string& text = whole.token.text;
+    std::size_t d = text.rfind('d');
+    while (d != std::string::npos && !is_one_letter(std::string_view(text).substr(d + 1))) {
+        d = d == 0 ? std::string::npos : text.rfind('d', d - 1);
+    }
+    if (d == std::string::npos || (d > 0 && whole.meaning != Meaning::Unknown)) return;
+    std::vector<Symbol> parts;
+    if (d > 0) finder.add_word(part_of(whole.token, 0, d), false, parts);
+    parts.push_back({part_of(whole.token, d, 1), Meaning::Differential});
+    parts.push_back({part_of(whole.token, d + 1, text.size() - d - 1), Meaning::Differential});
+    for (Symbol& part : parts) part.source = whole.source;
+    const auto at = symbols.erase(symbols.begin() + static_cast<std::ptrdiff_t>(word));
+    symbols.insert(at, parts.begin(), parts.end());
+}
+
+// Finds the dx or dt of each integral, which says what it is over: at the end of what is
+// integrated, as in ∫(x^2 dx, 0, 1), or after the ), as in ∫(x^2, 0, 1) dx.
+void mark_differentials(std::vector<Symbol>& symbols, const NameFinder& finder) {
+    for (std::size_t i = 0; i + 1 < symbols.size(); ++i) {
+        if (!is_integral(symbols[i]) || symbols[i + 1].token.kind != TokenKind::Open) continue;
+        const std::size_t inside = i + 2;
+        const std::size_t end = first_comma(symbols, i + 1);
+        if (end > inside && symbols[end - 1].token.kind == TokenKind::Word) {
+            if (end - 1 > inside && symbols[end - 2].token.kind == TokenKind::Word &&
+                symbols[end - 2].token.text == "d" && is_one_letter(symbols[end - 1].token.text)) {
+                symbols[end - 2].meaning = Meaning::Differential;  // dx, cut into d and x; or d x
+                symbols[end - 1].meaning = Meaning::Differential;
+            } else {  // a word that could not be cut into names: dt, or tdt for t·dt
+                split_differential(symbols, end - 1, finder);
+            }
+        }
+
+        const std::size_t after = closing_of(symbols, i + 1) + 1;
+        if (after >= symbols.size() || symbols[after].token.kind != TokenKind::Word) continue;
+        const std::size_t source = symbols[after].source;
+        std::size_t last = after;
+        while (symbols[last + 1].token.kind == TokenKind::Word &&
+               symbols[last + 1].source == source) {
+            ++last;
+        }
+        // Not a name of the sheet, such as dx = 0.1; but d x, if d is one.
+        if (last == after && symbols[after].meaning == Meaning::Unknown &&
+            symbols[after].token.text.starts_with('d') &&
+            is_one_letter(std::string_view(symbols[after].token.text).substr(1))) {
+            split_differential(symbols, after, finder);
+        } else if (last == after + 1 && symbols[after].token.text == "d" &&
+                   is_one_letter(symbols[last].token.text)) {
+            symbols[after].meaning = Meaning::Differential;
+            symbols[last].meaning = Meaning::Differential;
+        }
+    }
+}
+
+// ---- How far denominators, exponents and roots go ----
+
+// Reads the symbols as the parser does (reader.cpp), but only to find out where each denominator,
+// exponent and root ends. It also gets through what the parser cannot read, such as 1/(x+)2a, so
+// that a line can be drawn while it is typed.
+class EndFinder {
+  public:
+    explicit EndFinder(std::vector<Symbol>& symbols) : symbols_(&symbols) {}
+
+    void find() {
+        while (kind() != TokenKind::End) {
+            read_sum();
+            if (kind() != TokenKind::End) ++next_;  // an =, or a sign that cannot be here
+        }
+        if (too_deep_) {  // nothing more is known than that each takes one factor
+            for (Symbol& symbol : *symbols_) symbol.end = 0;
+        }
+    }
+
+  private:
+    // What was just read.
+    struct Factor {
+        bool number = true;        // without a name: 2, π, √2 and ln(2), but not x and not f(2)
+        bool parentheses = false;  // (x+1), and nothing else
+    };
+
+    Symbol& symbol() { return (*symbols_)[next_]; }
+    const Symbol& symbol() const { return (*symbols_)[next_]; }
+    TokenKind kind() const { return symbol().token.kind; }
+
+    // These return whether what they read is a number, as in Factor.
+    bool read_sum() {
+        bool number = read_product();
+        while (kind() == TokenKind::Plus || kind() == TokenKind::Minus) {
+            ++next_;
+            number = read_product() && number;
+        }
+        return number;
+    }
+
+    bool read_product() {
+        bool number = read_signed_factor().number;
+        while (true) {
+            if (kind() == TokenKind::Times) {
+                if ((*symbols_)[next_ + 1].is_differential()) return number;
+                ++next_;
+                number = read_signed_factor().number && number;
+            } else if (kind() == TokenKind::Divide) {
+                const std::size_t line = next_++;
+                number = read_denominator(number) && number;
+                (*symbols_)[line].end = next_;
+            } else if (starts_factor()) {
+                number = read_factor().number && number;
+            } else {
+                return number;
+            }
+        }
+    }
+
+    bool read_denominator(bool number_above) {
+        Factor last = read_signed_factor();
+        if (last.parentheses) return last.number;
+        bool number = last.number;
+        while (starts_factor() && kind() != TokenKind::Number && !symbol().token.space) {
+            if (number_above && number) break;           // 1/2x
+            if (last.number && !starts_letter()) break;  // x/2(a+b)
+            last = read_factor();
+            number = number && last.number;
+        }
+        return number;
+    }
+
+    bool read_exponent(bool letters_belong) {
+        const Factor first = read_signed_factor();
+        bool number = first.number;
+        while (letters_belong && !first.parentheses && starts_letter() && !symbol().token.space &&
+               !starts_power_of_e()) {
+            number = read_factor().number && number;
+        }
+        return number;
+    }
+
+    // What a function without parentheses takes: 2x in sin 2x.
+    bool read_argument(bool root) {
+        bool number = read_signed_factor().number;
+        while (starts_factor() && !ends_argument(root)) number = read_factor().number && number;
+        return number;
+    }
+
+    Factor read_signed_factor() {
+        const bool sign = kind() == TokenKind::Plus || kind() == TokenKind::Minus;
+        while (kind() == TokenKind::Plus || kind() == TokenKind::Minus) ++next_;
+        Factor factor = read_factor();
+        if (sign) factor.parentheses = false;
+        return factor;
+    }
+
+    // A number, a name, (x+1), a function with what it takes, and so on, with its exponent. Reads
+    // nothing if there is none here.
+    Factor read_factor() {
+        if (depth_ == 2 * expr::kMaxNestingDepth) {
+            too_deep_ = true;
+            next_ = symbols_->size() - 1;
+            return {};
+        }
+        ++depth_;
+        const std::size_t base = next_;
+        Factor factor = read_operand();
+        while (kind() == TokenKind::Degree || kind() == TokenKind::Prime) {
+            ++next_;
+            factor.parentheses = false;
+        }
+        if (kind() == TokenKind::Caret) {
+            const bool letters_belong = letters_belong_to_exponent(base, factor);
+            const std::size_t caret = next_++;
+            const bool number = read_exponent(letters_belong);
+            (*symbols_)[caret].end = next_;
+            factor = {factor.number && number, false};
+        }
+        --depth_;
+        return factor;
+    }
+
+    Factor read_operand() {
+        switch (kind()) {
+            case TokenKind::Number:
+                ++next_;
+                return {};
+            case TokenKind::Open:
+                return {read_inside(), true};
+            case TokenKind::Bar:
+                return {read_inside()};
+            case TokenKind::Root: {
+                const std::size_t root = next_++;
+                const bool number = kind() == TokenKind::Open ? read_inside() : read_argument(true);
+                (*symbols_)[root].end = next_;
+                return {number};
+            }
+            case TokenKind::Integral:
+                ++next_;
+                if (kind() == TokenKind::Open) read_inside();
+                return {false};
+            case TokenKind::Word:
+                return read_word();
+            default:
+                return {};  // nothing is here yet
+        }
+    }
+
+    Factor read_word() {
+        const std::size_t word = next_++;
+        const Symbol& name = (*symbols_)[word];
+        switch (name.meaning) {
+            case Meaning::Constant:
+                return {};
+            case Meaning::Builtin:
+                break;
+            case Meaning::Function:
+            case Meaning::Integral:
+            case Meaning::Unknown:
+                while (kind() == TokenKind::Prime) ++next_;
+                if (kind() == TokenKind::Open) read_inside();
+                return {false};
+            default:
+                return {false};
+        }
+        const bool takes_one = name.builtin->arguments == 1;
+        if (takes_one && kind() == TokenKind::Caret) {  // sin^2 x
+            const std::size_t caret = next_++;
+            if (kind() == TokenKind::Minus) ++next_;
+            read_operand();
+            (*symbols_)[caret].end = next_;
+        }
+        if (kind() == TokenKind::Open) return {read_inside()};
+        if (!takes_one) return {false};
+        const bool number = read_argument(is_root(name));
+        (*symbols_)[word].end = next_;
+        return {number};
+    }
+
+    // What is between ( and ), or between | and |. The end of the line closes both.
+    bool read_inside() {
+        const TokenKind closing = kind() == TokenKind::Bar ? TokenKind::Bar : TokenKind::Close;
+        const bool outside = std::exchange(in_bars_, closing == TokenKind::Bar);
+        ++next_;
+        bool number = true;
+        while (true) {
+            number = read_sum() && number;
+            if (kind() == TokenKind::End || kind() == closing) break;
+            if (in_bars_ && kind() == TokenKind::Close) break;  // of a ( before the |
+            ++next_;  // a comma, or a sign that cannot be here
+        }
+        if (kind() == closing) ++next_;
+        in_bars_ = outside;
+        return number;
+    }
+
+    // Whether the next symbol multiplies what was just read, as x does in 2x. A number does so only
+    // after a ).
+    bool starts_factor() const {
+        switch (kind()) {
+            case TokenKind::Word:
+                return !symbol().is_differential();
+            case TokenKind::Open:
+            case TokenKind::Root:
+            case TokenKind::Integral:
+                return true;
+            case TokenKind::Number:
+                return next_ > 0 && (*symbols_)[next_ - 1].token.kind == TokenKind::Close;
+            case TokenKind::Bar:
+                return !in_bars_;
+            default:
+                return false;
+        }
+    }
+
+    // Whether the next symbol is a name that is not a function: x, a, π or Ans.
+    bool starts_letter() const {
+        if (kind() != TokenKind::Word) return false;
+        switch (symbol().meaning) {
+            case Meaning::Variable:
+            case Meaning::Parameter:
+            case Meaning::Constant:
+            case Meaning::Ans:
+                return true;
+            case Meaning::Unknown:
+                return !is_called();
+            default:
+                return false;
+        }
+    }
+
+    // Whether the next symbol, a name that nothing defines, is used as a function: g(2) or g'(2).
+    bool is_called() const {
+        const TokenKind after = (*symbols_)[next_ + 1].token.kind;
+        return after == TokenKind::Open || after == TokenKind::Prime;
+    }
+
+    bool is_e(std::size_t i) const {
+        const Symbol& name = (*symbols_)[i];
+        return name.meaning == Meaning::Constant && name.builtin->id == Builtin::E;
+    }
+    bool starts_power_of_e() const {
+        return is_e(next_) && (*symbols_)[next_ + 1].token.kind == TokenKind::Caret;
+    }
+
+    // Whether the next symbol is not part of what the function before it takes.
+    bool ends_argument(bool root) const {
+        if (root && symbol().token.space) return true;  // √2 x
+        if (kind() == TokenKind::Integral) return true;
+        if (is_root(symbol())) return root;  // √2√3, but sin 2√x
+        if (kind() != TokenKind::Word) return false;
+        switch (symbol().meaning) {
+            case Meaning::Builtin:
+                return !is_drawn_as_sign(*symbol().builtin);
+            case Meaning::Function:
+            case Meaning::Integral:
+                return true;
+            case Meaning::Unknown:
+                return is_called();
+            default:
+                return false;
+        }
+    }
+
+    static bool is_root(const Symbol& symbol) {
+        if (symbol.token.kind == TokenKind::Root) return true;
+        return symbol.token.kind == TokenKind::Word && symbol.meaning == Meaning::Builtin &&
+               is_drawn_as_sign(*symbol.builtin) && symbol.builtin->id != Builtin::Abs;
+    }
+
+    // Whether the base that starts at the symbol `base` keeps the letters that come right after its
+    // exponent there: e^2x, 2^3x and (1+r)^2t, but not x^2y, and not 3*10^8t.
+    bool letters_belong_to_exponent(std::size_t base, const Factor& factor) const {
+        const Token& token = (*symbols_)[base].token;
+        if (token.kind != TokenKind::Number) return factor.parentheses || is_e(base);
+        std::size_t exponent = next_ + 1;
+        if ((*symbols_)[exponent].token.kind == TokenKind::Minus) ++exponent;
+        const bool scientific = token.text == "10" && base >= 2 &&
+                                (*symbols_)[base - 1].token.kind == TokenKind::Times &&
+                                (*symbols_)[base - 2].token.kind == TokenKind::Number &&
+                                (*symbols_)[exponent].token.kind == TokenKind::Number;
+        return !scientific;
+    }
+
+    std::vector<Symbol>* symbols_;
+    std::size_t next_ = 0;
+    std::size_t depth_ = 0;
+    bool in_bars_ = false;  // whether the next | closes one
+    bool too_deep_ = false;
+};
+
+}  // namespace
+
+std::vector<Symbol> symbols_of(std::span<const Token> tokens, const Names& names,
+                               std::string_view parameter) {
+    const NameFinder finder(names, parameter);
+    std::vector<Symbol> symbols = finder.symbols_of(tokens);
+    mark_differentials(symbols, finder);
+    EndFinder(symbols).find();
+    return symbols;
+}
+
+bool is_drawn_as_sign(const expr::BuiltinInfo& function) {
+    switch (function.id) {
+        case Builtin::Sqrt:
+        case Builtin::Cbrt:
+        case Builtin::Root:
+        case Builtin::Abs:
+            return true;
+        default:
+            return false;
+    }
+}
+
+}  // namespace calc::sheet

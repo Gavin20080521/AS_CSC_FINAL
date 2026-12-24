@@ -55,6 +55,7 @@ bool is_word(const Expression& e) {
 
 // What a product starts with on its left, and ends with on its right.
 const Expression& first_factor(const Expression& e) {
+    if (const Expression* const angle = degrees_of(e)) return first_factor(*angle);  // 30°
     if (e.kind == Kind::Multiply || e.kind == Kind::Power) return first_factor(*e.parts[0]);
     return e;
 }
@@ -167,6 +168,11 @@ class Typesetter {
     }
 
     Formula quotient(const Expression& e) const {
+        if (const Expression* const angle = degrees_of(e)) {  // 30°
+            const bool wrap = is_sum(*angle) || angle->kind == Kind::Multiply ||
+                              angle->kind == Kind::Divide || angle->kind == Kind::Negate;
+            return row({in_parentheses(*angle, wrap), text(FormulaKind::Number, "°")});
+        }
         const Expression& above = *e.parts[0];
         const Expression& below = *e.parts[1];
         if (!raised_) return group(FormulaKind::Fraction, {formula(above), formula(below)});

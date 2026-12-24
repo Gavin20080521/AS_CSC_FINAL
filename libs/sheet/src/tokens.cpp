@@ -57,6 +57,8 @@ constexpr std::pair<char32_t, char32_t> kSameMeaning[] = {
     {0x201D, U'"'},
     {0x2A7D, 0x2264},  // ⩽ and ⩾, slanted ≤ and ≥
     {0x2A7E, 0x2265},
+    {0x00BA, 0x00B0},  // º and ˚, which look like ° and are next to it on a Mac's keyboard
+    {0x02DA, 0x00B0},
 };
 
 // Raised characters, as in x² and 10⁻³.
@@ -78,8 +80,7 @@ char32_t plain_character(char32_t c) {
     return same == std::end(kSameMeaning) ? c : same->second;
 }
 
-// The characters of a line without its spaces, which only matter between letters or digits:
-// there, a 0 takes the place of any number of spaces.
+// The characters of a line, with a 0 in the place of any number of spaces.
 std::vector<Character> characters_of(std::string_view line) {
     std::vector<Character> characters;
     for (std::size_t i = 0; i < line.size();) {
@@ -139,9 +140,10 @@ constexpr char32_t kCubeRoot = 0x221B;    // ∛
 constexpr char32_t kLessEqual = 0x2264;     // ≤
 constexpr char32_t kGreaterEqual = 0x2265;  // ≥
 constexpr char32_t kIntegral = 0x222B;      // ∫
+constexpr char32_t kDegree = 0x00B0;        // °
 
 // What later steps of docs/07-mac-app.md will give a meaning.
-constexpr std::u32string_view kLater = U"!%°≠[]{}∞∑∏";
+constexpr std::u32string_view kLater = U"!%≠[]{}∞∑∏";
 
 class Tokenizer {
   public:
@@ -159,6 +161,9 @@ class Tokenizer {
             for (std::size_t k = first_token; k < tokens_.size(); ++k) {
                 tokens_[k].from = characters_[first].at;
                 tokens_[k].to = last.at + last.typed.size();
+            }
+            if (first_token < tokens_.size() && first > 0) {
+                tokens_[first_token].space = characters_[first - 1].code == 0;
             }
         }
         add(TokenKind::End);
@@ -210,6 +215,8 @@ class Tokenizer {
             add(TokenKind::Root, c == kSquareRoot ? "sqrt" : "cbrt");
         } else if (c == kIntegral) {
             add(TokenKind::Integral, "int");
+        } else if (c == kDegree) {
+            add(TokenKind::Degree);
         } else if (c == U'.') {  // a number can start with it
             return Problem{"A point needs a digit next to it", next_ == characters_.size()};
         } else if (kLater.contains(c)) {

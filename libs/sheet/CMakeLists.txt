@@ -1,6 +1,6 @@
 # calc_sheet: a sheet of lines, as the Mac app shows it (docs/07-mac-app.md, section 3). How a line
-# is read (tokens.cpp, reader.cpp), what it is worth (evaluator.cpp), how a textbook would set it
-# (formula.cpp), exact results such as 3√2 (exact.cpp), where its curve goes (curve.cpp),
+# is read (tokens.cpp, symbols.cpp, reader.cpp), what it is worth (evaluator.cpp), how a textbook
+# would set it (formula.cpp), exact results such as 3√2 (exact.cpp), where its curve goes (curve.cpp),
 # derivatives (derivative.cpp), the points that a graph marks (points.cpp), equations
 # (equation.cpp, with zeros_beside.cpp for solutions that are very small, very large or right next
 # to a pole, bounds.cpp for where there can be none, and identity.cpp for equations that are true
@@ -26,6 +26,7 @@ add_library(calc_sheet STATIC
     src/points.cpp
     src/reader.cpp
     src/sheet.cpp
+    src/symbols.cpp
     src/tokens.cpp
     src/zeros_beside.cpp
 )

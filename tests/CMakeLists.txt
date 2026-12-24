@@ -27,6 +27,7 @@ add_executable(calc_tests
     sheet_tests.cpp
     table_tests.cpp
     trig_tests.cpp
+    typing_tests.cpp
 )
 target_link_libraries(calc_tests PRIVATE
     calc_repl calc_session calc_sheet calc_graph calc_expr Catch2::Catch2WithMain)

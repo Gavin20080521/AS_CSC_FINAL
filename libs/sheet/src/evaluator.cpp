@@ -124,6 +124,17 @@ class Evaluator {
     }
 
     Result<double> call_builtin(const Expression& call, double parameter) {
+        // sin(810°) and sin(-810°) in radians: in degrees they have no rounding errors, as
+        // 810·π/180 has.
+        const Expression& first = *call.parts[0];
+        const bool negative = first.kind == Kind::Negate;
+        const Expression* const angle = degrees_of(negative ? *first.parts[0] : first);
+        if (angle != nullptr && takes_angle(call.builtin->id)) {
+            const Result<double> value = value_of(*angle, parameter);
+            if (!value) return value;
+            const expr::ArgumentValue argument[] = {{negative ? -*value : *value, {}}};
+            return expr::apply_builtin(call.builtin->id, argument, {}, expr::AngleMode::Degrees);
+        }
         expr::ArgumentValue arguments[2];  // no built-in function takes more
         for (std::size_t i = 0; i < call.parts.size(); ++i) {
             const Result<double> value = value_of(*call.parts[i], parameter);
@@ -132,6 +143,10 @@ class Evaluator {
         }
         return expr::apply_builtin(call.builtin->id, {arguments, call.parts.size()}, {},
                                    angle_mode_);
+    }
+
+    static bool takes_angle(expr::Builtin id) {
+        return id == expr::Builtin::Sin || id == expr::Builtin::Cos || id == expr::Builtin::Tan;
     }
 
     // f(2): the expression of f, with 2 for its x.

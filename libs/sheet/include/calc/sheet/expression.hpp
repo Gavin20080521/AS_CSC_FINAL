@@ -38,10 +38,18 @@ struct Expression {
                                                  // (evaluator.hpp) also Variable and Ans
     std::string name{};                          // Variable, Parameter, Call and Integral:
                                                  // "radius". Number: its digits as they were
-                                                 // typed, "2.50"
+                                                 // typed, "2.50". Divide: "°" if it is an
+                                                 // angle (degrees_in_radians())
     const expr::BuiltinInfo* builtin = nullptr;  // Constant and Builtin
     std::vector<ExpressionPtr> parts{};          // the operands, or the arguments
 };
+
+// 30° where angles are in radians (step 21): u·π/180, for the angle u. It is an ordinary product
+// and quotient for whatever calculates with it, but degrees_of() can tell it from one that was
+// typed.
+ExpressionPtr degrees_in_radians(const ExpressionPtr& u);
+// The u of such a u°, or null if the expression is something else.
+const Expression* degrees_of(const Expression& expression);
 
 // What an expression needs besides its own text. Each name is there once, in the order in which the
 // text has them.

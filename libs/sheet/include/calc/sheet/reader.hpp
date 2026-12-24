@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "calc/expr/builtins.hpp"
+#include "calc/expr/trig.hpp"
 #include "calc/sheet/expression.hpp"
 
 namespace calc::sheet {
@@ -45,6 +46,7 @@ enum class TokenKind {
     Greater,       // >
     GreaterEqual,  // >= ≥
     Integral,      // ∫ (step 20); the word int is one too
+    Degree,        // the ° of 30° (step 21)
     End
 };
 
@@ -58,6 +60,7 @@ struct Token {
     // integral there when they are dragged on the graph.
     std::size_t from = 0;
     std::size_t to = 0;
+    bool space = false;  // whether there is a space before it
 };
 
 struct Tokens {
@@ -66,14 +69,17 @@ struct Tokens {
 };
 Tokens tokenize(std::string_view line);
 
-// The names that the lines of a sheet define.
+// What the sheet around a line says about what is in it: the names that its lines define, and what
+// 30° is, 30 in degrees and π/6 in radians.
 struct Names {
     std::set<std::string, std::less<>> variables{};
     std::set<std::string, std::less<>> functions{};
+    expr::AngleMode angle_mode = expr::AngleMode::Radians;
 };
 
-// The constant or function that every sheet knows by this name, or nullptr: pi, π, sin. With
-// `any_case`, also for names of two letters or more in other upper and lower case, such as Sin.
+// The constant or function that every sheet knows by this name, or nullptr: pi, π, sin, and arcsin,
+// which is asin. With `any_case`, also for names of two letters or more in other upper and lower
+// case, such as Sin.
 const expr::BuiltinInfo* find_known_name(std::string_view name, bool any_case = false);
 
 // Reads an expression. `tokens` is all of it, and ends with End. `parameter` is the name that

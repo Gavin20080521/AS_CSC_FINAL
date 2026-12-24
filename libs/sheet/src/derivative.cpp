@@ -553,6 +553,7 @@ class Deriver {
 // ---- Text ----
 
 int precedence(const Expression& e) {
+    if (degrees_of(e) != nullptr) return 5;  // 30°
     switch (e.kind) {
         case Kind::Add:
         case Kind::Subtract:
@@ -611,6 +612,9 @@ ExpressionPtr with_parameter(const ExpressionPtr& expression, std::string_view p
 }
 
 std::string input_text(const Expression& e) {
+    if (const Expression* const angle = degrees_of(e)) {
+        return wrapped(*angle, precedence(*angle) < 5) + "°";
+    }
     switch (e.kind) {
         case Kind::Number:
             return e.name;

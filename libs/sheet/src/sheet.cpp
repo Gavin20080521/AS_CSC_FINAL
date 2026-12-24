@@ -99,6 +99,7 @@ class Calculation {
           integrands_(texts.size()),
           work_(texts.size()),
           ans_line_(texts.size(), 0) {
+        names_.angle_mode = angle_mode;
         for (const std::string& text : texts) lines_.push_back({.text = text});
         for (std::size_t i = kMaxLines; i < lines_.size(); ++i)
             wrong(i, "There are too many lines");
@@ -492,7 +493,9 @@ class Calculation {
         line.value = *value;
         if (line.kind == LineKind::Variable) {
             values_.variables[line.name] = *value;
-            line.adjustable = is_plain_number(expression);
+            line.adjustable =
+                is_plain_number(expression) &&
+                !std::ranges::contains(work_[i].tokens, TokenKind::Degree, &Token::kind);
         }
         if (line.adjustable) return;
         const Formula typed = formula_of(expression);

@@ -62,6 +62,22 @@ char sign_of(Kind kind) {
 
 }  // namespace
 
+ExpressionPtr degrees_in_radians(const ExpressionPtr& u) {
+    const expr::BuiltinInfo* const pi = expr::find_builtin("pi");
+    const auto half_turn = std::make_shared<const Expression>(
+        Expression{.kind = Kind::Constant, .value = pi->value, .builtin = pi});
+    const auto product = std::make_shared<const Expression>(
+        Expression{.kind = Kind::Multiply, .parts = {u, half_turn}});
+    const auto below = std::make_shared<const Expression>(Expression{.value = 180, .name = "180"});
+    return std::make_shared<const Expression>(
+        Expression{.kind = Kind::Divide, .name = "°", .parts = {product, below}});
+}
+
+const Expression* degrees_of(const Expression& expression) {
+    const bool degrees = expression.kind == Kind::Divide && !expression.name.empty();
+    return degrees ? expression.parts[0]->parts[0].get() : nullptr;
+}
+
 Uses uses_of(const Expression& expression) {
     Uses uses;
     add_uses(expression, uses);
@@ -69,6 +85,7 @@ Uses uses_of(const Expression& expression) {
 }
 
 std::string to_text(const Expression& expression) {
+    if (const Expression* const angle = degrees_of(expression)) return "(" + to_text(*angle) + "°)";
     if (const char sign = sign_of(expression.kind)) {
         return "(" + to_text(*expression.parts[0]) + " " + sign + " " +
                to_text(*expression.parts[1]) + ")";
