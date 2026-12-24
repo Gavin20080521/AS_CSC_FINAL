@@ -1948,6 +1948,8 @@ TEST_CASE("Integral: how it is written") {
         CHECK(read(example.text, names) == example.meaning);
     }
     CHECK(sheet::latex(*last_line({"∫(x^2, 0, 1)"}).formula) == "\\int_{0}^{1} x^{2} \\,dx");
+    CHECK(sheet::latex(*last_line({"∫(x^2 - x, 0, 1)"}).formula) ==
+          "\\int_{0}^{1} (x^{2} - x) \\,dx");
     CHECK(sheet::latex(*last_line({"A = ∫(4.9t^2, 0, 2)"}).formula) ==
           "A = \\int_{0}^{2} 4.9t^{2} \\,dt");
 }

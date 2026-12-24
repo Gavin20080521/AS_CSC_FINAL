@@ -105,8 +105,10 @@ class Typesetter {
             case Kind::Call:
                 return row({function_name(e.name), arguments(e)});
             case Kind::Integral:
-                return group(FormulaKind::Integral, {formula(*e.parts[1]), formula(*e.parts[2]),
-                                                     formula(*e.parts[0]), name_formula(e.name)});
+                return group(
+                    FormulaKind::Integral,
+                    {formula(*e.parts[1]), formula(*e.parts[2]),
+                     in_parentheses(*e.parts[0], is_sum(*e.parts[0])), name_formula(e.name)});
         }
         return {};  // not reached
     }
