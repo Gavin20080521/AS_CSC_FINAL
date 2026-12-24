@@ -154,7 +154,7 @@ class Expander {
         const Expression& e = *pointer;
         switch (e.kind) {
             case Kind::Number: {
-                std::optional<Rational> exact = exact_number(e.name);
+                std::optional<Rational> exact = exact_number(e.name, e.value);
                 if (!exact) exact = rational_of(e.value);
                 return trimmed({constant(e.value, exact)});
             }

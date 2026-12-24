@@ -48,7 +48,7 @@ const expr::BuiltinInfo* info(Builtin id) {
 std::optional<Rational> exact(const Expression& e) {
     switch (e.kind) {
         case Kind::Number:
-            return exact_number(e.name);
+            return exact_number(e.name, e.value);
         case Kind::Negate: {
             const auto inside = exact(*e.parts[0]);
             if (!inside) return std::nullopt;

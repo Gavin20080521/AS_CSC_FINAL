@@ -701,6 +701,9 @@ TEST_CASE("Derivative: formulas as a textbook writes them") {
         {{"s(t) = 4.9t^2"}, "9.8x"},
         {{"f(x) = 2.5x^2 + 0.5x"}, "5x + 0.5"},
         {{"f(x) = x^2/3.3"}, "\\frac{2x}{3.3}"},
+        // 1/8.3 has no end as a decimal, but times 8.3 it is 1.
+        {{"f(x) = ln(x/8.3)/2.9"}, "\\frac{1}{2.9x}"},
+        {{"f(x) = (x/88.6)^2"}, "\\frac{0.02257336343x}{88.6}"},
         {{"f(x) = e^x"}, "e^{x}"},
         {{"f(x) = 2^x"}, "2^{x}\\,\\operatorname{ln}(2)"},
         {{"f(x) = exp(-x^2)"}, "-2x\\,e^{-x^{2}}"},
@@ -808,6 +811,16 @@ TEST_CASE("Derivative: degrees") {
     const Sheet sheet = sheet_of({"f(x) = sin(x)", "f'(0)"}, expr::AngleMode::Degrees);
     REQUIRE(sheet.lines()[1].value.has_value());
     CHECK_THAT(*sheet.lines()[1].value, WithinRel(std::numbers::pi / 180, 1e-15));
+}
+
+// 1/3.3 is shown as 0.303030303, but it is calculated with all its digits.
+TEST_CASE("Derivative: decimals keep their digits") {
+    const Sheet sheet = sheet_of({"f(x) = (x/88.6)^2 - x", "f'(x) = 0", "f''(1)",
+                                  "g(x) = (x/3.3)^3 - 0.7x", "g''(5)", "g'(x) = 0"});
+    CHECK(describe(sheet.lines()[1]) == "equation x = 3924.98");
+    CHECK_THAT(*sheet.lines()[2].value, WithinRel(2 / (88.6 * 88.6), 1e-15));
+    CHECK_THAT(*sheet.lines()[4].value, WithinRel(30 / (3.3 * 3.3 * 3.3), 1e-15));
+    CHECK(describe(sheet.lines()[5]) == "equation x = -2.895738248; x = 2.895738248");
 }
 
 TEST_CASE("Derivative: f'', f'(2), and what cannot be done") {

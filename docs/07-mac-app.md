@@ -159,6 +159,8 @@
 | App：⌘D、切线和斜率、标出图上的点 | 做完了（2026-12-18），App 的检查从 54 项增加到 85 项（`SelfTest.swift` 的 `derivatives()` 和 `graph()`） | `SheetModel.swift`：⌘D 对哪条曲线（`derivativeSource`）、加哪一行（`derivativePlan`、`addDerivative`）；`CalcApp.swift`：Math 菜单；`SheetView.swift`：Derivative 按钮；`Graph.swift`：`PointCache` 找点、缓存、固定的标签；`GraphView.swift`：画点、卡片里的斜率和切线、沿曲线拖动、点一下固定 |
 | 跳变处断开 | 第 18 步的 `curve.cpp` 已经做了 | `libs/sheet/src/curve.cpp` |
 
+2026-12-24 修补：公式里除不尽的小数，原来只带着写出来的 10 位往下算。`f(x) = (x/88.6)^2 - x` 的导数里有 1/88.6 = 0.01128668171…，`f'(x) = 0` 因此得 3924.979998，应为 3924.98；`ln(x/8.3)/2.9` 的导数也写成了 0.99999999991/(2.9x)。现在这样的数按 5/443 这样的分数算（`rational.hpp` 的 `exact_number(digits, value)`）。测试是 “Derivative: decimals keep their digits”。
+
 用户试用第 19 步以后：用户说的问题先修；再读一遍系统日志，看有没有 “Cycle detected” 或 “Publishing changes from within view updates”。
 
 **第 20 步**（精确结果、解方程、积分）：2026-12-20 在 §3 写好规则，用户 2026-12-21 确认。数学放进 `calc_sheet`（C++，带 Catch2 测试），App 只管显示。分三部分做，每部分一个提交：

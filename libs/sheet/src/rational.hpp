@@ -3,10 +3,12 @@
 // Exact fractions of whole numbers, which derivatives (derivative.cpp) and polynomial equations
 // (equation.cpp) calculate with. Only for the code of calc_sheet.
 
+#include <cmath>
 #include <cstdint>
 #include <numeric>
 #include <optional>
 #include <string_view>
+#include <utility>
 
 namespace calc::sheet::rational {
 
@@ -125,6 +127,41 @@ inline std::optional<Rational> exact_number(std::string_view digits) {
         below = *shifted;
     }
     return fraction(above, below, point || scientific);
+}
+
+// The simplest fraction that is `value` with all the digits of a double, if its numbers are small
+// enough for the double to say which: 5/443 for 0.011286681715575621. It is a convergent of the
+// continued fraction of the value, as those of expr::find_fraction() are.
+inline std::optional<Rational> closest_fraction(double value) {
+    constexpr std::int64_t kLargestPart = 100'000'000;
+    const double target = std::fabs(value);
+    std::int64_t above = 1;
+    std::int64_t below = 0;
+    std::int64_t above_before = 0;
+    std::int64_t below_before = 1;
+    double rest = target;
+    while (rest < static_cast<double>(kLargestPart)) {
+        const auto whole = static_cast<std::int64_t>(rest);
+        above_before = std::exchange(above, whole * above + above_before);
+        below_before = std::exchange(below, whole * below + below_before);
+        if (above > kLargestPart || below > kLargestPart) return std::nullopt;
+        if (static_cast<double>(above) / static_cast<double>(below) == target) {
+            return Rational{value < 0 ? -above : above, below, true};
+        }
+        rest = 1 / (rest - std::floor(rest));  // infinite after a whole number: the end
+    }
+    return std::nullopt;
+}
+
+// The exact value of a number in an expression. Its digits say it, but those that a derivative has
+// written can be rounded, such as the 0.01128668172 of 1/88.6: that is 5/443.
+inline std::optional<Rational> exact_number(std::string_view digits, double value) {
+    const std::optional<Rational> written = exact_number(digits);
+    if (!written ||
+        static_cast<double>(written->above) / static_cast<double>(written->below) == value) {
+        return written;
+    }
+    return closest_fraction(value);
 }
 
 }  // namespace calc::sheet::rational
