@@ -47,6 +47,7 @@ enum class TokenKind {
     GreaterEqual,  // >= ≥
     Integral,      // ∫ (step 20); the word int is one too
     Degree,        // the ° of 30° (step 21)
+    Unknown,       // a sign without a meaning, such as !: only from all_tokens()
     End
 };
 
@@ -68,6 +69,9 @@ struct Tokens {
     std::optional<Problem> problem{};  // if there is one, the tokens are those before it
 };
 Tokens tokenize(std::string_view line);
+
+// All the tokens of a line, also those after a problem: for showing a line that is wrong.
+std::vector<Token> all_tokens(std::string_view line);
 
 // What the sheet around a line says about what is in it: the names that its lines define, and what
 // 30° is, 30 in degrees and π/6 in radians.

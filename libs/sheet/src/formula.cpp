@@ -7,6 +7,7 @@
 #include "calc/expr/display.hpp"
 #include "calc/expr/utf8.hpp"
 #include "calc/sheet/derivative.hpp"
+#include "names.hpp"
 
 namespace calc::sheet {
 namespace {
@@ -17,14 +18,6 @@ Formula text(FormulaKind kind, std::string_view characters) {
 Formula group(FormulaKind kind, std::vector<Formula> parts) {
     return {.kind = kind, .parts = std::move(parts)};
 }
-
-// Greek letters that are typed as words.
-constexpr std::pair<std::string_view, std::string_view> kGreek[] = {
-    {"alpha", "α"},   {"beta", "β"},  {"gamma", "γ"},  {"delta", "δ"},
-    {"epsilon", "ε"}, {"theta", "θ"}, {"lambda", "λ"}, {"mu", "μ"},
-    {"rho", "ρ"},     {"sigma", "σ"}, {"tau", "τ"},    {"phi", "φ"},
-    {"omega", "ω"},   {"Delta", "Δ"}, {"Sigma", "Σ"},  {"Omega", "Ω"},
-};
 
 // Digits such as "2.50" or "1.5e-20": the second one as 1.5 × 10^−20.
 Formula digits_formula(std::string_view digits) {
@@ -268,24 +261,13 @@ Formula parentheses(Formula inside) {
 Formula formula_of(const Expression& expression) { return Typesetter(false).formula(expression); }
 
 Formula name_formula(std::string_view name) {
-    // What comes after _, or else the digits at the end, is lowered.
-    std::size_t letters = name.find('_');
-    std::size_t low = letters == std::string_view::npos ? letters : letters + 1;
-    if (letters == std::string_view::npos) {
-        letters = name.find_last_not_of("0123456789") + 1;
-        low = letters;
-    }
-    std::string_view main = name.substr(0, letters);
-    for (const auto& [word, letter] : kGreek) {
-        if (main == word) main = letter;
-    }
-    Formula formula = text(FormulaKind::Name, main);
-    if (low >= name.size() || letters == 0) return formula;
-    const std::string_view lowered = name.substr(low);
-    const bool digits = lowered.find_first_not_of("0123456789") == std::string_view::npos;
+    const NameParts parts = parts_of_name(name);
+    Formula main = text(FormulaKind::Name, parts.greek.empty() ? parts.main : parts.greek);
+    if (parts.lowered.empty()) return main;
+    const bool digits = parts.lowered.find_first_not_of("0123456789") == std::string_view::npos;
     return group(
         FormulaKind::Subscript,
-        {std::move(formula), text(digits ? FormulaKind::Number : FormulaKind::Name, lowered)});
+        {std::move(main), text(digits ? FormulaKind::Number : FormulaKind::Name, parts.lowered)});
 }
 
 Formula number_formula(double value) { return digits_formula(expr::format_for_display(value)); }
@@ -301,9 +283,8 @@ std::string latex(const Formula& formula) {
         case FormulaKind::Number:
             return formula.text == "π" ? "\\pi " : formula.text == "−" ? "-" : formula.text;
         case FormulaKind::Name: {
-            for (const auto& [word, letter] : kGreek) {
-                if (formula.text == letter) return "\\" + std::string(word) + " ";
-            }
+            const std::string_view greek = greek_word(formula.text);
+            if (!greek.empty()) return "\\" + std::string(greek) + " ";
             return formula.text.size() == 1 ? formula.text : "\\mathrm{" + formula.text + "}";
         }
         case FormulaKind::Function:

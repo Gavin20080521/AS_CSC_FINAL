@@ -1,0 +1,46 @@
+#include "names.hpp"
+
+#include <algorithm>
+#include <cstddef>
+#include <utility>
+
+namespace calc::sheet {
+namespace {
+
+// Greek letters that are typed as words.
+constexpr std::pair<std::string_view, std::string_view> kGreek[] = {
+    {"alpha", "α"},   {"beta", "β"},  {"gamma", "γ"},  {"delta", "δ"},
+    {"epsilon", "ε"}, {"theta", "θ"}, {"lambda", "λ"}, {"mu", "μ"},
+    {"rho", "ρ"},     {"sigma", "σ"}, {"tau", "τ"},    {"phi", "φ"},
+    {"omega", "ω"},   {"Delta", "Δ"}, {"Sigma", "Σ"},  {"Omega", "Ω"},
+};
+
+}  // namespace
+
+NameParts parts_of_name(std::string_view name) {
+    NameParts parts{.main = name};
+    // What comes after _, or else the digits at the end, is lowered.
+    const std::size_t line = name.find('_');
+    if (line != std::string_view::npos && line > 0) {
+        parts.main = name.substr(0, line);
+        parts.lowered = name.substr(line + 1);
+    } else if (line == std::string_view::npos) {
+        const std::size_t letters = name.find_last_not_of("0123456789") + 1;
+        if (letters > 0) {
+            parts.main = name.substr(0, letters);
+            parts.lowered = name.substr(letters);
+        }
+    }
+    const auto* greek = std::ranges::find(kGreek, parts.main,
+                                          &std::pair<std::string_view, std::string_view>::first);
+    if (greek != std::end(kGreek)) parts.greek = greek->second;
+    return parts;
+}
+
+std::string_view greek_word(std::string_view letter) {
+    const auto* greek =
+        std::ranges::find(kGreek, letter, &std::pair<std::string_view, std::string_view>::second);
+    return greek == std::end(kGreek) ? std::string_view() : greek->first;
+}
+
+}  // namespace calc::sheet

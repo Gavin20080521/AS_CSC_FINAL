@@ -6,7 +6,9 @@
 # to a pole, bounds.cpp for where there can be none, and identity.cpp for equations that are true
 # for every x), integrals (integral.cpp), and the sheet itself, whose lines can use each other's
 # names (sheet.cpp). For equations and integrals, places.cpp says where to look closely, and
-# near.cpp calculates values there with all their digits.
+# near.cpp calculates values there with all their digits. A line that is typed is seen as in a
+# textbook too, with the cursor in it: how a text is seen (typed.cpp), its text again
+# (typed_text.cpp), and what each key does (editor.cpp).
 # c_interface/ is the same for Swift, which can call C but not this C++.
 # Depends on calc_expr for the arithmetic, so the app and the terminal program give the same results.
 add_library(calc_sheet STATIC
@@ -14,6 +16,7 @@ add_library(calc_sheet STATIC
     src/c_interface.cpp
     src/curve.cpp
     src/derivative.cpp
+    src/editor.cpp
     src/equation.cpp
     src/evaluator.cpp
     src/exact.cpp
@@ -21,6 +24,7 @@ add_library(calc_sheet STATIC
     src/formula.cpp
     src/identity.cpp
     src/integral.cpp
+    src/names.cpp
     src/near.cpp
     src/places.cpp
     src/points.cpp
@@ -28,6 +32,8 @@ add_library(calc_sheet STATIC
     src/sheet.cpp
     src/symbols.cpp
     src/tokens.cpp
+    src/typed.cpp
+    src/typed_text.cpp
     src/zeros_beside.cpp
 )
 target_include_directories(calc_sheet PUBLIC

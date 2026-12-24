@@ -147,15 +147,17 @@ constexpr std::u32string_view kLater = U"!%≠[]{}∞∑∏";
 
 class Tokenizer {
   public:
-    explicit Tokenizer(std::string_view line)
-        : characters_(characters_of(line)), size_(line.size()) {}
+    // `to_the_end` says whether to go on after a problem.
+    Tokenizer(std::string_view line, bool to_the_end)
+        : characters_(characters_of(line)), size_(line.size()), to_the_end_(to_the_end) {}
 
     Tokens tokens() {
         Tokens all;
-        while (next_ < characters_.size() && !all.problem) {
+        while (next_ < characters_.size() && (to_the_end_ || !all.problem)) {
             const std::size_t first_token = tokens_.size();
             const std::size_t first = next_;
-            all.problem = read_token();
+            std::optional<Problem> problem = read_token();
+            if (!all.problem) all.problem = std::move(problem);
             // The tokens of one character, such as the ^ ( 2 ) of ², are all where it is.
             const Character& last = characters_[next_ - 1];
             for (std::size_t k = first_token; k < tokens_.size(); ++k) {
@@ -217,12 +219,13 @@ class Tokenizer {
             add(TokenKind::Integral, "int");
         } else if (c == kDegree) {
             add(TokenKind::Degree);
-        } else if (c == U'.') {  // a number can start with it
-            return Problem{"A point needs a digit next to it", next_ == characters_.size()};
-        } else if (kLater.contains(c)) {
-            return Problem{std::format("{} cannot be used yet", typed)};
         } else {
-            return Problem{std::format("{} has no meaning here", typed)};
+            if (to_the_end_) add(TokenKind::Unknown, std::string(typed));
+            if (c == U'.') {  // a number can start with it
+                return Problem{"A point needs a digit next to it", next_ == characters_.size()};
+            }
+            return Problem{std::format(
+                "{} {}", typed, kLater.contains(c) ? "cannot be used yet" : "has no meaning here")};
         }
         return std::nullopt;
     }
@@ -241,7 +244,10 @@ class Tokenizer {
             take();
             take_digits();
         }
-        if (points > 1) return Problem{std::format("{} has too many points", text)};
+        if (points > 1) {
+            if (to_the_end_) add(TokenKind::Number, text);
+            return Problem{std::format("{} has too many points", text)};
+        }
         // An e is an exponent only if digits follow it: 2e5 and 2e-3 are numbers, but 2e^x is 2
         // times e^x, and 2e is 2 times e.
         const bool sign = peek(1) == U'+' || peek(1) == U'-';
@@ -256,16 +262,18 @@ class Tokenizer {
 
     std::optional<Problem> add_number(const std::string& digits) {
         const std::optional<double> value = expr::parse_exact(digits);
-        if (!value) return Problem{std::format("{} is too large", digits)};
         const std::string_view before_e = std::string_view(digits).substr(0, digits.find('e'));
-        if (*value == 0 && before_e.find_first_of("123456789") != std::string_view::npos) {
-            return Problem{std::format("{} is too small", digits)};
+        const bool too_small =
+            value == 0 && before_e.find_first_of("123456789") != std::string_view::npos;
+        if (to_the_end_ || (value && !too_small)) {
+            add(TokenKind::Number, digits, value.value_or(0));
         }
-        add(TokenKind::Number, digits, *value);
+        if (!value) return Problem{std::format("{} is too large", digits)};
+        if (too_small) return Problem{std::format("{} is too small", digits)};
         return std::nullopt;
     }
 
-    // Letters, then letters, digits and _: radius, v0, v_max.
+    // Letters, then letters, digits and _: radius, v0, v_max. v_0 is v0, which looks the same.
     void read_word() {
         std::string text;
         while ((is_letter(peek()) || is_digit(peek()) || peek() == U'_') && !raised()) {
@@ -273,6 +281,11 @@ class Tokenizer {
             // A letter stays as it was typed, except for the full-width ones such as ｘ.
             text +=
                 c.code < 0x80 ? std::string(1, static_cast<char>(c.code)) : std::string(c.typed);
+        }
+        const std::size_t line = text.find('_');
+        if (line != std::string::npos && line + 1 < text.size() &&
+            text.find_first_not_of("0123456789", line + 1) == std::string::npos) {
+            text.erase(line, 1);
         }
         add(TokenKind::Word, std::move(text));
     }
@@ -301,13 +314,18 @@ class Tokenizer {
     }
 
     std::vector<Character> characters_;
-    std::size_t size_;      // of the line, in bytes
+    std::size_t size_;  // of the line, in bytes
+    bool to_the_end_;
     std::size_t next_ = 0;  // index of the next character to read
     std::vector<Token> tokens_;
 };
 
 }  // namespace
 
-Tokens tokenize(std::string_view line) { return Tokenizer(line).tokens(); }
+Tokens tokenize(std::string_view line) { return Tokenizer(line, false).tokens(); }
+
+std::vector<Token> all_tokens(std::string_view line) {
+    return std::move(Tokenizer(line, true).tokens().tokens);
+}
 
 }  // namespace calc::sheet

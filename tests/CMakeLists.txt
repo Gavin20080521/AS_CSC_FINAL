@@ -14,6 +14,7 @@ FetchContent_MakeAvailable(Catch2)
 add_executable(calc_tests
     bounds_tests.cpp
     display_tests.cpp
+    editor_tests.cpp
     expr_tests.cpp
     fraction_tests.cpp
     functions_tests.cpp

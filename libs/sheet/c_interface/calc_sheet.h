@@ -47,6 +47,57 @@ typedef struct CalcFormula {
     size_t part_count;
 } CalcFormula;
 
+// ---- A line as it is typed ----
+
+typedef enum CalcTypedKind {
+    CalcTypedDigit,         // of a number: 2, the point of 2.5, the e of 2e5
+    CalcTypedLetter,        // a name of one letter: x, θ, π
+    CalcTypedWord,          // one letter of a longer name: radius
+    CalcTypedUpright,       // one letter of the name of a function, or of Ans
+    CalcTypedLowered,       // of a name: the 0 of v0
+    CalcTypedDifferential,  // the d of dx
+    CalcTypedOperator,      // + − · between two things
+    CalcTypedSign,          // the − of −2
+    CalcTypedRelation,      // = < ≤ > ≥
+    CalcTypedComma,
+    CalcTypedMark,         // the ′ of f′(x), and °
+    CalcTypedWrong,        // a sign without a meaning where it is, such as a ) without a (
+    CalcTypedFraction,     // 2 rows: above and below the line
+    CalcTypedPower,        // 1 row: the exponent. Its base is what comes before it
+    CalcTypedRoot,         // 1 row; or 2, and the second is the 3 of root(8, 3)
+    CalcTypedParentheses,  // a row for each part between commas
+    CalcTypedBars,         // 1 row, between | and |
+    CalcTypedIntegral      // 3 rows: the lower end, the upper end, what is integrated
+} CalcTypedKind;
+
+struct CalcTypedItem;
+
+// Signs from left to right. An empty row that is not the whole line is shown as an empty box.
+typedef struct CalcTypedRow {
+    const struct CalcTypedItem* items;
+    size_t count;
+    size_t end;         // the place behind the last item; see CalcTypedItem.place
+    bool after_result;  // the line goes on from the result above, as *2 does: a gray Ans is first
+} CalcTypedRow;
+
+typedef struct CalcTypedItem {
+    CalcTypedKind kind;
+    // What is seen: "x", "−", "π". Root: "3" for a cube root. Integral: the x of its dx, or "" if
+    // the dx is typed.
+    const char* text;
+    bool space;   // the user has typed a space before it
+    bool joined;  // it goes on with the name or the number of the item before it
+    bool open;    // Parentheses and Bars: the ) is not typed yet, so it is gray
+    bool added;   // a · that nobody typed, which keeps two numbers apart
+    const CalcTypedRow* rows;
+    size_t row_count;
+    // The number of the place before it. The places where the cursor can be are counted from left
+    // to right, and those inside of an item come right after the one before it.
+    size_t place;
+} CalcTypedItem;
+
+// ---- The results ----
+
 typedef enum CalcLineKind {
     CalcLineEmpty,
     CalcLineUnfinished,  // there is no result yet, but nothing is wrong either
@@ -105,6 +156,7 @@ typedef struct CalcLine {
     const char* message;         // why there is no result, or ""
     const char* const* missing;  // names that only need a line such as a = 1
     size_t missing_count;
+    CalcTypedRow typed;          // the line as it is typed and seen, also if it cannot be read
     const CalcFormula* formula;  // the line; NULL if it cannot be read
     const CalcFormula* result;   // the value for the user; NULL if there is none to show
     const char* result_text;     // the same as plain text, or ""
@@ -182,6 +234,72 @@ double calc_sheet_integrand_value(const CalcSheet* sheet, size_t line, double x)
 const CalcPoint* calc_sheet_integrand_curve(CalcSheet* sheet, size_t line, double from, double to,
                                             size_t count, double smallest_jump,
                                             size_t* point_count);
+
+// ---- The line with the cursor ----
+
+// It is changed key by key, by the rules of docs/07-mac-app.md, section 3, step 21. Unlike a
+// CalcSheet it changes: what calc_editor_state() returns is valid until the next call with the same
+// editor.
+typedef struct CalcEditor CalcEditor;
+
+// The cursor is at the end of the text.
+CalcEditor* calc_editor_create(const char* text);
+void calc_editor_destroy(CalcEditor* editor);
+
+// Tells the editor what the sheet defines, for the line that it edits: after each change, and at
+// the start.
+void calc_editor_set_names(CalcEditor* editor, const CalcSheet* sheet, size_t line);
+
+typedef struct CalcEditorState {
+    const char* text;
+    CalcTypedRow row;
+    size_t caret;  // the place of the cursor
+    // The places before and behind what is selected, in one row. The same if nothing is.
+    size_t selection_from;
+    size_t selection_to;
+    const char* selected_text;
+    bool after_space;  // a space was just typed: the next letter starts a new name
+} CalcEditorState;
+CalcEditorState calc_editor_state(CalcEditor* editor);
+
+// Types what one key gives, such as "x", "(" or " ". False if the line is full (1000 bytes).
+bool calc_editor_type(CalcEditor* editor, const char* key);
+bool calc_editor_paste(CalcEditor* editor, const char* text);
+
+typedef enum CalcEditorCommand {
+    CalcEditorErase,      // ⌫
+    CalcEditorEraseNext,  // ⌦
+    CalcEditorLeft,       // ←
+    CalcEditorRight,
+    CalcEditorLeftItem,  // ⌥←, over a whole name, number or fraction
+    CalcEditorRightItem,
+    CalcEditorStart,  // ⌘←
+    CalcEditorEnd,
+    CalcEditorSelectLeft,  // the same with ⇧
+    CalcEditorSelectRight,
+    CalcEditorSelectLeftItem,
+    CalcEditorSelectRightItem,
+    CalcEditorSelectToStart,
+    CalcEditorSelectToEnd,
+    CalcEditorSelectAll,
+    CalcEditorNextBox,  // Tab
+    CalcEditorPreviousBox,
+    CalcEditorFinish  // the cursor leaves the line: what is still open is closed
+} CalcEditorCommand;
+
+// False if there is nothing to do: at the start or the end of the line, or without an empty box.
+bool calc_editor_do(CalcEditor* editor, CalcEditorCommand command);
+
+// With the mouse: `place` is a number as in CalcTypedItem.
+void calc_editor_put_caret(CalcEditor* editor, size_t place);
+void calc_editor_select(CalcEditor* editor, size_t from, size_t to);
+void calc_editor_select_item(CalcEditor* editor, size_t place);  // the name behind the place
+
+// For ↑ and ↓: the first place of the row above or below the cursor, such as the denominator below
+// a numerator. False if there is none.
+bool calc_editor_row_beside(const CalcEditor* editor, bool above, size_t* place);
+
+// ---- Numbers ----
 
 // The text for a coordinate of a point that the graph marks, if it should be exact, such as "√3",
 // "1/3" or "−π/2" (docs/07-mac-app.md, section 3, step 20). False if the graph should write it as a

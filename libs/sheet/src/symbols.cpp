@@ -9,6 +9,7 @@
 #include "calc/expr/limits.hpp"
 #include "calc/expr/number.hpp"
 #include "calc/expr/utf8.hpp"
+#include "names.hpp"
 
 namespace calc::sheet {
 namespace {
@@ -133,9 +134,10 @@ class NameFinder {
     }
 
     // Cuts a word into as few names as possible: xsinx into x, sin and x. One letter that is no
-    // name yet can be left over: mx is m and x, also when nothing defines m. Digits right after a
-    // function are a number: sin2x is sin, 2 and x. Returns how long each symbol is, or nothing if
-    // the word is not made of names.
+    // name yet can be left over: mx is m and x, also when nothing defines m. Greek letters and
+    // letters with digits are names too: rtheta is r and θ, and v0t is v0 and t. Digits right after
+    // a function or pi are a number: sin2x is sin, 2 and x. Returns how long each symbol is, or
+    // nothing if the word is not made of names.
     std::vector<std::size_t> cut(std::string_view word, bool called) const {
         constexpr std::size_t kLongest = 64;      // bytes of one name
         constexpr std::size_t kLeftOver = 10000;  // the cost of a letter that is no name
@@ -152,13 +154,14 @@ class NameFinder {
         for (std::size_t i = size; i-- > 0;) {
             const std::size_t single = letter_with_digits(word, i);
             for (std::size_t length = std::min(size - i, kLongest); length > 0; --length) {
-                const std::size_t number = digits_after_function(word, i, length, called);
+                const std::size_t number = digits_after_name(word, i, length, called);
                 const std::size_t rest = cost[i + length + number];
                 if (rest == kNever) continue;
                 const Meaning found = meaning(i, length);
                 const bool is_last = i + length == size;
-                const bool is_name =
-                    found != Meaning::Unknown && (found != Meaning::Function || is_last);
+                const bool is_name = found == Meaning::Unknown
+                                         ? looks_like_name(word.substr(i, length), single)
+                                         : found != Meaning::Function || is_last;
                 if (!is_name && length != single) continue;
                 const std::size_t total = rest + (is_name ? 1 : kLeftOver);
                 if (total >= cost[i]) continue;
@@ -170,12 +173,13 @@ class NameFinder {
         if (cost[0] == kNever || cost[0] >= 2 * kLeftOver) return {};
 
         std::vector<std::size_t> lengths;
-        bool next_to_value = false;  // whether x, a variable, pi or a number is in the word
+        bool next_to_value = false;  // whether x, a variable, pi, θ, v0 or a number is in the word
         Meaning last = Meaning::Unknown;
         for (std::size_t i = 0; i < size; i += first[i] + digits[i]) {
             last = meaning(i, first[i]);
+            const std::string_view part = word.substr(i, first[i]);
             next_to_value |= last == Meaning::Variable || last == Meaning::Parameter ||
-                             word.substr(i, first[i]) == "pi";
+                             part == "pi" || looks_like_name(part, letter_with_digits(word, i));
             lengths.push_back(first[i]);
             if (digits[i] > 0) {
                 next_to_value = true;
@@ -195,6 +199,13 @@ class NameFinder {
         return lengths;
     }
 
+    // Whether a part of a word is θ, typed as theta, or a letter with digits, such as v0. `single`
+    // is how long the letter that it starts with is, with its digits.
+    static bool looks_like_name(std::string_view part, std::size_t single) {
+        return (part.size() == single && is_digit(part.back())) ||
+               !parts_of_name(part).greek.empty();
+    }
+
     // How long the letter at word[i] is, with the digits after it: 2 for v0. 0 if there is none.
     static std::size_t letter_with_digits(std::string_view word, std::size_t i) {
         if (is_digit(word[i]) || word[i] == '_' || expr::is_continuation_byte(word[i])) return 0;
@@ -206,16 +217,17 @@ class NameFinder {
 
     // How many digits are after the function in word[i, i + length): 1 for the sin of sin2x. Not
     // after log, because log2 can also be the logarithm with base 2; and not in sin2(x), which can
-    // also be sin²(x), but √2(x+1) is clear.
-    static std::size_t digits_after_function(std::string_view word, std::size_t i,
-                                             std::size_t length, bool called) {
+    // also be sin²(x), but √2(x+1) is clear. Also after pi, but not after e: e1 can be a name.
+    static std::size_t digits_after_name(std::string_view word, std::size_t i, std::size_t length,
+                                         bool called) {
         std::size_t end = i + length;
         while (end < word.size() && is_digit(word[end])) ++end;
         const std::size_t count = end - i - length;
         if (count == 0) return 0;
-        const expr::BuiltinInfo* function = find_known_name(word.substr(i, length));
-        if (function == nullptr || function->arguments != 1 || function->id == Builtin::Log ||
-            (called && end == word.size() && !is_drawn_as_sign(*function))) {
+        const expr::BuiltinInfo* known = find_known_name(word.substr(i, length));
+        if (known != nullptr && known->id == Builtin::Pi) return count;
+        if (known == nullptr || known->arguments != 1 || known->id == Builtin::Log ||
+            (called && end == word.size() && !is_drawn_as_sign(*known))) {
             return 0;
         }
         return count;
@@ -480,15 +492,16 @@ class EndFinder {
                 return {false};
         }
         const bool takes_one = name.builtin->arguments == 1;
-        if (takes_one && kind() == TokenKind::Caret) {  // sin^2 x
+        const bool raised = takes_one && kind() == TokenKind::Caret;
+        if (raised) {  // sin^2 x
             const std::size_t caret = next_++;
-            if (kind() == TokenKind::Minus) ++next_;
+            while (kind() == TokenKind::Plus || kind() == TokenKind::Minus) ++next_;
             read_operand();
             (*symbols_)[caret].end = next_;
         }
         if (kind() == TokenKind::Open) return {read_inside()};
         if (!takes_one) return {false};
-        const bool number = read_argument(is_root(name));
+        const bool number = read_argument(is_root(name) && !raised);  // sqrt^3 x looks like sin^3 x
         (*symbols_)[word].end = next_;
         return {number};
     }

@@ -14,6 +14,7 @@
 #include "calc/sheet/exact.hpp"
 #include "calc/sheet/formula.hpp"
 #include "calc/sheet/points.hpp"
+#include "calc/sheet/reader.hpp"
 
 namespace calc::sheet {
 
@@ -60,7 +61,10 @@ struct LineIntegral {
 struct Line {
     std::string text{};  // as it was typed
     LineKind kind = LineKind::Empty;
-    std::string name{};     // what the line defines: "a" in a = 3, "f" in f(x) = x^2
+    std::string name{};  // what the line defines: "a" in a = 3, "f" in f(x) = x^2
+    // The name that stands for any number in the line: x, the t of f(t) = t^2, or what an equation
+    // is solved for.
+    std::string parameter = "x";
     std::string message{};  // Unfinished and Wrong: what to tell the user. Can be empty
     // The names without a value in the line, if all that is missing is a line such as a = 1 for
     // each of them.
@@ -99,6 +103,9 @@ class Sheet {
     Sheet(const std::vector<std::string>& texts, expr::AngleMode angle_mode);
 
     const std::vector<Line>& lines() const { return lines_; }
+    // What the lines define. read_typed() and the editor need it to show a line as it is
+    // calculated: whether ab is one name, or a times b.
+    const Names& names() const { return names_; }
 
     // The curve of line `i` at one x. NaN if it has no value there, or if the line has no curve.
     double value_at(std::size_t i, double x) const;
@@ -129,6 +136,7 @@ class Sheet {
     const Prepared& drawn(std::size_t i) const;
 
     expr::AngleMode angle_mode_;
+    Names names_;
     std::vector<Line> lines_;
     std::vector<Prepared> curves_;      // for each line, what its curve shows
     std::vector<Prepared> integrands_;  // for each line, what its integral integrates

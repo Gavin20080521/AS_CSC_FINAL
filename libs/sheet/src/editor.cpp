@@ -1,0 +1,1144 @@
+#include "calc/sheet/editor.hpp"
+
+#include <algorithm>
+#include <iterator>
+#include <span>
+#include <utility>
+
+#include "calc/expr/limits.hpp"
+#include "typed_rows.hpp"
+
+namespace calc::sheet {
+namespace {
+
+using Way = std::vector<std::size_t>;
+using Items = std::vector<TypedItem>;
+
+// ---- Rows ----
+
+Way first_levels(const Way& way, std::size_t levels) {
+    return {way.begin(), way.begin() + static_cast<std::ptrdiff_t>(2 * levels)};
+}
+
+Way inside(Way way, std::size_t item, std::size_t row) {
+    way.push_back(item);
+    way.push_back(row);
+    return way;
+}
+
+const TypedRow& row_at(const TypedRow& line, const Way& way) {
+    const TypedRow* row = &line;
+    for (std::size_t i = 0; i < way.size(); i += 2) row = &row->items[way[i]].rows[way[i + 1]];
+    return *row;
+}
+TypedRow& row_at(TypedRow& line, const Way& way) {
+    return const_cast<TypedRow&>(row_at(std::as_const(line), way));
+}
+
+// Takes the items from `first` on out of a row.
+Items take_from(TypedRow& row, std::size_t first) {
+    const auto begin = row.items.begin() + static_cast<std::ptrdiff_t>(first);
+    Items taken(std::make_move_iterator(begin), std::make_move_iterator(row.items.end()));
+    row.items.erase(begin, row.items.end());
+    return taken;
+}
+
+void insert(TypedRow& row, std::size_t at, Items items) {
+    row.items.insert(row.items.begin() + static_cast<std::ptrdiff_t>(at),
+                     std::make_move_iterator(items.begin()), std::make_move_iterator(items.end()));
+}
+
+void insert(TypedRow& row, std::size_t at, TypedItem item) {
+    row.items.insert(row.items.begin() + static_cast<std::ptrdiff_t>(at), std::move(item));
+}
+
+void drop(TypedRow& row, std::size_t first, std::size_t last) {
+    row.items.erase(row.items.begin() + static_cast<std::ptrdiff_t>(first),
+                    row.items.begin() + static_cast<std::ptrdiff_t>(last));
+}
+
+TypedItem group_of(Items items) {
+    TypedItem group{.kind = TypedKind::Parentheses, .typed = "("};
+    group.rows.push_back({.items = std::move(items)});
+    return group;
+}
+
+// The items of a row that comes out of a fraction, an exponent or a root: in parentheses if it is
+// a sum, so that x+1 times 2 is not x+1·2.
+Items loose(TypedRow row) {
+    if (row.items.empty() || is_one_term(row) || row.items.size() == 1) return std::move(row.items);
+    Items items;
+    items.push_back(group_of(std::move(row.items)));
+    return items;
+}
+
+bool is_empty_integral(const TypedItem& item) {
+    return item.kind == TypedKind::Integral &&
+           std::ranges::all_of(item.rows, [](const TypedRow& row) { return row.items.empty(); });
+}
+
+bool has_index(const TypedItem& item) {
+    return item.kind == TypedKind::Root && item.rows.size() == 2;
+}
+
+// Whether what is typed at the end of this row of an item can leave it: from a denominator, an
+// exponent or a root, but not from a numerator, from parentheses, or from an end of an integral.
+bool can_leave(const TypedItem& item, std::size_t row) {
+    switch (item.kind) {
+        case TypedKind::Fraction:
+            return row == 1;
+        case TypedKind::Power:
+            return true;
+        case TypedKind::Root:
+            return !has_index(item);
+        default:
+            return false;
+    }
+}
+
+template <typename Visit>
+void visit_places(const TypedRow& row, Place& place, const Visit& visit) {
+    const std::size_t depth = place.way.size();
+    for (std::size_t i = 0; i <= row.items.size(); ++i) {
+        place.at = i;
+        visit(std::as_const(place), row);
+        if (i == row.items.size()) break;
+        for (std::size_t k = 0; k < row.items[i].rows.size(); ++k) {
+            const std::size_t r = row_in_order(row.items[i], k);
+            place.way = inside(std::move(place.way), i, r);
+            visit_places(row.items[i].rows[r], place, visit);
+            place.way.resize(depth);
+        }
+    }
+}
+
+// ---- Finding the cursor again after the text was read ----
+
+// What a place is in: a denominator, an exponent in it, and so on.
+using Surroundings = std::vector<std::pair<TypedKind, std::size_t>>;
+
+Surroundings surroundings(const TypedRow& line, const Way& way) {
+    Surroundings all;
+    const TypedRow* row = &line;
+    for (std::size_t i = 0; i < way.size(); i += 2) {
+        const TypedItem& item = row->items[way[i]];
+        all.emplace_back(item.kind, way[i + 1]);
+        row = &item.rows[way[i + 1]];
+    }
+    return all;
+}
+
+// Where the Caret of a line is.
+std::optional<Place> find_caret(const TypedRow& row) {
+    for (std::size_t i = 0; i < row.items.size(); ++i) {
+        if (is_caret(row.items[i])) return Place{.at = i};
+        for (std::size_t r = 0; r < row.items[i].rows.size(); ++r) {
+            if (std::optional<Place> place = find_caret(row.items[i].rows[r])) {
+                place->way.insert(place->way.begin(), {i, r});
+                return place;
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+// The place at this offset in the text. Several can be there, as at the end of 1/2: then the one
+// that is in what `wanted` says.
+Place place_at(const TypedRow& line, std::size_t offset, const Surroundings& wanted) {
+    Place best;
+    std::ptrdiff_t best_score = -1;
+    std::size_t best_offset = 0;
+    Place place;
+    visit_places(line, place, [&](const Place& here, const TypedRow& row) {
+        const std::size_t at = here.at == 0 ? row.from : row.items[here.at - 1].to;
+        if (at > offset || (best_score >= 0 && at < best_offset)) return;
+        const Surroundings around = surroundings(line, here.way);
+        const auto [end, _] = std::ranges::mismatch(around, wanted);
+        const std::ptrdiff_t same = end - around.begin();
+        const std::ptrdiff_t score = 1000 + 2 * same - std::ssize(around);
+        if (best_score < 0 || at > best_offset || score > best_score) {
+            best = here;
+            best_score = score;
+            best_offset = at;
+        }
+    });
+    return best;
+}
+
+// ---- Keys ----
+
+bool is_relation(TokenKind kind) {
+    switch (kind) {
+        case TokenKind::Equals:
+        case TokenKind::Less:
+        case TokenKind::LessEqual:
+        case TokenKind::Greater:
+        case TokenKind::GreaterEqual:
+            return true;
+        default:
+            return false;
+    }
+}
+
+// The sign of a key; End for a space, and Unknown for several signs, such as a pasted text or ².
+TokenKind sign_of(std::string_view key) {
+    const std::vector<Token> tokens = all_tokens(key);
+    return tokens.size() == 1   ? TokenKind::End
+           : tokens.size() == 2 ? tokens.front().kind
+                                : TokenKind::Unknown;
+}
+
+// Letters that come next to each other when what was between them is deleted make a new name, as
+// in any text. But not with the name of a function: a·tan(x) without the · is not atan(x).
+void keep_function_apart(TypedRow& row, std::size_t at) {
+    if (at == 0 || at >= row.items.size()) return;
+    const TypedItem& left = row.items[at - 1];
+    TypedItem& right = row.items[at];
+    if (right.joined || !is_in_name(left) || !is_in_name(right)) return;
+    if (left.kind == TypedKind::Upright || right.kind == TypedKind::Upright) right.space = true;
+}
+
+}  // namespace
+
+std::size_t row_in_order(const TypedItem& item, std::size_t k) {
+    return has_index(item) ? 1 - k : k;
+}
+
+// ---- The line ----
+
+Editor::Editor(std::string_view text, Names names, std::string parameter)
+    : names_(std::move(names)), parameter_(std::move(parameter)), text_(text) {
+    row_ = read_typed(text_, names_, parameter_);
+    TypedRow line = row_;
+    tidy(line);
+    // A space that has to be there, as in 1/2 x, was not typed by anybody.
+    const TypedText written = write_typed(line);
+    TypedRow again = read_typed(written.text, names_, parameter_, true, written.added);
+    if (look_same(row_, again)) {
+        row_ = std::move(again);
+        added_ = written.added;
+    }
+    caret_.at = row_.items.size();
+}
+
+void Editor::set_names(Names names, std::string parameter) {
+    names_ = std::move(names);
+    parameter_ = std::move(parameter);
+    const TypedRow before = std::exchange(row_, {});
+    row_ = read_typed(text_, names_, parameter_, true, added_);
+    const auto moved = [&](const Place& place) {
+        const TypedRow& row = row_at(before, place.way);
+        const std::size_t offset = place.at == 0 ? row.from : row.items[place.at - 1].to;
+        return place_at(row_, offset, surroundings(before, place.way));
+    };
+    caret_ = moved(caret_);
+    if (anchor_) anchor_ = moved(*anchor_);
+    find_home();
+}
+
+const TypedRow& Editor::caret_row() const { return row_at(row_, caret_.way); }
+
+const TypedItem& Editor::item_around(std::size_t level) const {
+    return row_at(row_, first_levels(caret_.way, level - 1)).items[caret_.way[2 * (level - 1)]];
+}
+
+std::size_t Editor::after_caret(std::size_t level) const {
+    return level == levels() ? caret_.at : caret_.way[2 * level] + 1;
+}
+
+// Shows a line that was put together from parts, with the cursor at `caret`.
+void Editor::show(TypedRow line, const Place& caret) {
+    anchor_.reset();
+    insert(row_at(line, caret.way), caret.at, TypedItem{.kind = TypedKind::Caret});
+    tidy(line);
+
+    // Letters that have come next to each other can be a name now: p and i are π.
+    const TypedText together = write_letters_together(line);
+    const Surroundings around = surroundings(line, find_caret(line)->way);
+    TypedRow read = read_typed(together.text, names_, parameter_, true, together.added);
+    const Place place = place_at(read, together.caret, around);
+    insert(row_at(read, place.way), place.at, TypedItem{.kind = TypedKind::Caret});
+    tidy(read);
+
+    const TypedText written = write_typed(read);
+    if (written.text.size() > expr::kMaxInputLength &&
+        written.text.size() > write_typed(row_).text.size()) {
+        full_ = true;  // it could not be calculated, so it does not get longer
+        return;
+    }
+    const Surroundings inner = surroundings(read, find_caret(read)->way);
+    row_ = read_typed(written.text, names_, parameter_, true, written.added);
+    caret_ = place_at(row_, written.caret, inner);
+    text_ = written.text;
+    added_ = written.added;
+    by_hand_ = std::min(by_hand_, levels());
+    find_home();
+}
+
+void Editor::find_home() {
+    by_hand_ = std::min(by_hand_, levels());
+    home_ = by_hand_;
+    for (std::size_t level = levels(); level > home_; --level) {
+        const Way way = first_levels(caret_.way, level);
+        if (!can_leave(item_around(level), way.back())) home_ = level;
+        if (after_caret(level) < row_at(row_, way).items.size()) home_ = level;
+    }
+}
+
+void Editor::put_by_hand(Place place) {
+    caret_ = std::move(place);
+    by_hand_ = levels();
+    find_home();
+}
+
+void Editor::leave(std::size_t level) {
+    caret_.at = caret_.way[2 * (level - 1)] + 1;
+    caret_.way = first_levels(caret_.way, level - 1);
+}
+
+// ---- Typing ----
+
+bool Editor::type(std::string_view key) {
+    full_ = false;
+    type_key(key);
+    return !full_;
+}
+
+void Editor::type_key(std::string_view key) {
+    const TokenKind sign = sign_of(key);
+    const bool closed = std::exchange(closed_, false);
+    const bool fresh = std::exchange(fresh_, false);
+    if (anchor_ && type_over_selection(key, sign)) return;
+    switch (sign) {
+        case TokenKind::End:
+            return type_space();
+        case TokenKind::Open:
+            if (levels() > 0 && is_empty_integral(item_around(levels()))) {  // int(x^2, 0, 1)
+                return put_by_hand({.way = inside(first_levels(caret_.way, levels() - 1),
+                                                  caret_.way[caret_.way.size() - 2], 2)});
+            }
+            break;
+        case TokenKind::Close:
+            return type_closing();
+        case TokenKind::Comma:
+            if (type_comma()) return;
+            break;
+        case TokenKind::Bar:
+            if (closes_bars()) return type_closing();
+            break;
+        case TokenKind::Caret:
+        case TokenKind::Degree:
+        case TokenKind::Prime:
+            if (closed || home_ == levels()) return type_behind(key, sign, closed);
+            break;
+        default:
+            if (fresh && make_name_of_integral(key, sign)) return;
+            if (is_relation(sign)) leave_for_relation();
+            break;
+    }
+    type_sign(key, fresh);
+}
+
+// Types a sign as if the row at home_ was typed from its start up to the cursor.
+void Editor::type_sign(std::string_view key, bool fresh) {
+    const std::string typed = (std::exchange(space_, false) ? " " : "") + std::string(key);
+    for (std::size_t home = home_;; ++home) {
+        const Way way = first_levels(caret_.way, home);
+        TypedRow line = row_;
+        TypedRow& row = row_at(line, way);
+        Items right = take_from(row, after_caret(home));
+
+        TypedRow left = row;
+        const Place inner{.way = Way(caret_.way.begin() + static_cast<std::ptrdiff_t>(way.size()),
+                                     caret_.way.end()),
+                          .at = caret_.at};
+        insert(row_at(left, inner.way), inner.at, TypedItem{.kind = TypedKind::Caret});
+        TypedText before = write_before_caret(left);
+        before.added.closing.clear();
+        const auto read = [&](const std::string& text) {
+            return read_typed(text, names_, parameter_, home == 0, before.added);
+        };
+        // After 1/(x+1 the text 1/x+1 does not say that the 1 is below the line. Then the sign
+        // goes where the cursor is.
+        if (home < levels() && !look_same(read(before.text), row)) continue;
+
+        TypedRow now = read(before.text + typed);
+        row.items = std::move(now.items);
+        row.after_result = now.after_result;
+        Place caret = end_of_typing(row, way, key);
+        // A ( takes what is behind it, up to the end of the row.
+        TypedRow& last = row_at(line, caret.way);
+        const bool opened =
+            caret.way.size() == way.size() + 2 && last.items.empty() && is_group(row.items.back());
+        insert(opened ? last : row, opened ? 0 : row.items.size(), std::move(right));
+        show(std::move(line), caret);
+
+        const TypedItem* around = levels() > 0 ? &item_around(levels()) : nullptr;
+        fresh_ = around != nullptr && around->kind == TypedKind::Integral &&
+                 (fresh || is_empty_integral(*around)) && caret_.way.back() == 0;
+        return;
+    }
+}
+
+// Where the cursor is after a key: at the end of the row, or in what the key has started there.
+Place Editor::end_of_typing(const TypedRow& row, Way way, std::string_view key) {
+    const TypedRow* end = &row;
+    while (!end->items.empty()) {
+        const TypedItem& item = end->items.back();
+        std::size_t next = item.rows.size() - 1;
+        if (is_empty_integral(item) && item.typed.ends_with(key)) {
+            next = 0;
+        } else if (!item.open || item.rows.empty()) {
+            break;
+        } else if (item.kind == TypedKind::Fraction && item.rows[0].items.empty() && key == "/" &&
+                   !item.rows[0].after_result) {
+            next = 0;  // the numerator has to be typed first
+        } else if (has_index(item)) {
+            next = 0;
+        }
+        way = inside(std::move(way), end->items.size() - 1, next);
+        end = &item.rows[next];
+    }
+    return {.way = std::move(way), .at = end->items.size()};
+}
+
+void Editor::type_space() {
+    const TypedRow& row = caret_row();
+    if (caret_.at < row.items.size()) {  // between two letters: they are two names now
+        if (caret_.at == 0 || !is_in_name(row.items[caret_.at - 1]) ||
+            !is_in_name(row.items[caret_.at])) {
+            return;
+        }
+        TypedRow line = row_;
+        TypedItem& next = row_at(line, caret_.way).items[caret_.at];
+        next.space = true;
+        next.joined = false;
+        return show(std::move(line), caret_);
+    }
+    if (row.items.empty()) return;
+    if (levels() > home_) {
+        while (levels() > home_) leave(levels());
+        return;
+    }
+    if (levels() > 0) {
+        const TypedItem& around = item_around(levels());
+        const std::size_t part = caret_.way.back();
+        if (can_leave(around, part)) {
+            leave(levels());
+            by_hand_ = levels();
+            return find_home();
+        }
+        if (around.kind == TypedKind::Fraction ||
+            (around.kind == TypedKind::Integral && part < 2)) {
+            Place next{.way = caret_.way};
+            ++next.way.back();
+            next.at = row_at(row_, next.way).items.size();
+            return put_by_hand(std::move(next));
+        }
+    }
+    space_ = caret_.at > 0 && (is_in_name(row.items.back()) || is_digit(row.items.back()));
+}
+
+// A ^, a ° or a ′ behind something that is finished. `closed` says that a ) has just been typed
+// that is not shown, as in 1/(2x): then it belongs to what is in the parentheses, as in any text.
+void Editor::type_behind(std::string_view key, TokenKind sign, bool closed) {
+    space_ = false;
+    TypedRow line = row_;
+    Place caret = caret_;
+    if (closed) {
+        const TypedItem& item = row_at(line, caret.way).items[caret.at - 1];
+        caret = {.way = inside(std::move(caret.way), caret.at - 1, item.rows.size() - 1)};
+        TypedRow& part = row_at(line, caret.way);
+        TypedItem group = group_of(std::exchange(part.items, {}));
+        part.items.push_back(std::move(group));
+        caret.at = 1;
+    }
+    TypedRow& row = row_at(line, caret.way);
+    if (sign != TokenKind::Caret) {
+        const bool prime = sign == TokenKind::Prime;
+        insert(row, caret.at,
+               TypedItem{
+                   .kind = TypedKind::Mark, .text = prime ? "′" : "°", .typed = std::string(key)});
+        ++caret.at;
+        return show(std::move(line), caret);
+    }
+    if (caret.at > 0 && row.items[caret.at - 1].kind == TypedKind::Power) {
+        caret.way = inside(std::move(caret.way), caret.at - 1, 0);
+        caret.at = row.items[caret.at - 1].rows[0].items.size();
+        return put_by_hand(std::move(caret));
+    }
+    insert(row, caret.at,
+           TypedItem{.kind = TypedKind::Power, .typed = "^", .open = true, .rows = {{}}});
+    caret.way = inside(std::move(caret.way), caret.at, 0);
+    caret.at = 0;
+    show(std::move(line), caret);
+}
+
+// A ) or a second |.
+void Editor::type_closing() {
+    space_ = false;
+    for (std::size_t level = levels(); level > 0; --level) {
+        const TypedItem& around = item_around(level);
+        if (is_group(around)) return close_group(level);
+        if (around.kind == TypedKind::Integral) {
+            const Way way = first_levels(caret_.way, level);
+            for (const std::size_t next : {(way.back() + 1) % 3, (way.back() + 2) % 3}) {
+                if (!around.rows[next].items.empty()) continue;
+                Place place{.way = way};
+                place.way.back() = next;
+                return put_by_hand(std::move(place));
+            }
+        }
+        if (around.kind == TypedKind::Integral || has_index(around)) {
+            leave(level);
+            return find_home();
+        }
+    }
+    if (levels() == 0) return type_sign(")");  // it closes nothing
+    leave(levels());
+    by_hand_ = std::min(by_hand_, levels());
+    find_home();
+}
+
+void Editor::close_group(std::size_t level) {
+    TypedRow line = row_;
+    const Way way = first_levels(caret_.way, level);
+    Place caret{.way = first_levels(caret_.way, level - 1), .at = way[way.size() - 2] + 1};
+    TypedRow& row = row_at(line, caret.way);
+    row.items[caret.at - 1].open = false;
+    if (way.back() + 1 == row.items[caret.at - 1].rows.size()) {
+        // What is behind the cursor is not in the parentheses any more.
+        insert(row, caret.at, take_from(row.items[caret.at - 1].rows.back(), after_caret(level)));
+    }
+    // All of a denominator, an exponent or a root: the parentheses only said how far it goes.
+    TypedItem& group = row.items[caret.at - 1];
+    const bool whole = row.items.size() == 1 && level > 1 && group.rows.size() == 1 &&
+                       group.kind == TypedKind::Parentheses &&
+                       can_leave(item_around(level - 1), caret.way.back());
+    if (whole) {
+        closed_ = item_around(level - 1).kind != TypedKind::Root;
+        Items items = std::move(group.rows[0].items);
+        row.items = std::move(items);
+        const std::size_t item = caret.way[caret.way.size() - 2];
+        caret = {.way = first_levels(caret.way, level - 2), .at = item + 1};
+    }
+    show(std::move(line), caret);
+}
+
+// A , starts the next value: in f(x, y), in root(8, 3) and in int(x^2, 0, 1). Returns false if it
+// is of the whole line, as in y = x^2, 0 ≤ x ≤ 1.
+bool Editor::type_comma() {
+    space_ = false;
+    TypedRow line = row_;
+    for (std::size_t level = levels(); level > 0; --level) {
+        Place next{.way = first_levels(caret_.way, level)};
+        TypedItem& around =
+            row_at(line, first_levels(caret_.way, level - 1)).items[caret_.way[2 * (level - 1)]];
+        const std::size_t part = next.way.back();
+        if (around.kind == TypedKind::Bars) {
+            around.open = false;
+        } else if (around.kind == TypedKind::Parentheses) {
+            next.way.back() = part + 1;
+            Items rest = take_from(around.rows[part], after_caret(level));
+            if (!rest.empty() || part + 1 == around.rows.size()) {
+                around.rows.insert(around.rows.begin() + static_cast<std::ptrdiff_t>(part + 1),
+                                   TypedRow{.items = std::move(rest)});
+            }
+            show(std::move(line), next);
+            return true;
+        } else if (has_index(around)) {
+            next.way.back() = 1;
+            next.at = around.rows[1].items.size();
+            put_by_hand(std::move(next));
+            return true;
+        } else if (around.kind == TypedKind::Integral) {
+            // As in int(x^2, 0, 1), where what is integrated comes first.
+            if (part == 1 && !around.rows[2].items.empty()) {
+                if (single(around.rows[0]) != Single::Name) return true;
+                // int(x^2, x, 0, 1), as fnInt on a TI-84: the first one was the x of dx
+                TypedRow& body = around.rows[2];
+                body.items.push_back(
+                    {.kind = TypedKind::Differential, .text = "d", .typed = "d", .space = true});
+                insert(body, body.items.size(), std::exchange(around.rows[0].items, {}));
+                around.rows[0].items = std::exchange(around.rows[1].items, {});
+                show(std::move(line), next);
+                return true;
+            }
+            next.way.back() = part == 2 ? 0 : part + 1;
+            next.at = around.rows[next.way.back()].items.size();
+            put_by_hand(std::move(next));
+            return true;
+        }
+    }
+    if (levels() > 0) {
+        leave(1);
+        by_hand_ = 0;
+        row_ = std::move(line);
+        find_home();
+    }
+    return false;
+}
+
+// Whether a | closes the bars that the cursor is in: only if there is something before it.
+bool Editor::closes_bars() const {
+    const TypedRow& row = caret_row();
+    const std::span<const TypedItem> left = std::span(row.items).first(caret_.at);
+    if (left.empty() || !is_operand(left.back()) || ends_with_builtin(left)) return false;
+    for (std::size_t level = levels(); level > 0; --level) {
+        if (item_around(level).kind == TypedKind::Bars) return true;
+        if (!can_leave(item_around(level), caret_.way[2 * level - 1])) return false;
+    }
+    return false;
+}
+
+// An = or a < is between two sides of the whole line: f(x = is f(x) =.
+void Editor::leave_for_relation() {
+    if (levels() == 0) return;
+    TypedRow line = row_;
+    for (std::size_t level = levels(); level > 0; --level) {
+        const Way way = first_levels(caret_.way, level);
+        TypedItem& around = row_at(line, first_levels(way, level - 1)).items[way[way.size() - 2]];
+        const bool last = way.back() + 1 == around.rows.size();
+        if (!last || after_caret(level) < around.rows[way.back()].items.size()) return;
+        if (is_group(around)) around.open = false;
+    }
+    leave(1);
+    by_hand_ = 0;
+    row_ = std::move(line);
+    find_home();
+}
+
+// int is an integral, but it can also be the start of a name such as interest: when a line begins
+// with interest =, or when the sheet has that name. Then what was typed becomes letters again, with
+// the key behind them.
+bool Editor::make_name_of_integral(std::string_view key, TokenKind sign) {
+    if (levels() == 0) return false;
+    const TypedItem& integral = item_around(levels());
+    if (integral.kind != TypedKind::Integral || integral.typed != "int") return false;
+    std::string name = integral.typed;
+    for (const TypedItem& letter : integral.rows[0].items) name += letter.typed;
+    if (sign == TokenKind::Equals) {
+        if (levels() > 1 || caret_.way[0] > 0 || name == "int") return false;
+    } else {
+        name += key;
+        const auto starts = [&](const std::string& known) { return known.starts_with(name); };
+        if (sign != TokenKind::Word || (!std::ranges::any_of(names_.variables, starts) &&
+                                        !std::ranges::any_of(names_.functions, starts))) {
+            return false;
+        }
+    }
+    TypedRow line = row_;
+    Place caret{.way = first_levels(caret_.way, levels() - 1),
+                .at = caret_.way[caret_.way.size() - 2]};
+    TypedRow& row = row_at(line, caret.way);
+    if (sign == TokenKind::Equals) name += key;
+    Items letters = read_typed(name, names_, parameter_).items;
+    drop(row, caret.at, caret.at + 1);
+    const std::size_t count = letters.size();
+    insert(row, caret.at, std::move(letters));
+    caret.at += count;
+    show(std::move(line), caret);
+    return true;
+}
+
+// ---- What is selected ----
+
+std::optional<Selection> Editor::selection() const {
+    if (!anchor_) return std::nullopt;
+    const Place& one = *anchor_;
+    const Place& other = caret_;
+    std::size_t common = 0;
+    while (2 * common < one.way.size() && 2 * common < other.way.size() &&
+           one.way[2 * common] == other.way[2 * common] &&
+           one.way[2 * common + 1] == other.way[2 * common + 1]) {
+        ++common;
+    }
+    // An end that is inside of an item takes all of that item.
+    const auto range = [&](const Place& place) {
+        const bool deeper = place.way.size() > 2 * common;
+        const std::size_t first = deeper ? place.way[2 * common] : place.at;
+        return std::pair(first, deeper ? first + 1 : first);
+    };
+    const auto [first_one, last_one] = range(one);
+    const auto [first_other, last_other] = range(other);
+    return Selection{.way = first_levels(one.way, common),
+                     .first = std::min(first_one, first_other),
+                     .last = std::max(last_one, last_other)};
+}
+
+// Puts what is selected in parentheses, on top of a fraction, under a root and so on. With other
+// keys it is only deleted: then this returns false.
+bool Editor::type_over_selection(std::string_view key, TokenKind sign) {
+    const Selection chosen = *selection();
+    space_ = false;
+    if (chosen.first == chosen.last) {
+        anchor_.reset();
+        return false;
+    }
+    TypedRow line = row_;
+    TypedRow& row = row_at(line, chosen.way);
+    Items rest = take_from(row, chosen.last);
+    Items items = take_from(row, chosen.first);
+    TypedItem item;
+    item.space = std::exchange(items.front().space, false);
+    Place caret{.way = chosen.way, .at = chosen.first + 1};
+    switch (sign) {
+        case TokenKind::Open:
+        case TokenKind::Bar:
+            item.kind = sign == TokenKind::Bar ? TypedKind::Bars : TypedKind::Parentheses;
+            item.typed = key;
+            item.rows = {{.items = std::move(items)}};
+            break;
+        case TokenKind::Root:
+            item.kind = TypedKind::Root;
+            item.text = key == "∛" ? "3" : "";
+            item.typed = key;
+            item.rows = {{.items = std::move(items)}};
+            break;
+        case TokenKind::Divide:
+            item.kind = TypedKind::Fraction;
+            item.typed = "/";
+            item.open = true;
+            item.rows = {{.items = std::move(items)}, {}};
+            caret = {.way = inside(chosen.way, chosen.first, 1)};
+            break;
+        case TokenKind::Caret: {
+            const TypedRow base{.items = items};
+            const bool whole =
+                single(base) != Single::No ||
+                (items.size() == 1 && is_operand(items[0]) &&
+                 items[0].kind != TypedKind::Fraction && items[0].kind != TypedKind::Power);
+            if (!whole) {
+                TypedItem group = group_of(std::move(items));
+                items.clear();
+                items.push_back(std::move(group));
+            }
+            items.front().space = item.space;
+            const std::size_t at = chosen.first + items.size();
+            insert(row, chosen.first, std::move(items));
+            item = {.kind = TypedKind::Power, .typed = "^", .open = true, .rows = {{}}};
+            caret = {.way = inside(chosen.way, at, 0)};
+            break;
+        }
+        default:
+            erase_selection();
+            return false;
+    }
+    row.items.push_back(std::move(item));
+    insert(row, row.items.size(), std::move(rest));
+    by_hand_ = chosen.way.size() / 2;
+    show(std::move(line), caret);
+    return true;
+}
+
+void Editor::erase_selection() {
+    const Selection chosen = *selection();
+    TypedRow line = row_;
+    TypedRow& row = row_at(line, chosen.way);
+    drop(row, chosen.first, chosen.last);
+    keep_function_apart(row, chosen.first);
+    by_hand_ = chosen.way.size() / 2;
+    show(std::move(line), {.way = chosen.way, .at = chosen.first});
+}
+
+std::string Editor::copy() const {
+    const std::optional<Selection> chosen = selection();
+    if (!chosen) return {};
+    const Items& items = row_at(row_, chosen->way).items;
+    return write_typed({.items = Items(items.begin() + static_cast<std::ptrdiff_t>(chosen->first),
+                                       items.begin() + static_cast<std::ptrdiff_t>(chosen->last))})
+        .text;
+}
+
+bool Editor::paste(std::string_view text) {
+    full_ = false;
+    if (anchor_ && selection()->first < selection()->last) erase_selection();
+    anchor_.reset();
+    space_ = closed_ = fresh_ = false;
+    const TypedRow pasted = read_typed(text, names_, parameter_, false);
+    TypedRow line = row_;
+    Place caret = caret_;
+    insert(row_at(line, caret.way), caret.at, pasted.items);
+    caret.at += pasted.items.size();
+    show(std::move(line), caret);
+    return !full_;
+}
+
+// ---- Deleting ----
+
+bool Editor::erase() {
+    closed_ = false;
+    const bool fresh = std::exchange(fresh_, false);
+    if (anchor_ && selection()->first < selection()->last) {
+        erase_selection();
+        return true;
+    }
+    anchor_.reset();
+    if (std::exchange(space_, false)) return true;
+    if (fresh && item_around(levels()).typed == "int" && caret_row().items.empty()) {
+        // The t of int, which has just made an integral of the letters
+        TypedRow line = row_;
+        Place caret{.way = first_levels(caret_.way, levels() - 1),
+                    .at = caret_.way[caret_.way.size() - 2]};
+        TypedRow& row = row_at(line, caret.way);
+        row.items[caret.at] = {.kind = TypedKind::Word, .text = "i", .typed = "i"};
+        insert(row, caret.at + 1,
+               TypedItem{.kind = TypedKind::Word, .text = "n", .typed = "n", .joined = true});
+        caret.at += 2;
+        show(std::move(line), caret);
+        return true;
+    }
+    return erase_before(caret_);
+}
+
+// Deletes the sign before a place, as it is seen. Behind a fraction, that is the last sign in it.
+bool Editor::erase_before(Place place) {
+    TypedRow line = row_;
+    while (place.at > 0) {
+        TypedRow& row = row_at(line, place.way);
+        TypedItem& item = row.items[place.at - 1];
+        if (item.rows.empty()) {
+            --place.at;
+            if (!item.added) {  // the · of x²·3 stays as long as it is needed
+                drop(row, place.at, place.at + 1);
+                keep_function_apart(row, place.at);
+            }
+            show(std::move(line), place);
+            return true;
+        }
+        const bool closing = is_group(item) && !item.open;
+        item.open = true;
+        const std::size_t last = row_in_order(item, item.rows.size() - 1);
+        place = {.way = inside(std::move(place.way), place.at - 1, last),
+                 .at = item.rows[last].items.size()};
+        if (closing) {  // the ) itself
+            show(std::move(line), place);
+            return true;
+        }
+    }
+    return place.way.empty() ? false : erase_start_of(std::move(place));
+}
+
+// Deletes what is before the first sign of a row: the bar of a fraction, a ( or a √.
+bool Editor::erase_start_of(Place place) {
+    TypedRow line = row_;
+    const std::size_t part = place.way.back();
+    const std::size_t at = place.way[place.way.size() - 2];
+    place.way.resize(place.way.size() - 2);
+    place.at = at;
+    TypedRow& row = row_at(line, place.way);
+    TypedItem& item = row.items[at];
+    Items left;  // of the cursor
+    Items right;
+    switch (item.kind) {
+        case TypedKind::Fraction:
+            if (part == 0 && !item.rows[0].items.empty()) return erase_before(std::move(place));
+            left = loose(std::move(item.rows[0]));
+            right = loose(std::move(item.rows[1]));
+            break;
+        case TypedKind::Root:
+            if (item.rows.size() == 2 && part == 1) {
+                if (!item.rows[1].items.empty()) return erase_before(std::move(place));
+                if (!item.rows[0].items.empty()) {  // root(8, □) is √8 again
+                    item = {.kind = TypedKind::Root,
+                            .typed = "√",
+                            .space = item.space,
+                            .rows = {std::move(item.rows[0])}};
+                    show(std::move(line), place);
+                    return true;
+                }
+                break;
+            }
+            if (item.rows.size() == 2) {
+                put_by_hand(
+                    {.way = inside(std::move(place.way), at, 1), .at = item.rows[1].items.size()});
+                return true;
+            }
+            right = loose(std::move(item.rows[0]));
+            break;
+        case TypedKind::Power:
+            right = loose(std::move(item.rows[0]));
+            break;
+        case TypedKind::Integral:
+            if (!is_empty_integral(item)) {
+                if (part == 0) {
+                    put_by_hand(std::move(place));
+                } else {
+                    const std::size_t end = item.rows[part - 1].items.size();
+                    put_by_hand({.way = inside(std::move(place.way), at, part - 1), .at = end});
+                }
+                return true;
+            }
+            break;
+        default:             // parentheses and bars
+            if (part > 0) {  // the comma before the cursor
+                const std::size_t end = item.rows[part - 1].items.size();
+                insert(item.rows[part - 1], end, std::move(item.rows[part].items));
+                item.rows.erase(item.rows.begin() + static_cast<std::ptrdiff_t>(part));
+                show(std::move(line),
+                     {.way = inside(std::move(place.way), at, part - 1), .at = end});
+                return true;
+            }
+            for (TypedRow& value : item.rows) {
+                if (&value != &item.rows.front()) {
+                    right.push_back({.kind = TypedKind::Comma, .text = ",", .typed = ","});
+                }
+                std::ranges::move(value.items, std::back_inserter(right));
+            }
+            break;
+    }
+    if (!left.empty())
+        left.front().space = item.space;
+    else if (!right.empty())
+        right.front().space = item.space;
+    drop(row, at, at + 1);
+    const std::size_t count = right.size();
+    insert(row, at, std::move(right));
+    keep_function_apart(row, at + count);
+    place.at += left.size();
+    insert(row, at, std::move(left));
+    keep_function_apart(row, place.at);
+    keep_function_apart(row, at);
+    show(std::move(line), place);
+    return true;
+}
+
+bool Editor::erase_next() {
+    closed_ = fresh_ = false;
+    if (anchor_ && selection()->first < selection()->last) return erase();
+    anchor_.reset();
+    space_ = false;
+    const TypedRow& row = caret_row();
+    if (caret_.at == row.items.size()) return erase_behind_row();
+    const TypedItem& next = row.items[caret_.at];
+    if (next.added) {  // the · of x²·3 stays as long as it is needed
+        put_by_hand({.way = caret_.way, .at = caret_.at + 1});
+        return true;
+    }
+    if (next.rows.empty()) {
+        TypedRow line = row_;
+        TypedRow& changed = row_at(line, caret_.way);
+        if (next.space && caret_.at > 0 && is_in_name(next) &&
+            is_in_name(row.items[caret_.at - 1])) {
+            changed.items[caret_.at].space = false;  // the space first, if that makes another name
+            const std::string before = text_;
+            const TypedRow seen = row_;
+            show(line, caret_);
+            const auto joined = [](const TypedRow& r) {
+                return std::ranges::count_if(r.items, &TypedItem::joined);
+            };
+            if (joined(row_at(row_, caret_.way)) != joined(row_at(seen, caret_.way))) return true;
+        }
+        drop(changed, caret_.at, caret_.at + 1);
+        keep_function_apart(changed, caret_.at);
+        show(std::move(line), caret_);
+        return true;
+    }
+    Place first{.way = inside(caret_.way, caret_.at, row_in_order(next, 0))};
+    const bool whole = is_group(next) || row_at(row_, first.way).items.empty();
+    if (whole) return erase_start_of(std::move(first));
+    put_by_hand(std::move(first));
+    return erase_next();
+}
+
+// Delete at the end of a numerator, of an exponent and so on, or of the line.
+bool Editor::erase_behind_row() {
+    if (levels() == 0) return false;
+    const TypedItem& around = item_around(levels());
+    const std::size_t part = caret_.way.back();
+    if (around.kind == TypedKind::Fraction || is_group(around)) {
+        if (part + 1 < around.rows.size()) {  // the bar of the fraction, or a comma
+            Place next{.way = caret_.way};
+            ++next.way.back();
+            return erase_start_of(std::move(next));
+        }
+        if (is_group(around) && !around.open) {
+            TypedRow line = row_;  // the ) goes, unless something is behind it
+            const std::size_t group = caret_.way[caret_.way.size() - 2];
+            row_at(line, first_levels(caret_.way, levels() - 1)).items[group].open = true;
+            show(std::move(line), caret_);
+            if (item_around(levels()).open) return true;
+        }
+    } else if (has_index(around) ? part == 1 : around.kind == TypedKind::Integral && part < 2) {
+        Place next{.way = caret_.way};
+        next.way.back() = has_index(around) ? 0 : part + 1;
+        const bool empty = row_at(row_, next.way).items.empty();
+        put_by_hand(std::move(next));
+        return empty || erase_next();
+    }
+    const Place before = caret_;
+    const std::size_t by_hand = by_hand_;
+    leave(levels());
+    by_hand_ = levels();
+    find_home();
+    if (erase_next()) return true;
+    caret_ = before;
+    by_hand_ = by_hand;
+    find_home();
+    return false;
+}
+
+// ---- Moving ----
+
+std::vector<Place> Editor::places() const {
+    std::vector<Place> all;
+    Place place;
+    visit_places(row_, place, [&](const Place& here, const TypedRow&) { all.push_back(here); });
+    return all;
+}
+
+std::size_t Editor::number_of(const Place& place) const {
+    const std::vector<Place> all = places();
+    return static_cast<std::size_t>(std::ranges::find(all, place) - all.begin());
+}
+
+Place Editor::place(std::size_t number) const {
+    const std::vector<Place> all = places();
+    return all[std::min(number, all.size() - 1)];
+}
+
+// The end of the name, the number or the fraction that is at items[i], or its start.
+static std::size_t end_of_item(const Items& items, std::size_t i) {
+    ++i;
+    while (i < items.size() && items[i].joined) ++i;
+    return i;
+}
+static std::size_t start_of_item(const Items& items, std::size_t i) {
+    while (i > 0 && items[i].joined) --i;
+    return i;
+}
+
+bool Editor::move(bool forward, bool by_item, bool selecting) {
+    closed_ = fresh_ = space_ = false;
+    if (!selecting && anchor_) {  // to an end of what was selected
+        const Selection chosen = *selection();
+        anchor_.reset();
+        put_by_hand({.way = chosen.way, .at = forward ? chosen.last : chosen.first});
+        return true;
+    }
+    if (selecting && !anchor_) anchor_ = caret_;
+    const Items& items = caret_row().items;
+    const bool ends = caret_.at == (forward ? items.size() : 0);
+    if (by_item || selecting) {
+        Place place = caret_;
+        if (!ends && by_item) {
+            place.at =
+                forward ? end_of_item(items, caret_.at) : start_of_item(items, caret_.at - 1);
+        } else if (!ends) {
+            place.at += forward ? 1 : std::size_t(-1);
+        } else if (levels() == 0) {
+            return false;
+        } else {
+            place = {.way = first_levels(caret_.way, levels() - 1),
+                     .at = caret_.way[caret_.way.size() - 2] + (forward ? 1 : 0)};
+        }
+        put_by_hand(std::move(place));
+        return true;
+    }
+    const std::vector<Place> all = places();
+    const auto here = std::ranges::find(all, caret_);
+    if (here == (forward ? all.end() - 1 : all.begin())) return false;
+    put_by_hand(forward ? *(here + 1) : *(here - 1));
+    return true;
+}
+
+void Editor::move_to_end(bool forward, bool selecting) {
+    closed_ = fresh_ = space_ = false;
+    if (!selecting) {
+        anchor_.reset();
+    } else if (!anchor_) {
+        anchor_ = caret_;
+    }
+    put_by_hand({.at = forward ? row_.items.size() : 0});
+}
+
+bool Editor::move_to_box(bool forward) {
+    closed_ = fresh_ = space_ = false;
+    std::vector<Place> all = places();
+    if (!forward) std::ranges::reverse(all);
+    const auto here = std::ranges::find(all, caret_);
+    const auto box = std::find_if(here + 1, all.end(), [this](const Place& place) {
+        return !place.way.empty() && row_at(row_, place.way).items.empty();
+    });
+    if (box == all.end()) return false;
+    anchor_.reset();
+    put_by_hand(*box);
+    return true;
+}
+
+std::optional<Way> Editor::row_beside(bool above) const {
+    for (std::size_t level = levels(); level > 0; --level) {
+        const TypedItem& around = item_around(level);
+        Way way = first_levels(caret_.way, level);
+        // A fraction has its upper row first, an integral its lower one.
+        const bool fraction = around.kind == TypedKind::Fraction;
+        if (!fraction && around.kind != TypedKind::Integral) continue;
+        const std::size_t from = above == fraction ? 1 : 0;
+        if (way.back() != from) continue;
+        way.back() = 1 - from;
+        return way;
+    }
+    return std::nullopt;
+}
+
+void Editor::put_caret(const Place& place) {
+    closed_ = fresh_ = space_ = false;
+    anchor_.reset();
+    put_by_hand(place);
+}
+
+void Editor::select(const Place& from, const Place& to) {
+    closed_ = fresh_ = space_ = false;
+    anchor_ = from;
+    put_by_hand(to);
+}
+
+void Editor::select_word(const Place& place) {
+    const Items& items = row_at(row_, place.way).items;
+    if (items.empty()) return put_caret(place);
+    const std::size_t i = std::min(place.at, items.size() - 1);
+    select({.way = place.way, .at = start_of_item(items, i)},
+           {.way = place.way, .at = end_of_item(items, i)});
+}
+
+void Editor::select_all() { select({}, {.at = row_.items.size()}); }
+
+// ---- Leaving the line ----
+
+namespace {
+
+// Closes all parentheses that nobody has closed. Around all of a denominator, an exponent or a
+// root they are not shown any more. Returns whether there were any.
+bool close_all(TypedRow& row) {
+    bool found = false;
+    for (TypedItem& item : row.items) {
+        if (is_group(item) && item.open) {
+            item.open = false;
+            found = true;
+        }
+        for (std::size_t r = 0; r < item.rows.size(); ++r) {
+            TypedRow& part = item.rows[r];
+            const bool whole = can_leave(item, r) && part.items.size() == 1 &&
+                               part.items[0].kind == TypedKind::Parentheses && part.items[0].open &&
+                               part.items[0].rows.size() == 1;
+            found = close_all(part) || found;
+            if (whole) {
+                Items items = std::move(part.items[0].rows[0].items);
+                part.items = std::move(items);
+            }
+        }
+    }
+    return found;
+}
+
+}  // namespace
+
+void Editor::finish() {
+    closed_ = fresh_ = space_ = false;
+    anchor_.reset();
+    TypedRow line = row_;
+    const std::size_t end = line.items.size();
+    if (close_all(line)) show(std::move(line), {.at = end});
+}
+
+}  // namespace calc::sheet

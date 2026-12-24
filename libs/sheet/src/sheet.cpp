@@ -107,8 +107,10 @@ class Calculation {
         for (std::size_t i = 0; i < count; ++i) read_left_side(i);
         for (std::size_t i = 0; i < count; ++i) read_right_side(i);
         for (std::size_t i = 0; i < count; ++i) calculate(i);
+        for (std::size_t i = 0; i < count; ++i) lines_[i].parameter = work_[i].parameter;
     }
 
+    Names take_names() { return std::move(names_); }
     std::vector<Line> take_lines() { return std::move(lines_); }
     std::vector<Prepared> take_curves() { return std::move(curves_); }
     std::vector<Prepared> take_integrands() { return std::move(integrands_); }
@@ -920,6 +922,7 @@ class Calculation {
 Sheet::Sheet(const std::vector<std::string>& texts, expr::AngleMode angle_mode)
     : angle_mode_(angle_mode) {
     Calculation calculation(texts, angle_mode);
+    names_ = calculation.take_names();
     lines_ = calculation.take_lines();
     curves_ = calculation.take_curves();
     integrands_ = calculation.take_integrands();

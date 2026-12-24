@@ -1,0 +1,679 @@
+// Tests for typing inside a formula (docs/07-mac-app.md, section 3, step 21): how a text is seen
+// (typed.hpp), and what each key does (editor.hpp).
+//
+// The tests write what is seen as a text. A fraction is {1/2}, an exponent ^{2}, a root √{x} or
+// [3]√{8}, an integral ∫{0,1}{x dx}. □ is an empty box, • a · that nobody typed, (x⟩ a gray ), and
+// ¦ the cursor. A function begins with ', a longer name with ", and − is ~ if it is a sign, as in
+// −2.
+
+#include <algorithm>
+#include <catch2/catch_test_macros.hpp>
+#include <cmath>
+#include <cstddef>
+#include <iterator>
+#include <optional>
+#include <random>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "calc/expr/utf8.hpp"
+#include "calc/sheet/editor.hpp"
+#include "calc/sheet/sheet.hpp"
+#include "calc/sheet/typed.hpp"
+#include "calc_sheet.h"
+
+namespace {
+
+using calc::sheet::Editor;
+using calc::sheet::look_same;
+using calc::sheet::Names;
+using calc::sheet::Place;
+using calc::sheet::read_typed;
+using calc::sheet::TypedItem;
+using calc::sheet::TypedKind;
+using calc::sheet::TypedRow;
+using calc::sheet::write_typed;
+
+const Names& names() {
+    static const Names all{
+        .variables = {"a", "b", "c", "k", "n", "r", "g", "h", "t", "radius", "interest"},
+        .functions = {"f"}};
+    return all;
+}
+
+std::string shown(const TypedRow& row);
+
+std::string shown(const TypedItem& item) {
+    const auto part = [&](std::size_t k) {
+        const std::string inside = shown(item.rows[k]);
+        return inside.empty() || inside == "¦" ? inside + "□" : inside;
+    };
+    switch (item.kind) {
+        case TypedKind::Fraction:
+            return "{" + part(0) + "/" + part(1) + "}";
+        case TypedKind::Power:
+            return "^{" + part(0) + "}";
+        case TypedKind::Root: {
+            const std::string index = item.rows.size() == 2 ? part(1) : item.text;
+            return (index.empty() ? "" : "[" + index + "]") + "√{" + part(0) + "}";
+        }
+        case TypedKind::Parentheses: {
+            std::string all = "(";
+            for (std::size_t k = 0; k < item.rows.size(); ++k) all += (k > 0 ? "," : "") + part(k);
+            return all + (item.open ? "⟩" : ")");
+        }
+        case TypedKind::Bars:
+            return "|" + part(0) + (item.open ? "⟩" : "|");
+        case TypedKind::Integral:
+            return "∫{" + part(0) + "," + part(1) + "}{" + part(2) +
+                   (item.text.empty() ? "" : " d" + item.text) + "}";
+        case TypedKind::Caret:
+            return "¦";
+        case TypedKind::Lowered:
+            return "₋" + item.text;
+        case TypedKind::Upright:
+            return (item.joined ? "" : "'") + item.text;
+        case TypedKind::Word:
+            return (item.joined ? "" : "\"") + item.text;
+        case TypedKind::Wrong:
+            return "!" + item.text;
+        case TypedKind::Operator:
+            return item.added ? "•" : item.text;
+        case TypedKind::Sign:
+            return "~" + item.text;
+        default:
+            return item.text;
+    }
+}
+
+std::string shown(const TypedRow& row) {
+    std::string all = row.after_result ? "Ans" : "";
+    for (const TypedItem& item : row.items) all += shown(item);
+    return all;
+}
+
+// The line with the cursor in it.
+std::string shown(const Editor& editor) {
+    TypedRow line = editor.row();
+    TypedRow* row = &line;
+    const Place& caret = editor.caret();
+    for (std::size_t i = 0; i < caret.way.size(); i += 2) {
+        row = &row->items[caret.way[i]].rows[caret.way[i + 1]];
+    }
+    row->items.insert(row->items.begin() + static_cast<std::ptrdiff_t>(caret.at),
+                      {.kind = TypedKind::Caret});
+    return shown(line);
+}
+
+// Presses keys. ⌫ ⌦ ← → are these keys, ⇥ is Tab, ⇤ ⇧Tab, ⇐ and ⇒ are ← and → with ⇧, and
+// ⏎ stands for leaving the line.
+void press(Editor& editor, std::string_view keys) {
+    for (std::size_t i = 0; i < keys.size();) {
+        const std::size_t length = calc::expr::decode_utf8(keys, i).length;
+        const std::string_view key = keys.substr(i, length);
+        i += length;
+        if (key == "⌫") {
+            editor.erase();
+        } else if (key == "⌦") {
+            editor.erase_next();
+        } else if (key == "←" || key == "→") {
+            editor.move(key == "→");
+        } else if (key == "⇐" || key == "⇒") {
+            editor.move(key == "⇒", false, true);
+        } else if (key == "⇥" || key == "⇤") {
+            editor.move_to_box(key == "⇥");
+        } else if (key == "⏎") {
+            editor.finish();
+        } else {
+            editor.type(key);
+        }
+    }
+}
+
+std::vector<Place> places_of(const Editor& editor) {
+    std::vector<Place> all;
+    const std::size_t last = editor.number_of(editor.place(static_cast<std::size_t>(-1)));
+    for (std::size_t i = 0; i <= last; ++i) all.push_back(editor.place(i));
+    return all;
+}
+
+// The formulas that were used to choose the rules: as they come up in school, some of them written
+// in two or three ways.
+constexpr std::string_view kFormulas[] = {
+    "(1/2)*x+3",
+    "1/2x+3",
+    "-3/4x+2",
+    "1/3x^3-2x",
+    "x^2-4x+3",
+    "(x+1)/(x-2)",
+    "1/x+2",
+    "2/(x-1)+3",
+    "1/(2x)",
+    "3/2x",
+    "(-b+sqrt(b^2-4*a*c))/(2*a)",
+    "(-b+sqrt(b^2-4a*c))/2a",
+    "-b/2a",
+    "x^2/4+r^2/9",
+    "sqrt(x)/x",
+    "3sqrt(2)x",
+    "sqrt(2)/2x",
+    "2x^2r^3",
+    "6x^2/2x",
+    "(x+1)^2/4",
+    "(x+1)/2x",
+    "1/xr",
+    "(x+r)/(x*r)",
+    "1/x^2r",
+    "x/r+r/x",
+    "1/x-1/(x+1)",
+    "1/x(x+1)",
+    "(2x+1)(x-3)",
+    "x(x-1)(x-2)",
+    "k/2(a+h)",
+    "x(x+1)(2x+1)/6",
+    "a(1-r^x)/(1-r)",
+    "3*2^x",
+    "2^3x",
+    "e^2x",
+    "e^-2x",
+    "100e^-0.2x",
+    "5e^kx",
+    "xe^-x",
+    "x^2e^x",
+    "e^xsin(x)",
+    "e^-xcos(x)",
+    "e^-0.1xsin(2x)",
+    "e^2xcos(3x)",
+    "1/(1+e^-x)",
+    "(e^x+e^-x)/2",
+    "1/sqrt(2pi)e^(-x^2/2)",
+    "e^-x^2",
+    "1000*1.05^x",
+    "1000(1+0.05/12)^12x",
+    "(1+1/x)^x",
+    "ln(x)/ln(2)",
+    "xln(x)-x",
+    "x^2/2ln(x)-x^2/4",
+    "1/xln(x)",
+    "3*10^8x",
+    "2sin(3x)+1",
+    "1/sin(x)",
+    "sin(x)^2+cos(x)^2",
+    "x/2-sin(2x)/4",
+    "sin(2x)/2x",
+    "(1-cos(x))/x^2",
+    "sin(pi/2x)",
+    "3cos(2pi/5x)",
+    "xsin(1/x)",
+    "4/3pi*r^3",
+    "pi*r^2h",
+    "x/2pi",
+    "1/2pi sqrt(k/x)",
+    "x^2/2g",
+    "x-g*x^2/2r^2",
+    "a*b/(a+b)",
+    "5/9(x-32)",
+    "9/5x+32",
+    "3/4*8x",
+    "100/4/5*x",
+    "2^3(4+x)",
+    "(x-a)/(b/sqrt(k))",
+    "e^(-(x-a)^2/2b^2)",
+    "x^ar^b",
+    "(1+r/k)^kx",
+    "sqrt(3)/4x^2",
+    "sin(30°)",
+    "sin^2(x)+1",
+    "sin x cos x",
+    "|x-1|+|x|",
+    "root(x,3)+1",
+    "2e5x",
+    "2^3^2",
+    "√2x+1",
+    "f(x+1)^2",
+    "f'(x)",
+};
+
+}  // namespace
+
+TEST_CASE("Typed: a text is seen as in a textbook") {
+    struct Example {
+        std::string_view text;
+        std::string_view seen;
+    };
+    const Example examples[] = {
+        {"", ""},
+        {"x^2+1", "x^{2}+1"},
+        {"1/3+1/4", "{1/3}+{1/4}"},
+        {"(x+1)/(x-2)", "{x+1/x−2}"},
+        {"1/2x+3", "{1/2}x+3"},
+        {"(-b+sqrt(b^2-4ac))/2a", "{~−b+√{b^{2}−4ac}/2a}"},
+        {"e^2x+1", "e^{2x}+1"},
+        {"x^2y", "x^{2}y"},
+        {"2pi*r<=5", "2π·r≤5"},
+        {"int(x^2,0,1)", "∫{0,1}{x^{2} dx}"},
+        {"int(t^2 dt, 0, 2)", "∫{0,2}{t^{2}dt}"},
+        // Letters: names of the sheet, functions, and one letter for each name
+        {"radius", "\"radius"},
+        {"rad", "rad"},
+        {"xsin(x)", "x'sin(x)"},
+        {"v0", "v₋0"},
+        {"theta", "θ"},
+        // A line that goes on from the result above
+        {"*2", "Ans·2"},
+        {"+2", "Ans+2"},
+        {"-2", "~−2"},
+        // Not finished, or wrong: everything is still there to see
+        {"1/", "{1/□}"},
+        {"/2", "{Ans/2}"},
+        {"2+", "2+"},
+        {"(x+1", "(x+1⟩"},
+        {"sqrt(", "√{(□⟩}"},
+        {"x)", "x!)"},
+        {"2 $ 3", "2!$3"},
+        {"f(x,", "f(x,□⟩"},
+        {"|x", "|x⟩"},
+        {"x^", "x^{□}"},
+    };
+    for (const Example& example : examples) {
+        INFO(example.text);
+        CHECK(shown(read_typed(example.text, names())) == example.seen);
+    }
+}
+
+TEST_CASE("Typed: what is seen is written as a text that says the same") {
+    struct Example {
+        std::string_view text;
+        std::string_view written;
+    };
+    // The parentheses that other programs need are there, and names stay apart.
+    const Example examples[] = {{"1/2x", "1/2 x"},         {"(x+1)/2a", "(x+1)/(2a)"},
+                                {"e^2x", "e^(2x)"},        {"x^2y", "x^2 y"},
+                                {"2^3^2", "2^(3^2)"},      {"√2x", "√(2x)"},
+                                {"|x|", "abs(x)"},         {"int(x,0,1", "int(x,0,1)"},
+                                {"2pi r", "2pi r"},        {"x²", "x^2"},
+                                {"sin 2x", "sin 2x"},      {"y = x^2 + 1", "y = x^2 + 1"},
+                                {"（1＋2）×3", "(1+2)*3"}, {"1/2 1/3", "1/2 (1/3)"},
+                                {"-x^2", "-x^2"},          {"1/x(x+1)", "1/(x(x+1))"}};
+    for (const Example& example : examples) {
+        INFO(example.text);
+        CHECK(write_typed(read_typed(example.text, names())).text == example.written);
+    }
+}
+
+TEST_CASE("Typed: key by key") {
+    struct Example {
+        std::string_view keys;
+        std::string_view seen;
+        std::string_view text;
+    };
+    const Example examples[] = {
+        // Out of a fraction, an exponent or a root
+        {"1/", "{1/¦□}", "1/()"},
+        {"1/3+1/4", "{1/3}+{1/4¦}", "1/3+1/4"},
+        {"x^2/3", "{x^{2}/3¦}", "x^2/3"},
+        {"(x+1)/(x-2)", "{x+1/x−2}¦", "(x+1)/(x-2)"},
+        {"(x+1)/(x-2", "{x+1/(x−2¦⟩}", "(x+1)/((x-2))"},
+        {"(-b+sqrt(b^2-4ac))/2a", "{~−b+√{b^{2}−4ac}/2a¦}", "(-b+sqrt(b^2-4ac))/(2a)"},
+        {"1/2 a", "{1/2}a¦", "1/2 a"},
+        {"e^2 x", "e^{2}x¦", "e^2 x"},
+        {"e^2x", "e^{2x¦}", "e^(2x)"},
+        {"e^2→x", "e^{2}x¦", "e^2 x"},
+        {"√2x+1", "√{2x}+1¦", "√(2x)+1"},
+        {"x^2=4", "x^{2}=4¦", "x^2=4"},
+        {"1/2→^2", "({1/2})^{2¦}", "(1/2)^2"},
+        {"(1/2)^2", "({1/2})^{2¦}", "(1/2)^2"},
+        {"1/(2x)^2", "{1/(2x)^{2¦}}", "1/((2x)^2)"},
+        // Numbers next to each other need a ·
+        {"x^2 3", "x^{2}•3¦", "x^2*3"},
+        {"(1/2)3", "{1/2}•3¦", "1/2*3"},
+        {"x^2 3⌫", "x^{2}¦", "x^2"},
+        // The integral, with Tab, and in the order of a text
+        {"int", "∫{¦□,□}{□ dx}", "int(,,)"},
+        {"int0⇥1⇥x^2", "∫{0,1}{x^{2¦} dx}", "int(x^2,0,1)"},
+        {"int(x^2,0,1)", "∫{0,1}{x^{2} dx}¦", "int(x^2,0,1)"},
+        {"int(x^2,x,0,1)", "∫{0,1}{x^{2}dx}¦", "int(x^2 dx,0,1)"},
+        {"interest", "\"interest¦", "interest"},
+        {"inter=", "\"inter=¦", "inter="},
+        // Commas, bars, and signs of the whole line
+        {"f(x,2)", "f(x,2)¦", "f(x,2)"},
+        {"root(8,3)", "[3]√{8}¦", "root(8,3)"},
+        {"|x+|a||", "|x+|a||¦", "abs(x+abs(a))"},
+        {"f(x=x^2", "f(x)=x^{2¦}", "f(x)=x^2"},
+        {"y=x^2,0<=x<=1", "y=x^{2},0≤x≤1¦", "y=x^2,0<=x<=1"},
+        {"a<=b", "a≤b¦", "a<=b"},
+        // Upper and lower part of a fraction when nothing is before the /
+        {"y=/1⇥2", "y={1/2¦}", "y=1/2"},
+        // Leaving the line closes what is open
+        {"2(x+1⏎", "2(x+1)¦", "2(x+1)"},
+        {"1/(x+1⏎", "{1/x+1}¦", "1/(x+1)"},
+    };
+    for (const Example& example : examples) {
+        INFO(example.keys);
+        Editor editor("", names());
+        press(editor, example.keys);
+        CHECK(shown(editor) == example.seen);
+        CHECK(editor.text() == example.text);
+    }
+}
+
+TEST_CASE("Typed: ⌫, ⌦ and the arrows") {
+    struct Example {
+        std::string_view start;
+        std::string_view keys;
+        std::string_view seen;
+    };
+    const Example examples[] = {
+        {"x+12", "⌫", "x+1¦"},
+        {"2pi", "⌫", "2¦"},
+        {"1/23", "⌫", "{1/2¦}"},  // the last sign inside of the fraction
+        {"1/2", "⌫", "{1/¦□}"},   // then the bar
+        {"1/2", "⌫⌫", "1¦"},
+        {"(x+1)/2", "⌫⌫", "(x+1)¦"},
+        {"x^2", "⌫⌫", "x¦"},
+        {"(x+1)", "⌫", "(x+1¦⟩"},  // a black ) is gray again
+        {"sqrt(x)", "⌫⌫", "¦"},
+        {"int(x,0,1)", "⌫⌫⌫", "∫{0,¦□}{□ dx}"},
+        {"int(x,0,1)", "⌫⌫⌫⌫⌫⌫", "¦"},
+        {"1/2x", "←", "{1/2}¦x"},
+        {"1/2x", "←←", "{1/2¦}x"},
+        {"1/2x", "←←x", "{1/2x¦}x"},  // a letter goes where the cursor is
+        {"1/2x", "←←x→+", "{1/2x}+¦x"},
+        {"1/2x", "←←←←←", "{¦1/2}x"},
+        {"x^2+1", "←←←", "x^{2¦}+1"},
+        {"x^2+1", "←←←←←", "x¦^{2}+1"},
+        {"x+1", "⌦", "x+1¦"},
+        {"x+1", "←←⌦", "x¦•1"},
+        {"x+1", "←←⌦⌦⌦", "x¦"},
+        {"f(x,2)", "←←←⌦", "f(x¦•2)"},
+        {"int(x,1,2)", "←←←←⌦⌦", "∫{1,□}{¦□ dx}"},
+        {"1/2", "←←←⌦", "1¦2"},  // out of the numerator, on into the denominator
+        {"a x", "←⌫", "¦x"},
+        {"a*tan(x)", "←←←←←←⌫", "a¦'tan(x)"},  // not atan
+        {"int(x,0,1)", "⇤⇤⇤", "∫{0,1}{x dx}¦"},
+        {"int(,,)", "←←", "∫{□,¦□}{□ dx}"},
+    };
+    for (const Example& example : examples) {
+        INFO(example.start << " " << example.keys);
+        Editor editor(example.start, names());
+        press(editor, example.keys);
+        CHECK(shown(editor) == example.seen);
+    }
+
+    Editor fraction("(x+1)/(2x)");
+    press(fraction, "←");
+    REQUIRE(fraction.row_beside(true).has_value());
+    CHECK_FALSE(fraction.row_beside(false).has_value());
+    fraction.put_caret({.way = *fraction.row_beside(true), .at = 1});
+    CHECK(shown(fraction) == "{x¦+1/2x}");
+    CHECK(fraction.row_beside(false).has_value());
+
+    // At the ends of the line there is nothing to do: the app joins lines or goes to the next one.
+    Editor line("x");
+    CHECK_FALSE(line.erase_next());
+    CHECK_FALSE(line.move(true));
+    CHECK_FALSE(line.move_to_box(true));
+    line.move_to_end(false);
+    CHECK_FALSE(line.erase());
+    CHECK_FALSE(line.move(false));
+    CHECK(line.text() == "x");
+}
+
+TEST_CASE("Typed: with something selected") {
+    struct Example {
+        std::string_view start;
+        std::string_view keys;
+        std::string_view seen;
+    };
+    const Example examples[] = {
+        {"x+1", "⇐⇐⇐(", "(x+1)¦"},      {"x+1", "⇐⇐⇐/2", "{x+1/2¦}"},
+        {"x+1", "⇐⇐⇐^2", "(x+1)^{2¦}"}, {"2+x", "⇐^2", "2+x^{2¦}"},
+        {"x+1", "⇐⇐⇐√", "√{x+1}¦"},     {"x+1", "⇐⇐⇐|", "|x+1|¦"},
+        {"x+1", "⇐⌫", "x+¦"},           {"x+1", "⇐2", "x+2¦"},
+        {"1+1/2", "⇐⇐⌫", "1¦"},  // a whole fraction
+        {"x+1", "⇐⇐←", "x¦+1"},  // an arrow goes to that end of what is selected
+    };
+    for (const Example& example : examples) {
+        INFO(example.start << " " << example.keys);
+        Editor editor(example.start, names());
+        press(editor, example.keys);
+        CHECK(shown(editor) == example.seen);
+    }
+
+    Editor editor("y=(x+1)/(x-2)+3", names());
+    CHECK(editor.copy().empty());
+    editor.select_all();
+    CHECK(editor.copy() == "y=(x+1)/(x-2)+3");
+    editor.select({.at = 2}, {.at = 3});
+    CHECK(editor.copy() == "(x+1)/(x-2)");
+    editor.put_caret({.at = 5});
+    editor.paste("(x+1)/2");
+    CHECK(shown(editor) == "y={x+1/x−2}+3•{x+1/2}¦");
+
+    // A double click takes a name or a number.
+    Editor words("2radius+125", names());
+    words.select_word({.at = 4});
+    CHECK(words.copy() == "radius");
+    words.select_word({.at = 9});
+    CHECK(words.copy() == "125");
+}
+
+TEST_CASE("Typed: the names of the sheet can change") {
+    Editor editor("", names());
+    press(editor, "2ab");
+    CHECK(shown(editor) == "2ab¦");
+    editor.set_names({.variables = {"ab"}}, "x");
+    CHECK(shown(editor) == "2\"ab¦");
+    CHECK(editor.text() == "2ab");
+    // A space keeps the letters apart: they are not the name.
+    Editor apart("a b", {.variables = {"ab"}});
+    CHECK(shown(apart) == "ab¦");
+}
+
+TEST_CASE("Typed: a formula typed key by key is worth what its text is worth") {
+    const std::vector<std::string> definitions{"a = 1.5",  "b = -4",     "c = 0.7",       "k = 3",
+                                               "r = 0.4",  "g = 9.8",    "h = 2.3",       "n = 5",
+                                               "t = 0.25", "radius = 6", "f(t) = t^3 - t"};
+    for (const std::string_view formula : kFormulas) {
+        INFO(formula);
+        Editor editor("", names());
+        press(editor, formula);
+        CHECK(look_same(editor.row(), read_typed(formula, names())));
+
+        std::vector<std::string> lines = definitions;
+        lines.emplace_back(formula);
+        lines.push_back(editor.text());
+        const calc::sheet::Sheet sheet(lines, calc::expr::AngleMode::Radians);
+        const std::size_t i = definitions.size();
+        INFO(editor.text() << ": " << sheet.lines()[i + 1].message);
+        CHECK(sheet.lines()[i].kind == sheet.lines()[i + 1].kind);
+        if (const auto value = sheet.lines()[i].value) {
+            REQUIRE(sheet.lines()[i + 1].value.has_value());
+            CHECK(std::abs(*value - *sheet.lines()[i + 1].value) <= 1e-12 * std::abs(*value));
+        }
+        for (const double x : {0.3, 1.7, 4.2}) {
+            const double one = sheet.value_at(i, x);
+            const double other = sheet.value_at(i + 1, x);
+            CHECK(std::isnan(one) == std::isnan(other));
+            if (!std::isnan(one)) CHECK(std::abs(one - other) <= 1e-12 * std::abs(one));
+        }
+
+        // ⌫ always gets to an empty line, with about one key for each sign.
+        std::size_t count = 0;
+        while (!editor.text().empty() && count < 2 * formula.size() + 8) {
+            editor.erase();
+            ++count;
+        }
+        CHECK(editor.text().empty());
+    }
+}
+
+namespace {
+
+// All signs of a line in their order, without the · that nobody typed and without parentheses that
+// are only there for a fraction, as in (1/2)².
+std::string signs_of(const TypedRow& row) {
+    std::string all;
+    for (const TypedItem& item : row.items) {
+        if (item.added) continue;
+        if (item.rows.empty()) {
+            all += item.text;
+            continue;
+        }
+        const TypedRow& first = item.rows[0];
+        const bool only_fraction = item.kind == TypedKind::Parentheses && item.rows.size() == 1 &&
+                                   first.items.size() == 1 &&
+                                   first.items[0].kind == TypedKind::Fraction;
+        if (!only_fraction) all += "[" + std::to_string(static_cast<int>(item.kind));
+        for (const TypedRow& part : item.rows) all += signs_of(part) + (only_fraction ? "" : ";");
+        if (!only_fraction) all += "]";
+    }
+    return all;
+}
+
+}  // namespace
+
+TEST_CASE("Typed: in the middle of a line, nothing else moves") {
+    for (const std::string_view formula : kFormulas) {
+        const Editor start(formula, names());
+        for (const Place& place : places_of(start)) {
+            for (const std::string_view key : {"x", "3", "+", "-", "="}) {
+                if (key == "=" && !place.way.empty()) continue;  // that one leaves the fraction
+                Editor editor = start;
+                editor.put_caret(place);
+                TypedRow wanted = editor.row();
+                TypedRow* row = &wanted;
+                for (std::size_t i = 0; i < place.way.size(); i += 2) {
+                    row = &row->items[place.way[i]].rows[place.way[i + 1]];
+                }
+                row->items.insert(
+                    row->items.begin() + static_cast<std::ptrdiff_t>(place.at),
+                    {.kind = TypedKind::Letter, .text = key == "-" ? "−" : std::string(key)});
+                editor.type(key);
+                if (signs_of(editor.row()) != signs_of(wanted)) {
+                    FAIL_CHECK(formula << " with " << key << ": " << shown(editor));
+                }
+                editor.erase();
+                if (signs_of(editor.row()) != signs_of(start.row())) {
+                    FAIL_CHECK(formula << " with " << key << ", then ⌫: " << shown(editor));
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("Typed: any keys in any order") {
+    const std::vector<std::string_view> keys{
+        "x", "a", "b", "2", "3", ".", "e", "p", "i", "n", "t", "s", "q", "r", "f", "+", "-",
+        "*", "/", "/", "^", "^", "(", "(", ")", ")", "|", ",", "=", "<", "'", "°", "√", "∫",
+        " ", " ", "⌫", "⌫", "⌦", "←", "←", "→", "⇐", "⇒", "⇥", "⇤", "⏎", "_", "0", "$"};
+    const std::vector<std::string_view> starts{"",       "(x+1)/(2x)", "int(x^2,0,1)", "e^2x",
+                                               "|x|/2",  "root(8,3)",  "y=x^2,0<x<1",  "(1/2)^2",
+                                               "f(x,a)", "2radius"};
+    std::mt19937 random(21);  // the same keys each time
+    const auto one_of = [&random](const auto& all) { return all[random() % all.size()]; };
+    for (int round = 0; round < 1000; ++round) {
+        Editor editor(one_of(starts), names());
+        std::string pressed(editor.text());
+        for (int k = 0; k < 12; ++k) {
+            const std::string_view key = one_of(keys);
+            pressed += " ";
+            pressed += key;
+            press(editor, key);
+            // What is seen is what is saved and calculated.
+            const auto written = write_typed(editor.row());
+            const TypedRow again = read_typed(written.text, names(), "x", true, written.added);
+            const Place caret = editor.place(editor.number_of(editor.caret()));
+            if (!look_same(again, editor.row()) || caret != editor.caret()) {
+                FAIL_CHECK(pressed << ": " << shown(editor) << " is not " << written.text);
+                break;
+            }
+        }
+        editor.move_to_end(true);
+        for (int k = 0; k < 400 && !editor.text().empty(); ++k) editor.erase();
+        if (!editor.text().empty()) FAIL_CHECK(pressed << ": ⌫ ends at " << shown(editor));
+    }
+}
+
+TEST_CASE("Typed: lines that are too long or too deep") {
+    // A line does not grow over 1000 bytes, but everything in it can be deleted.
+    std::string almost;
+    while (almost.size() < 990) almost += "x+";
+    Editor editor(almost);
+    while (editor.type("x") && editor.type("+")) CHECK(editor.text().size() <= 1000);
+    CHECK(editor.text().size() == 1000);
+    CHECK_FALSE(editor.paste("1/2"));
+    CHECK(editor.text().size() == 1000);
+    CHECK(editor.erase());
+    CHECK(editor.text().size() == 999);
+
+    // Texts from elsewhere, such as another program's file
+    for (const std::string_view piece :
+         {"(", "|", "^", "1/", "x^", "√", "∫(", "sin ", "1/(", "-", "xy", "π", " "}) {
+        INFO(piece);
+        std::string text;
+        while (text.size() < 1000) text += piece;
+        Editor deep(text);
+        deep.type("x");
+        CHECK(deep.erase());
+        while (text.size() < 10000) text += piece;
+        Editor long_line(text);
+        CHECK(long_line.text() == text);
+        CHECK_FALSE(long_line.type("x"));
+        CHECK(long_line.erase());
+        CHECK(long_line.text().size() < text.size());
+        CHECK(text.starts_with(long_line.text()));
+    }
+}
+
+TEST_CASE("Typed: the C interface, as the Mac app uses it") {
+    const char* lines[] = {"radius = 3.7", "x^2/3"};
+    CalcSheet* sheet = calc_sheet_create(lines, std::size(lines), false);
+    const CalcTypedRow typed = calc_sheet_line(sheet, 1).typed;
+    REQUIRE(typed.count == 1);
+    CHECK(typed.items[0].kind == CalcTypedFraction);
+    REQUIRE(typed.items[0].row_count == 2);
+    const CalcTypedRow& above = typed.items[0].rows[0];
+    REQUIRE(above.count == 2);
+    CHECK(std::string_view(above.items[0].text) == "x");
+    CHECK(above.items[1].kind == CalcTypedPower);
+    // The places are counted from left to right: before the fraction, before x, before the
+    // exponent, in it before the 2 and behind it, behind the exponent, before the 3, behind it, and
+    // behind the fraction.
+    CHECK(typed.items[0].place == 0);
+    CHECK(above.items[0].place == 1);
+    CHECK(above.items[1].place == 2);
+    CHECK(above.items[1].rows[0].items[0].place == 3);
+    CHECK(above.items[1].rows[0].end == 4);
+    CHECK(above.end == 5);
+    CHECK(typed.items[0].rows[1].items[0].place == 6);
+    CHECK(typed.items[0].rows[1].end == 7);
+    CHECK(typed.end == 8);
+
+    CalcEditor* editor = calc_editor_create("x^2/3");
+    calc_editor_set_names(editor, sheet, 1);
+    CHECK(calc_editor_state(editor).caret == 8);
+    std::size_t place = 0;
+    CHECK_FALSE(calc_editor_row_beside(editor, true, &place));
+    CHECK(calc_editor_do(editor, CalcEditorLeft));
+    REQUIRE(calc_editor_row_beside(editor, true, &place));
+    CHECK(place == 1);
+    calc_editor_put_caret(editor, 5);
+    calc_editor_type(editor, "+");
+    calc_editor_type(editor, "1");
+    CHECK(std::string_view(calc_editor_state(editor).text) == "(x^2+1)/3");
+    calc_editor_select(editor, 1, 2);
+    CHECK(std::string_view(calc_editor_state(editor).selected_text) == "x");
+    calc_editor_paste(editor, "radius");
+    CHECK(std::string_view(calc_editor_state(editor).text) == "(radius^2+1)/3");
+    CHECK(calc_editor_do(editor, CalcEditorSelectAll));
+    CHECK(calc_editor_do(editor, CalcEditorErase));
+    CHECK(std::string_view(calc_editor_state(editor).text).empty());
+    CHECK_FALSE(calc_editor_do(editor, CalcEditorErase));
+    calc_editor_type(editor, "a");
+    calc_editor_type(editor, " ");
+    CHECK(calc_editor_state(editor).after_space);
+    calc_editor_destroy(editor);
+    calc_sheet_destroy(sheet);
+}
