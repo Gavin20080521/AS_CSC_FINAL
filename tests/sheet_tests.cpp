@@ -1361,9 +1361,10 @@ TEST_CASE("Equation: other equations are searched, farther than 1000 if need be"
         {"(e^x - 1)^2 = 0", "equation x = 0"},
         {"(e^x - 1)^2 + 10^-12 = 0", "equation No solution"},
         {"abs(x - 1.005) = 0.000001", "equation x = 1.004999; x = 1.005001"},
-        // A pole at each kπ is no solution; 1 + 10^-12 is 1.0000000000010000889 as a double.
+        // A pole at each kπ is no solution.
         {"x/sin(x) = 0", "equation No solution"},
-        {"e^x = 1 + 10^-12", "equation x = 1.000088901e-12"},
+        // 1 + 10^-12 is 1.0000000000010000889 as a double, which would give 1.000088901e-12.
+        {"e^x = 1 + 10^-12", "equation x = 1e-12"},
         // tan(x) = x has a solution next to each pole, and 1/sin(x) = x/1000 has them beyond 1000;
         // sin(1/x) = 0 has more and more of them closer to 0.
         {"tan(x) = x",
@@ -1397,6 +1398,426 @@ TEST_CASE("Equation: other equations are searched, farther than 1000 if need be"
     CHECK_THAT(near_0.solutions.back().value, WithinRel(1 / std::numbers::pi, 1e-14));
     CHECK_THAT(last_line({"ln(x) = 20"}).solutions.at(0).value,
                WithinRel(std::exp(20.0), 1e-14));  // ln is flat there: x is known to 4e-15
+}
+
+// The searches look at values 0.01 or more apart. These solutions are closer than that to 0, a pole
+// or the end of a curve, or farther than 1000 from 0 (zeros_beside.cpp). The digits were calculated
+// with 60 digits, apart from this program.
+TEST_CASE("Equation: solutions next to 0, to a pole or to an end, and far away") {
+    struct Example {
+        std::string_view text;
+        std::string_view line;
+    };
+    const Example examples[] = {
+        {"ln(x) = -10", "equation x = 4.539992976e-5"},
+        {"log(x) = -1", "equation x = 1/10 = 0.1"},
+        {"1/x = 1000", "equation x = 1/1000 = 0.001"},
+        {"1/x^2 = 10^6", "equation x = -1/1000 = -0.001; x = 1/1000 = 0.001"},
+        {"x^(1/3) = -0.01", "equation x = -1e-6"},
+        {"x^2/(0.01 - x) = 10^-7", "equation x = -3.167281613e-5; x = 3.157281613e-5"},
+        {"e^x - x - 1 = 10^-20", "equation x = -1.414213562e-10; x = 1.414213562e-10"},
+        {"acos(x^x) = 0.001", "equation x = 2.879687332e-8; x = 0.9999995"},
+        {"ln((x/100)/(x x)) = 4", "equation x = 0.0001831563889"},
+        {"sin(0.003/x) = 2 - 50x", "equation x = 0.03844073988"},
+        {"e^(-1/x) = 10^-20", "equation x = 0.0217147241"},
+        {"sqrt(x - x) = x + 0.003", "equation x = -0.003"},
+        // A pole at 500, and the end of ln(x - 500)
+        {"1/(x - 500) = 1000", "equation x = 500001/1000 = 500.001"},
+        {"ln(x - 500) = -10", "equation x = 500.0000454"},
+        {"tan(x) = 1000", "equation x = 1.569796327 + kπ; k ∈ ℤ"},
+        // The solution is 5 + 10^-43: as a double, and with 10 digits, that is 5.
+        {"ln(x - 5) = -100", "equation x = 5"},
+        // Each of these has two solutions in one step of the searches, or one beside an end.
+        {"sqrt(x) = 2x", "equation x = 0; x = 1/4 = 0.25"},
+        {"(0.5 + x) sqrt(x) = sqrt(x)", "equation x = 0; x = 0.5"},
+        {"sqrt(cos(5 - x)) = x^2", "equation x = -0.989088825; x = 0.2813454253"},
+        {"sqrt(cos(0.5 + x)) = 250 - x", "equation x = 249.5045852"},
+        // Farther than 1000 from 0. The half-life of carbon-14 is 5730 years.
+        {"0.5^(x/5730) = 10^-20", "equation x = 380692.9597"},
+        {"sin(x/1000) = x/10000",
+         "equation x = -8423.203932; x = -7068.174358; x = -2852.341894; x = 0; x = 2852.341894; "
+         "x = 7068.174358; x = 8423.203932"},
+        {"sqrt(x^2 + 1) - x = 10^-9", "equation x = 500000000"},
+        {"sqrt(x + 800) - sqrt(x) = 10", "equation x = 1225"},
+        {"4.3 ln(-0.009x - 8.6) = -0.67", "equation x = -1050.635375"},
+        {"asin(5/x) = 10^-7", "equation x = 50000000"},
+        {"x - sqrt(x^2 - 1) = 10^-7", "equation x = 5000000"},
+        {"x + sin(x) = 10^30", "equation x = 1e30"},
+        // Next to 0: 1 - (1 - 10^-20) is 10^-20, and so is what √2² - 2 is not.
+        {"1/x^2 = 10^20", "equation x = -1e-10; x = 1e-10"},
+        {"x + sin(x) = 1 - (1 - 10^-20)", "equation x = 5e-21"},
+        {"x^3 + sin(x) = sqrt(2)^2 - 2", "equation x = 0"},
+        {"sin(x) + x = 1/3 + 1/3 + 1/3 - 1", "equation x = 0"},
+        // The exponent is 0 at 2.5·10^9, though not with the double next to 0.00028.
+        {"e^(700000x - 0.00028x^2) = 9.18*10^34", "equation x = 0.0001150070291; x = 2500000000"},
+        // Right next to a place, 12.5
+        {"e^(0.003^3 - (x - 12.5)) = 1", "equation x = 12.50000003"},
+        {"(e^(0.003^3 - (x - 12.5)) - 1)^2 = 0", "equation x = 12.50000003"},
+        // Where x/x can become more than 1, for the rounding of a double
+        {"sqrt(ln(x/x)) = 0.02 - x", "equation x = 0.02"},
+        {"asin(ln(x))^(acos(x/x)) = |x|", "equation x = 1"},
+        {"(-1)^(acos(x/x)) = x + 2", "equation x = -1"},
+        // Where the sides only touch
+        {"(1/x - 1000)^2 = 0", "equation x = 1/1000 = 0.001"},
+        {"(1/x - 1000)^4 = 0", "equation x = 1/1000 = 0.001"},
+        {"(1/x - 1000)^10 = 0", "equation x = 1/1000 = 0.001"},
+        {"x e^(-x/5000) = 5000/e", "equation x = 5000"},
+        {"ln(x) (40 - ln(x)) = 400", "equation x = 485165195.4"},
+        {"ln(x) (80 - ln(x)) = 1600", "equation x = 2.353852668e17"},
+        // A side too large for a double, at 900 and at -900; and one that divides by such a number,
+        // at -1024 and at 308.25
+        {"4 e^x = 50 e^(-0.8x)", "equation x = 1.40318258"},
+        {"(x^2 + 1)/2^(-x) = 5*2^x", "equation x = -2; x = 2"},
+        {"x^4/10^x = 16*10^(-x)", "equation x = -2; x = 2"},
+        {"(x + 250)^2/e^(7 - x) = e^x", "equation x = -283.115452; x = -216.884548"},
+        {"e^(|x|/sin(x)) = 0.1", "equation x = -2.046709589"},
+    };
+    for (const Example& example : examples) {
+        INFO("line: " << example.text);
+        CHECK(describe(last_line({std::string(example.text)})) == example.line);
+    }
+    CHECK(describe(sheet_of({"tan(x) = 1000", "1/tan(x) = 1000", "asin(5/x) = 10^-4",
+                             "((x^(5/4))^(-3))^(atan(x) - 12.5^(-2)) = 0.003",
+                             "(ln(x/x))^(atan(250 - x)) = 2 + x"},
+                            expr::AngleMode::Degrees)) ==
+          Texts{"equation x = 89.94270424 + 180k; k ∈ ℤ",
+                "equation x = 0.05729576041 + 180k; k ∈ ℤ", "equation x = 2864788.976",
+                "equation x = 1.034280703", "equation x = -2"});
+}
+
+// The searches must come close enough to all of them, also in a range that is very wide.
+TEST_CASE("Equation: all the solutions in a range") {
+    const auto solutions = [](std::string_view text) {
+        const Line line = last_line({std::string(text)});
+        INFO("line: " << text << ", " << describe(line));
+        REQUIRE_FALSE(line.solutions.empty());
+        std::vector<double> xs;
+        for (const calc::sheet::Solution& solution : line.solutions) xs.push_back(solution.value);
+        return xs;
+    };
+    // √((k + 1/2)π) and the cube root of that, where the sine only touches 1 or -1
+    const auto number = [](std::size_t k) { return static_cast<double>(k); };
+    std::vector<double> xs = solutions("sin(x^2)^2 = 1, 0 ≤ x ≤ 5");
+    REQUIRE(xs.size() == 8);
+    for (std::size_t k = 0; k < xs.size(); ++k) {
+        CHECK_THAT(xs[k], WithinRel(std::sqrt((number(k) + 0.5) * std::numbers::pi), 1e-12));
+    }
+    xs = solutions("sin(x^3)^2 = 1, 0 ≤ x ≤ 5");
+    REQUIRE(xs.size() == 40);
+    for (std::size_t k = 0; k < xs.size(); ++k) {
+        CHECK_THAT(xs[k], WithinRel(std::cbrt((number(k) + 0.5) * std::numbers::pi), 1e-12));
+    }
+    // e^(kπ/5), for k from -10 to 4: more and more of them next to 0
+    xs = solutions("|cos(5ln(x))| = 1, 0.001 ≤ x ≤ 15.5");
+    REQUIRE(xs.size() == 15);
+    for (std::size_t k = 0; k < xs.size(); ++k) {
+        CHECK_THAT(xs[k], WithinRel(std::exp((number(k) - 10) * std::numbers::pi / 5), 1e-12));
+    }
+    // The tangent of a tangent is never more than 75, so there are none beyond 77.
+    xs = solutions("tan(tan(cos(x))) = 2 - x, 0 ≤ x ≤ 10^6");
+    REQUIRE(xs.size() == 24);
+    CHECK_THAT(xs[0], WithinRel(0.7522706325771999, 1e-12));
+    CHECK_THAT(xs[19], WithinRel(59.73820447998039, 1e-12));
+    CHECK(describe(sheet_of({"e^(tan(x)) - sqrt(e^x) = 0.003^3, -27000 ≤ x ≤ -26000"},
+                            expr::AngleMode::Degrees)) ==
+          Texts{"equation x = -26906.71592; x = -26726.71592; x = -26546.71592; "
+                "x = -26366.71592; x = -26186.71592; x = -26006.71592"});
+}
+
+TEST_CASE("Equation: what is only rounding is no solution, and an endless list is not begun") {
+    // Beside a hole, where the left side comes as close to the right one as one likes but has no
+    // value; and where a side is only 0 or 1 because a double cannot hold the difference, or the
+    // powers of e are too small for one
+    for (const std::string_view none :
+         {"(x^2 - 1)/(x - 1) = 2", "(x^2 - 96^2)/(x - 96) = 192", "sin(x)/x = 1", "1 - e^(-x) = 1",
+          "e^(-1/x) = 0", "e^(-1000 - x^2) = 0", "e^(-x)/e^(-x - 1) = 1", "e^(-1/x^2) + 1 = 1",
+          "cos(5/x) + 1.5 + x - e^x = 4", "cos(e^100 - 250/x) = 1.5",
+          // The sides come closer and closer to each other far away.
+          "ln(1 + e^x) = x", "2^x + 1 = 2^x", "(2^x + 1)/2^x = 1", "atan(x) = pi/2",
+          "sqrt(x^2 + x) = x + 1/2", "sqrt(x^2 + 1) = x",
+          // Again and again, but they never meet.
+          "cos(x) = 1 + 1/x^2", "sin(x) = 1 + 1/x^2", "cos(x) = 1 + 1/x^4",
+          "e^(sin(x)) = e + 1/x^2"}) {
+        INFO("line: " << none);
+        CHECK(describe(last_line({std::string(none)})) == "equation No solution");
+    }
+    CHECK(describe(last_line({"e^x = x^x"})) == "equation x = 0; x = 2.718281828");
+    CHECK(describe(last_line({"e^x + x = e^x"})) == "equation x = 0");
+    // Of these solutions, 13.81551006 and (k + 1/2)π, only 5 to 8 digits are known. What is shown
+    // is a decimal and no fraction, though 13.81551 is one.
+    const Line line = last_line({"ln(1 + e^x) = x + 10^-6"});
+    REQUIRE(line.solutions.size() == 1);
+    CHECK_THAT(line.solutions[0].value, WithinRel(13.815510057964, 1e-6));
+    CHECK(line.solutions[0].is_rounded);
+    CHECK(describe(line).find('/') == std::string::npos);
+    const Line waves = last_line({"ln(cos(x) + e^x) = x, 14 ≤ x ≤ 21"});
+    REQUIRE(waves.solutions.size() == 3);
+    for (std::size_t k = 0; k < 3; ++k) {
+        CHECK_THAT(waves.solutions[k].value,
+                   WithinRel((static_cast<double>(k) + 4.5) * std::numbers::pi, 1e-4));
+    }
+    CHECK(describe(last_line({"(x^2 - 1)/(x - 1) = 2.001"})) == "equation x = 1.001");
+    CHECK(describe(last_line({"(x^2 - 96^2)/(x - 96) = -0.71"})) == "equation x = -96.71");
+    for (const std::string_view endless : {"x sin(x) = 5000",
+                                           "x sin(100 pi x) = 0",
+                                           "ln(x sin(x)) = 12",
+                                           "ln(sin(x)) = x - 200",
+                                           "ln(sin(x))^2 = 2x",
+                                           "sqrt(sin(4/x)) = x^2",
+                                           "cos(ln(x + 4)) = e^x",
+                                           "x/100 + 20 - cos(1.5x) = 250",
+                                           "ln(|x| cos(x)) = 7",
+                                           "sqrt(x sin(x)) = 1000",
+                                           "x + sin(x^2) = 10^6",
+                                           "x sin(x^3) = 5000",
+                                           "x + 50 sin(x^3) = 3000",
+                                           "cos(x)/cos(x^2) = 0",
+                                           "sin(x)/sin(x^2) = 0",
+                                           "tan(log(x)) + 1/sqrt(x) = 1.5 - x",
+                                           "3^(tan(x)) = x^100",
+                                           "cos(x^(-4)) = 1",
+                                           "cos(x^100) = 1",
+                                           "ln(cos(x) + e^x) = x",
+                                           "asin(0.003^x tan(x)) = sin(4)"}) {
+        INFO("line: " << endless);
+        CHECK(describe(last_line({std::string(endless)})) ==
+              "unfinished: There are too many solutions to list. After a comma, add a range such "
+              "as 0 ≤ x ≤ 10");
+    }
+    // In degrees; ln(cbrt(cos(x))) is never more than 0.
+    const Texts degrees =
+        describe(sheet_of({"1/(1 - cos(0.003/x)) = 1/x", "ln(cbrt(cos(x))) = x^(-2)",
+                           "cos(x) = 1 + 1/x^2", "sin(x) = 1 + 1/x^2"},
+                          expr::AngleMode::Degrees));
+    CHECK(degrees[0].starts_with("unfinished: There are too many solutions to list."));
+    for (std::size_t i = 1; i < degrees.size(); ++i) CHECK(degrees[i] == "equation No solution");
+}
+
+// sin(…) and cos(…) lie between -1 and 1, however fast they go up and down (bounds.cpp).
+TEST_CASE("Equation: curves that go up and down faster and faster") {
+    struct Example {
+        std::string_view text;
+        std::string_view line;
+    };
+    const Example examples[] = {
+        {"sin(x^2) = 10", "equation No solution"},
+        {"sin(x^3) = 100", "equation No solution"},
+        {"sin(e^x) = 3", "equation No solution"},
+        {"sin(1/x) = 10", "equation No solution"},
+        {"tan(1/x) = 1/x, x > 1", "equation No solution"},
+        {"sin(x)^2 = -1/x^4", "equation No solution"},
+        {"sin(x^2) = x", "equation x = 0"},
+        {"cos(x^2) = 2x", "equation x = 0.4861055725"},
+        {"cos(x^2) = x/3",
+         "equation x = -1.996097497; x = -1.439140143; x = 1.094269232; x = 2.371500399; "
+         "x = 2.607739533"},
+        {"cos(e^x) = x + x", "equation x = 0.1815885638"},
+        {"7x/sin(e^x) = 12.5", "equation x = 0.9484351069"},
+        {"|e^x cos(x)| = 2 - 3", "equation No solution"},
+        {"(sin(e^x))^(-3) = 0.02", "equation No solution"},
+        {"1/sin(x^3) = 0.5", "equation No solution"},
+        {"x^3 + sin(x^3) = 500", "equation x = 7.942272677"},
+        {"(x - 8)(x - 15)(x - 40)/cos(x^2) = 0", "equation x = 8; x = 15; x = 40"},
+        {"cos(x^2) = 100(x - 50)", "equation x = 50.00966649"},
+        {"(x - 0.5) abs(e^x) = 0", "equation x = 0.5"},
+        {"abs(e^x) (x^2 - 3) = 0", "equation x = -√3 ≈ -1.732050808; x = √3 ≈ 1.732050808"},
+        // Three solutions very close to 0, or very far away, are not the first of endlessly many.
+        {"1/((ln(x) + 15)(ln(x) + 14)(ln(x) + 13)) = 10^9",
+         "equation x = 3.059023207e-7; x = 8.315287183e-7; x = 2.260329408e-6"},
+        {"1/(x - 10^10) + 1/(x - 2*10^10) + 1/(x - 3*10^10) = 1",
+         "equation x = 1e10; x = 2e10; x = 3e10"},
+    };
+    for (const Example& example : examples) {
+        INFO("line: " << example.text);
+        CHECK(describe(last_line({std::string(example.text)})) == example.line);
+    }
+    const std::string_view too_many =
+        "unfinished: There are too many solutions to list. After a comma, add a range such as "
+        "0 ≤ x ≤ 10";
+    for (const std::string_view endless :
+         {"sin(x^2) = 0.5", "1/sin(ln(x)) = x", "7/x/sin(ln(x)) = 7", "tan(1/x) = 1/x",
+          "tan(1/(x - 2)) = 1/(x - 2)^2", "0.707x^2 + tan(x^(1/4)) = 1.5",
+          "sqrt(cos(x)) tan(sqrt(x)) = 12.5", "e^(x^2) sin(x) = 1"}) {
+        INFO("line: " << endless);
+        CHECK(describe(last_line({std::string(endless)})) == too_many);
+    }
+    for (const std::string_view endless :
+         {"tan(1/x) = 1/x", "ln(5)/cos(0.1x) = x - 5", "tan(sqrt(x)) = x"}) {
+        INFO("line in degrees: " << endless);
+        CHECK(describe(sheet_of({std::string(endless)}, expr::AngleMode::Degrees)) ==
+              Texts{std::string(too_many)});
+    }
+    // Looked for beyond 1000 as long as there are more
+    const Line line = last_line({"5000 cos(sqrt(x)) = x"});
+    REQUIRE(line.solutions.size() == 23);
+    CHECK_THAT(line.solutions.front().value, WithinRel(2.465852002919157, 1e-14));
+    CHECK_THAT(line.solutions.back().value, WithinRel(4814.712184737168, 1e-13));
+    CHECK(last_line({"(250 + x)/sin(x) = 100, -1000 ≤ x ≤ 1000"}).solutions.size() == 63);
+}
+
+// The sides differ by less than 16 digits show in a whole piece around these solutions: those of
+// the first one by x^5/120. Only one of the x there is a solution, and it is known to the last
+// digit.
+TEST_CASE("Equation: a solution where the sides are almost equal around it") {
+    struct Example {
+        std::string_view text;
+        std::string_view line;
+    };
+    const Example examples[] = {
+        {"sin(x) = x - x^3/6", "equation x = 0"},
+        {"cos(x) = 1 - x^2/2 + x^4/24", "equation x = 0"},
+        {"e^x = 1 + x + x^2/2 + x^3/6", "equation x = 0"},
+        {"e^x + e^(-x) = 2 + x^2", "equation x = 0"},
+        {"ln(x) = (x - 1) - (x - 1)^2/2", "equation x = 1"},
+        {"1/x = 1 - (x - 1) + (x - 1)^2", "equation x = 1"},
+        {"sqrt(x) + 1/sqrt(x) = 2", "equation x = 1"},
+        {"x + 1/x = 2 + (x - 1)^2", "equation x = 1"},
+        {"e^x = e x", "equation x = 1"},
+        {"x^e = e^x", "equation x = 2.718281828"},
+        {"cos(x - 0.3) = 1 - (x - 0.3)^2/2, 0 <= x <= 1", "equation x = 0.3"},
+        {"sin(x) = 1 - (x - pi/2)^2/2", "equation x = π/2 ≈ 1.570796327"},
+        {"3 sin(x) = sin(3x), 1 <= x <= 7", "equation x = π ≈ 3.141592654; x = 2π ≈ 6.283185307"},
+        {"ln(x - 2)^3 - 15 ln(x - 2)^2 + 75 ln(x - 2) = 125", "equation x = 150.4131591"},
+        // The first terms of the Taylor series of a function, next to a decimal
+        {"sqrt(x) = sqrt(7.75)(1 + (x/7.75 - 1)/2 - (x/7.75 - 1)^2/8 + (x/7.75 - 1)^3/16)",
+         "equation x = 7.75"},
+        {"ln(x) = ln(88.6) + (x/88.6 - 1) - (x/88.6 - 1)^2/2 + (x/88.6 - 1)^3/3 - "
+         "(x/88.6 - 1)^4/4",
+         "equation x = 88.6"},
+        // The first of these touch, the others cross.
+        {"cos(x) (e^x + e^(-x))/2 = 1, 0 <= x <= 20",
+         "equation x = 0; x = 4.730040745; x = 7.853204624; x = 10.99560784; x = 14.13716549; "
+         "x = 17.27875966"},
+    };
+    for (const Example& example : examples) {
+        INFO("line: " << example.text);
+        CHECK(describe(last_line({std::string(example.text)})) == example.line);
+    }
+    // Next to a hole, the sides are as close as one likes too. But there is no solution.
+    for (const std::string_view none :
+         {"ln(x)/(x - 1) = 1", "sin(x - 1)/(x - 1) = 1", "(1 - cos(x))/x^2 = 1/2",
+          "(e^x - 1 - x - x^2/2 - x^3/6)/x^4 = 1/24", "ln(cbrt(cos(x))) = x^(-4)"}) {
+        INFO("line: " << none);
+        CHECK(describe(last_line({std::string(none)})) == "equation No solution");
+    }
+}
+
+TEST_CASE("Equation: powers and angles far from any special x, or too large for a double") {
+    struct Example {
+        std::string_view text;
+        std::string_view line;
+    };
+    const Example examples[] = {
+        {"x^(-2) = 100", "equation x = -1/10 = -0.1; x = 1/10 = 0.1"},
+        {"log(sqrt(x^(-2))) = 1, 0 <= x <= 10^6", "equation x = 1/10 = 0.1"},
+        {"asin(x/x) = 100x", "equation x = π/200 ≈ 0.01570796327"},
+        {"atan(ln(4)^(x - 250)) = e^x", "equation x = -121.26926"},
+        {"250^(10^x + tan(x)) = 2x, 0 <= x <= 7", "equation x = 1.596262466; x = 4.712408371"},
+        {"e^(-x) (x - 700) = 0", "equation x = 700"},
+        {"x^x = x", "equation x = -1; x = 1"},
+        {"(x - 10)/x^x = 10, -100 <= x <= 0", "equation No solution"},
+        // Negative numbers to a power that is whole
+        {"(250 + x)^(1.5/0.003) = 5", "equation x = -251.0032241; x = -248.9967759"},
+        {"(x - 3)^log(100) = e^x", "equation x = 1.188409917"},
+    };
+    for (const Example& example : examples) {
+        INFO("line: " << example.text);
+        CHECK(describe(last_line({std::string(example.text)})) == example.line);
+    }
+    // The last one was once an endless loop: next to 0, this power of -sin(x) is 0 for every x that
+    // a double can hold.
+    CHECK(describe(sheet_of({"asin(x/x)/(12.5x + 0.5^x) = 1.5", "acos(12.5^(3/5) sin(x)) = x/2",
+                             "sin(x) = e^x, -1000 ≤ x ≤ 0", "e^(2x) = tan(x), -400 ≤ x ≤ 0",
+                             "acos(x/x) = x", "((x - x) - sin(x))^sqrt(12.5x) = x^3"},
+                            expr::AngleMode::Degrees)) ==
+          Texts{"equation x = -7.232750776; x = 4.797122521",
+                "equation x = 12.6140356; x = 180; x = 347.3859644",
+                "equation x = -900; x = -720; x = -540; x = -360; x = -180",
+                "equation x = -360; x = -180", "equation No solution", "equation No solution"});
+}
+
+// Values at equal distances cannot tell: from -10 to 10, √(x - 10) = 0 has only one, at 10.
+TEST_CASE("Equation: the sides are equal for every x, along a piece, or only at some x") {
+    for (const std::string_view every :
+         {"sin(x) = cos(x - pi/2)", "ln(e^x) = x", "e^(x + 1) = e e^x", "asin(x) + acos(x) = pi/2",
+          "ln(x^2) = 2 ln(|x|)", "x^x = e^(x ln(x))", "x^(1/3) = cbrt(x)",
+          "0.1 e^x + 0.2 e^x = 0.3 e^x", "(e^x + e^(-x))^2 - (e^x - e^(-x))^2 = 4",
+          "ln(x) + ln(1/x) = 0", "ln(x^2 + 1) - ln(x^2) = ln(1 + 1/x^2)", "sqrt(x - 50)^2 = x - 50",
+          "sqrt(x - 5000)^2 = x - 5000", "sqrt(x^2) = x, x > 0", "|x| = x, 0 <= x <= 5",
+          "|x^2 - 4| = 4 - x^2, 0 <= x <= 2"}) {
+        INFO("line: " << every);
+        CHECK(describe(last_line({std::string(every)})) == "equation Every x is a solution");
+    }
+    for (const std::string_view along :
+         {"|x| = x", "|x|/x = 1", "|x - 20| = 20 - x", "|x - 2000| = 2000 - x",
+          "|x - 1| + |x - 2| = 1", "|x - 0.5| + |x - 0.75| = 0.25", "|x - 300| + |x - 301| = 1",
+          "|x| = x, x >= -0.001", "|ln(x)| = ln(x)", "asin(sin(x)) = x"}) {
+        INFO("line: " << along);
+        CHECK(describe(last_line({std::string(along)})) ==
+              "wrong: Some solutions are all the numbers along a piece of the x axis, which cannot "
+              "be shown yet");
+    }
+    struct Example {
+        std::string_view text;
+        std::string_view line;
+    };
+    const Example examples[] = {
+        {"sqrt(x - 10) = 0", "equation x = 10"},
+        {"sqrt(x - 10) = x - 10", "equation x = 10; x = 11"},
+        {"sqrt(x - 10) (x - 12) = 0", "equation x = 10; x = 12"},
+        {"sqrt(-10 - x) = x + 10", "equation x = -10"},
+        {"sqrt(1 - x^2) = 1, 0 <= x <= 5000", "equation x = 0"},
+        {"sqrt(x - 10) + sqrt(10 - x) = 0", "equation x = 10"},
+        {"1 + 10^-12 sin(x) = 1", "equation x = kπ; k ∈ ℤ"},
+        {"|x| + x = 10^-12", "equation x = 5e-13"},
+        {"(e^x - 1)^20 + 1 = 1", "equation x = 0"},
+        {"x sin(100 pi x) = 0, 0 <= x <= 0.05",
+         "equation x = 0; x = 0.01; x = 0.02; x = 0.03; x = 0.04; x = 0.05"},
+        // Not along a piece, but at each 3π/2 + 2kπ. 30 digits cannot tell the sides apart from
+        // 86.39379797 to 86.39379798, one of the many places close to it.
+        {"cos(sin(x) + x/x) = 1",
+         "unfinished: There are too many solutions to list. After a comma, add a range such as "
+         "0 ≤ x ≤ 10"},
+    };
+    for (const Example& example : examples) {
+        INFO("line: " << example.text);
+        CHECK(describe(last_line({std::string(example.text)})) == example.line);
+    }
+    // 1 to a power of 10^16 or more could be anything, as far as 30 digits can tell.
+    CHECK(describe(sheet_of({"(atan(x)/atan(x))^(tan(x)^(-4)) = e^x, 0 <= x <= 0.01"},
+                            expr::AngleMode::Degrees)) == Texts{"equation No solution"});
+}
+
+// Multiplied out, (x + 3000)^5 has terms up to 10^18 that cancel: 16 digits are not enough for its
+// zeros, and for those of (x - 20)^20 not even 30 are.
+TEST_CASE("Equation: a polynomial whose terms cancel") {
+    struct Example {
+        std::string_view text;
+        std::string_view line;
+    };
+    const Example examples[] = {
+        {"(x + 3000)^5 = 7", "equation x = -2998.524227"},
+        {"(x + 100000)^3 = 3", "equation x = -99998.55775"},
+        {"(250^3 + 0.5x)^3 = 2", "equation x = -31249997.48"},
+        {"(x + 7)^11 = 1", "equation x = -6"},
+        {"(x - 20)^20 = 3", "equation x = 18.94353269; x = 21.05646731"},
+        {"(x - 1)(x - 1.000001) = 0", "equation x = 1; x = 1.000001"},
+        {"x^3 - 10^-26 x = 0", "equation x = -1e-13; x = 0; x = 1e-13"},
+        {"(12.5 + x)^3 = e^250", "equation x = 1.553126484e36"},
+        // Of a degree above 30, it is searched like other equations.
+        {"1000(1 + x/12)^360 = 5000", "equation x = -24.05376803; x = 0.05376803017"},
+    };
+    for (const Example& example : examples) {
+        INFO("line: " << example.text);
+        CHECK(describe(last_line({std::string(example.text)})) == example.line);
+    }
+    std::string product;
+    for (int i = 1; i <= 15; ++i) product += "(x - " + std::to_string(i) + ")";
+    const Line line = last_line({product + " = 0"});
+    REQUIRE(line.solutions.size() == 15);
+    for (int i = 1; i <= 15; ++i) {
+        CHECK(line.solutions[static_cast<std::size_t>(i - 1)].value == i);
+    }
 }
 
 TEST_CASE("Equation: the unknown, the other lines, and a range") {

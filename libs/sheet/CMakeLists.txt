@@ -2,12 +2,15 @@
 # is read (tokens.cpp, reader.cpp), what it is worth (evaluator.cpp), how a textbook would set it
 # (formula.cpp), exact results such as 3√2 (exact.cpp), where its curve goes (curve.cpp),
 # derivatives (derivative.cpp), the points that a graph marks (points.cpp), equations
-# (equation.cpp), integrals (integral.cpp), and the sheet itself, whose lines can use each other's
-# names (sheet.cpp). For integrals, places.cpp says where to look closely, and near.cpp calculates
-# values there with all their digits.
+# (equation.cpp, with zeros_beside.cpp for solutions that are very small, very large or right next
+# to a pole, bounds.cpp for where there can be none, and identity.cpp for equations that are true
+# for every x), integrals (integral.cpp), and the sheet itself, whose lines can use each other's
+# names (sheet.cpp). For equations and integrals, places.cpp says where to look closely, and
+# near.cpp calculates values there with all their digits.
 # c_interface/ is the same for Swift, which can call C but not this C++.
 # Depends on calc_expr for the arithmetic, so the app and the terminal program give the same results.
 add_library(calc_sheet STATIC
+    src/bounds.cpp
     src/c_interface.cpp
     src/curve.cpp
     src/derivative.cpp
@@ -16,6 +19,7 @@ add_library(calc_sheet STATIC
     src/exact.cpp
     src/expression.cpp
     src/formula.cpp
+    src/identity.cpp
     src/integral.cpp
     src/near.cpp
     src/places.cpp
@@ -23,6 +27,7 @@ add_library(calc_sheet STATIC
     src/reader.cpp
     src/sheet.cpp
     src/tokens.cpp
+    src/zeros_beside.cpp
 )
 target_include_directories(calc_sheet PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/c_interface)

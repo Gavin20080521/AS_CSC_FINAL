@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <format>
+#include <limits>
 #include <memory>
 #include <numbers>
 #include <numeric>
@@ -15,7 +16,10 @@
 #include "calc/sheet/derivative.hpp"
 #include "calc/sheet/formula.hpp"
 #include "calc/sheet/points.hpp"
+#include "identity.hpp"
 #include "rational.hpp"
+#include "wide.hpp"
+#include "zeros_beside.hpp"
 
 namespace calc::sheet {
 namespace {
@@ -33,25 +37,35 @@ constexpr std::size_t kMostListed = 1000;
 
 // ---- Polynomials ----
 
-// A number of a polynomial: exactly, if it can be (3, 1/2, 2.5), and how large the numbers were
-// that made it. A coefficient that is far smaller than that is 0 but for rounding, as the x^2 of
-// sin(1)^2 x^2 + cos(1)^2 x^2 - x^2 is.
+// A number of a polynomial: exactly, if it can be (3, 1/2, 2.5), and with 30 digits. (x + 7)^11 = 1
+// needs them: at its solution -6, the terms are as large as 10^11 and cancel.
 struct Coefficient {
-    double value = 0;
+    Wide value;
     std::optional<Rational> exact{};
-    double size = 0;  // at least |value|
+    // How far the value can be from the exact one, because of rounding: 0 but for that is 0, as the
+    // x^2 of sin(1)^2 x^2 + cos(1)^2 x^2 - x^2 is.
+    double error = 0;
 };
 
 // Coefficient i belongs to x^i. Empty for 0: the last coefficient is never 0.
 using Polynomial = std::vector<Coefficient>;
 
+// Calculating with Wide numbers changes their last digits by this times their size, or less.
+constexpr double kLastDigits = 0x1p-98;
+constexpr double kLargest = 1e300;  // larger values can become too large for a double on the way
+
 double value_of(const Rational& r) {
     return static_cast<double>(r.above) / static_cast<double>(r.below);
 }
 
-Coefficient constant(double value, std::optional<Rational> exact = std::nullopt) {
-    if (exact) value = value_of(*exact);
-    return {value, exact, std::fabs(value)};
+Coefficient exact_coefficient(const Rational& r) {
+    const Wide value = Wide{static_cast<double>(r.above)} / Wide{static_cast<double>(r.below)};
+    return {value, r, kLastDigits * std::fabs(value.high)};
+}
+
+Coefficient constant(double value, const std::optional<Rational>& exact = std::nullopt) {
+    if (exact) return exact_coefficient(*exact);
+    return {{value}, std::nullopt, std::numeric_limits<double>::epsilon() * std::fabs(value)};
 }
 
 const Coefficient kZero = constant(0, Rational{0, 1, false});
@@ -66,23 +80,27 @@ std::optional<Rational> rational_of(double value) {
 
 bool is_zero(const Coefficient& c) {
     if (c.exact) return c.exact->above == 0;
-    return std::fabs(c.value) <= kRelative * c.size;
+    return std::fabs(c.value.high) <= 10 * c.error;
 }
 
 Coefficient sum(const Coefficient& a, const Coefficient& b) {
-    std::optional<Rational> exact;
-    if (a.exact && b.exact) exact = plus(*a.exact, *b.exact);
-    Coefficient result{a.value + b.value, exact, a.size + b.size};
-    if (exact) result.value = value_of(*exact);
-    return result;
+    if (a.exact && b.exact) {
+        if (const auto exact = plus(*a.exact, *b.exact)) return exact_coefficient(*exact);
+    }
+    const double size = std::fabs(a.value.high) + std::fabs(b.value.high);
+    return {a.value + b.value, std::nullopt, a.error + b.error + kLastDigits * size};
 }
 
 Coefficient product(const Coefficient& a, const Coefficient& b) {
-    std::optional<Rational> exact;
-    if (a.exact && b.exact) exact = rational::product(*a.exact, *b.exact);
-    Coefficient result{a.value * b.value, exact, a.size * b.size};
-    if (exact) result.value = value_of(*exact);
-    return result;
+    if (a.exact && b.exact) {
+        if (const auto exact = rational::product(*a.exact, *b.exact)) {
+            return exact_coefficient(*exact);
+        }
+    }
+    const Wide value = a.value * b.value;
+    return {value, std::nullopt,
+            std::fabs(a.value.high) * b.error + std::fabs(b.value.high) * a.error +
+                kLastDigits * std::fabs(value.high)};
 }
 
 Coefficient negative(Coefficient a) {
@@ -224,11 +242,17 @@ class Expander {
         if (below->size() > 1) return not_polynomial();          // 1/x
         if (below->empty()) return evaluated(pointer, binding);  // the evaluator says why not
         const Coefficient& d = below->front();
+        const double size = std::fabs(d.value.high);
         for (Coefficient& c : *above) {
-            std::optional<Rational> exact;
-            if (c.exact && d.exact) exact = rational::quotient(*c.exact, *d.exact);
-            c = {c.value / d.value, exact, c.size / std::fabs(d.value)};
-            if (exact) c.value = value_of(*exact);
+            if (c.exact && d.exact) {
+                if (const auto exact = rational::quotient(*c.exact, *d.exact)) {
+                    c = exact_coefficient(*exact);
+                    continue;
+                }
+            }
+            const Wide value = c.value / d.value;
+            const double error = std::fabs(value.high) * (d.error / size + kLastDigits);
+            c = {value, std::nullopt, c.error / size + error};
         }
         return trimmed(std::move(*above));
     }
@@ -240,25 +264,25 @@ class Expander {
         const Expansion base = expand(pointer->parts[0], binding);
         if (!base) return base;
         const Coefficient k = exponent->empty() ? kZero : exponent->front();
-        const bool whole = k.exact ? k.exact->below == 1 : std::trunc(k.value) == k.value;
-        if (whole && base->size() <= 1 && std::fabs(k.value) <= 1000) {
+        const double n = k.value.high;
+        const bool whole = k.exact ? k.exact->below == 1 : std::trunc(n) == n;
+        if (whole && base->size() <= 1 && std::fabs(n) <= 1000) {
             // A number to a whole power, exactly if it can be: 2^10, 3^-2.
             const Coefficient b = base->empty() ? kZero : base->front();
-            if (b.exact && (k.value >= 0 || b.exact->above != 0)) {
-                if (const auto exact =
-                        rational::power(*b.exact, static_cast<std::int64_t>(k.value))) {
-                    return trimmed({constant(0, *exact)});
+            if (b.exact && (n >= 0 || b.exact->above != 0)) {
+                if (const auto exact = rational::power(*b.exact, static_cast<std::int64_t>(n))) {
+                    return trimmed({exact_coefficient(*exact)});
                 }
             }
             return evaluated(pointer, binding);
         }
         if (base->size() <= 1) return evaluated(pointer, binding);  // a number: (-8)^(1/3), 2^0.5
-        if (!whole || k.value < 0) return not_polynomial();         // x^0.5, x^-1
-        if (k.value * static_cast<double>(base->size() - 1) > static_cast<double>(kMostDegree)) {
+        if (!whole || n < 0) return not_polynomial();               // x^0.5, x^-1
+        if (n * static_cast<double>(base->size() - 1) > static_cast<double>(kMostDegree)) {
             return not_polynomial();
         }
         Polynomial result{kOne};
-        for (int i = 0; i < static_cast<int>(k.value); ++i) result = *product(result, *base);
+        for (int i = 0; i < static_cast<int>(n); ++i) result = *product(result, *base);
         return result;
     }
 
@@ -270,7 +294,7 @@ class Expander {
             const Expansion argument = argument_of(*binding);
             if (!argument) return argument;
             if (argument->size() > 1) return not_polynomial();
-            parameter = argument->empty() ? 0 : argument->front().value;
+            parameter = argument->empty() ? 0 : argument->front().value.high;
         }
         const auto value = evaluate(Prepared{.expression = pointer}, angle_mode_, parameter);
         if (!value) return std::unexpected(NotPolynomial{value.error()});
@@ -280,40 +304,71 @@ class Expander {
     expr::AngleMode angle_mode_;
 };
 
-std::vector<double> values_of(const Polynomial& p) {
-    std::vector<double> values;
-    for (const Coefficient& c : p) values.push_back(c.value);
-    return values;
+double at(const Polynomial& p, double x) {
+    Wide y;
+    for (std::size_t i = p.size(); i-- > 0;) y = y * Wide{x} + p[i].value;
+    return y.high;
 }
 
-double at(const std::vector<double>& c, double x) {
-    double y = 0;
-    for (std::size_t i = c.size(); i-- > 0;) y = y * x + c[i];
-    return y;
-}
-
-// The real roots of a x^2 + b x + c, sorted, for coefficients that are decimals: a discriminant
-// that is 0 but for rounding is 0. The formula is the one that does not lose digits when b^2 is
-// much larger than 4ac.
-std::vector<double> quadratic_roots(double a, double b, double c) {
-    const double discriminant = b * b - 4 * a * c;
-    if (std::fabs(discriminant) <= kRelative * (b * b + std::fabs(4 * a * c))) {
-        return {-b / (2 * a)};
+// How far at(p, x) can be from the exact value.
+double error_at(const Polynomial& p, double x) {
+    double error = 0;
+    for (std::size_t i = p.size(); i-- > 0;) {
+        const double size = std::fabs(p[i].value.high);
+        error = error * std::fabs(x) + p[i].error + 32 * kLastDigits * size;
     }
-    if (discriminant < 0) return {};
-    const double q = -(b + std::copysign(std::sqrt(discriminant), b)) / 2;
-    std::vector<double> roots{q / a, c / q};
+    return error;
+}
+
+// The sign of p(x), or 0 if it is not known.
+int sign_at(const Polynomial& p, double x) {
+    const double y = at(p, x);
+    if (std::fabs(y) <= error_at(p, x)) return 0;
+    return y < 0 ? -1 : 1;
+}
+
+Polynomial slope_of(const Polynomial& p) {
+    Polynomial slope;
+    for (std::size_t i = 1; i < p.size(); ++i) {
+        const double n = static_cast<double>(i);
+        slope.push_back({p[i].value * Wide{n}, std::nullopt, p[i].error * n});
+    }
+    return slope;
+}
+
+// The real roots of a x^2 + b x + c, sorted: a discriminant that is 0 but for rounding is 0. The
+// formula is the one that does not lose digits when b^2 is much larger than 4ac.
+std::vector<double> quadratic_roots(const Coefficient& a, const Coefficient& b,
+                                    const Coefficient& c) {
+    const Coefficient four_ac = product(constant(4, Rational{4, 1, false}), product(a, c));
+    const Coefficient discriminant = sum(product(b, b), negative(four_ac));
+    if (is_zero(discriminant)) return {(-b.value / (Wide{2} * a.value)).high};
+    if (discriminant.value.high < 0) return {};
+    const Wide root = square_root(discriminant.value);
+    const Wide q = (b.value + (b.value.high < 0 ? -root : root)) * Wide{-0.5};
+    std::vector<double> roots{(q / a.value).high, (c.value / q).high};
     std::ranges::sort(roots);
     return roots;
 }
 
+// All roots are between this and minus this (M. Fujiwara, 1916).
+double bound_of_roots(const Polynomial& p) {
+    const std::size_t n = p.size() - 1;
+    double bound = std::numeric_limits<double>::min();
+    for (std::size_t i = 0; i < n; ++i) {
+        const double ratio = std::fabs(p[i].value.high / p[n].value.high);
+        bound = std::max(bound, 2.01 * std::pow(ratio, 1 / static_cast<double>(n - i)));
+    }
+    return bound;
+}
+
 // Where the polynomial changes sign between a and b, which have values of opposite signs.
-double halve(const std::vector<double>& c, double a, double b) {
-    double ya = at(c, a);
+double halve(const Polynomial& p, double a, double b) {
+    double ya = at(p, a);
     for (int i = 0; i < 2000; ++i) {
         const double middle = a + (b - a) / 2;
         if (middle <= a || middle >= b) break;
-        const double y = at(c, middle);
+        const double y = at(p, middle);
         if (y == 0) return middle;
         if ((y < 0) == (ya < 0)) {
             a = middle;
@@ -322,7 +377,7 @@ double halve(const std::vector<double>& c, double a, double b) {
             b = middle;
         }
     }
-    return std::fabs(at(c, a)) <= std::fabs(at(c, b)) ? a : b;
+    return std::fabs(at(p, a)) <= std::fabs(at(p, b)) ? a : b;
 }
 
 // The real roots of a polynomial of degree 1 or more, sorted, each once. Between two neighboring
@@ -330,15 +385,12 @@ double halve(const std::vector<double>& c, double a, double b) {
 // there. If it is `square_free` (it has no root twice), a root is always a change of sign;
 // otherwise a root of the derivative where it is 0 but for rounding is a root too, as for
 // x^4 - 4x^2 + 4 = (x^2 - 2)^2.
-std::vector<double> real_roots(const std::vector<double>& c, bool square_free) {
-    const std::size_t n = c.size() - 1;
-    if (n == 1) return {-c[0] / c[1]};
-    if (n == 2) return quadratic_roots(c[2], c[1], c[0]);
-    std::vector<double> slope(n);
-    for (std::size_t i = 1; i <= n; ++i) slope[i - 1] = static_cast<double>(i) * c[i];
-    const std::vector<double> turns = real_roots(slope, false);
-    double bound = 1;  // all roots are between -bound and bound (Cauchy)
-    for (std::size_t i = 0; i < n; ++i) bound = std::max(bound, 1 + std::fabs(c[i] / c[n]));
+std::vector<double> real_roots(const Polynomial& p, bool square_free) {
+    const std::size_t n = p.size() - 1;
+    if (n == 1) return {(-p[0].value / p[1].value).high};
+    if (n == 2) return quadratic_roots(p[2], p[1], p[0]);
+    const std::vector<double> turns = real_roots(slope_of(p), false);
+    const double bound = bound_of_roots(p);
     std::vector<double> ends{-bound};
     for (const double turn : turns) {
         if (-bound < turn && turn < bound) ends.push_back(turn);
@@ -346,31 +398,45 @@ std::vector<double> real_roots(const std::vector<double>& c, bool square_free) {
     ends.push_back(bound);
     std::vector<double> roots;
     for (std::size_t i = 0; i + 1 < ends.size(); ++i) {
-        const double ya = at(c, ends[i]);
-        const double yb = at(c, ends[i + 1]);
+        const double ya = at(p, ends[i]);
+        const double yb = at(p, ends[i + 1]);
         if (ya == 0) {
             roots.push_back(ends[i]);
         } else if (yb != 0 && (ya < 0) != (yb < 0)) {
-            roots.push_back(halve(c, ends[i], ends[i + 1]));
+            roots.push_back(halve(p, ends[i], ends[i + 1]));
         }
     }
     if (!square_free) {
         for (const double turn : turns) {
-            double size = 0;
-            for (std::size_t i = c.size(); i-- > 0;) {
-                size = size * std::fabs(turn) + std::fabs(c[i]);
-            }
-            if (std::fabs(at(c, turn)) <= 1e-12 * size) roots.push_back(turn);
+            if (sign_at(p, turn) == 0) roots.push_back(turn);
         }
     }
     std::ranges::sort(roots);
     std::vector<double> kept;
     for (const double root : roots) {
-        if (kept.empty() || root - kept.back() > 1e-12 * std::max(1.0, std::fabs(root))) {
+        if (kept.empty() ||
+            root - kept.back() > 1e-12 * std::max(std::fabs(root), std::fabs(kept.back()))) {
             kept.push_back(root);
         }
     }
     return kept;
+}
+
+// Whether at least 11 digits of a root are right: whether p has another sign a little to the left
+// of it than to the right, or, for a root that it has twice, whether its derivative has. If not,
+// the terms cancel so much that 30 digits are not enough, as those of (x - 20)^20 = 3, up to 10^32.
+bool is_accurate(const Polynomial& p, double root) {
+    const double h = 1e-11 * std::fabs(root);
+    if (h == 0) return true;
+    Polynomial f = p;
+    for (int times = 0; times < 4 && f.size() > 1; ++times) {
+        const int before = sign_at(f, root - h);
+        const int after = sign_at(f, root + h);
+        if (before * after < 0) return true;
+        if (before * after > 0) return false;
+        f = slope_of(f);
+    }
+    return false;
 }
 
 // ---- Exact polynomials ----
@@ -571,15 +637,22 @@ std::optional<std::vector<Solution>> exact_linear(const Exact& q) {
 // The real roots of p, found as decimals. If its numbers are fractions, `distinct` is p with each
 // root once: a root that is a fraction is then checked exactly, as 1/2 for 2x^3 - x^2 = 0; if what
 // is left after them is a parabola, its roots are made exact too, as √2 for x^3 = 2x.
-std::vector<Solution> numeric_roots(const Polynomial& p, const std::optional<Exact>& distinct) {
-    std::vector<double> c;
+// Nothing if they cannot be calculated accurately.
+std::optional<std::vector<Solution>> numeric_roots(Polynomial p,
+                                                   const std::optional<Exact>& distinct) {
     if (distinct) {
-        for (const Rational& r : *distinct) c.push_back(value_of(r));
-    } else {
-        c = values_of(p);
+        p.clear();
+        for (const Rational& r : *distinct) p.push_back(exact_coefficient(r));
+    }
+    const double bound = bound_of_roots(p);
+    if (!(std::fabs(at(p, bound)) < kLargest && std::fabs(at(p, -bound)) < kLargest)) {
+        return std::nullopt;
     }
     std::vector<Solution> roots;
-    for (const double root : real_roots(c, distinct.has_value())) roots.push_back({root});
+    for (const double root : real_roots(p, distinct.has_value())) {
+        if (!is_accurate(p, root)) return std::nullopt;
+        roots.push_back({root});
+    }
     if (!distinct) return roots;
     std::optional<Exact> rest = *distinct;
     for (Solution& root : roots) {
@@ -603,10 +676,11 @@ std::vector<Solution> numeric_roots(const Polynomial& p, const std::optional<Exa
     return roots;
 }
 
-// The solutions of p = 0, where p is a polynomial: exactly where they can be.
-Solutions solve_polynomial(const Polynomial& p, const Interval& range) {
-    if (p.empty()) return {.outcome = Outcome::Every};
-    if (p.size() == 1) return {.outcome = Outcome::None};
+// The solutions of p = 0, where p is a polynomial: exactly where they can be. Nothing if they
+// cannot be calculated accurately from its coefficients.
+std::optional<Solutions> solve_polynomial(const Polynomial& p, const Interval& range) {
+    if (p.empty()) return Solutions{.outcome = Outcome::Every};
+    if (p.size() == 1) return Solutions{.outcome = Outcome::None};
     const std::optional<Exact> exact = exact_of(p);
     std::optional<Exact> distinct = exact ? square_free(*exact) : std::nullopt;
     if (exact && !distinct && exact->size() <= 3) distinct = exact;  // its numbers grew too large
@@ -614,10 +688,11 @@ Solutions solve_polynomial(const Polynomial& p, const Interval& range) {
     if (distinct && distinct->size() == 2) found = exact_linear(*distinct);
     if (distinct && distinct->size() == 3) found = exact_quadratic(*distinct);
     if (!found) found = numeric_roots(p, distinct);
-    if (found->empty()) return {.outcome = Outcome::NoReal};
+    if (!found) return std::nullopt;
+    if (found->empty()) return Solutions{.outcome = Outcome::NoReal};
     std::erase_if(*found, [&range](const Solution& s) { return !range.contains(s.value); });
-    if (found->empty()) return {.outcome = Outcome::None};
-    return {.outcome = Outcome::Found, .list = std::move(*found)};
+    if (found->empty()) return Solutions{.outcome = Outcome::None};
+    return Solutions{.outcome = Outcome::Found, .list = std::move(*found)};
 }
 
 // ---- Other equations ----
@@ -668,113 +743,63 @@ std::vector<double> distinct(std::vector<double> xs) {
     return kept;
 }
 
-// Where the difference of the sides changes sign beyond ±1000, as ln(x) - 20 does at 4.85·10^8: it
-// is looked at at 10^3, 10^3.05, … 10^300, on the sides that the range leaves open. A value of
-// exactly 0 counts only alone: many of them one after the other are numbers too small for a
-// double, as e^(-x) gives beyond 745. Nothing found counts on a side where the difference goes up
-// and down: there it has more zeros between the values looked at, and `too_many` is set.
-std::vector<double> far_zeros(const Prepared& difference, const Prepared* slope,
-                              expr::AngleMode angle_mode, const Interval& range, bool& too_many) {
-    constexpr double kNoValue = std::numeric_limits<double>::quiet_NaN();
-    const auto value = [&](const Prepared& f, double x) {
-        const auto y = evaluate(f, angle_mode, x);
-        return y ? *y : kNoValue;
-    };
-    std::vector<double> found;
-    for (const double side : {-1.0, 1.0}) {
-        if (std::isfinite(side < 0 ? range.from : range.to)) continue;
-        std::vector<double> xs;
-        std::vector<double> ys;
-        int turns = 0;  // how often the slope changes its sign
-        double last_slope = kNoValue;
-        for (int step = 0; step <= 5940; ++step) {
-            const double x = side * std::pow(10.0, 3 + step * 0.05);
-            xs.push_back(x);
-            ys.push_back(range.contains(x) ? value(difference, x) : kNoValue);
-            if (slope != nullptr && !std::isnan(ys.back())) {
-                const double s = value(*slope, x);
-                if (s != 0 && !std::isnan(s)) {
-                    if (!std::isnan(last_slope) && (s < 0) != (last_slope < 0)) ++turns;
-                    last_slope = s;
-                }
-            }
-        }
-        std::vector<double> here;
-        for (std::size_t k = 0; k < xs.size(); ++k) {
-            const double y = ys[k];
-            if (y == 0 && (k == 0 || ys[k - 1] != 0) && (k + 1 == ys.size() || ys[k + 1] != 0)) {
-                here.push_back(xs[k]);
-            }
-            if (k + 1 == xs.size() || std::isnan(y) || std::isnan(ys[k + 1]) || y == 0 ||
-                ys[k + 1] == 0 || (y < 0) == (ys[k + 1] < 0)) {
-                continue;
-            }
-            double a = std::min(xs[k], xs[k + 1]);
-            double b = std::max(xs[k], xs[k + 1]);
-            double ya = value(difference, a);
-            for (int i = 0; i < 2000; ++i) {
-                const double middle = a + (b - a) / 2;
-                if (middle <= a || middle >= b) break;
-                const double ym = value(difference, middle);
-                if (std::isnan(ym)) break;
-                if ((ym < 0) == (ya < 0)) {
-                    a = middle;
-                    ya = ym;
-                } else {
-                    b = middle;
-                }
-            }
-            // Not a pole, where the difference stays large.
-            if (std::fabs(ya) <= 1e-6 * std::max(std::fabs(y), std::fabs(ys[k + 1]))) {
-                here.push_back(a);
-            }
-        }
-        if (here.empty()) continue;
-        if (turns > 2) {
-            too_many = true;
-            return {};
-        }
-        found.insert(found.end(), here.begin(), here.end());
-    }
-    return found;
-}
-
 // An equation that is neither a polynomial nor periodic: its solutions are searched for from -10
-// to 10, -100 to 100 and -1000 to 1000, or within the range; and farther if there are none.
+// to 10, -100 to 100 and -1000 to 1000, as far as that is in the range, and in all of a range with
+// two ends; and then closer to some places and farther away (zeros_beside.hpp). `period` is the
+// longest one of a sine, cosine or tangent in it, or 0: at least 150 of them are looked at, which
+// in degrees go farther than 1000.
 Solutions solve_numerically(const Prepared& left, const Prepared& right, const Prepared& difference,
-                            expr::AngleMode angle_mode, const Interval& range) {
+                            double period, expr::AngleMode angle_mode, const Interval& range) {
     const std::optional<Prepared> slope = slope_of(difference, angle_mode);
-    std::vector<std::pair<double, double>> parts;
-    if (range.bounded()) {
-        parts.emplace_back(range.from, range.to);
-    } else {
-        for (const double width : {10.0, 100.0, 1000.0}) {
-            const double from = std::max(-width, range.from);
-            const double to = std::min(width, range.to);
-            if (from < to) parts.emplace_back(from, to);
+    std::vector<double> widths{10, 100, 1000};
+    for (const double periods : {15, 150}) {
+        const double width = periods * period;
+        if (width > 1.5 * widths.back()) widths.push_back(width);
+    }
+    std::vector<Search> searches;
+    for (const double width : widths) {
+        const double from = std::max(-width, range.from);
+        const double to = std::min(width, range.to);
+        // Not where the search of the whole range has about the same steps
+        if (from < to && to - from < 0.4 * (range.to - range.from)) {
+            searches.push_back({.from = from, .to = to, .count = 2001});
         }
     }
+    if (range.bounded()) {
+        searches.push_back({.from = range.from, .to = range.to, .count = 4001});
+    }
+    const Places places = places_to_look_at(difference, angle_mode, range.from, range.to);
+    const Sides sides{left, right, difference, slope ? &*slope : nullptr};
+    const Truth truth = truth_of(sides, angle_mode, places, range.from, range.to);
+    if (truth == Truth::Everywhere) return {.outcome = Outcome::Every};
+    if (truth == Truth::AlongAPiece) return {.outcome = Outcome::Along};
+    std::vector<Piece> beside = pieces_beside(places, searches, range.from, range.to);
     std::vector<double> xs;
-    for (std::size_t i = 0; i < parts.size(); ++i) {
-        const auto [from, to] = parts[i];
-        const Search search{.from = from, .to = to, .count = range.bounded() ? 4001u : 2001u};
-        const Zeros zeros = zeros_of(left, right, slope ? &*slope : nullptr, angle_mode, search);
-        if (zeros.too_many) return {.outcome = Outcome::TooMany};
-        if (zeros.everywhere && i == 0) return {.outcome = Outcome::Every};
-        if (zeros.along) return {.outcome = Outcome::Along};
+    for (std::size_t i = 0; i < searches.size(); ++i) {
+        Zeros zeros =
+            zeros_of(left, right, slope ? &*slope : nullptr, angle_mode, searches[i], beside);
+        if (zeros.too_many) {
+            if (zeros.xs.empty()) return {.outcome = Outcome::TooMany};
+            auto solutions = solutions_among(zeros.xs, sides, angle_mode, places, searches,
+                                             range.from, range.to);
+            if (!solutions) return {.outcome = Outcome::TooMany};
+            zeros.xs = std::move(*solutions);
+        }
         xs.insert(xs.end(), zeros.xs.begin(), zeros.xs.end());
+        beside.push_back({.from = searches[i].from, .to = searches[i].to});  // for the wider ones
     }
-    if (xs.empty() && !range.bounded()) {
-        bool too_many = false;
-        xs = far_zeros(difference, slope ? &*slope : nullptr, angle_mode, range, too_many);
-        if (too_many) return {.outcome = Outcome::TooMany};
-    }
-    xs = distinct(std::move(xs));
+    const Zeros zeros = with_zeros_beside(distinct(std::move(xs)), sides, angle_mode, places,
+                                          searches, range.from, range.to);
+    if (zeros.too_many) return {.outcome = Outcome::TooMany};
+    xs = zeros.xs;
     std::erase_if(xs, [&range](double x) { return !range.contains(x); });
     if (xs.size() > kMostSolutions) return {.outcome = Outcome::TooMany};
     if (xs.empty()) return {.outcome = Outcome::None};
     Solutions solutions{.outcome = Outcome::Found};
-    for (const double x : xs) solutions.list.push_back({x});
+    for (const double x : xs) {
+        const bool rounded = std::ranges::find(zeros.rounded, x) != zeros.rounded.end();
+        solutions.list.push_back({.value = x, .is_rounded = rounded});
+    }
     return solutions;
 }
 
@@ -806,10 +831,12 @@ class PeriodFinder {
 
     // The shortest period of a sin, cos or tan: the search must look closer than that.
     double shortest() const { return std::ranges::min(periods_); }
+    // The longest one of those of a x + b, also if the unknown is elsewhere too; 0 if there is
+    // none.
+    double longest() const { return periods_.empty() ? 0 : std::ranges::max(periods_); }
 
   private:
     void walk(const ExpressionPtr& pointer, const Binding* binding) {
-        if (!periodic_) return;
         const Expression& e = *pointer;
         if (e.kind == Kind::Parameter) {
             if (binding == nullptr) {
@@ -824,10 +851,11 @@ class PeriodFinder {
             const Expansion argument = expander_.expand(e.parts[0], binding);
             if (!argument || argument->size() > 2) {
                 periodic_ = false;
+                walk(e.parts[0], binding);
             } else if (argument->size() == 2) {
                 const double turn =
                     angle_mode_ == expr::AngleMode::Degrees ? 360 : 2 * std::numbers::pi;
-                const double frequency = std::fabs(argument->back().value);
+                const double frequency = std::fabs(argument->back().value.high);
                 periods_.push_back((e.builtin->id == expr::Builtin::Tan ? turn / 2 : turn) /
                                    frequency);
             }
@@ -903,12 +931,19 @@ std::optional<Solutions> solve_periodic(const Prepared& left, const Prepared& ri
     const double margin = period / 10;
     const double count = std::clamp(480 * period / shortest, 2001.0, 100001.0);
     const std::optional<Prepared> slope = slope_of(difference, angle_mode);
-    const Zeros zeros = zeros_of(
-        left, right, slope ? &*slope : nullptr, angle_mode,
-        {.from = -margin, .to = period + margin, .count = static_cast<std::size_t>(count)});
-    if (zeros.everywhere) return Solutions{.outcome = Outcome::Every};
+    const Search search{
+        .from = -margin, .to = period + margin, .count = static_cast<std::size_t>(count)};
+    const Places places = places_to_look_at(difference, angle_mode, search.from, search.to);
+    const Sides sides{left, right, difference, slope ? &*slope : nullptr};
+    const Truth truth = truth_of(sides, angle_mode, places, search.from, search.to);
+    if (truth == Truth::Everywhere) return Solutions{.outcome = Outcome::Every};
+    if (truth == Truth::AlongAPiece) return Solutions{.outcome = Outcome::Along};
+    Zeros zeros = zeros_of(left, right, slope ? &*slope : nullptr, angle_mode, search,
+                           pieces_beside(places, {search}, search.from, search.to));
     if (zeros.too_many) return Solutions{.outcome = Outcome::TooMany};
-    if (zeros.along) return Solutions{.outcome = Outcome::Along};
+    zeros = with_zeros_beside(distinct(std::move(zeros.xs)), sides, angle_mode, places, {search},
+                              search.from, search.to);
+    if (zeros.too_many) return Solutions{.outcome = Outcome::TooMany};
     // A solution at a multiple of the period but for rounding, as for sin(1000x) = 0, is at 0 if
     // the sides are equal there.
     const auto at_0 = [&](expr::AngleMode mode) {
@@ -1038,8 +1073,11 @@ std::expected<Solutions, std::string> solve(const Prepared& left, const Prepared
     Expander expander(angle_mode);
     const Prepared difference = difference_of(left, right);
     const Expansion polynomial = expander.expand(difference.expression, nullptr);
-    if (polynomial) return solve_polynomial(*polynomial, range);
-    if (!polynomial.error().error.empty()) return std::unexpected(polynomial.error().error);
+    if (polynomial) {
+        if (std::optional<Solutions> found = solve_polynomial(*polynomial, range)) return *found;
+    } else if (!polynomial.error().error.empty()) {
+        return std::unexpected(polynomial.error().error);
+    }
 
     PeriodFinder finder(expander, angle_mode);
     std::optional<Solutions> solutions;
@@ -1052,7 +1090,9 @@ std::expected<Solutions, std::string> solve(const Prepared& left, const Prepared
             solutions.reset();
         }
     }
-    if (!solutions) solutions = solve_numerically(left, right, difference, angle_mode, range);
+    if (!solutions) {
+        solutions = solve_numerically(left, right, difference, finder.longest(), angle_mode, range);
+    }
     if (solutions->outcome == Outcome::None) {
         if (std::optional<std::string> error = no_value(difference, angle_mode)) {
             return std::unexpected(std::move(*error));
@@ -1105,8 +1145,8 @@ std::vector<ShownValue> solution_rows(const Solutions& solutions, std::string_vi
         const Solution& solution = solutions.list[i];
         periodic = periodic || solution.period != 0;
         ShownValue value = solution.period == 0
-                               ? shown_value(solution.value, decimal, nullptr,
-                                             decimal ? std::nullopt : solution.exact)
+                               ? shown_value(solution.value, decimal || solution.is_rounded,
+                                             nullptr, decimal ? std::nullopt : solution.exact)
                                : periodic_value(solution, decimal);
         const std::string start = std::string(unknown) + " = ";
         if (value.copies.empty()) value.copies = {start + value.text};

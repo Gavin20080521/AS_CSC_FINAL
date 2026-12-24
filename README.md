@@ -208,10 +208,13 @@ solution on a row of its own, from small to large, exact where it can be. `2x^2 
 gives x = (−3 − √65)/4 ≈ −2.765564437 and x = (−3 + √65)/4 ≈ 1.265564437, and
 `sin(x) = 1/2` gives x = π/6 + 2kπ and x = 5π/6 + 2kπ for every whole number k. After a comma,
 a range such as `0 ≤ x ≤ 2pi` (or `0 <= x <= 2pi`) keeps the solutions in it. A polynomial has
-all its real solutions; other equations are searched from −1000 to 1000, and farther if there
-are none. Without x, an equation solves for the one name that has no value (`2r + 3 = 11`
-gives r = 4); with nothing to solve for, it says whether it is true (`2^10 = 1024`). The graph
-draws a dashed line at each solution for x, so `x = 2` is a vertical line.
+all its real solutions. Other equations are searched from −1000 to 1000, more closely next to a
+pole, a corner or an end of the curve, and farther out in larger and larger steps, so
+`ln(x) = -10`, `1/(x - 500) = 1000` and `ln(x) = 20` have their solutions too. If there are too
+many to list, the line asks for a range. Without x, an equation solves for the one name that has
+no value (`2r + 3 = 11` gives r = 4); with nothing to solve for, it says whether it is true
+(`2^10 = 1024`). The graph draws a dashed line at each solution for x, so `x = 2` is a vertical
+line.
 
 Command-D (in the Math menu), or the Derivative button under a curve, adds its derivative on
 the line below: `f'(x)`, with its formula as a textbook writes it, and its curve. On `f'(x)` it

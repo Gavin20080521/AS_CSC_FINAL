@@ -52,14 +52,22 @@ inline constexpr std::size_t kMostPoints = 64;
 // are the same to 9 digits are equal, however large they are, as x^100 and 2 are near 1.007.
 // `slope` is the derivative of left - right, if there is one: it finds a touching 0 to the last
 // digit, and the zeros next to a pole, as tan(x) - x has them. The y_scale of `search` is not used.
+//
+// The pieces `beside` are left to the caller, which looks at them more closely (zeros_beside.hpp),
+// or has done so with a narrower search: what is hidden there, next to a pole or a hole, does not
+// have to be found.
+struct Piece {
+    double from = 0;
+    double to = 0;
+};
 struct Zeros {
-    std::vector<double> xs{};  // sorted; empty if there are too many
-    bool too_many = false;     // more than kMostPoints
-    // f is as good as 0 wherever it has a value, as sin(x)^2 + cos(x)^2 - 1 is
-    bool everywhere = false;
-    bool along = false;  // f is 0 along a piece, as |x| - x is for x ≥ 0: then `xs` is empty
+    std::vector<double> xs{};       // sorted
+    std::vector<double> rounded{};  // those of them that are only the digits that are known
+    bool too_many = false;          // more than kMostPoints; no xs if there are more than those,
+                                    // too close together to be found
 };
 Zeros zeros_of(const Prepared& left, const Prepared& right, const Prepared* slope,
-               expr::AngleMode angle_mode, const Search& search);
+               expr::AngleMode angle_mode, const Search& search,
+               const std::vector<Piece>& beside = {});
 
 }  // namespace calc::sheet

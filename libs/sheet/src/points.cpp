@@ -3,9 +3,12 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <initializer_list>
 #include <limits>
 #include <optional>
 #include <utility>
+
+#include "calc/sheet/bounds.hpp"
 
 namespace calc::sheet {
 namespace {
@@ -21,6 +24,8 @@ constexpr int kHalvings = 80;
 constexpr int kEndHalvings = 1100;
 
 using Function = std::function<double(double)>;
+// Something that is true or false for the x from one number to another.
+using Pieces = std::function<bool(double, double)>;
 
 double value_of(const Prepared& f, expr::AngleMode angle_mode, double x) {
     const auto y = evaluate(f, angle_mode, x);
@@ -80,8 +85,10 @@ class Finder {
         return found;
     }
 
-    // The maxima and minima.
-    std::vector<Top> tops() const {
+    // The maxima and minima. With `wanted`, only those between two x for which it is true. For an
+    // equation, that leaves out the thousands that rounding makes in 1/x^2 - 6, where 1/x^2 is
+    // tiny.
+    std::vector<Top> tops(const Pieces& wanted = nullptr) const {
         std::vector<Top> found;
         for (std::size_t i = 1; i + 1 < xs_.size(); ++i) {
             const double before = ys_[i - 1];
@@ -90,7 +97,7 @@ class Finder {
             if (std::isnan(before) || std::isnan(here) || std::isnan(after)) continue;
             const bool maximum = here >= before && here >= after && (here > before || here > after);
             const bool minimum = here <= before && here <= after && (here < before || here < after);
-            if (maximum || minimum) {
+            if ((maximum || minimum) && (!wanted || wanted(xs_[i - 1], xs_[i + 1]))) {
                 if (const std::optional<Top> top = top_near(i, maximum)) found.push_back(*top);
             }
         }
@@ -104,15 +111,18 @@ class Finder {
     const std::vector<double>& ys() const { return ys_; }
     const std::vector<bool>& flat() const { return flat_; }
 
-    // Whether the function is as good as 0 at every value that it has, and has some.
-    bool flat_everywhere() const {
-        bool some = false;
-        for (std::size_t i = 0; i < ys_.size(); ++i) {
-            if (std::isnan(ys_[i])) continue;
-            if (!small(ys_[i])) return false;
-            some = true;
+    // Whether the function, which is as good as 0 at the values from `first` up to `last`, is not
+    // between most of them: then each of them is a zero of its own, as for sin(100πx).
+    bool are_separate(std::size_t first, std::size_t last) const {
+        constexpr std::size_t kMostLooks = 40;
+        const std::size_t every = (last - first + kMostLooks - 1) / kMostLooks;
+        int looks = 0;
+        int others = 0;
+        for (std::size_t i = first; i + 1 < last; i += every) {
+            ++looks;
+            if (std::fabs(value_(xs_[i] + 0.3819 * step_)) > tiny_) ++others;  // NaN is not
         }
-        return some;
+        return 2 * others > looks;
     }
 
   private:
@@ -345,7 +355,8 @@ std::pair<double, double> sides_at(const Prepared& left, const Prepared& right,
 std::optional<double> sign_change(const Function& f, double a, double b) {
     double ya = f(a);
     const double yb = f(b);
-    if (!(ya * yb < 0)) return std::nullopt;  // NaN is not
+    // Their product would be 0 where they are smaller than 10^-162. NaN has no sign.
+    if (!((ya < 0 && yb > 0) || (ya > 0 && yb < 0))) return std::nullopt;
     const double start = std::max(std::fabs(ya), std::fabs(yb));
     double y_end = yb;
     for (int k = 0; k < kHalvings; ++k) {
@@ -367,6 +378,33 @@ std::optional<double> sign_change(const Function& f, double a, double b) {
     return left ? a : b;
 }
 
+// The last x with a value on the way from `inside` to `outside`, which has none. `outside` if
+// `inside` has none either.
+double last_value(const Function& f, double inside, double outside) {
+    if (std::isnan(f(inside))) return outside;
+    for (int k = 0; k < kHalvings; ++k) {
+        const double middle = inside + (outside - inside) / 2;
+        if (middle == inside || middle == outside) break;
+        (std::isnan(f(middle)) ? outside : inside) = middle;
+    }
+    return inside;
+}
+
+bool is_inside(const std::vector<Piece>& pieces, double from, double to) {
+    return std::ranges::any_of(
+        pieces, [from, to](const Piece& piece) { return piece.from <= from && to <= piece.to; });
+}
+
+// Whether f changes by a tenth of `change`, or more, within the last digits of x: then it is only
+// rounding, as ln(x) - (x - 1) + (x - 1)^2/2 is next to 1.
+bool is_rounding(const Function& f, double x, double change) {
+    const double y = f(x);
+    const double digit = std::numeric_limits<double>::epsilon() * std::fabs(x);
+    return std::ranges::any_of(std::initializer_list<double>{-3, -2, -1, 1, 2, 3}, [&](double k) {
+        return std::fabs(f(x + k * digit) - y) > 0.1 * std::fabs(change);
+    });
+}
+
 // A step between two values of a search can hide zeros: next to a pole, as tan(x) - x has them,
 // where the zero is only 1/x away from the pole, or between two tops in one step. Then left - right
 // goes up at both ends of the step but ends lower (or the other way round): the step is looked at
@@ -374,13 +412,19 @@ std::optional<double> sign_change(const Function& f, double a, double b) {
 // added to `xs`, until there are too many. A step where the difference changes sign is left to
 // Finder::zeros(): a pole there, as x/sin(x) has at π, hides no zero. If more steps need a closer
 // look than `budget` allows, or a step still needs one at the closest look, `budget` ends at -1:
-// then not all zeros can be found, as for sin(1/x) = 0.
+// then not all zeros can be found, as for sin(1/x) = 0. Steps inside a piece of `beside` are left
+// to the caller: next to the pole of 1/(x - 5) = 10^12, and next to the hole of (x^2 - 1)/(x - 1) =
+// 2, where rounding gives the slope any sign.
 void add_hidden_zeros(const Function& relative, const Prepared& left, const Prepared& right,
                       const Prepared& slope, expr::AngleMode angle_mode,
-                      const std::vector<double>& x, int depth, int& budget,
+                      const std::vector<double>& x, const std::vector<Piece>& beside,
+                      const Pieces& can_have_zeros, int depth, int& budget,
                       std::vector<double>& xs) {
     constexpr int kDeepest = 3;
     constexpr std::size_t kCloser = 65;
+    // The slope of smaller sides can be wrong: that of |e^x| is e^x e^x/|e^x|, and e^x e^x is too
+    // small for a double where x is less than -372.
+    constexpr double kSmallest = 1e-150;
     auto [last_difference, last_size] = sides_at(left, right, angle_mode, x[0]);
     double last_slope = value_of(slope, angle_mode, x[0]);
     for (std::size_t i = 0; i + 1 < x.size() && xs.size() <= kMostPoints && budget >= 0; ++i) {
@@ -392,10 +436,17 @@ void add_hidden_zeros(const Function& relative, const Prepared& left, const Prep
                             (last_slope < 0 && next_slope < 0 && change > tiny);
         const bool crossing =
             difference != 0 && last_difference != 0 && (difference < 0) != (last_difference < 0);
+        const bool too_small = size + last_size < kSmallest;
         last_difference = difference;
         last_size = size;
         last_slope = next_slope;
-        if (!hidden || crossing) continue;
+        if (!hidden || crossing || too_small || is_inside(beside, x[i], x[i + 1])) continue;
+        // sin(x^2) - 10 goes up and down ever faster, but never comes near 0.
+        if (!can_have_zeros(x[i], x[i + 1])) continue;
+        const Function value = [&](double at) {
+            return sides_at(left, right, angle_mode, at).first;
+        };
+        if (is_rounding(value, x[i], change) || is_rounding(value, x[i + 1], change)) continue;
         if (budget == 0 || depth > kDeepest) {
             budget = -1;
             return;
@@ -405,16 +456,28 @@ void add_hidden_zeros(const Function& relative, const Prepared& left, const Prep
                             {.from = x[i], .to = x[i + 1], .count = kCloser, .y_scale = 1}, false);
         const std::vector<double> found = inside.zeros(true);
         xs.insert(xs.end(), found.begin(), found.end());
-        add_hidden_zeros(relative, left, right, slope, angle_mode, inside.xs(), depth + 1, budget,
-                         xs);
+        add_hidden_zeros(relative, left, right, slope, angle_mode, inside.xs(), beside,
+                         can_have_zeros, depth + 1, budget, xs);
     }
 }
 
 // The middle of the piece around x where f is 0, within `width` of x: rounding makes a function
-// such as (sin(x) - 1)^2 exactly 0 on a piece around π/2 that is 2·10^-8 long.
+// such as (sin(x) - 1)^2 exactly 0 on a piece around π/2 that is 2·10^-8 long. Only that piece: the
+// zero of √x - 2x at 0.25 is not part of the one at 0. So each end is looked for from x: twice as
+// far each time until f is not 0 there, and then between the last two.
 double middle_of_zeros(const Function& f, double x, double width) {
-    const auto end = [&f, x](double outside) {
+    const auto end = [&f, x, width](double side) {
         double inside = x;
+        double outside = x + side * width;
+        for (double distance = width * 0x1p-60; distance < width; distance *= 2) {
+            const double there = x + side * distance;
+            if (there == x) continue;  // less than the last digit of x
+            if (f(there) != 0) {       // also if there is no value
+                outside = there;
+                break;
+            }
+            inside = there;
+        }
         for (int k = 0; k < kHalvings; ++k) {
             const double middle = inside + (outside - inside) / 2;
             if (middle <= std::min(inside, outside) || middle >= std::max(inside, outside)) break;
@@ -422,7 +485,7 @@ double middle_of_zeros(const Function& f, double x, double width) {
         }
         return inside;
     };
-    return end(x - width) / 2 + end(x + width) / 2;
+    return end(-1) / 2 + end(1) / 2;
 }
 
 // The zeros of left - right that its values at equal distances do not show: from its highest and
@@ -430,11 +493,13 @@ double middle_of_zeros(const Function& f, double x, double width) {
 // - Where it comes down to 0 without changing its sign, as 1 - sin(x) does at π/2. The relative
 //   difference cannot show such a zero when a side is 0: it is 1 or -1 next to it. A lowest point
 //   of |left - right| is a zero if it is 0 but for rounding: a billion times smaller than
-//   |left| + |right| a little way off, a thousandth of x (or of 1).
+//   |left| + |right| a little way off, a thousandth of x (or of 1). If one side is 0 there too, as
+//   for (x - 1)^2 = 0, it must also be far smaller than the difference still closer to it: those of
+//   e^(|x|/sin(x)) are 10^149, and 10^158 a thousandth of x away.
 // - Where it goes past 0 and back between two values, as |x - 1.005| - 0.000001 does.
 std::vector<double> zeros_between(const Prepared& left, const Prepared& right,
                                   const Prepared* slope, expr::AngleMode angle_mode,
-                                  const Search& search) {
+                                  const Search& search, const Pieces& can_have_zeros) {
     constexpr double kTouch = 1e-9;
     const Function difference = [&left, &right, angle_mode](double x) {
         return sides_at(left, right, angle_mode, x).first;
@@ -445,7 +510,7 @@ std::vector<double> zeros_between(const Prepared& left, const Prepared& right,
                        false);
     const double step = plain.step();
     std::vector<double> found;
-    for (const Top& top : plain.tops()) {
+    for (const Top& top : plain.tops(can_have_zeros)) {
         if (top.maximum ? top.y > 0 : top.y < 0) {  // past 0: a zero on each side, maybe
             for (const double side : {-1.0, 1.0}) {
                 const double b = top.x + side * step;
@@ -460,6 +525,12 @@ std::vector<double> zeros_between(const Prepared& left, const Prepared& right,
         const double beside = std::max(sides_at(left, right, angle_mode, top.x - h).second,
                                        sides_at(left, right, angle_mode, top.x + h).second);
         if (!(std::fabs(top.y) <= kTouch * beside)) continue;  // NaN is not
+        if (std::fabs(top.y) > kTouch * sides_at(left, right, angle_mode, top.x).second) {
+            const double close = 1e-2 * h;
+            const double around = std::fmax(std::fabs(difference(top.x - close)),
+                                            std::fabs(difference(top.x + close)));
+            if (std::fabs(top.y) > 1e-2 * around) continue;
+        }
         found.push_back(top.y == 0 ? middle_of_zeros(difference, top.x, step) : top.x);
     }
     return found;
@@ -470,10 +541,10 @@ constexpr double kUnderflow = 1e-250;
 
 // The zeros in the pieces where the sides are as good as equal. A short piece is a zero where the
 // difference is flat, as tan(x) - x is at 0 (it is x^3/3 there): where it changes sign, or else
-// where it is nearest 0. Along a long piece, every x is a zero, as for |x| = x: then `along` is
-// set. But a long piece where both sides are 0 only because they are too small for a double, as
-// e^(-x) and 0 are beyond 745, has no zeros. `size` gives |left| + |right| at x.
-std::vector<double> flat_zeros(const Finder& finder, const Function& size, bool& along) {
+// where it is nearest 0. A long piece has none: the sides only come closer and closer, as 1 -
+// e^(-x) and 1 do, or both are too small for a double, as e^(-x) and 0 are beyond 745. `size` gives
+// |left| + |right| at x.
+std::vector<double> flat_zeros(const Finder& finder, const Function& size) {
     constexpr std::size_t kLongest = 32;
     const std::vector<double>& x = finder.xs();
     const std::vector<double>& y = finder.ys();
@@ -487,10 +558,10 @@ std::vector<double> flat_zeros(const Finder& finder, const Function& size, bool&
         }
         std::size_t end = i;
         while (end < x.size() && flat[end]) ++end;
-        if (end - i > kLongest) {
-            along = along || real(x[(i + end) / 2]) || (i > 0 && real(x[i - 1])) ||
-                    (end < x.size() && real(x[end]));
-        } else {
+        if (finder.are_separate(i, end)) {
+            found.insert(found.end(), x.begin() + static_cast<std::ptrdiff_t>(i),
+                         x.begin() + static_cast<std::ptrdiff_t>(end));
+        } else if (end - i <= kLongest) {
             std::size_t nearest = i;
             std::optional<double> crossing;
             for (std::size_t k = i; k < end; ++k) {
@@ -523,14 +594,16 @@ std::vector<double> flat_zeros(const Finder& finder, const Function& size, bool&
 }  // namespace
 
 Zeros zeros_of(const Prepared& left, const Prepared& right, const Prepared* slope,
-               expr::AngleMode angle_mode, const Search& search) {
+               expr::AngleMode angle_mode, const Search& search, const std::vector<Piece>& beside) {
     if (search.count < 3 || !(search.from < search.to)) return {};
-    // The difference of the sides relative to their size, from -2 to 2; 0 where both are 0.
+    // The difference of the sides relative to their size, from -2 to 2; 0 where both are 0. NaN if
+    // a side has no value: for 4e^x = 50e^(-0.8x), one is 0 at -900 and the other too large.
     const Function relative = [&left, &right, angle_mode](double x) {
         const double a = value_of(left, angle_mode, x);
         const double b = value_of(right, angle_mode, x);
+        if (std::isnan(a) || std::isnan(b)) return kNoValue;
         const double size = std::max(std::fabs(a), std::fabs(b));
-        return size == 0 ? 0 : a / size - b / size;  // NaN if a side has no value
+        return size == 0 ? 0 : a / size - b / size;
     };
     const Function size = [&left, &right, angle_mode](double x) {
         return sides_at(left, right, angle_mode, x).second;
@@ -538,7 +611,6 @@ Zeros zeros_of(const Prepared& left, const Prepared& right, const Prepared* slop
     const Finder finder(relative, slope_function(slope, angle_mode),
                         {.from = search.from, .to = search.to, .count = search.count, .y_scale = 1},
                         false);
-    if (finder.flat_everywhere()) return {.everywhere = true};
     std::vector<double> xs = finder.zeros(true);
     // The Finder takes a sign change of the relative difference for a jump if it stays far from 0
     // at the last digit of x, as ln(x) - 10^-15 does near 1: there one step of x changes it by a
@@ -548,23 +620,32 @@ Zeros zeros_of(const Prepared& left, const Prepared& right, const Prepared* slop
     };
     for (std::size_t i = 0; i + 1 < finder.xs().size(); ++i) {
         if (finder.flat()[i] || finder.flat()[i + 1]) continue;
-        if (const auto zero = sign_change(plain, finder.xs()[i], finder.xs()[i + 1])) {
-            xs.push_back(*zero);
-        }
+        double a = finder.xs()[i];
+        double b = finder.xs()[i + 1];
+        // √(cos(x)) = 250 - x: from the end of a piece where the sides have values
+        if (std::isnan(finder.ys()[i])) a = last_value(plain, b, a);
+        if (std::isnan(finder.ys()[i + 1])) b = last_value(plain, a, b);
+        if (const auto zero = sign_change(plain, a, b)) xs.push_back(*zero);
     }
-    bool along = false;
-    const std::vector<double> flat = flat_zeros(finder, size, along);
-    if (along) return {.along = true};
+    std::vector<double> flat = flat_zeros(finder, size);
+    if (flat.size() > kMostPoints) return {.xs = std::move(flat), .too_many = true};
     xs.insert(xs.end(), flat.begin(), flat.end());
-    for (const Top& top : finder.tops()) {
+    const Pieces can_have_zeros = [&left, &right, angle_mode](double from, double to) {
+        return can_be_equal(left, right, angle_mode, from, to);
+    };
+    for (const Top& top : finder.tops(can_have_zeros)) {
         if (std::fabs(top.y) <= finder.tiny()) xs.push_back(top.x);  // it touches 0
     }
-    const std::vector<double> between = zeros_between(left, right, slope, angle_mode, search);
+    const std::vector<double> between =
+        zeros_between(left, right, slope, angle_mode, search, can_have_zeros);
     xs.insert(xs.end(), between.begin(), between.end());
     if (slope != nullptr) {
         int budget = 1000;
-        add_hidden_zeros(relative, left, right, *slope, angle_mode, finder.xs(), 1, budget, xs);
-        if (budget < 0) return {.too_many = true};
+        std::vector<double> hidden;
+        add_hidden_zeros(relative, left, right, *slope, angle_mode, finder.xs(), beside,
+                         can_have_zeros, 1, budget, hidden);
+        if (budget < 0 || hidden.size() > kMostPoints) return {.too_many = true};
+        xs.insert(xs.end(), hidden.begin(), hidden.end());
     }
     // Where the sides are exactly equal for a stretch, the zero is the middle of it, not the end
     // that a search came to: (sin(x) - 1)^2 + 1 and 1 are equal within 1.45 * 10^-4 of π/2, since
@@ -596,10 +677,13 @@ Zeros zeros_of(const Prepared& left, const Prepared& right, const Prepared* slop
     // are more of them than can be found.
     std::size_t close = 0;
     for (std::size_t i = 1; i < kept.size(); ++i) {
-        if (kept[i] - kept[i - 1] < finder.step()) ++close;
+        if (kept[i] - kept[i - 1] < finder.step() && !is_inside(beside, kept[i - 1], kept[i])) {
+            ++close;
+        }
     }
-    if (kept.size() > kMostPoints || close > 3) return {.too_many = true};
-    return {.xs = std::move(kept)};
+    if (close > 3) return {.too_many = true};
+    const bool too_many = kept.size() > kMostPoints;
+    return {.xs = std::move(kept), .too_many = too_many};
 }
 
 std::vector<SpecialPoint> intersections(const Prepared& f, const Prepared* f_slope,

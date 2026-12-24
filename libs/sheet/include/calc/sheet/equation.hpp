@@ -36,6 +36,7 @@ struct Solution {
     double value = 0;
     std::optional<ExactNumber> exact{};  // the value, if it was calculated exactly
     double period = 0;
+    bool is_rounded = false;  // only the digits that are known: 20.4204 is not 51051/2500 then
 };
 
 struct Solutions {
