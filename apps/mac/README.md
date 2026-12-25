@@ -29,7 +29,7 @@ shows things and handles the keyboard, mouse and trackpad:
 | `CurveNames.swift` | Where the names of the curves go: beside their curves, on nothing else (`NamePlaces`) |
 | `GraphView.swift` | The right side: painting curves, points, solution lines and shaded areas, mouse and trackpad (dragging along a curve or an end of an integral, clicking a point or a solution line), the card under the pointer with value, slope and tangent, the solution or the integral, zoom buttons |
 | `Theme.swift` | Colors for light and dark mode, and the 8 colors of curves and of their names |
-| `SelfTest.swift` | `--self-test`, the checks that CTest runs as `mac_app.1` to `mac_app.5` |
+| `SelfTest.swift` | `--self-test`, the checks that CTest runs as `mac_app.1` to `mac_app.9` |
 | `Snapshot.swift` | `--snapshot`, a picture of the window without showing it |
 
 ## Build, look, test
@@ -41,8 +41,8 @@ needed: the Command Line Tools have `swiftc`, which `apps/mac/CMakeLists.txt` ca
 ```bash
 cmake --preset debug
 cmake --build --preset debug          # also builds build/debug/apps/mac/Calc.app
-ctest --preset debug -j 5             # all tests; the app's own check is mac_app.1 to mac_app.5
-ctest --preset debug -j 5 -R mac_app  # only the app, about 25 seconds
+ctest --preset debug -j 14            # all tests; the app's own check is mac_app.1 to mac_app.9
+ctest --preset debug -j 9 -R mac_app  # only the app, about 20 seconds
 ```
 
 The executable inside the app has three modes besides the normal one:
@@ -51,7 +51,7 @@ The executable inside the app has three modes besides the normal one:
 APP=build/debug/apps/mac/Calc.app/Contents/MacOS/Calc
 $APP --self-test                       # one line per check, "ok" or "FAIL"; about 75 seconds
 $APP --self-test keys undo             # only these parts (`SelfTest.run` lists them)
-$APP --self-test 2/5                   # the second of five shares of the parts, as in CTest
+$APP --self-test 2/9                   # the second of nine shares of the parts, as in CTest
 $APP --snapshot window.png --lines lines.txt --focus 1 --hover 1.5,-1 --pin -1,2 --dark
 $APP --snapshot window.png --lines lines.txt --focus 1 --type "1/2→+x"
 open build/debug/apps/mac/Calc.app --args --data-folder /tmp/calc-try

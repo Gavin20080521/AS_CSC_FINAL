@@ -87,12 +87,12 @@ foreach(transcript IN LISTS transcripts)
 endforeach()
 
 # The Mac app's own check (apps/mac/Sources/SelfTest.swift): its window, never shown, worked with
-# key, mouse and scroll events. It mostly waits for the window, so it is five tests, each with a
-# fifth of its parts, which can run at the same time. OS_ACTIVITY_DT_MODE makes the app print its
+# key, mouse and scroll events. It mostly waits for the window, so it is nine tests, each with a
+# ninth of its parts, which can run at the same time. OS_ACTIVITY_DT_MODE makes the app print its
 # system log here too, so that SwiftUI's warnings about the window fail the test.
 if(TARGET calc_app)
-    foreach(share RANGE 1 5)
-        add_test(NAME mac_app.${share} COMMAND ${CALC_APP_EXECUTABLE} --self-test ${share}/5)
+    foreach(share RANGE 1 9)
+        add_test(NAME mac_app.${share} COMMAND ${CALC_APP_EXECUTABLE} --self-test ${share}/9)
         set_tests_properties(mac_app.${share} PROPERTIES
             TIMEOUT 120
             ENVIRONMENT OS_ACTIVITY_DT_MODE=YES
