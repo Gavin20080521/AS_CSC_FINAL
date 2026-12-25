@@ -14,6 +14,7 @@
 #include "calc/sheet/exact.hpp"
 #include "calc/sheet/formula.hpp"
 #include "calc/sheet/points.hpp"
+#include "calc/sheet/problem.hpp"
 #include "calc/sheet/reader.hpp"
 
 namespace calc::sheet {
@@ -22,7 +23,7 @@ enum class LineKind {
     Empty,
     Unfinished,  // there is no result yet, but nothing is wrong either: "2+", or 2a on a sheet
                  // where nothing defines a
-    Wrong,       // `message` says why
+    Wrong,       // `problem` says why
     Number,      // 2 + 3 or f(2)
     Variable,    // a = 3
     Function,    // f(x) = x^2
@@ -78,7 +79,9 @@ struct Line {
     // The name that stands for any number in the line: x, the t of f(t) = t^2, or what an equation
     // is solved for.
     std::string parameter = "x";
-    std::string message{};  // Unfinished and Wrong: what to tell the user. Can be empty
+    // Unfinished and Wrong: what to tell the user. A curve that has no value for any x, as
+    // y = 1/0, has a problem too. Others have an empty one.
+    Problem problem{};
     // The names without a value in the line, if all that is missing is a line such as a = 1 for
     // each of them.
     std::vector<std::string> missing{};

@@ -186,6 +186,15 @@ class Tokenizer {
         tokens_.push_back({kind, std::move(text), value});
     }
 
+    // What is wrong with the characters from `first` up to the next one.
+    Problem problem_from(std::size_t first, std::string message, std::string instead = {}) const {
+        const Character& last = characters_[next_ - 1];
+        return {.message = std::move(message),
+                .from = characters_[first].at,
+                .to = last.at + last.typed.size(),
+                .instead = std::move(instead)};
+    }
+
     // Reads the next token. Returns what is wrong, if something is.
     std::optional<Problem> read_token() {
         const char32_t c = peek();
@@ -196,7 +205,7 @@ class Tokenizer {
             return std::nullopt;
         }
         const std::string_view typed = characters_[next_].typed;
-        ++next_;
+        const std::size_t first = next_++;
         if (c == 0) return std::nullopt;    // a space
         if (c == U'*' && peek() == U'*') {  // 2**3, as in Python
             ++next_;
@@ -222,17 +231,82 @@ class Tokenizer {
             add(TokenKind::Degree);
         } else {
             if (to_the_end_) add(TokenKind::Unknown, std::string(typed));
-            if (c == U'.') {  // a number can start with it
-                return Problem{"A point needs a digit next to it", next_ == characters_.size()};
-            }
-            return Problem{std::format(
-                "{} {}", typed, kLater.contains(c) ? "cannot be used yet" : "has no meaning here")};
+            return problem_with_sign(c, first);
         }
         return std::nullopt;
     }
 
+    // Whether a number, a name or a ( is next. Spaces do not count.
+    bool operand_is_next() const {
+        std::size_t k = next_;
+        while (k < characters_.size() && characters_[k].code == 0) ++k;
+        if (k == characters_.size()) return false;
+        const char32_t c = characters_[k].code;
+        return is_digit(c) || is_letter(c) || c == U'(' || c == U'.';
+    }
+
+    // A sign without a meaning, the character `first`, which was just read.
+    Problem problem_with_sign(char32_t c, std::size_t first) const {
+        if (c == U'.') {  // a number can start with it
+            Problem problem = problem_from(first, "A point needs a digit next to it");
+            problem.unfinished = problem.can_wait = next_ == characters_.size();
+            return problem;
+        }
+        if (c == U':' && !tokens_.empty() && operand_is_next()) {  // 3:4
+            return problem_from(first, "A division is written with /", "/");
+        }
+        if (c == U'[' || c == U'{') return problem_with_bracket(first);
+        const std::string_view typed = characters_[first].typed;
+        std::string message = std::format(
+            "{} {}", typed, kLater.contains(c) ? "cannot be used yet" : "has no meaning here");
+        Problem problem = problem_from(first, std::move(message));
+        const bool percent = c == U'%' && !tokens_.empty() &&
+                             tokens_.back().kind == TokenKind::Number &&
+                             !tokens_.back().text.contains('e') && !operand_is_next();
+        if (percent) {  // 15% is 0.15, but 5 % 2 is something else
+            problem.from = tokens_.back().from;
+            problem.instead = hundredth(tokens_.back().text);
+        }
+        return problem;
+    }
+
+    // [2 + 3] and {2 + 3}, whose first bracket is the character `first`.
+    Problem problem_with_bracket(std::size_t first) const {
+        Problem problem =
+            problem_from(first, std::format("{} cannot be used yet", characters_[first].typed));
+        std::string inside;
+        int open = 1;
+        for (std::size_t k = first + 1; k < characters_.size(); ++k) {
+            const char32_t c = characters_[k].code;
+            if (c == U',') break;  // a list, or a point
+            if (c == U'[' || c == U'{') ++open;
+            if ((c == U']' || c == U'}') && --open == 0) {
+                problem.to = characters_[k].at + characters_[k].typed.size();
+                problem.instead = "(" + inside + ")";
+                break;
+            }
+            inside += characters_[k].typed;
+        }
+        return problem;
+    }
+
+    // "0.15" for "15", and "0.0825" for "8.25".
+    static std::string hundredth(std::string_view digits) {
+        const std::size_t point = std::min(digits.find('.'), digits.size());
+        std::string whole(digits.substr(0, point));
+        if (whole.size() < 3) whole.insert(0, 3 - whole.size(), '0');
+        std::string result =
+            whole.substr(0, whole.size() - 2) + "." + whole.substr(whole.size() - 2);
+        if (point < digits.size()) result += digits.substr(point + 1);
+        result.erase(0, std::min(result.find_first_not_of('0'), result.find('.') - 1));
+        result.erase(result.find_last_not_of('0') + 1);
+        if (result.ends_with('.')) result.pop_back();
+        return result;
+    }
+
     // 12, 2.5, .5, 2. or 2.5e-3.
     std::optional<Problem> read_number() {
+        const std::size_t first = next_;
         std::string text;
         const auto take = [&] { text += static_cast<char>(characters_[next_++].code); };
         const auto take_digits = [&] {
@@ -247,7 +321,7 @@ class Tokenizer {
         }
         if (points > 1) {
             if (to_the_end_) add(TokenKind::Number, text);
-            return Problem{std::format("{} has too many points", text)};
+            return problem_from(first, std::format("{} has too many points", text));
         }
         // An e is an exponent only if digits follow it: 2e5 and 2e-3 are numbers, but 2e^x is 2
         // times e^x, and 2e is 2 times e.
@@ -258,10 +332,11 @@ class Tokenizer {
             if (sign) take();
             take_digits();
         }
-        return add_number(text);
+        return add_number(text, first);
     }
 
-    std::optional<Problem> add_number(const std::string& digits) {
+    // The number that was read from the character `first` on.
+    std::optional<Problem> add_number(const std::string& digits, std::size_t first) {
         const std::optional<double> value = expr::parse_exact(digits);
         const std::string_view before_e = std::string_view(digits).substr(0, digits.find('e'));
         const bool too_small =
@@ -269,8 +344,8 @@ class Tokenizer {
         if (to_the_end_ || (value && !too_small)) {
             add(TokenKind::Number, digits, value.value_or(0));
         }
-        if (!value) return Problem{std::format("{} is too large", digits)};
-        if (too_small) return Problem{std::format("{} is too small", digits)};
+        if (!value) return problem_from(first, std::format("{} is too large", digits));
+        if (too_small) return problem_from(first, std::format("{} is too small", digits));
         return std::nullopt;
     }
 
@@ -296,11 +371,12 @@ class Tokenizer {
         add(TokenKind::Caret);
         add(TokenKind::Open);
         while (raised()) {
+            const std::size_t first = next_;
             std::string digits;
             while (raised() && is_digit(peek()))
                 digits += static_cast<char>(characters_[next_++].code);
             if (!digits.empty()) {
-                if (std::optional<Problem> problem = add_number(digits)) return problem;
+                if (std::optional<Problem> problem = add_number(digits, first)) return problem;
                 continue;
             }
             const char32_t c = characters_[next_++].code;

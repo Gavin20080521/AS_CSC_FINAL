@@ -59,6 +59,7 @@ struct SheetView: View {
             row.names = model.names?.line == id ? model.names : nil
             // While names are offered, one is not done with the letters.
             row.typing = row.focused && (model.typingID == id || row.names != nil)
+            row.edited = row.focused && model.editedID == id
             row.dragging = model.dragging
             row.angleHint = model.angleHint(for: i)
             if let hint = model.endsHint, hint.id == id, hint.text == entry.text {
@@ -275,6 +276,7 @@ struct RowView: View, Equatable {
         var focused = false
         var selected = false
         var typing = false
+        var edited = false  // since the cursor came into the line
         var dragging = false  // a slider or an end of an integral
         var request: SheetModel.FocusRequest?
         var range: ClosedRange<Double>?  // of the slider, if the line has one
@@ -293,6 +295,11 @@ struct RowView: View, Equatable {
     private var entry: SheetModel.Entry { row.entry }
     private var line: LineInfo { row.line }
     private var theme: Theme { row.theme }
+    /// What is wrong with the line, if there is something to say. After "2 +", that a number is
+    /// missing can wait until the cursor leaves the line: most likely it is typed next.
+    private var problem: LineProblem? {
+        line.message.isEmpty || (line.problem.canWait && row.edited) ? nil : line.problem
+    }
 
     /// What the row shows under its line, and how high it is, when nobody types in it or drags a
     /// slider. While one does, it gets no lower, and nothing new comes under the line: with each
@@ -341,7 +348,7 @@ struct RowView: View, Equatable {
                 ? nil
                 : Rest(
                     slider: row.range != nil, buttons: line.hasCurve,
-                    words: !line.message.isEmpty || row.angleHint != nil || row.endsHint != nil),
+                    words: problem != nil || row.angleHint != nil || row.endsHint != nil),
             initial: true
         ) {
             if let now = $1 { rest = now }
@@ -456,10 +463,12 @@ struct RowView: View, Equatable {
 
     private func set(in width: CGFloat) -> SetLine {
         var shown = shown
-        let box = FormulaLayout.box(line.typed, size: RowView.mathSize, style: FormulaStyle(theme))
+        var style = FormulaStyle(theme)
+        if let problem, saysMore, !problem.bytes.isEmpty { style.wrongPart = problem.bytes }
+        let box = FormulaLayout.box(line.typed, size: RowView.mathSize, style: style)
         var room = width - box.width - LineView.margin - RowView.gap
         var buttons: ButtonPlace?
-        let seen = row.typing ? rest.buttons : line.hasCurve
+        let seen = row.typing || row.dragging ? rest.buttons : line.hasCurve
         if seen || line.hasCurve {
             let fit = room >= CurveButtons.width
             buttons = fit ? (seen ? .beside : .room) : (seen ? .under : nil)
@@ -533,11 +542,16 @@ struct RowView: View, Equatable {
 
     /// Under the line: why it has no result, and its slider.
     @ViewBuilder private var details: some View {
-        if !line.message.isEmpty && saysMore {
-            Text(line.message)
+        if let problem, saysMore {
+            let message = Text(problem.message)
                 .font(.system(size: 12))
-                .foregroundStyle(line.kind == .wrong ? theme.bad : theme.quiet)
+                .foregroundStyle(line.kind == .unfinished ? theme.quiet : theme.bad)
                 .fixedSize(horizontal: false, vertical: true)
+            if problem.instead.isEmpty {
+                message
+            } else {
+                RowView.beside(message) { correction(problem.instead) }
+            }
             if !line.missing.isEmpty { addButtons }
         }
         if let hint = row.endsHint, saysMore {
@@ -574,6 +588,23 @@ struct RowView: View, Equatable {
             .help("Do not show this for this line again")
             .accessibilityLabel("Close")
         }
+        return RowView.beside(message) { buttons }
+    }
+
+    /// The button that writes what was meant, such as 1000 for 1,000.
+    private func correction(_ instead: String) -> some View {
+        let short = instead.count <= 24
+        return chip(
+            short ? "Write \(instead)" : "Correct This",
+            help: "Write \(instead) in the place of what is red"
+        ) { model.correct(entry.id) }
+    }
+
+    /// A message with its buttons beside it, or under it if there is not enough room.
+    private static func beside(_ message: some View, @ViewBuilder _ buttons: () -> some View)
+        -> some View
+    {
+        let buttons = buttons()
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
                 message

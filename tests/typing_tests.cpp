@@ -42,7 +42,7 @@ std::vector<double> values(const std::string& text) {
     std::vector<std::string> texts = kDefinitions;
     texts.push_back("y = " + text);
     const Sheet sheet(texts, expr::AngleMode::Radians);
-    INFO("text: " << text << ", " << sheet.lines().back().message);
+    INFO("text: " << text << ", " << sheet.lines().back().problem.message);
     REQUIRE(sheet.lines().back().has_curve());
     std::vector<double> all;
     for (const double x : {0.3, 0.9, 1.7, 2.9}) {
@@ -285,10 +285,11 @@ TEST_CASE("Typing: what belongs to a fraction, an exponent and a root") {
         {"arcsin(x)", "asin(x)"},
         {"arccos x", "acos(x)"},
         {"xarctan(x)", "(x * atan(x))"},
-        {"log2(8)", "problem: For a logarithm with base 2, write ln(8)/ln(2)"},
-        {"log10(x)", "problem: The base of log is 10 already: write log(100)"},
+        {"lg(x)", "log(x)"},  // as many textbooks write it
+        {"log2(8)", "problem: log2 cannot be used yet"},
+        {"log10(x)", "problem: log always has the base 10"},
         {"sin2(x)", "problem: Write sin(2x) or sin(x)^2"},
-        {"fnInt(x^2,x,0,1)", "problem: For an integral, write int(x^2, 0, 1)"},
+        {"fnInt(x^2,x,0,1)", "problem: An integral is written with int or ∫"},
         {"nDeriv(x^2,x,3)", "problem: For a derivative, write f(x) = x^2, then f'(3)"},
         {"solve(x^2-2,x,1)", "problem: To solve an equation, write it on a line, as in x^2 = 2"},
     };
@@ -326,14 +327,14 @@ TEST_CASE("Typing: degrees") {
         INFO("text: " << texts[i]);
         CHECK(radians.lines()[i].value == degrees.lines()[i].value);
         CHECK(radians.lines()[i].result_text == degrees.lines()[i].result_text);
-        CHECK(radians.lines()[i].message == degrees.lines()[i].message);
+        CHECK(radians.lines()[i].problem.message == degrees.lines()[i].problem.message);
     }
 
     const auto results = [](const std::vector<std::string>& lines, expr::AngleMode angle_mode) {
         std::vector<std::string> all;
         const Sheet sheet(lines, angle_mode);
         for (const Line& line : sheet.lines()) {
-            all.push_back(line.message.empty() ? line.result_text : line.message);
+            all.push_back(line.problem.message.empty() ? line.result_text : line.problem.message);
         }
         return all;
     };

@@ -64,6 +64,8 @@ final class SheetModel: ObservableObject {
     }
     @Published private(set) var endsHint: EndsHint?
     @Published private(set) var typingID: Int?  // typed in less than a moment ago
+    /// The line with the cursor, once something was typed in it: what it lacks may come next.
+    @Published private(set) var editedID: Int?
     @Published private(set) var focusRequest: FocusRequest?
     @Published private(set) var dragging = false  // a slider or an end of an integral
     /// The line with the cursor. It is this one as soon as the cursor is asked to go there, before
@@ -251,6 +253,7 @@ final class SheetModel: ObservableObject {
         entries[i].text = editor.state.text
         sliderRanges[id] = nil
         if typingID != id { typingID = id }
+        if editedID != id { editedID = id }
         typingTimer?.cancel()
         typingTimer = onMain(after: 0.8) { [weak self] in self?.typingID = nil }
         changed()
@@ -455,6 +458,18 @@ final class SheetModel: ObservableObject {
         let atEnd = editor?.id == id && editor?.state.isAtEnd == true
         remember("Write Degrees")
         entries[i].text = hint.written
+        changed()
+        if atEnd { requestFocus(id, caret: .end) }
+    }
+
+    /// The button "Write 1000" beside a message: what is wrong in the line, 1,000, becomes that.
+    func correct(_ id: Int) {
+        guard let i = index(of: id), i < lines.count, !lines[i].problem.instead.isEmpty,
+            let wrong = SheetModel.range(of: lines[i].problem.bytes, in: entries[i].text)
+        else { return }
+        let atEnd = editor?.id == id && editor?.state.isAtEnd == true
+        remember("Correction")
+        entries[i].text.replaceSubrange(wrong, with: lines[i].problem.instead)
         changed()
         if atEnd { requestFocus(id, caret: .end) }
     }
@@ -804,6 +819,7 @@ final class SheetModel: ObservableObject {
     /// is no step to undo.
     private func stopEditing() {
         closeNames()
+        if editedID != nil { editedID = nil }
         guard let editor else { return }
         self.editor = nil
         guard let i = index(of: editor.id), editor.state.text == entries[i].text else { return }

@@ -10,7 +10,7 @@ AI tools are in `AGENTS.md` (Codex) and `CLAUDE.md` (Claude Code).
 
 All the mathematics is in C++, in the library `calc_sheet` (`libs/sheet`): it reads the lines,
 works them out, sets them as formulas and finds the points of curves. Its tests are in
-`tests/sheet_tests.cpp`. Swift reaches it through the C interface
+`tests/sheet_tests.cpp` and beside it. Swift reaches it through the C interface
 `libs/sheet/c_interface/calc_sheet.h` (module `CalcSheetC`). The Swift code in `Sources/` only
 shows things and handles the keyboard, mouse and trackpad:
 
@@ -18,13 +18,13 @@ shows things and handles the keyboard, mouse and trackpad:
 |---|---|
 | `CalcApp.swift` | Starts `--self-test`, `--snapshot` or the app; the window, menus (Edit, View, Math) and keyboard shortcuts; asks before quitting when the sheet cannot be saved (`AppDelegate`) |
 | `Sheet.swift` | Swift types around the C interface: `Sheet`, `LineInfo`, `Formula`, the rows and solutions of an equation (`ResultRow`, `Solution`), what the graph needs to shade an integral (`IntegralInfo`); exact coordinates (`Sheet.exactLabel`) and exact numbers to type (`Sheet.exactInput`) |
-| `SheetModel.swift` | The state of the window: lines, colors (of curves, equations for x and integrals), the line with the cursor (`editor`) and what each key does to the sheet, the names that are offered (`names`), undo and redo, sliders, ⌘D and ⌘I (which curve, and where the new line goes; the C++ writes its text), which ends a new integral has and why (`ends`, `endsHint`), dragging the ends of integrals, radians and degrees (`writeDegrees`, `closeHint`), what the graph shows until it is moved (`standardPlane`), saving, and why it did not work (`saveFailure`) |
+| `SheetModel.swift` | The state of the window: lines, colors (of curves, equations for x and integrals), the line with the cursor (`editor`) and what each key does to the sheet, the names that are offered (`names`), what the button beside a message changes (`correct`), undo and redo, sliders, ⌘D and ⌘I (which curve, and where the new line goes; the C++ writes its text), which ends a new integral has and why (`ends`, `endsHint`), dragging the ends of integrals, radians and degrees (`writeDegrees`, `closeHint`), what the graph shows until it is moved (`standardPlane`), saving, and why it did not work (`saveFailure`) |
 | `Storage.swift` | `Sheet.json`: where it is, its format, what happens to a file that cannot be read, or to one that cannot even be moved aside |
-| `SheetView.swift` | The left side: rows, results and the solutions of equations one under the other (`Shown`; a right click copies one), messages, hints about angles, sliders, "Add a slider", the buttons d/dx and ∫ beside each curve (`CurveButtons`) |
+| `SheetView.swift` | The left side: rows, results and the solutions of equations one under the other (`Shown`; a right click copies one), messages (`problem` says when) with a button that puts the line right (`correction`), hints about angles, sliders, "Add a slider", the buttons d/dx and ∫ beside each curve (`CurveButtons`) |
 | `LineEditor.swift` | The line with the cursor: the C++ editor (`CalcEditor`), which decides what a key does in a formula, and what is seen after it (`State`) |
 | `NameList.swift` | The names offered for the letters before the cursor: what the keys do with the list (`NameList`), and how it looks (`NameListView`). Which names there are is decided in C++ (`completion.cpp`) |
 | `LineField.swift` | `LineView`, the view of a line, whether it has the cursor or not: draws the formula, the cursor and what is selected; takes the keyboard, the mouse, the clipboard and the input method |
-| `FormulaView.swift` | `FormulaLayout` sets a line as it is typed (`TypedRow`) or a result (`Formula`) as in a textbook, with the STIX Two fonts of macOS (the ∫ from STIX Two Math); `Stop` is a place where the cursor can be |
+| `FormulaView.swift` | `FormulaLayout` sets a line as it is typed (`TypedRow`) or a result (`Formula`) as in a textbook, with the STIX Two fonts of macOS (the ∫ from STIX Two Math); `FormulaStyle` has its colors, and which part of a line is wrong; `Stop` is a place where the cursor can be |
 | `Graph.swift` | `Plane` (the view of the graph; `Viewport.moved` says whether the user moved it), curves for the screen (`CurveCache`), the marked points and their fixed labels (`PointCache`; `Mark.coordinates` writes them exactly, as (√3, 0)), the dashed lines at solutions (`SolutionLine`), the shaded areas of integrals with their edges and handles (`ShadeCache`, `Shade`), grid steps, numbers as text |
 | `CurveNames.swift` | Where the names of the curves go: beside their curves, on nothing else (`NamePlaces`) |
 | `GraphView.swift` | The right side: painting curves, points, solution lines and shaded areas, mouse and trackpad (dragging along a curve or an end of an integral, clicking a point or a solution line), the card under the pointer with value, slope and tangent, the solution or the integral, zoom buttons |
@@ -49,7 +49,7 @@ The executable inside the app has three modes besides the normal one:
 
 ```bash
 APP=build/debug/apps/mac/Calc.app/Contents/MacOS/Calc
-$APP --self-test                       # one line per check, "ok" or "FAIL"; about 75 seconds
+$APP --self-test                       # one line per check, "ok" or "FAIL"; about 2 minutes
 $APP --self-test keys undo             # only these parts (`SelfTest.run` lists them)
 $APP --self-test 2/9                   # the second of nine shares of the parts, as in CTest
 $APP --snapshot window.png --lines lines.txt --focus 1 --hover 1.5,-1 --pin -1,2 --dark

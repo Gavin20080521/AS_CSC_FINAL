@@ -244,7 +244,8 @@ class Calculation {
             if (left.size() > 2 && left[0].kind == TokenKind::Word && left[0].text != "int" &&
                 left[1].kind == TokenKind::Open && !find_known_name(left[0].text) &&
                 std::ranges::contains(left, TokenKind::Comma, &Token::kind)) {
-                return wrong(i, "A function can only have one value yet, as in f(x) = x^2");
+                return wrong(i, "A function can only have one value yet, as in f(x) = x^2",
+                             left[1].from, left.back().to);
             }
             // Many people end a calculation with =, as in 2+3=.
             if (nothing_after) {
@@ -261,6 +262,7 @@ class Calculation {
         }
         // From here on the name is defined, even if it has no value.
         if (read.problem) return set_problem(i, *read.problem);
+        if (nothing_after) return unfinished(i, "Something is missing after =");
         work.tokens.assign(equals + 1, tokens.end());
     }
 
@@ -275,29 +277,34 @@ class Calculation {
         }
         Line& line = lines_[i];
         const std::string& name = left[0].text;
-        if (name == "x" && function) {
-            wrong(i, "x is the horizontal axis. Use another name for the function");
+        const auto wrong_word = [&](const Token& word, std::string message) {
+            wrong(i, std::move(message), word.from, word.to);
             return false;
+        };
+        if (name == "x" && function) {
+            return wrong_word(left[0],
+                              "x is the horizontal axis. Use another name for the function");
         }
         if (name == "x") return false;  // a vertical line
         if (find_known_name(name)) {
             if (function) return false;  // sin(x) = 1/2
-            wrong(i, std::format("{} already has a meaning, so it cannot be defined", name));
-            return false;
+            return wrong_word(
+                left[0], std::format("{} already has a meaning, so it cannot be defined", name));
         }
         if (name != "y") {
             const auto found = defined_in_.find(name);
             if (found != defined_in_.end()) {
                 if (function && lines_[found->second].kind == LineKind::Function) return false;
-                wrong(i, std::format("{} is already defined in another line", name));
-                return false;
+                return wrong_word(left[0],
+                                  std::format("{} is already defined in another line", name));
             }
         }
         if (function) {
             if (find_known_name(left[2].text)) {
-                wrong(i, std::format("{} already has a meaning. Use another letter, as in {}(x)",
-                                     left[2].text, name));
-                return false;
+                return wrong_word(
+                    left[2],
+                    std::format("{} already has a meaning. Use another letter, as in {}(x)",
+                                left[2].text, name));
             }
             work_[i].parameter = left[2].text;
         }
@@ -411,10 +418,7 @@ class Calculation {
         if (fill_in(i)) {
             work.radians = is_in_radians(expressions_of(i), i);
             find_result(i);
-            const LineKind kind = lines_[i].kind;
-            if (kind != LineKind::Wrong && kind != LineKind::Unfinished) {
-                lines_[i].hint = angle_hint(i);
-            }
+            if (lines_[i].problem.message.empty()) lines_[i].hint = angle_hint(i);
         }
         active_.pop_back();
         work.state = State::Done;
@@ -425,7 +429,12 @@ class Calculation {
     bool fill_in(std::size_t i) {
         const Uses uses = uses_of_line(i);
         if (lines_[i].kind == LineKind::Variable && uses.parameter) {
-            wrong(i, std::format("For a function, write {}(x) = …", lines_[i].name));
+            const std::string& name = lines_[i].name;
+            const Token left = tokenize(lines_[i].text).tokens.front();
+            set_problem(i, {.message = std::format("For a function, write {}(x) = …", name),
+                            .from = left.from,
+                            .to = left.to,
+                            .instead = name + "(x)"});
             return false;
         }
         std::vector<std::string> undefined;
@@ -447,12 +456,10 @@ class Calculation {
         }
         if (!undefined.empty()) {
             if (work_[i].equation && uses.parameter && std::ranges::contains(undefined, "y")) {
-                wrong(i,
-                      "An equation with both x and y, such as x^2 + y^2 = 25, cannot be drawn "
-                      "yet");
+                wrong(i, "An equation with both x and y cannot be drawn yet. Write it as y = …");
                 return false;
             }
-            set_problem(i, {not_defined(undefined), true});
+            set_problem(i, not_defined(i, undefined, only_variables));
             if (only_variables && std::ranges::none_of(undefined, cannot_be_defined)) {
                 lines_[i].missing = shown_names(std::move(undefined));
             }
@@ -557,25 +564,66 @@ class Calculation {
         return name.size() == 2 && name.back() >= '2' && name.back() <= '9';
     }
 
-    static std::string not_defined(const std::vector<std::string>& names) {
-        if (names.size() > 1) return listed(shown_names(names)) + " are not defined";
+    // What to say to names in line `i` that no line defines, of which some are functions if not
+    // `only_variables`.
+    Problem not_defined(std::size_t i, const std::vector<std::string>& names,
+                        bool only_variables) const {
+        Problem problem{.unfinished = true};
         const std::string& name = names.front();
-        if (name == "x") return "x is only for curves, and for functions such as f(x) = x^2";
-        if (name == "y") return "y can only be at the start of a line, as in y = x^2";
-        if (looks_like_power(name)) {
-            return std::format("{} is not defined. A power has a ^, as in {}^{}", name, name[0],
-                               name[1]);
+        const Work& work = work_[i];
+        if (names.size() > 1) {
+            problem.message = listed(shown_names(names)) + " are not defined";
+        } else if (name == "x" && lines_[i].kind == LineKind::Function) {
+            problem.message = std::format("x has no value here, because {} is a function of {}",
+                                          lines_[i].name, work.parameter);
+        } else if (name == "x") {
+            problem.message = "x is only for curves, and for functions such as f(x) = x^2";
+        } else if (name == "y") {
+            problem.message = "y can only be at the start of a line, as in y = x^2";
+        } else if (looks_like_power(name)) {
+            problem.message = name + " is not defined";
+            const Expression* found = nullptr;
+            for (const Expression* e : expressions_of(i)) {
+                if (found == nullptr) found = find_variable(*e, name);
+            }
+            if (found != nullptr) {
+                problem.from = found->from;
+                problem.to = found->to;
+                problem.instead = std::format("{}^{}", name[0], name[1]);
+            }
+        } else if (!only_variables) {
+            problem.message = std::format("{0} is not defined. Write {0}(x) = … on another line",
+                                          shown_name(name));
+        } else {
+            problem.message = shown_name(name) + " is not defined";
         }
-        return shown_name(name) + " is not defined";
+        return problem;
+    }
+
+    // The first place in the expression where the name is, or null.
+    static const Expression* find_variable(const Expression& e, std::string_view name) {
+        if (e.kind == Kind::Variable && e.name == name) return &e;
+        for (const ExpressionPtr& part : e.parts) {
+            if (const Expression* const found = find_variable(*part, name)) return found;
+        }
+        return nullptr;
     }
 
     // Calculates line `other`, which defines `name`, because line `i` needs it. Returns false if it
-    // has no value, or if it needs line `i` itself.
-    bool need(std::size_t i, std::size_t other, std::string_view name) {
+    // has no value, or if it needs line `i` itself. Ans has no name.
+    bool need(std::size_t i, std::size_t other, std::string_view name = "") {
         calculate(other);
         if (lines_[i].kind == LineKind::Wrong) return false;  // they need each other
         if (lines_[other].value || curves_[other].expression) return true;
-        set_problem(i, {std::format("{} has no value yet", shown_function(name)), true});
+        const std::string shown = shown_function(name);
+        std::string message;
+        if (lines_[other].kind == LineKind::Wrong) {
+            message = shown.empty() ? "There is a mistake in the line above"
+                                    : std::format("There is a mistake in the line of {}", shown);
+        } else {
+            message = (shown.empty() ? "The line above" : shown) + " has no value yet";
+        }
+        set_problem(i, {.message = std::move(message), .unfinished = true});
         return false;
     }
 
@@ -586,12 +634,12 @@ class Calculation {
             if (kind == LineKind::Empty || lines_[other].has_curve() || work_[other].equation) {
                 continue;
             }
-            if (!need(i, other, "The line above")) return false;
+            if (!need(i, other)) return false;
             values_.ans = *lines_[other].value;
             ans_line_[i] = other;
             return true;
         }
-        set_problem(i, {"There is no result above to go on from", true});
+        set_problem(i, {.message = "There is no result above to go on from", .unfinished = true});
         return false;
     }
 
@@ -635,9 +683,10 @@ class Calculation {
             describe_integral(i);
             line.wave = is_wave(*integrands_[i].expression);
         }
-        if (!computed) return wrong(i, computed.error());
+        if (!computed) return set_problem(i, computed.error());
         prepared = measure(*computed);
         if (line.has_curve()) {
+            line.problem = why_never_a_value(prepared, angle_mode_).value_or(Problem{});
             if (line.kind == LineKind::Function) values_.functions[line.name] = prepared;
             if (work_[i].starts_with_y) values_.functions[curve_of_y(i)] = prepared;
             line.curve_name = curve_name_of(i);
@@ -647,7 +696,7 @@ class Calculation {
             return;
         }
         const auto value = evaluate(prepared, angle_mode_);
-        if (!value) return wrong(i, value.error());
+        if (!value) return set_problem(i, why_no_value(prepared, angle_mode_));
         line.value = *value;
         work_[i].angle = angle_of(expression, i);
         if (line.kind == LineKind::Variable) {
@@ -678,28 +727,36 @@ class Calculation {
 
     // The expression, with the value of each integral in its place (integral.hpp). If the
     // expression is one, `top` gets its ends, also when it has no value, and its area.
-    std::expected<ExpressionPtr, std::string> with_integrals(
-        const ExpressionPtr& e, std::optional<LineIntegral>& top) const {
+    std::expected<ExpressionPtr, Problem> with_integrals(const ExpressionPtr& e,
+                                                         std::optional<LineIntegral>& top) const {
         if (e->kind == Kind::Integral) {
-            const auto from = evaluate(measure(e->parts[1]), angle_mode_);
-            if (!from) return std::unexpected(from.error());
-            const auto to = evaluate(measure(e->parts[2]), angle_mode_);
-            if (!to) return std::unexpected(to.error());
+            std::array<double, 2> ends{};
+            for (const std::size_t k : {0U, 1U}) {
+                const Prepared end = measure(e->parts[k + 1]);
+                const auto value = evaluate(end, angle_mode_);
+                if (!value) return std::unexpected(why_no_value(end, angle_mode_));
+                ends[k] = *value;
+            }
+            const auto [from, to] = ends;
             if (top) {
-                top->from = *from;
-                top->to = *to;
+                top->from = from;
+                top->to = to;
             }
             const Prepared integrand = measure(e->parts[0]);
+            if (std::optional<Problem> problem = why_never_a_value(integrand, angle_mode_)) {
+                return std::unexpected(std::move(*problem));
+            }
             // A long expression takes longer for each value: about 0.1 s at most in all.
             const std::size_t most_values =
                 std::clamp<std::size_t>(20'000'000 / integrand.steps, 20'000, kMostIntegrandValues);
-            const auto value = integrate(integrand, angle_mode_, *from, *to, e->name, most_values);
-            if (!value) return std::unexpected(value.error());
+            const auto value = integrate(integrand, angle_mode_, from, to, e->name, most_values);
+            if (!value) return std::unexpected(Problem{.message = value.error()});
             if (top) {
                 top->area = value->area;
                 top->below = value->below;
             }
-            return std::make_shared<const Expression>(Expression{.value = value->value});
+            return std::make_shared<const Expression>(
+                Expression{.from = e->from, .to = e->to, .value = value->value});
         }
         Expression copy = *e;
         bool changed = false;
@@ -983,7 +1040,13 @@ class Calculation {
         work.tokens.push_back(end);
         work.right_tokens.assign(at(equals + 1), at(comma));
         work.right_tokens.push_back(end);
-        if (comma + 1 < tokens.size()) work.range_tokens.assign(at(comma + 1), tokens.end());
+        if (comma + 1 < tokens.size()) {
+            if (const auto problem = number_with_comma(tokens, comma)) {  // x^2 = 1,000
+                work.tokens.clear();                                      // nothing to calculate
+                return set_problem(i, *problem);
+            }
+            work.range_tokens.assign(at(comma + 1), tokens.end());
+        }
     }
 
     // Reads the sides of equation `i`, and its range. The unknown is x, or else the one name in
@@ -1060,14 +1123,21 @@ class Calculation {
                 pieces.back().push_back(token);
             }
         }
-        if (std::ranges::any_of(pieces, &std::vector<Token>::empty)) {
-            set_problem(i, {"", true});  // 0 ≤ x ≤ is not finished
-            return false;
-        }
         const std::string unknown = line.unknown.empty() ? "x" : line.unknown;
         const std::string example = std::format("0 ≤ {} ≤ 10", unknown);
+        const std::string range_expected =
+            std::format("After the comma goes a range, as in {}", example);
+        const auto empty = std::ranges::find_if(pieces, &std::vector<Token>::empty);
+        if (empty != pieces.end()) {  // 0 ≤ x ≤ is not finished
+            const auto k = static_cast<std::size_t>(empty - pieces.begin());
+            unfinished(i, signs.empty() ? range_expected
+                                        : std::format("Something is missing {} {}",
+                                                      k == 0 ? "before" : "after",
+                                                      comparison_sign(signs[k == 0 ? 0 : k - 1])));
+            return false;
+        }
         if (signs.empty() || signs.size() > 2) {
-            wrong(i, std::format("After the comma goes a range, as in {}", example));
+            wrong(i, range_expected);
             return false;
         }
         if (line.unknown.empty()) {
@@ -1136,13 +1206,14 @@ class Calculation {
         std::optional<LineIntegral> none;
         for (Prepared* side : {&*left, &*right}) {
             const auto computed = with_integrals(side->expression, none);
-            if (!computed) return wrong(i, computed.error());
+            if (!computed) return set_problem(i, computed.error());
             *side = measure(*computed);
+            if (const auto problem = why_never_a_value(*side, angle_mode_)) {
+                return set_problem(i, *problem);
+            }
         }
         if (line.unknown.empty()) {
-            auto checked = check(*left, *right, angle_mode_);
-            if (!checked) return wrong(i, checked.error());
-            return show_rows(i, {std::move(*checked)});
+            return show_rows(i, {check(*left, *right, angle_mode_)});
         }
         Interval range;
         for (const bool start : {true, false}) {
@@ -1151,9 +1222,10 @@ class Calculation {
             const auto prepared = ready(*end->expression);
             if (!prepared) return wrong(i, prepared.error());
             const auto computed = with_integrals(prepared->expression, none);
-            if (!computed) return wrong(i, computed.error());
-            const auto value = evaluate(measure(*computed), angle_mode_);
-            if (!value) return wrong(i, value.error());
+            if (!computed) return set_problem(i, computed.error());
+            const Prepared measured = measure(*computed);
+            const auto value = evaluate(measured, angle_mode_);
+            if (!value) return set_problem(i, why_no_value(measured, angle_mode_));
             (start ? range.from : range.to) = *value;
             (start ? range.from_included : range.to_included) = end->included;
         }
@@ -1161,24 +1233,23 @@ class Calculation {
             !(range.from == range.to && range.from_included && range.to_included)) {
             return wrong(i, "There is no number in this range");
         }
-        const auto solved = solve(*left, *right, angle_mode_, range);
-        if (!solved) return wrong(i, solved.error());
-        if (solved->outcome == Solutions::Outcome::TooMany) {
-            return set_problem(i, {too_many(line.unknown, range), true});
+        const Solutions solved = solve(*left, *right, angle_mode_, range);
+        if (solved.outcome == Solutions::Outcome::TooMany) {
+            return set_problem(i, {.message = too_many(line.unknown, range), .unfinished = true});
         }
-        if (solved->outcome == Solutions::Outcome::Along) {
+        if (solved.outcome == Solutions::Outcome::Along) {
             return wrong(i, std::format("Some solutions are all the numbers along a piece of the "
                                         "{} axis, which cannot be shown yet",
                                         line.unknown));
         }
-        line.solutions = solved->list;
+        line.solutions = solved.list;
         line.wave = is_wave(*left->expression) || is_wave(*right->expression);
         // x = 2 says its solution itself.
         if (work.expression->kind == Kind::Parameter && is_plain_number(*work.right) &&
             !work.range_formula) {
             return;
         }
-        show_rows(i, solution_rows(*solved, line.unknown, line.decimal));
+        show_rows(i, solution_rows(solved, line.unknown, line.decimal));
     }
 
     static std::string too_many(const std::string& unknown, const Interval& range) {
@@ -1210,11 +1281,18 @@ class Calculation {
 
     // ---- Problems ----
 
-    void wrong(std::size_t i, std::string message) { set_problem(i, {std::move(message)}); }
+    // `from` and `to` say where in the line it is.
+    void wrong(std::size_t i, std::string message, std::size_t from = 0, std::size_t to = 0) {
+        set_problem(i, {.message = std::move(message), .from = from, .to = to});
+    }
+    // The end of the line comes too early.
+    void unfinished(std::size_t i, std::string message) {
+        set_problem(i, {.message = std::move(message), .unfinished = true, .can_wait = true});
+    }
 
-    void set_problem(std::size_t i, const Problem& problem) {
+    void set_problem(std::size_t i, Problem problem) {
         lines_[i].kind = problem.unfinished ? LineKind::Unfinished : LineKind::Wrong;
-        lines_[i].message = problem.message;
+        lines_[i].problem = std::move(problem);
     }
 
     expr::AngleMode angle_mode_;

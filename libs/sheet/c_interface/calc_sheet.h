@@ -94,6 +94,8 @@ typedef struct CalcTypedItem {
     // The number of the place before it. The places where the cursor can be are counted from left
     // to right, and those inside of an item come right after the one before it.
     size_t place;
+    size_t from;  // where it is in the text of the line, in bytes: from `from` up to `to`
+    size_t to;
 } CalcTypedItem;
 
 // ---- The results ----
@@ -163,10 +165,20 @@ typedef struct CalcAngleHint {
     const char* use_button;
 } CalcAngleHint;
 
+// Why a line has no result. The message is "" if there is nothing to say.
+typedef struct CalcProblem {
+    const char* message;
+    bool can_wait;  // what is missing is most likely typed next, as after 2+: the message is for
+                    // when the cursor has left the line
+    size_t from;    // the part of the line that is wrong, in bytes, from `from` up to `to`; the
+    size_t to;      // same if there is no such part
+    const char* instead;  // what can be written there to put it right: "1000" for 1,000; or ""
+} CalcProblem;
+
 typedef struct CalcLine {
     CalcLineKind kind;
     const char* name;            // what the line defines, or ""
-    const char* message;         // why there is no result, or ""
+    CalcProblem problem;         // also of a curve that has no value for any x, as y = 1/0
     const char* const* missing;  // names that only need a line such as a = 1
     size_t missing_count;
     CalcTypedRow typed;          // the line as it is typed and seen, also if it cannot be read

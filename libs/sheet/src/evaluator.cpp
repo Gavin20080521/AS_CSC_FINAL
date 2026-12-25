@@ -1,26 +1,29 @@
 #include "calc/sheet/evaluator.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
 #include <limits>
 #include <map>
 #include <memory>
 #include <optional>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "calc/expr/arithmetic.hpp"
-#include "calc/expr/display.hpp"
+#include "calc/sheet/derivative.hpp"
+#include "calc/sheet/exact.hpp"
 #include "names.hpp"
 #include "root_exponent.hpp"
 
 namespace calc::sheet {
 namespace {
 
+using expr::Builtin;
 using expr::ErrorKind;
 using expr::Result;
-using expr::Span;
 
 expr::NodeKind operator_kind(Kind kind) {
     switch (kind) {
@@ -69,15 +72,33 @@ class Evaluator {
                 if (!left) return left;
                 const Result<double> right = value_of(*e.parts[1], parameter);
                 if (!right) return right;
-                return expr::apply_operator(operator_kind(e.kind), *left, *right, {}, {});
+                Result<double> result =
+                    expr::apply_operator(operator_kind(e.kind), *left, *right, {}, {});
+                if (!result) note(e, *left, *right);
+                return result;
             }
         }
     }
 
-    // After an error in a function of the sheet: which one, such as "f(0)". Otherwise empty.
-    const std::string& failed_in() const { return failed_in_; }
+    // Where the last error was. A curve can have thousands of them, so this is quick, and the
+    // message is only made when somebody wants to read it: in why_no_value().
+    struct Failure {
+        const Expression* operation = nullptr;  // the one without a value
+        std::array<double, 2> operands{};       // of a root such as x^(3/2): x and 2
+        // If that is in a function of the sheet: the innermost call around it, and the x of its
+        // function; and the outermost call, which is in the line itself.
+        const Expression* function = nullptr;
+        double x = 0;
+        const Expression* call = nullptr;
+    };
+    const Failure& failure() const { return failure_; }
 
   private:
+    void note(const Expression& operation, double left, double right = 0) {
+        failure_.operation = &operation;
+        failure_.operands = {left, right};
+    }
+
     // base^exponent, which is a root if the exponent is written as a fraction (root_exponent.hpp).
     Result<double> power(const Expression& e, double parameter) {
         const Result<double> base = value_of(*e.parts[0], parameter);
@@ -88,7 +109,7 @@ class Evaluator {
         if (quotient == nullptr) {
             const Result<double> exponent = value_of(written, parameter);
             if (!exponent) return exponent;
-            return real_power(*base, *exponent);
+            return real_power(e, *base, *exponent);
         }
         Result<double> above = value_of(*quotient->parts[0], parameter);
         if (!above) return above;
@@ -96,30 +117,29 @@ class Evaluator {
         const Result<double> below = value_of(*quotient->parts[1], parameter);
         if (!below) return below;
         if (const auto fraction = root_exponent(*above, *below)) {
-            return root_power(*base, *fraction);
+            Result<double> result = root_power(*base, *fraction);
+            if (!result) note(e, *base, fraction->below);
+            return result;
         }
         const Result<double> exponent =
             expr::apply_operator(expr::NodeKind::Divide, *above, *below, {}, {});
-        if (!exponent) return exponent;
-        return real_power(*base, *exponent);
+        if (!exponent) {
+            note(*quotient, *above, *below);
+            return exponent;
+        }
+        return real_power(e, *base, *exponent);
     }
 
-    static Result<double> real_power(double base, double exponent) {
-        if (base < 0 && std::trunc(exponent) != exponent) {
-            return expr::fail(ErrorKind::Domain,
-                              "A negative number to this power is not a real number", {});
-        }
-        return expr::apply_operator(expr::NodeKind::Power, base, exponent, {}, {});
+    // For the power `e`.
+    Result<double> real_power(const Expression& e, double base, double exponent) {
+        Result<double> result = expr::apply_operator(expr::NodeKind::Power, base, exponent, {}, {});
+        if (!result) note(e, base, exponent);
+        return result;
     }
 
     Result<double> root_power(double base, RootExponent exponent) const {
-        if (base < 0 && std::fmod(exponent.below, 2) == 0) {
-            return expr::fail(ErrorKind::Domain,
-                              "An even root of a negative number is not a real number", {});
-        }
         const expr::ArgumentValue arguments[] = {{base, {}}, {exponent.below, {}}};
-        const Result<double> root =
-            expr::apply_builtin(expr::Builtin::Root, arguments, {}, angle_mode_);
+        const Result<double> root = expr::apply_builtin(Builtin::Root, arguments, {}, angle_mode_);
         if (!root) return root;
         return expr::apply_operator(expr::NodeKind::Power, *root, exponent.above, {}, {});
     }
@@ -134,7 +154,10 @@ class Evaluator {
             const Result<double> value = value_of(*angle, parameter);
             if (!value) return value;
             const expr::ArgumentValue argument[] = {{negative ? -*value : *value, {}}};
-            return expr::apply_builtin(call.builtin->id, argument, {}, expr::AngleMode::Degrees);
+            Result<double> result =
+                expr::apply_builtin(call.builtin->id, argument, {}, expr::AngleMode::Degrees);
+            if (!result) note(call, argument[0].value);
+            return result;
         }
         expr::ArgumentValue arguments[2];  // no built-in function takes more
         for (std::size_t i = 0; i < call.parts.size(); ++i) {
@@ -142,12 +165,14 @@ class Evaluator {
             if (!value) return value;
             arguments[i].value = *value;
         }
-        return expr::apply_builtin(call.builtin->id, {arguments, call.parts.size()}, {},
-                                   angle_mode_);
+        Result<double> result =
+            expr::apply_builtin(call.builtin->id, {arguments, call.parts.size()}, {}, angle_mode_);
+        if (!result) note(call, arguments[0].value, arguments[1].value);
+        return result;
     }
 
-    static bool takes_angle(expr::Builtin id) {
-        return id == expr::Builtin::Sin || id == expr::Builtin::Cos || id == expr::Builtin::Tan;
+    static bool takes_angle(Builtin id) {
+        return id == Builtin::Sin || id == Builtin::Cos || id == Builtin::Tan;
     }
 
     // f(2): the expression of f, with 2 for its x.
@@ -155,16 +180,191 @@ class Evaluator {
         const Result<double> argument = value_of(*call.parts[0], parameter);
         if (!argument) return argument;
         Result<double> value = value_of(*call.parts[1], *argument);
-        if (!value && failed_in_.empty()) {  // only the innermost function: that is where it is
-            failed_in_ = std::format("{}({})", shown_function(call.name),
-                                     expr::format_for_display(*argument));
+        if (!value) {
+            if (failure_.function == nullptr) {
+                failure_.function = &call;
+                failure_.x = *argument;
+            }
+            failure_.call = &call;
         }
         return value;
     }
 
     expr::AngleMode angle_mode_;
-    std::string failed_in_;
+    Failure failure_;
 };
+
+// ---- Messages ----
+
+// What input_text() gives, with the signs that the line shows: "2π r − 3" for "2pi r - 3". Its
+// spaces do not break, so that it stays on one row.
+std::string with_real_signs(std::string_view text) {
+    const auto is_in_word = [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+    };
+    std::string result;
+    for (std::size_t i = 0; i < text.size();) {
+        const std::size_t start = i;
+        while (i < text.size() && is_in_word(text[i])) ++i;
+        if (i > start) {
+            const std::string_view word = text.substr(start, i - start);
+            result += word == "pi" ? "π" : shown_name(word);
+            continue;
+        }
+        const char c = text[i++];
+        if (c == '-') {
+            result += "−";
+        } else if (c == '*') {
+            result += "·";
+        } else if (c == ' ') {
+            result += "\u00A0";
+        } else {
+            result += c;
+        }
+    }
+    return result;
+}
+
+// ", but 2 − 5 is −3", or "" if the part is just a number: the line shows that itself. Nor is a
+// long part repeated, or one with a number that was calculated, which has no digits of its own.
+std::string part_is(std::string_view before, const Expression& part, double value) {
+    constexpr std::size_t kLongest = 30;
+    const Expression& number = part.kind == Kind::Negate ? *part.parts[0] : part;
+    if (number.kind == Kind::Number || number.kind == Kind::Constant) return "";
+    const auto is_calculated = [](const auto& self, const Expression& e) -> bool {
+        if (e.kind == Kind::Number && e.name.empty()) return true;
+        return std::ranges::any_of(
+            e.parts, [&self](const ExpressionPtr& inner) { return self(self, *inner); });
+    };
+    if (is_calculated(is_calculated, part)) return "";
+    const std::string text = input_text(part);
+    if (text.size() > kLongest) return "";
+    return std::format("{}{} is {}", before, with_real_signs(text), shown_number(value));
+}
+
+// What is wrong with the operation that has no value, and which part of it is.
+struct Reason {
+    std::string message{};
+    const Expression* part = nullptr;
+};
+
+Reason reason_of(const Evaluator::Failure& failure, ErrorKind kind, expr::AngleMode angle_mode) {
+    const Expression& e = *failure.operation;
+    const auto [left, right] = failure.operands;
+    if (kind == ErrorKind::Overflow) {
+        return {"This is too large. Numbers go up to about 1.8·10^308", &e};
+    }
+    const Expression& first = *e.parts[0];
+    if (e.kind == Kind::Divide) {
+        const Expression& divisor = *e.parts[1];
+        return {"Division by zero" + part_is(", because ", divisor, right), &divisor};
+    }
+    if (e.kind == Kind::Power && left == 0) {
+        return {"0 to a negative power is a division by zero" + part_is(", and ", first, left), &e};
+    }
+    if (e.kind == Kind::Power) {
+        const bool root = std::trunc(right) == right;
+        return {(root ? "An even root of a negative number is not a real number"
+                      : "A negative number to this power is not a real number") +
+                    part_is(", and ", first, left),
+                &e};
+    }
+    const std::string_view name = e.builtin->name;
+    switch (e.builtin->id) {
+        case Builtin::Sqrt:
+            return {"A negative number has no real square root" + part_is(", and ", first, left),
+                    &first};
+        case Builtin::Root:
+            if (kind == ErrorKind::Argument) {
+                return {
+                    "The second value of root has to be a whole number from 1, as in root(8, 3)" +
+                        part_is(", but ", *e.parts[1], right),
+                    e.parts[1].get()};
+            }
+            return {"An even root of a negative number is not a real number" +
+                        part_is(", and ", first, left),
+                    &first};
+        case Builtin::Tan: {
+            const Expression& angle = first.kind == Kind::Negate ? *first.parts[0] : first;
+            const bool degrees =
+                angle_mode == expr::AngleMode::Degrees || degrees_of(angle) != nullptr;
+            return {"tan has no value at " + shown_number(left) + (degrees ? "°" : ""), &first};
+        }
+        case Builtin::Asin:
+        case Builtin::Acos:
+            return {std::format("{} needs a number from −1 to 1{}", name,
+                                part_is(", but ", first, left)),
+                    &first};
+        default:  // ln and log
+            return {std::format("{} needs a number greater than 0{}", name,
+                                part_is(", but ", first, left)),
+                    &first};
+    }
+}
+
+// A part of an expression, and the calls of functions around it: the innermost one, and the
+// outermost one, which is in the line itself.
+struct Part {
+    const Expression* expression = nullptr;
+    const Expression* function = nullptr;
+    const Expression* call = nullptr;
+    ExpressionPtr kept{};  // `expression`, if it is not a part of a longer-lived one
+};
+
+// Why the part has no value. Empty if it has one.
+Problem problem_of(const Part& part, expr::AngleMode angle_mode, double parameter) {
+    Evaluator evaluator(angle_mode);
+    const Result<double> value = evaluator.value_of(*part.expression, parameter);
+    if (value) return {};
+    const Evaluator::Failure& failure = evaluator.failure();
+    if (failure.operation == nullptr) return {.message = value.error().message};
+    Reason reason = reason_of(failure, value.error().kind, angle_mode);
+    // What is wrong in a function is in another line. Here it is the call that has no value.
+    if (failure.function != nullptr) {
+        reason.message = std::format("{}({}): {}", shown_function(failure.function->name),
+                                     shown_number(failure.x), reason.message);
+        reason.part = failure.call;
+    } else if (part.function != nullptr) {
+        reason.message =
+            std::format("{}(x): {}", shown_function(part.function->name), reason.message);
+    }
+    if (part.call != nullptr) reason.part = part.call;
+    return {.message = std::move(reason.message), .from = reason.part->from, .to = reason.part->to};
+}
+
+// Whether the value of the part changes with x. Adds the parts of it that do not to `constants`,
+// each as large as it can be.
+bool changes_with_x(const Part& part, std::vector<Part>& constants) {
+    const Expression& e = *part.expression;
+    if (e.kind == Kind::Parameter) return true;
+    if (e.kind == Kind::Call) {  // f(x), and the expression of f, with an x of its own
+        if (!changes_with_x({e.parts[0].get(), part.function, part.call}, constants)) return false;
+        const Part inside{e.parts[1].get(), &e, part.call == nullptr ? &e : part.call};
+        if (!changes_with_x(inside, constants)) constants.push_back(inside);
+        return true;
+    }
+    std::vector<Part> unchanged;
+    for (const ExpressionPtr& inner : e.parts) {
+        const Part inside{inner.get(), part.function, part.call};
+        if (!changes_with_x(inside, constants)) unchanged.push_back(inside);
+    }
+    if (unchanged.size() == e.parts.size()) return false;
+    constants.insert(constants.end(), unchanged.begin(), unchanged.end());
+    // x/0 and root(x, 1.5) have no value for any x because of their second part alone, just as 1/0
+    // and root(1, 1.5).
+    const bool second_decides =
+        e.kind == Kind::Divide || (e.kind == Kind::Builtin && e.builtin->id == Builtin::Root);
+    if (second_decides && !unchanged.empty() &&
+        unchanged.back().expression == e.parts.back().get()) {
+        Expression of_one = e;
+        of_one.parts[0] = std::make_shared<const Expression>(Expression{.value = 1, .name = "1"});
+        Part whole{.function = part.function, .call = part.call};
+        whole.kept = std::make_shared<const Expression>(std::move(of_one));
+        whole.expression = whole.kept.get();
+        constants.push_back(std::move(whole));
+    }
+    return true;
+}
 
 }  // namespace
 
@@ -220,13 +420,27 @@ Prepared measure(const ExpressionPtr& expression) {
     return measure(expression, measured);
 }
 
-std::expected<double, std::string> evaluate(const Prepared& prepared, expr::AngleMode angle_mode,
-                                            double parameter) {
-    Evaluator evaluator(angle_mode);
-    Result<double> value = evaluator.value_of(*prepared.expression, parameter);
-    if (value) return *value;
-    if (evaluator.failed_in().empty()) return std::unexpected(std::move(value.error().message));
-    return std::unexpected(evaluator.failed_in() + ": " + value.error().message);
+std::optional<double> evaluate(const Prepared& prepared, expr::AngleMode angle_mode,
+                               double parameter) {
+    const Result<double> value = Evaluator(angle_mode).value_of(*prepared.expression, parameter);
+    if (!value) return std::nullopt;
+    return *value;
+}
+
+Problem why_no_value(const Prepared& prepared, expr::AngleMode angle_mode, double parameter) {
+    return problem_of({prepared.expression.get()}, angle_mode, parameter);
+}
+
+std::optional<Problem> why_never_a_value(const Prepared& prepared, expr::AngleMode angle_mode) {
+    std::vector<Part> constants;
+    const Part all{prepared.expression.get()};
+    if (!changes_with_x(all, constants)) constants.push_back(all);
+    for (const Part& part : constants) {
+        if (!Evaluator(angle_mode).value_of(*part.expression, 0)) {
+            return problem_of(part, angle_mode, 0);
+        }
+    }
+    return std::nullopt;
 }
 
 bool is_too_large(const Prepared& prepared, expr::AngleMode angle_mode, double parameter) {

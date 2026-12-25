@@ -12,19 +12,13 @@
 #include "calc/expr/builtins.hpp"
 #include "calc/expr/trig.hpp"
 #include "calc/sheet/expression.hpp"
+#include "calc/sheet/problem.hpp"
 
 namespace calc::sheet {
 
 // How the Mac app reads what is typed: the way that people write mathematics (the rules are in
 // docs/07-mac-app.md, section 3). The terminal program has a stricter reader of its own
 // (calc/expr/parser.hpp).
-
-// Why a text cannot be read.
-struct Problem {
-    std::string message;  // for the user; can be empty if the text is only not finished
-    // True if the text is only not finished, as in "2+" and "sin(", so there is nothing wrong yet.
-    bool unfinished = false;
-};
 
 enum class TokenKind {
     Number,
@@ -83,9 +77,9 @@ struct Names {
     expr::AngleMode angle_mode = expr::AngleMode::Radians;
 };
 
-// The constant or function that every sheet knows by this name, or nullptr: pi, π, sin, and arcsin,
-// which is asin. With `any_case`, also for names of two letters or more in other upper and lower
-// case, such as Sin.
+// The constant or function that every sheet knows by this name, or nullptr: pi, π, sin, arcsin,
+// which is asin, and lg, which is log. With `any_case`, also for names of two letters or more in
+// other upper and lower case, such as Sin.
 const expr::BuiltinInfo* find_known_name(std::string_view name, bool any_case = false);
 
 // Reads an expression. `tokens` is all of it, and ends with End. `parameter` is the name that
@@ -95,5 +89,9 @@ const expr::BuiltinInfo* find_known_name(std::string_view name, bool any_case = 
 std::expected<ExpressionPtr, Problem> read_expression(std::span<const Token> tokens,
                                                       const Names& names,
                                                       std::string_view parameter = "x");
+
+// What to say to a number with a comma, such as 1,000 or 2,5: `comma` is the index of the first one
+// in `tokens`. Nothing if there is no number right before it and right behind it.
+std::optional<Problem> number_with_comma(std::span<const Token> tokens, std::size_t comma);
 
 }  // namespace calc::sheet

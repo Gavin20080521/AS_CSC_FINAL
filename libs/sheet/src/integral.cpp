@@ -12,7 +12,7 @@
 #include <utility>
 #include <vector>
 
-#include "calc/expr/display.hpp"
+#include "calc/sheet/exact.hpp"
 #include "calc/sheet/near.hpp"
 #include "calc/sheet/places.hpp"
 
@@ -243,7 +243,7 @@ class Integrator {
         }
         problem_ =
             std::format("There is no value at {} = {}, so this integral cannot be calculated",
-                        variable_, expr::format_for_display(shown));
+                        variable_, shown_number(shown));
     }
 
     // ---- The first look ----

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -37,6 +38,10 @@ using ExpressionPtr = std::shared_ptr<const Expression>;
 // their parts.
 struct Expression {
     Kind kind = Kind::Number;
+    // Where it is in the text of its line, in bytes: from `from` up to `to`. Both are 0 for what
+    // was calculated and not typed, such as the parts of a derivative.
+    std::uint16_t from = 0;
+    std::uint16_t to = 0;
     double value = 0;                            // Number and Constant; after prepare()
                                                  // (evaluator.hpp) also Variable and Ans
     std::string name{};                          // Variable, Parameter, Call and Integral:

@@ -71,4 +71,8 @@ ShownValue shown_value(double value, bool decimal, const Formula* typed = nullpt
 // decimal, such as 1.5 and −2.25: the graph writes those as decimals.
 std::optional<std::string> exact_label(double value);
 
+// A number in a sentence: "π/2", "−3" or "0.7390851332". An exact number only if it is short: not
+// "501π/500".
+std::string shown_number(double value);
+
 }  // namespace calc::sheet

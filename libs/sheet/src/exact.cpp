@@ -1,5 +1,6 @@
 #include "calc/sheet/exact.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <numbers>
@@ -294,6 +295,20 @@ std::optional<std::string> exact_label(double value) {
     const std::optional<int> digits = digits_of(*exact);
     if (digits && *digits <= 6) return std::nullopt;
     return exact_text(*exact, true);
+}
+
+std::string shown_number(double value) {
+    constexpr std::ptrdiff_t kLongest = 7;
+    if (std::optional<std::string> exact = exact_label(value)) {
+        const auto letters = std::ranges::count_if(
+            *exact, [](char c) { return (static_cast<unsigned char>(c) & 0xC0U) != 0x80U; });
+        if (letters <= kLongest) return *exact;
+    }
+    std::string text;
+    for (const char c : expr::format_for_display(value)) {
+        text += c == '-' ? std::string_view("−") : std::string_view(&c, 1);
+    }
+    return text;
 }
 
 }  // namespace calc::sheet

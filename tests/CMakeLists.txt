@@ -24,6 +24,7 @@ add_executable(calc_tests
     line_editor_tests.cpp
     linear_fit_tests.cpp
     near_tests.cpp
+    problem_tests.cpp
     repl_tests.cpp
     session_path_tests.cpp
     session_tests.cpp

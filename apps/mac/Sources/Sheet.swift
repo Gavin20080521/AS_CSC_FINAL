@@ -40,6 +40,7 @@ struct TypedItem: Equatable {
     var added = false  // a · that nobody typed
     var rows: [TypedRow] = []
     var place = 0
+    var bytes = 0..<0  // where it is in the text of the line; empty for a · that nobody typed
 }
 
 enum LineKind: Equatable {
@@ -101,11 +102,20 @@ struct AngleHint: Equatable {
     var useButton = ""  // "Use Degrees"; "" if another unit for the whole sheet would not help
 }
 
+/// Why a line has no result, or a curve no value at all (CalcProblem).
+struct LineProblem: Equatable {
+    var message = ""  // "" if there is nothing to say
+    var canWait = false  // what is missing is most likely typed next, as after 2+
+    var bytes = 0..<0  // the part of the line that is wrong; empty if it is no single part
+    var instead = ""  // what can be written there to put it right: "1000" for 1,000; or ""
+}
+
 /// What the sheet found out about one line (CalcLine in calc_sheet.h).
 struct LineInfo: Equatable {
     var kind = LineKind.empty
     var name = ""
-    var message = ""
+    var problem = LineProblem()
+    var message: String { problem.message }
     var missing: [String] = []
     var typed = TypedRow()  // the line as it is typed and seen, also if it cannot be read
     var formula: Formula?  // the line, as the labels on the graph write it
@@ -139,7 +149,7 @@ struct LineInfo: Equatable {
 
     // NaN is not equal to itself, but two lines without a value are the same.
     static func == (a: LineInfo, b: LineInfo) -> Bool {
-        a.kind == b.kind && a.name == b.name && a.message == b.message && a.missing == b.missing
+        a.kind == b.kind && a.name == b.name && a.problem == b.problem && a.missing == b.missing
             && a.typed == b.typed && a.formula == b.formula && a.result == b.result
             && a.resultText == b.resultText
             && a.copies == b.copies && (a.value == b.value || (a.value.isNaN && b.value.isNaN))
@@ -242,7 +252,10 @@ final class Sheet {
         var info = LineInfo()
         info.kind = kind(line.kind)
         info.name = String(cString: line.name)
-        info.message = String(cString: line.message)
+        info.problem = LineProblem(
+            message: String(cString: line.problem.message), canWait: line.problem.can_wait,
+            bytes: line.problem.from..<max(line.problem.from, line.problem.to),
+            instead: String(cString: line.problem.instead))
         info.missing = (0..<line.missing_count).map { String(cString: line.missing[$0]!) }
         info.typed = typed(line.typed)
         info.formula = line.formula.map { formula($0) }
@@ -335,7 +348,8 @@ final class Sheet {
                 return TypedItem(
                     kind: kind(item.kind), text: String(cString: item.text), space: item.space,
                     joined: item.joined, open: item.open, added: item.added,
-                    rows: (0..<item.row_count).map { typed(item.rows[$0]) }, place: item.place)
+                    rows: (0..<item.row_count).map { typed(item.rows[$0]) }, place: item.place,
+                    bytes: item.from..<max(item.from, item.to))
             }, end: row.end, afterResult: row.after_result)
     }
 

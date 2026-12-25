@@ -674,9 +674,9 @@ Editor typed_below(const std::vector<std::string>& definitions, const Names& nam
     lines.push_back(editor.text());
     const calc::sheet::Sheet sheet(lines, angle_mode);
     const std::size_t i = definitions.size();
-    INFO(editor.text() << ": " << sheet.lines()[i + 1].message);
+    INFO(editor.text() << ": " << sheet.lines()[i + 1].problem.message);
     CHECK(sheet.lines()[i].kind == sheet.lines()[i + 1].kind);
-    CHECK(sheet.lines()[i].message == sheet.lines()[i + 1].message);
+    CHECK(sheet.lines()[i].problem.message == sheet.lines()[i + 1].problem.message);
     if (const auto value = sheet.lines()[i].value) {
         REQUIRE(sheet.lines()[i + 1].value.has_value());
         CHECK(std::abs(*value - *sheet.lines()[i + 1].value) <= 1e-12 * std::abs(*value));

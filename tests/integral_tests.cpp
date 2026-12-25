@@ -51,7 +51,7 @@ Line line_of(const std::string& text) { return Sheet({text}, AngleMode::Radians)
 // What that line shows: its value or its message.
 std::string shown(const std::string& text) {
     const Line line = line_of(text);
-    return line.value ? line.result_text : line.message;
+    return line.value ? line.result_text : line.problem.message;
 }
 
 // The relative difference, or the difference itself near 0.
@@ -63,7 +63,7 @@ double difference(double found, double exact) {
 void check(const Integral& integral) {
     INFO(integral.text());
     const Line line = line_of(integral.text());
-    INFO(line.message);
+    INFO(line.problem.message);
     REQUIRE(line.value.has_value());
     CHECK(difference(*line.value, integral.value) < 1e-11);
 }
@@ -197,19 +197,19 @@ TEST_CASE("Integral: an infinite integral, and one with a gap, have no value") {
         {"∫(x^-1.5, 0, 1)", kInfinite},
         {"∫(1/sin(x), 1, pi)", kInfinite},
         {"∫(1/(x^2 - 2), 0, 2)", kInfinite},
-        {"∫(sqrt(x), -1, 1)", "There is no value at x = -1, so this integral cannot be calculated"},
+        {"∫(sqrt(x), -1, 1)", "There is no value at x = −1, so this integral cannot be calculated"},
         {"∫(sqrt(x - 0.5), 0, 1)",
          "There is no value at x = 0, so this integral cannot be calculated"},
         {"∫(sqrt(-1 - x^2), 0, 1)",
          "There is no value at x = 0, so this integral cannot be calculated"},
         // The message names the letter that the integral is over.
-        {"∫(sqrt(t), -1, 1)", "There is no value at t = -1, so this integral cannot be calculated"},
+        {"∫(sqrt(t), -1, 1)", "There is no value at t = −1, so this integral cannot be calculated"},
     };
     for (const Wrong& integral : wrong) {
         INFO(integral.text);
         const Line line = line_of(integral.text);
         CHECK_FALSE(line.value.has_value());
-        CHECK(line.message == integral.message);
+        CHECK(line.problem.message == integral.message);
     }
 }
 
@@ -252,7 +252,7 @@ TEST_CASE("Integral: both angle units, and from right to left") {
         CHECK(difference(*lines[1].value, -2e160 * unit) < 1e-11);
         CHECK(difference(*lines[2].value, (kPi / 2 - 1) * unit) < 1e-11);
         CHECK(*lines[3].value == -*lines[2].value);
-        CHECK(lines[4].message == kInfinite);
+        CHECK(lines[4].problem.message == kInfinite);
     }
 }
 
@@ -269,13 +269,13 @@ TEST_CASE("Integral: when the digits cannot all be right, it says so") {
         if (line.value) {
             CHECK(difference(*line.value, integral.value) < 1e-11);
         } else {
-            CHECK(line.message == kInaccurate);
+            CHECK(line.problem.message == kInaccurate);
         }
     }
     // 1/(x ln(x)) is infinite at 0, but so slowly that it cannot be seen: it is refused anyway.
     const Line slow = line_of("∫(1/(x ln(x)), 0, 1/2)");
     CHECK_FALSE(slow.value.has_value());
-    CHECK((slow.message == kInaccurate || slow.message == kInfinite));
+    CHECK((slow.problem.message == kInaccurate || slow.problem.message == kInfinite));
     // With too few values of the curve allowed, an integral that waves fast cannot be done.
     const auto fast =
         calc::sheet::integrate(expression_of_x("sin(100x)"), AngleMode::Radians, 0, 10, "x", 2000);
@@ -452,7 +452,7 @@ TEST_CASE("Integral: random narrow bells") {
 TEST_CASE("Integral: the area between the curve and the x axis") {
     const auto integral = [](const std::string& text) {
         const Line line = line_of(text);
-        INFO(text << ": " << line.message);
+        INFO(text << ": " << line.problem.message);
         REQUIRE(line.value.has_value());
         REQUIRE(line.integral.has_value());
         return line;

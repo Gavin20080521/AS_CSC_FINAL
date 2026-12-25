@@ -32,8 +32,9 @@ seconds: these tests mostly wait). It opens the app's window without showing it 
 works it with key, mouse and trackpad events: typing in formulas and the keys of the
 sheet, the names that are offered while typing, functions in functions, both angle modes
 and the hints about them, sliders, undo, the graph's dragging, zooming and pointer,
-hiding curves, saving and reopening, a sheet that cannot be saved, and the layout of
-long lines and narrow windows, 354 checks in all on 2026-12-25.
+hiding curves, messages with the part of a line that is wrong, saving and reopening, a
+sheet that cannot be saved, and the layout of long lines and narrow windows, 365 checks in
+all on 2026-12-25.
 `Calc --self-test undo` runs one part of them.
 The app's system log is printed too, and SwiftUI's warnings about the window, such as "Cycle
 detected", fail the test. How the app feels to use (the trackpad, the look, a Chinese input

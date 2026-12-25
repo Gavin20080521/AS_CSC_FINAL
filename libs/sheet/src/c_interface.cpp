@@ -140,7 +140,9 @@ CalcTypedRow c_row(const sheet::TypedRow& row, std::size_t& place, TypedStorage&
                          .added = item.added,
                          .rows = kept.data(),
                          .row_count = kept.size(),
-                         .place = before});
+                         .place = before,
+                         .from = item.from,
+                         .to = item.to});
     }
     const std::vector<CalcTypedItem>& kept = storage.items.emplace_back(std::move(items));
     return {.items = kept.data(),
@@ -267,7 +269,11 @@ CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degree
         made->lines.push_back(
             {.kind = c_kind(line.kind),
              .name = line.name.c_str(),
-             .message = line.message.c_str(),
+             .problem = {.message = line.problem.message.c_str(),
+                         .can_wait = line.problem.can_wait,
+                         .from = line.problem.from,
+                         .to = line.problem.to,
+                         .instead = line.problem.instead.c_str()},
              .missing = missing.data(),
              .missing_count = missing.size(),
              .typed = c_line(typed, made->typed_storage),

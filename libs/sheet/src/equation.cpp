@@ -133,14 +133,8 @@ std::optional<Polynomial> product(const Polynomial& a, const Polynomial& b) {
     return trimmed(std::move(result));
 }
 
-// Why an expression is no polynomial in the unknown. Usually it only is not one, as sin(x) and
-// 2^x are; but a part without the unknown can also have no value, as sqrt(-1) has.
-struct NotPolynomial {
-    std::string error{};  // the error of that part, or empty
-};
-using Expansion = std::expected<Polynomial, NotPolynomial>;
-
-std::unexpected<NotPolynomial> not_polynomial() { return std::unexpected(NotPolynomial{}); }
+// An expression as a polynomial in the unknown. Nothing if it is none, as sin(x) and 2^x.
+using Expansion = std::optional<Polynomial>;
 
 // While the expression of a function is looked at, what its parameter stands for: the argument of
 // the call, which is part of the expression around the call. Without one, the parameter is the
@@ -207,7 +201,7 @@ class Expander {
                 const Expansion b = expand(e.parts[1], binding);
                 if (!b) return b;
                 std::optional<Polynomial> result = product(*a, *b);
-                if (!result) return not_polynomial();
+                if (!result) return std::nullopt;
                 return *result;
             }
             case Kind::Divide:
@@ -222,9 +216,9 @@ class Expander {
             }
             case Kind::Derivative:  // the sheet puts what they are in their place first
             case Kind::Integral:
-                return not_polynomial();
+                return std::nullopt;
         }
-        return not_polynomial();  // not reached
+        return std::nullopt;  // not reached
     }
 
     // What a parameter stands for, as a polynomial.
@@ -239,7 +233,7 @@ class Expander {
         if (!above) return above;
         const Expansion below = expand(pointer->parts[1], binding);
         if (!below) return below;
-        if (below->size() > 1) return not_polynomial();          // 1/x
+        if (below->size() > 1) return std::nullopt;              // 1/x
         if (below->empty()) return evaluated(pointer, binding);  // the evaluator says why not
         const Coefficient& d = below->front();
         const double size = std::fabs(d.value.high);
@@ -260,7 +254,7 @@ class Expander {
     Expansion power(const ExpressionPtr& pointer, const Binding* binding) {
         const Expansion exponent = expand(pointer->parts[1], binding);
         if (!exponent) return exponent;
-        if (exponent->size() > 1) return not_polynomial();  // 2^x
+        if (exponent->size() > 1) return std::nullopt;  // 2^x
         const Expansion base = expand(pointer->parts[0], binding);
         if (!base) return base;
         const Coefficient k = exponent->empty() ? kZero : exponent->front();
@@ -277,9 +271,9 @@ class Expander {
             return evaluated(pointer, binding);
         }
         if (base->size() <= 1) return evaluated(pointer, binding);  // a number: (-8)^(1/3), 2^0.5
-        if (!whole || n < 0) return not_polynomial();               // x^0.5, x^-1
+        if (!whole || n < 0) return std::nullopt;                   // x^0.5, x^-1
         if (n * static_cast<double>(base->size() - 1) > static_cast<double>(kMostDegree)) {
-            return not_polynomial();
+            return std::nullopt;
         }
         Polynomial result{kOne};
         for (int i = 0; i < static_cast<int>(n); ++i) result = *product(result, *base);
@@ -290,14 +284,14 @@ class Expander {
     Expansion evaluated(const ExpressionPtr& pointer, const Binding* binding) {
         double parameter = 0;
         if (has_parameter(*pointer)) {
-            if (binding == nullptr) return not_polynomial();  // the unknown inside sin, sqrt …
+            if (binding == nullptr) return std::nullopt;  // the unknown inside sin, sqrt …
             const Expansion argument = argument_of(*binding);
             if (!argument) return argument;
-            if (argument->size() > 1) return not_polynomial();
+            if (argument->size() > 1) return std::nullopt;
             parameter = argument->empty() ? 0 : argument->front().value.high;
         }
         const auto value = evaluate(Prepared{.expression = pointer}, angle_mode_, parameter);
-        if (!value) return std::unexpected(NotPolynomial{value.error()});
+        if (!value) return std::nullopt;
         return trimmed({constant(*value, rational_of(*value))});
     }
 
@@ -1080,18 +1074,6 @@ struct InUnits {
     }
 };
 
-// Why the difference of the sides has no value from -1000 to 1000, if it has none there, as for
-// sin(x) + sqrt(-1) = 0.
-std::optional<std::string> no_value(const Prepared& difference, expr::AngleMode angle_mode) {
-    std::string error;
-    for (int i = 0; i <= 2000; ++i) {
-        const auto y = evaluate(difference, angle_mode, -1000 + i);
-        if (y) return std::nullopt;
-        if (error.empty()) error = y.error();
-    }
-    return error;
-}
-
 // ---- Rows ----
 
 ShownValue text_row(const std::string& text) {
@@ -1152,15 +1134,13 @@ ShownValue periodic_value(const Solution& solution, bool decimal) {
 
 }  // namespace
 
-std::expected<Solutions, std::string> solve(const Prepared& left, const Prepared& right,
-                                            expr::AngleMode angle_mode, const Interval& range) {
+Solutions solve(const Prepared& left, const Prepared& right, expr::AngleMode angle_mode,
+                const Interval& range) {
     Expander expander(angle_mode);
     const Prepared difference = difference_of(left, right);
     const Expansion polynomial = expander.expand(difference.expression, nullptr);
     if (polynomial) {
         if (std::optional<Solutions> found = solve_polynomial(*polynomial, range)) return *found;
-    } else if (!polynomial.error().error.empty()) {
-        return std::unexpected(polynomial.error().error);
     }
 
     PeriodFinder finder(expander, angle_mode);
@@ -1183,34 +1163,25 @@ std::expected<Solutions, std::string> solve(const Prepared& left, const Prepared
         solutions = e.for_x(solve_numerically(e.left, e.right, e.difference,
                                               finder.longest() / e.unit, angle_mode, e.range));
     }
-    if (solutions->outcome == Outcome::None) {
-        if (std::optional<std::string> error = no_value(difference, angle_mode)) {
-            return std::unexpected(std::move(*error));
-        }
-    }
     return *solutions;
 }
 
-std::expected<ShownValue, std::string> check(const Prepared& left, const Prepared& right,
-                                             expr::AngleMode angle_mode) {
-    const auto a = evaluate(left, angle_mode);
-    if (!a) return std::unexpected(a.error());
-    const auto b = evaluate(right, angle_mode);
-    if (!b) return std::unexpected(b.error());
+ShownValue check(const Prepared& left, const Prepared& right, expr::AngleMode angle_mode) {
+    const double a = evaluate(left, angle_mode).value_or(0);
+    const double b = evaluate(right, angle_mode).value_or(0);
     Expander expander(angle_mode);
     const Expansion difference = expander.expand(difference_of(left, right).expression, nullptr);
-    const bool equal = difference
-                           ? difference->empty()  // 0 but for rounding
-                           : std::fabs(*a - *b) <= kRelative * (std::fabs(*a) + std::fabs(*b));
+    const bool equal = difference ? difference->empty()  // 0 but for rounding
+                                  : std::fabs(a - b) <= kRelative * (std::fabs(a) + std::fabs(b));
     if (equal) return text_row("true");
-    const std::string a_text = expr::format_for_display(*a);
-    const std::string b_text = expr::format_for_display(*b);
-    return ShownValue{.formula = row({{.kind = FormulaKind::Text, .text = "false: "},
-                                      number_formula(*a),
-                                      sign("≠"),
-                                      number_formula(*b)}),
-                      .text = "false: " + a_text + " ≠ " + b_text,
-                      .copies = {}};
+    const std::string a_text = expr::format_for_display(a);
+    const std::string b_text = expr::format_for_display(b);
+    return {.formula = row({{.kind = FormulaKind::Text, .text = "false: "},
+                            number_formula(a),
+                            sign("≠"),
+                            number_formula(b)}),
+            .text = "false: " + a_text + " ≠ " + b_text,
+            .copies = {}};
 }
 
 std::vector<ShownValue> solution_rows(const Solutions& solutions, std::string_view unknown,

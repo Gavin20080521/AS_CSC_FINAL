@@ -31,7 +31,8 @@ enum SelfTest {
         let test = SelfTestRun(folder: folder, pasteboard: pasteboard)
         let parts: [(name: String, run: () -> Void)] = [
             ("keys", test.keys), ("formulas", test.formulas), ("mouse", test.mouseInFormulas),
-            ("rows", test.calmRows), ("functions", test.functions), ("changes", test.changes),
+            ("rows", test.calmRows), ("messages", test.messages), ("functions", test.functions),
+            ("changes", test.changes),
             ("undo", test.undo), ("names", test.offeredNames), ("angles", test.angles),
             ("exact", test.exact), ("equations", test.equations),
             ("derivatives", test.derivatives), ("integrals", test.integrals),
@@ -550,6 +551,94 @@ final class SelfTestRun {
         check(
             "an index, an exponent, a root or bars make no line higher", Set(heights).count == 1,
             "\(heights)")
+    }
+
+    /// What a line says that has no result, the part of it that is red, and the button beside it.
+    func messages() {
+        open(["f(x) = x^2", "5/(2 - 2)", "1,000 + 5", "y = x/0", "7", ""])
+        showFarAway()
+        model.requestFocus(id(4), caret: .end)
+        settle(0.3)
+        check(
+            "what is wrong in a line is red, and nothing else",
+            model.lines[safe: 1]?.problem.bytes == 3..<8 && isRed(1) && isRed(2) && isRed(3)
+                && !isRed(0) && !isRed(4))
+        check(
+            "a curve without any value says why, and is still a curve",
+            model.lines[safe: 3]?.message == "Division by zero"
+                && model.lines[safe: 3]?.hasCurve == true && model.entries[safe: 3]?.color == 1,
+            "\(model.entries.map(\.color))")
+
+        // What is missing is most likely typed next.
+        let below = top(5)
+        type("+")
+        settle(1)
+        check(
+            "a line that is not finished says nothing while the cursor is in it",
+            model.lines[safe: 4]?.problem.canWait == true && model.typingID == nil
+                && top(5) == below, "\(below) → \(top(5))")
+        pressDown()
+        settle(0.3)
+        let after = top(5)
+        check("without the cursor, it says what is missing", after < below - 10, "\(after)")
+        pressUp()
+        settle(0.3)
+        check(
+            "and it still does when the cursor comes back", cursorLine == id(4) && top(5) == after,
+            "\(after) → \(top(5))")
+        type("3")
+        settle(1)
+        check("until it is finished", top(5) == below, "\(below) → \(top(5))")
+
+        model.requestFocus(id(1), caret: .end)
+        settle(0.3)
+        let height = top(2)
+        type("+")
+        check(
+            "while one types, nothing is red, and the room of the message stays",
+            !isRed(1) && top(2) == height, "\(height) → \(top(2))")
+        type("1")
+        settle(1)
+        check("after a pause it is back", isRed(1) && top(2) == height)
+
+        // A click on "Write 1000", beside the message
+        let line = field(2).map { $0.convert($0.bounds, to: host) } ?? .zero
+        let next = field(3).map { $0.convert($0.bounds, to: host) } ?? .zero
+        let message = NSAttributedString(
+            string: model.lines[safe: 2]?.message ?? "",
+            attributes: [.font: NSFont.systemFont(ofSize: 12)])
+        let point = CGPoint(
+            x: line.minX + message.size().width + 28, y: (line.maxY + next.minY) / 2)
+        window.sendEvent(mouse(.leftMouseDown, at: point, in: host))
+        window.sendEvent(mouse(.leftMouseUp, at: point, in: host))
+        settle(0.3)
+        check(
+            "a click on Write 1000 puts 1,000 right",
+            texts[safe: 2] == "1000 + 5" && model.lines[safe: 2]?.resultText == "1005" && !isRed(2),
+            "\(texts), clicked at \(point)")
+        check("which is one step to undo", model.undoName == "Correction", model.undoName)
+        model.undo()
+        settle(0.3)
+        check("and Undo brings it back", texts[safe: 2] == "1,000 + 5" && isRed(2), "\(texts)")
+        pressEscape()
+    }
+
+    /// True if a part of line i is red.
+    private func isRed(_ i: Int) -> Bool {
+        guard let line = field(i),
+            case let part = line.convert(line.bounds, to: host).intersection(host.bounds),
+            let picture = host.bitmapImageRepForCachingDisplay(in: part)
+        else { return false }
+        host.cacheDisplay(in: part, to: picture)
+        return (0..<picture.pixelsHigh).contains { y in
+            (0..<picture.pixelsWide).contains { x in
+                guard let color = picture.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else {
+                    return false
+                }
+                return color.redComponent > color.greenComponent + 0.3
+                    && color.redComponent > color.blueComponent + 0.3
+            }
+        }
     }
 
     /// The text can have a space that nobody typed, as in 1/2 x, which is not seen.

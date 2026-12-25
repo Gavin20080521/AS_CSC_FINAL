@@ -215,6 +215,11 @@ those of your sheet, with their values and formulas, then the ones that every sh
 so does a click. As long as you have chosen none, Return starts a new line as always. Esc closes
 the list. `30de` and Tab give 30°.
 
+A line without a result says why, and what is wrong in it is red: `5/(2 - 2)` has a red
+denominator and says "Division by zero, because 2 − 2 is 0". Where the app can guess what you
+mean, a button writes it: 1000 for `1,000`, 1/cos(x) for `sec(x)`. A line that is not finished
+says nothing while the cursor is in it.
+
 Results are exact where a textbook writes them exactly: `1/3 + 1/4` gives 7/12 ≈ 0.5833333333,
 `sin(pi/4)` gives √2/2 ≈ 0.7071067812, `1/4 - 5/2` gives −9/4 = −2.25. A line with a decimal
 point, such as `2.5 * 3`, or one that uses such a line, gets only the decimal, as `pi radius^2`

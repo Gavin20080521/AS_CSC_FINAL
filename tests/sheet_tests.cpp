@@ -82,11 +82,20 @@ std::string kind_name(LineKind kind) {
     return "?";
 }
 
+// What a line says is wrong. A formula in it has spaces that do not break; here they are plain.
+std::string message(const Line& line) {
+    std::string text = line.problem.message;
+    for (std::size_t at = 0; (at = text.find("\u00A0", at)) != std::string::npos;) {
+        text.replace(at, 2, " ");
+    }
+    return text;
+}
+
 // The kind of each line and its result or message, as in "number 5".
 std::string describe(const Line& line) {
     std::string text = kind_name(line.kind);
     if (!line.result_text.empty()) text += " " + line.result_text;
-    if (!line.message.empty()) text += ": " + line.message;
+    if (!line.problem.message.empty()) text += ": " + message(line);
     return text;
 }
 
@@ -94,6 +103,42 @@ Texts describe(const Sheet& sheet) {
     Texts all;
     for (const Line& line : sheet.lines()) all.push_back(describe(line));
     return all;
+}
+
+// The line with what its problem says in the place of what is wrong.
+std::string corrected(const Line& line) {
+    std::string text = line.text;
+    const sheet::Problem& problem = line.problem;
+    return text.replace(problem.from, problem.to - problem.from, problem.instead);
+}
+
+// What holds for the problem of line `i` of a sheet, whatever is typed.
+void check_problem(Texts texts, std::size_t i) {
+    const auto is_start = [](std::string_view text, std::size_t at) {  // of a character
+        return at == text.size() || (static_cast<unsigned char>(text[at]) & 0xC0U) != 0x80U;
+    };
+    for (int corrections = 0;; ++corrections) {
+        const Sheet sheet = sheet_of(texts);
+        const Line& line = sheet.lines()[i];
+        const sheet::Problem& problem = line.problem;
+        INFO("line: " << line.text << " is " << describe(line));
+        REQUIRE(problem.from <= problem.to);
+        REQUIRE(problem.to <= line.text.size());
+        CHECK((is_start(line.text, problem.from) && is_start(line.text, problem.to)));
+        CHECK((!line.value || problem.message.empty()));
+        CHECK((!problem.message.empty() || (problem.to == 0 && problem.instead.empty())));
+        CHECK((!problem.can_wait || line.kind == LineKind::Unfinished));
+        if (line.has_curve() && !problem.message.empty()) {  // it has no value for any x
+            for (const double x : {-7.3, -1.0, 0.0, 0.5, 1.0, 2.0, 100.0}) {
+                CHECK(std::isnan(sheet.value_at(i, x)));
+            }
+        }
+        if (problem.instead.empty()) return;
+        // Each correction gets further, so that the line has no more to correct in the end.
+        REQUIRE(corrections < 30);
+        CHECK(problem.from < problem.to);
+        texts[i] = corrected(line);
+    }
 }
 
 // The pieces of a curve: the points without the gaps between them.
@@ -197,7 +242,7 @@ TEST_CASE("Sheet: expressions are read as people write them") {
         {"cost", "cost"},
         {"distance", "distance"},
         {"index", "index"},
-        {"max(2)", "max(2)"},
+        {"most(2)", "most(2)"},
         {"arcsinh(2)", "arcsinh(2)"},
         {"x2", "x2"},
         {"h(2)", "h(2)"},
@@ -272,36 +317,62 @@ TEST_CASE("Sheet: expressions are read as people write them") {
 
 TEST_CASE("Sheet: what cannot be read, and what is only not finished") {
     const Names names{.variables = {"a"}, .functions = {"f"}};
-    for (const std::string_view text : {"2+", "2*", "-", "(", "sin(", "sin", "f", "f(", "f'", "(1+",
-                                        "|", "2^", "root(8,", "sin^2", "√"}) {
-        INFO("text: " << text);
-        CHECK(read(text, names) == "unfinished: ");
-    }
     struct Example {
         std::string_view text;
         std::string_view problem;
     };
     const Example examples[] = {
-        {"()", "unfinished: "},
-        {"root(,3)", "unfinished: "},
+        // Half of a line
+        {"2+", "unfinished: Something is missing after +"},
+        {"(1+", "unfinished: Something is missing after +"},
+        {"2*", "unfinished: Something is missing after ·"},
+        {"-", "unfinished: Something is missing after −"},
+        {"sin", "unfinished: sin needs a value, as in sin(pi/6)"},
+        {"sin^2", "unfinished: sin needs a value, as in sin(pi/6)"},
+        {"root", "unfinished: root needs two values, as in root(8, 3)"},
+        {"f", "unfinished: f needs a value, as in f(2)"},
+        {"f'", "unfinished: f' needs a value, as in f'(2)"},
         {"(2+)", "unfinished: Something is missing after +"},
         {"1/(x-)", "unfinished: Something is missing after −"},
         {"f(2*)", "unfinished: Something is missing after ·"},
-        {"(1/)", "unfinished: "},
-        {"(2^)", "unfinished: "},
-        {"2*/3", "unfinished: Something is missing between two signs"},
+        {"2*/3", "unfinished: Something is missing after ·"},
+        {"2 + *3", "unfinished: Something is missing before ·"},
+        {"x^^2", "unfinished: Something is missing before the exponent"},
+        {"(/3)", "unfinished: Fill in the empty box"},
+        {"2 + .", "problem: A point needs a digit next to it"},
+        // The app draws an empty box in these.
+        {"(", "unfinished: Fill in the empty box"},
+        {"sin(", "unfinished: Fill in the empty box"},
+        {"f(", "unfinished: Fill in the empty box"},
+        {"|", "unfinished: Fill in the empty box"},
+        {"2^", "unfinished: Fill in the empty box"},
+        {"root(8,", "unfinished: Fill in the empty box"},
+        {"√", "unfinished: Fill in the empty box"},
+        {"()", "unfinished: Fill in the empty box"},
+        {"root(,3)", "unfinished: Fill in the empty box"},
+        {"(1/)", "unfinished: Fill in the empty box"},
+        {"(2^)", "unfinished: Fill in the empty box"},
+        // Wrong
         {"(1+2))", "problem: There is no ( for this )"},
-        {"2 3", "problem: Something is missing before 3"},
-        {"x 2", "problem: Something is missing before 2"},
-        {"1,5", "problem: A comma only separates the values of a function"},
-        {"(1,5)", "problem: A comma only separates the values of a function"},
+        {")", "problem: There is no ( for this )"},
+        {"2 + )", "problem: There is no ( for this )"},
+        {"2 3", "problem: Something is missing between 2 and 3"},
+        {"x 2", "problem: Something is missing between x and 2"},
+        {"x^2 4", "problem: Something is missing before 4"},
+        {"1, 5", "problem: A comma only goes between the values of a function, as in root(8, 3)"},
+        {"1,2,3", "problem: A comma only goes between the values of a function, as in root(8, 3)"},
+        {"(1, 5) + 2",
+         "problem: A comma only goes between the values of a function, as in root(8, 3)"},
+        {"(1, 5)", "problem: A point such as (1, 2) cannot be drawn yet"},
+        {"(1,5)", "problem: A point such as (1, 2) cannot be drawn yet"},
         {"1.2.3", "problem: 1.2.3 has too many points"},
         {"1e999", "problem: 1e999 is too large"},
         {"1e-999", "problem: 1e-999 is too small"},
         {"root(8)", "problem: root takes 2 values, as in root(8, 3)"},
-        {"sqrt(1,2)", "problem: sqrt takes 1 value, as in sqrt(2)"},
+        {"root(27, 3, 2)", "problem: root takes 2 values, as in root(8, 3)"},
+        {"sqrt(1, 2)", "problem: sqrt takes 1 value, as in sqrt(2)"},
         {"f + 1", "problem: f is a function: write f(2)"},
-        {"f(1,2)", "problem: f takes one value, as in f(2)"},
+        {"f(1, 2)", "problem: f takes one value, as in f(2)"},
         {"f'2", "problem: f' is a function: write f'(2)"},
         {"f''''''''''(2)", "problem: A function can have at most 9 ', as in f''(x)"},
         {"a'", "problem: A ' goes after a function or a ), as in f'(x) and (x^2)'"},
@@ -310,6 +381,13 @@ TEST_CASE("Sheet: what cannot be read, and what is only not finished") {
         {"sin'(x)", "problem: For the derivative, write sin(x)'"},
         {"f(2)'", "problem: Write the ' before the (, as in f'(2)"},
         {"5!", "problem: ! cannot be used yet"},
+        {"5 % 2", "problem: % cannot be used yet"},
+        {"[1, 2]", "problem: [ cannot be used yet"},
+        {"floor(2.5)", "problem: floor cannot be used yet"},
+        {"∫(e^-x, 0, infinity)", "problem: infinity cannot be used yet"},
+        {"log2", "problem: For a logarithm with base 2, write ln(8)/ln(2)"},
+        {"sec(1/)", "problem: sec cannot be used yet. Write 1/cos(x)"},
+        {"d/dx", "problem: A derivative is written with a ', as in (x^2)'"},
         {"2 ; 3", "problem: ; has no meaning here"},
     };
     for (const Example& example : examples) {
@@ -390,17 +468,20 @@ TEST_CASE("Sheet: the kinds of lines") {
         {"y = 2", "curve"},
         {"x^2 - 2", "curve"},
         // Half of a line
-        {"a =", "unfinished"},
-        {"f(x) =", "unfinished"},
-        {"f(x) = x^", "unfinished"},
-        {"y =", "unfinished"},
-        {"2+", "unfinished"},
-        {"2+=", "unfinished"},
+        {"a =", "unfinished: Something is missing after ="},
+        {"f(x) =", "unfinished: Something is missing after ="},
+        {"f(x) = x^", "unfinished: Fill in the empty box"},
+        {"y =", "unfinished: Something is missing after ="},
+        {"2+", "unfinished: Something is missing after +"},
+        {"2+=", "unfinished: Something is missing after +"},
         // A name that has no value yet
-        {"f(x)", "unfinished: f is not defined"},
+        {"f(x)", "unfinished: f is not defined. Write f(x) = … on another line"},
         {"2a", "unfinished: a is not defined"},
-        {"x2", "unfinished: x2 is not defined. A power has a ^, as in x^2"},
-        {"s(t) = x", "unfinished: x is only for curves, and for functions such as f(x) = x^2"},
+        {"x2", "unfinished: x2 is not defined"},
+        {"s(t) = x", "unfinished: x has no value here, because s is a function of t"},
+        {"∫(t, 0, 1) + x = y + s",
+         "wrong: An equation with both x and y cannot be drawn yet. "
+         "Write it as y = …"},
         {"2y", "unfinished: y can only be at the start of a line, as in y = x^2"},
         {"*2", "unfinished: There is no result above to go on from"},
         // Names that cannot be defined
@@ -414,14 +495,16 @@ TEST_CASE("Sheet: the kinds of lines") {
         {"sin(x) = x", "equation x = 0"},
         {"x = 2", "equation"},
         {"= 2", "wrong: Something is missing before ="},
-        {"x < 3", "wrong: < and > only give a range after an equation, as in x^2 = 2, x > 0"},
+        {"x < 3",
+         "wrong: Inequalities cannot be drawn yet. < and > give the range of an equation, "
+         "as in x^2 = 2, x > 0"},
         // Later steps
         {"f(x,y) = x", "wrong: A function can only have one value yet, as in f(x) = x^2"},
         {"a = 3 = 3", "wrong: A line can have only one ="},
         // Errors of the calculation
         {"1/0", "wrong: Division by zero"},
         {"a = 1/0", "wrong: Division by zero"},
-        {"10^400", "wrong: Overflow: the result is too large"},
+        {"10^400", "wrong: This is too large. Numbers go up to about 1.8·10^308"},
         {"sqrt(-4)", "wrong: A negative number has no real square root"},
         {"(-8)^0.5", "wrong: A negative number to this power is not a real number"},
         {"(-8)^(1/2)", "wrong: An even root of a negative number is not a real number"},
@@ -455,20 +538,21 @@ TEST_CASE("Sheet: names without a value") {
     CHECK(describe(line) == "unfinished: m and c are not defined");
     CHECK(line.missing == Texts{"m", "c"});
     CHECK(last_line({"y = ax^2 + bx + c"}).missing == Texts{"a", "b", "c"});
-    CHECK(last_line({"a+b+a+c"}).message == "a, b and c are not defined");
+    CHECK(last_line({"a+b+a+c"}).problem.message == "a, b and c are not defined");
     // It does not help to define these as a number.
     CHECK(last_line({"g(2)"}).missing.empty());
     CHECK(last_line({"2theta"}).missing == Texts{"θ"});  // as it is seen, also in the message
-    CHECK(last_line({"2theta"}).message == "θ is not defined");
-    CHECK(last_line({"theta1 + v0"}).message == "θ1 and v0 are not defined");
+    CHECK(last_line({"2theta"}).problem.message == "θ is not defined");
+    CHECK(last_line({"theta1 + v0"}).problem.message == "θ1 and v0 are not defined");
     CHECK(last_line({"2y"}).missing.empty());
     CHECK(last_line({"x2"}).missing.empty());
 
     // A line that is not finished or that is wrong defines its name all the same.
     CHECK(describe(sheet_of({"a =", "2a", "f(x) = x!", "f(2)", "b = 1/0", "g(x) = b", "g(1)"})) ==
-          Texts{"unfinished", "unfinished: a has no value yet", "wrong: ! cannot be used yet",
-                "unfinished: f has no value yet", "wrong: Division by zero",
-                "unfinished: b has no value yet", "unfinished: g has no value yet"});
+          Texts{"unfinished: Something is missing after =", "unfinished: a has no value yet",
+                "wrong: ! cannot be used yet", "unfinished: There is a mistake in the line of f",
+                "wrong: Division by zero", "unfinished: There is a mistake in the line of b",
+                "unfinished: g has no value yet"});
 }
 
 TEST_CASE("Sheet: a name is defined once") {
@@ -479,15 +563,16 @@ TEST_CASE("Sheet: a name is defined once") {
 
 TEST_CASE("Sheet: names that need each other") {
     CHECK(describe(sheet_of({"a = a + 1", "2a"})) ==
-          Texts{"wrong: a cannot be calculated from itself", "unfinished: a has no value yet"});
+          Texts{"wrong: a cannot be calculated from itself",
+                "unfinished: There is a mistake in the line of a"});
     CHECK(describe(sheet_of({"a = b", "b = c", "c = a", "d = 1", "b + d"})) ==
           Texts{"wrong: a, b and c need each other, so none has a value",
                 "wrong: a, b and c need each other, so none has a value",
                 "wrong: a, b and c need each other, so none has a value", "variable",
-                "unfinished: b has no value yet"});
+                "unfinished: There is a mistake in the line of b"});
     // Only the lines of the circle are wrong, not the one that leads to it.
     CHECK(describe(sheet_of({"2a", "a = f(1)", "f(x) = a x"})) ==
-          Texts{"unfinished: a has no value yet",
+          Texts{"unfinished: There is a mistake in the line of a",
                 "wrong: a and f need each other, so none has a value",
                 "wrong: a and f need each other, so none has a value"});
     CHECK(describe(sheet_of({"f(x) = f(x) + 1"})) ==
@@ -503,6 +588,8 @@ TEST_CASE("Sheet: a line that starts with an operator goes on from the result ab
           Texts{"number 5", "number 10", "number 100", "empty", "function", "curve", "number 25",
                 "number 26", "number -1", "number -2", "variable", "number 6"});
     CHECK(describe(sheet_of({"5", "1/0", "*2"})).back() ==
+          "unfinished: There is a mistake in the line above");
+    CHECK(describe(sheet_of({"5", "2 +", "*2"})).back() ==
           "unfinished: The line above has no value yet");
     // Each line has its own Ans, also in a function that is used somewhere else.
     CHECK(describe(sheet_of({"5", "f(x) = x + Ans", "7", "f(1)", "+Ans"})) ==
@@ -511,8 +598,8 @@ TEST_CASE("Sheet: a line that starts with an operator goes on from the result ab
 
 TEST_CASE("Sheet: errors inside a function say where") {
     const Sheet sheet = sheet_of({"f(x) = 1/x", "g(x) = f(x-2)", "g(2)", "1/(1-1)"});
-    CHECK(sheet.lines()[2].message == "f(0): Division by zero");
-    CHECK(sheet.lines()[3].message == "Division by zero");
+    CHECK(message(sheet.lines()[2]) == "f(0): Division by zero, because x is 0");
+    CHECK(message(sheet.lines()[3]) == "Division by zero, because 1 − 1 is 0");
 }
 
 TEST_CASE("Sheet: functions inside functions") {
@@ -544,10 +631,10 @@ TEST_CASE("Sheet: functions inside functions") {
     CHECK(describe(sheet_of({"g'(3)", "g(3)", "g(x) = f(x)^a", "f(x) = a x", "a = 2"})) ==
           Texts{"number 24", "number 36", "function", "function", "variable"});
     CHECK(describe(sheet_of({"f(x) = x^2", "f(k(x))", "g(x) = f(", "f(g(2))"})) ==
-          Texts{"function", "unfinished: k is not defined", "unfinished",
-                "unfinished: g has no value yet"});
-    CHECK(last_line({"f(x) = ln(x)", "g(x) = f(1 - x)", "g(3)"}).message ==
-          "f(-2): ln(x) needs x greater than 0");
+          Texts{"function", "unfinished: k is not defined. Write k(x) = … on another line",
+                "unfinished: Fill in the empty box", "unfinished: g has no value yet"});
+    CHECK(message(last_line({"f(x) = ln(x)", "g(x) = f(1 - x)", "g(3)"})) ==
+          "f(−2): ln needs a number greater than 0, but x is −2");
 }
 
 TEST_CASE("Sheet: a power with a fraction is a root") {
@@ -566,8 +653,8 @@ TEST_CASE("Sheet: a power with a fraction is a root") {
         CHECK(last_line({std::string(example.text)}).value == example.value);
     }
     CHECK(last_line({"n = 3", "(-27)^(1/n)"}).value == -3);  // not only for numbers as typed
-    CHECK(last_line({"0^(-1/3)"}).message == "Division by zero");
-    CHECK(last_line({"2^(1/0)"}).message == "Division by zero");
+    CHECK(message(last_line({"0^(-1/3)"})) == "0 to a negative power is a division by zero");
+    CHECK(last_line({"2^(1/0)"}).problem.message == "Division by zero");
 }
 
 TEST_CASE("Sheet: degrees") {
@@ -586,8 +673,7 @@ TEST_CASE("Sheet: the same lines in radians and in degrees") {
         {"sin(30°)", "number 1/2 = 0.5", "number 1/2 = 0.5"},
         {"sin 30°", "number 1/2 = 0.5", "number 1/2 = 0.5"},
         {"cos(60°)^2 + sin(60°)^2", "number 1", "number 1"},
-        {"tan(90°)", "wrong: tan(x) is undefined when x is an odd multiple of 90 degrees",
-         "wrong: tan(x) is undefined when x is an odd multiple of 90 degrees"},
+        {"tan(90°)", "wrong: tan has no value at 90°", "wrong: tan has no value at 90°"},
         {"2*30°", "number π/3 ≈ 1.047197551", "number 60"},
         {"cos(pi)", "number -1", "number 0.9984971499"},
         {"tan(45)", "number 1.619775191", "number 1"},
@@ -889,12 +975,14 @@ TEST_CASE("Sheet: nothing takes forever, and nothing overflows the stack") {
 
 TEST_CASE("Sheet: whatever is typed, each line has what its kind promises") {
     const std::vector<std::string> pieces{
-        "a",  "b",  "x",  "f",      "y",   "(",    ")",           "=",    "+",       "-",    "*",
-        "/",  "^",  ",",  "|",      " ",   "1",    "2",           ".",    "e",       "pi",   "√",
-        "²",  "'",  "\"", "sin",    "!",   "（",   "f(",          "x)",   "Ans",     "_0",   "ln",
-        "θ",  "0",  "∛",  "root",   "\n",  "\xff", "\xe5",        "a = ", "f(x) = ", "f(2)", "y = ",
-        "角", "<",  "≤",  ">=",     "tan", "cos",  ", 0 ≤ x ≤ 9", "∫(",   "int(",    "dx",   " dt",
-        "t",  "30", "°",  "sin 45", "y'",  ")'",   "y''("};
+        "a",           "b",       "x",    "f",    "y",   "(",   ")",    "=",  "+",      "-",
+        "*",           "/",       "^",    ",",    "|",   " ",   "1",    "2",  ".",      "e",
+        "pi",          "√",       "²",    "'",    "\"",  "sin", "!",    "（", "f(",     "x)",
+        "Ans",         "_0",      "ln",   "θ",    "0",   "∛",   "root", "\n", "\xff",   "\xe5",
+        "a = ",        "f(x) = ", "f(2)", "y = ", "角",  "<",   "≤",    ">=", "tan",    "cos",
+        ", 0 ≤ x ≤ 9", "∫(",      "int(", "dx",   " dt", "t",   "30",   "°",  "sin 45", "y'",
+        ")'",          "y''(",    "%",    "[",    "]",   ":",   "==",   "0/", "1,000",  "sec",
+        "log2(",       "d/dx ",   "∞"};
     std::mt19937_64 random(20261218);
     const auto choose = [&random](std::size_t count) {
         return std::uniform_int_distribution<std::size_t>(0, count - 1)(random);
@@ -912,8 +1000,9 @@ TEST_CASE("Sheet: whatever is typed, each line has what its kind promises") {
             const bool number = line.kind == LineKind::Number || line.kind == LineKind::Variable;
             CHECK(line.value.has_value() == number);
             CHECK((!line.value || std::isfinite(*line.value)));
-            CHECK((line.kind != LineKind::Wrong || !line.message.empty()));
-            CHECK((!(number || line.has_curve()) || (line.formula && line.message.empty())));
+            CHECK((line.kind != LineKind::Wrong || !line.problem.message.empty()));
+            CHECK((!(number || line.has_curve()) || line.formula));
+            check_problem(texts, k);
             CHECK((!line.adjustable || line.kind == LineKind::Variable));
             if (const std::string added = sheet.derivative_text(k); !added.empty()) {
                 Texts more = texts;
@@ -923,10 +1012,10 @@ TEST_CASE("Sheet: whatever is typed, each line has what its kind promises") {
                 INFO("its derivative: " << added << " is " << describe(derived));
                 CHECK(describe(after.lines()[k]) == describe(line));
                 CHECK((derived.has_curve() || derived.kind == LineKind::Number ||
-                       derived.message.ends_with("takes too long to calculate")));
+                       derived.problem.message.ends_with("takes too long to calculate")));
             }
             if (line.hint) {
-                CHECK((line.message.empty() && !line.hint->message.empty()));
+                CHECK((line.problem.message.empty() && !line.hint->message.empty()));
                 Texts written = texts;
                 written[k] = line.hint->written;
                 const Line after = sheet_of(written).lines()[k];
@@ -935,7 +1024,7 @@ TEST_CASE("Sheet: whatever is typed, each line has what its kind promises") {
                 CHECK((after.kind == line.kind || after.kind == LineKind::Wrong));
             }
             if (line.kind == LineKind::Equation) {
-                CHECK((line.formula && line.message.empty()));
+                CHECK((line.formula && line.problem.message.empty()));
                 std::string rows;
                 for (const sheet::ShownValue& row : line.rows) {
                     rows += (rows.empty() ? "" : "; ") + row.text;
@@ -1178,7 +1267,7 @@ TEST_CASE("Derivative: no value where the function has none") {
         {"f(x) = ln(x)", "f'(x)", "f'(-1)", "∫(f'(x), -2, -1)", "f'(x) = -2", "f'(x) = 2"});
     CHECK(log.lines()[1].result_text == "1/x");
     CHECK(log.lines()[1].copies == Texts{"1/x"});
-    CHECK(log.lines()[2].message == "f'(-1): ln(x) needs x greater than 0");
+    CHECK(message(log.lines()[2]) == "f'(−1): ln needs a number greater than 0, but x is −1");
     CHECK_FALSE(log.lines()[3].value.has_value());
     CHECK(log.lines()[4].result_text == "No solution");
     CHECK(log.lines()[5].result_text == "x = 1/2 = 0.5");
@@ -1247,9 +1336,9 @@ TEST_CASE("Derivative: f'', f'(2), and what cannot be done") {
     CHECK(described[8] == "curve f''(x)");
     CHECK(described[9] == "number 10");
     CHECK(described[10] == "equation x = -√15/3 ≈ -1.290994449; x = √15/3 ≈ 1.290994449");
-    CHECK(described[11] == "unfinished: h is not defined");
+    CHECK(described[11] == "unfinished: h is not defined. Write h(x) = … on another line");
     CHECK(described[12].starts_with("wrong: "));
-    CHECK(described[14] == "wrong: m'(0): Division by zero");
+    CHECK(described[14] == "wrong: m'(0): Division by zero, because |x| is 0");
     CHECK(described[17] == "curve 0");
     // The slope of a curve without a name, and of what has no slope
     CHECK(sheet.slope_at(15, 2) == 12);
@@ -1325,10 +1414,11 @@ TEST_CASE("Derivative: y', where another line says what y is") {
     CHECK(describe(sheet_of({"y'"})) == Texts{nothing});
     CHECK(describe(sheet_of({"y = y' + 1"})) == Texts{nothing});
     CHECK(describe(sheet_of({"y = x^2 +", "y'"})) ==
-          Texts{"unfinished", "unfinished: y has no value yet"});
+          Texts{"unfinished: Something is missing after +", "unfinished: y has no value yet"});
     CHECK(describe(sheet_of({"y = f(x)", "f(x) = y'"})).back() ==
           "wrong: y and f need each other, so none has a value");
-    CHECK(describe(sheet_of({"y = 1/x", "y'(0)"})).back() == "wrong: y'(0): Division by zero");
+    CHECK(describe(sheet_of({"y = 1/x", "y'(0)"})).back() ==
+          "wrong: y'(0): Division by zero, because x is 0");
     CHECK(describe(sheet_of({"y(t) = 4.9t^2", "y'(3)", "y'"})) ==
           Texts{"curve", "number 29.4", "curve 9.8x"});
     CHECK(describe(Sheet({"y = sin(x)", "y'"}, expr::AngleMode::Degrees)).back() ==
@@ -1449,7 +1539,7 @@ TEST_CASE("Derivative: nothing takes forever") {
     const Line& line = sheet.lines()[1];
     INFO(describe(line));
     CHECK((line.kind == LineKind::Curve ||
-           line.message == "The derivative of f takes too long to calculate"));
+           line.problem.message == "The derivative of f takes too long to calculate"));
     // With the places where its 300 logarithms have no value, this one would be too long.
     std::string g = "g(x) = ln(x + 1)";
     std::string f = "f(x) = g(x)";
@@ -2585,7 +2675,7 @@ TEST_CASE("Equation: the unknown, the other lines, and a range") {
     CHECK(describe(two) == "unfinished: a, r and b are not defined");
     CHECK(two.missing == Texts{"a", "r", "b"});
     CHECK(describe(last_line({"x^2 + y^2 = 25"})) ==
-          "wrong: An equation with both x and y, such as x^2 + y^2 = 25, cannot be drawn yet");
+          "wrong: An equation with both x and y cannot be drawn yet. Write it as y = …");
 
     // A slider changes the solutions.
     CHECK(describe(sheet_of({"a = 2", "x^2 = a"})).back() ==
@@ -2619,8 +2709,11 @@ TEST_CASE("Equation: the unknown, the other lines, and a range") {
         {"x^2 = 2, 3 ≤ x ≤ 4", "equation No solution"},
         {"x = 2, x > 3", "equation No solution"},
         {"2r = 1, r > 0", "equation r = 1/2 = 0.5"},
-        {"x^2 = 2,", "unfinished"},
-        {"x^2 = 2, 0 ≤ x ≤", "unfinished"},
+        {"x^2 = 2,", "unfinished: After the comma goes a range, as in 0 ≤ x ≤ 10"},
+        {"x^2 = 2, 0 ≤ x ≤", "unfinished: Something is missing after ≤"},
+        {"x^2 = 2, > x", "unfinished: Something is missing before >"},
+        {"x^2 = 2, 0 <= x", "equation x = √2 ≈ 1.414213562"},
+        {"x^2 = 1,000", "wrong: Write numbers without commas"},
         {"x^2 = 2, 3 ≤ x ≤ 1", "wrong: There is no number in this range"},
         {"x^2 = 2, x", "wrong: After the comma goes a range, as in 0 ≤ x ≤ 10"},
         {"x^2 = 2, 1 < x < 2 < 3", "wrong: After the comma goes a range, as in 0 ≤ x ≤ 10"},
@@ -2680,9 +2773,9 @@ TEST_CASE("Integral: how it is written") {
         {"∫(t^2, t, 0, 1)", "∫((t ^ 2) dt, 0, 1)"},
         {"∫(t^2 dt, x, 0, 1)", "problem: This integral cannot be over both t and x"},
         // What is wrong, or not finished
-        {"∫", "unfinished: "},
-        {"∫(", "unfinished: "},
-        {"∫(x^2, 0", "unfinished: "},
+        {"∫", "unfinished: Write an integral as ∫(x^2, 0, 1)"},
+        {"∫(", "unfinished: Fill in the empty box"},
+        {"∫(x^2, 0", "unfinished: An integral needs its two ends, as in ∫(x^2, 0, 1)"},
         {"∫(x^2, 0, 1", "∫((x ^ 2) dx, 0, 1)"},  // closed at the end, as other parentheses
         {"∫x", "problem: Write an integral as ∫(x^2, 0, 1)"},
         {"∫(x^2)", "problem: An integral needs its two ends, as in ∫(x^2, 0, 1)"},
@@ -2724,9 +2817,9 @@ TEST_CASE("Integral: its value in a line") {
         {"∫(1/x, 0, 1)", "wrong: This integral is infinite"},
         {"∫(tan(x), 0, 2)", "wrong: This integral is infinite"},
         {"∫(sqrt(x), -1, 1)",
-         "wrong: There is no value at x = -1, so this integral cannot be calculated"},
+         "wrong: There is no value at x = −1, so this integral cannot be calculated"},
         {"∫(sqrt(t), -1, 1)",
-         "wrong: There is no value at t = -1, so this integral cannot be calculated"},
+         "wrong: There is no value at t = −1, so this integral cannot be calculated"},
         {"∫(x, 0, 1/0)", "wrong: Division by zero"},
         // Not in this step (docs/07-mac-app.md, section 3)
         {"y = ∫(x, 0, 1)", "wrong: An integral cannot be used in a curve yet"},
@@ -2844,7 +2937,7 @@ TEST_CASE("Integral: what the graph needs to shade it") {
         CHECK(line.integral->from_draggable);
         CHECK(line.integral->to_draggable);
     }
-    CHECK(without.lines()[0].message == "This integral is infinite");
+    CHECK(without.lines()[0].problem.message == "This integral is infinite");
     CHECK(without.lines()[0].integral->from == 0);
     CHECK(without.lines()[0].integral->to == 2);
     CHECK(without.lines()[0].integral->from_start == 9);  // the 0 in ∫(1/x, 0, 2); ∫ has 3 bytes
@@ -2943,11 +3036,21 @@ TEST_CASE("C interface: the same sheet, for Swift") {
     CHECK(number.copies[1] == std::string("1.5"));
     const CalcLine unfinished = calc_sheet_line(made, 3);
     CHECK(unfinished.kind == CalcLineUnfinished);
-    CHECK(unfinished.message == std::string("m and b are not defined"));
+    CHECK(unfinished.problem.message == std::string("m and b are not defined"));
     REQUIRE(unfinished.missing_count == 2);
     CHECK(unfinished.missing[0] == std::string("m"));
     CHECK(calc_sheet_line(made, 4).kind == CalcLineWrong);
-    CHECK(calc_sheet_line(made, 4).message == std::string("Division by zero"));
+    const CalcProblem problem = calc_sheet_line(made, 4).problem;
+    CHECK(problem.message == std::string("Division by zero"));
+    CHECK((problem.from == 2 && problem.to == 3 && !problem.can_wait));  // the 0 of 1/0
+    CHECK(problem.instead == std::string(""));
+    // The same place in the line as it is seen: a fraction, whose second row is the 0
+    REQUIRE(calc_sheet_line(made, 4).typed.count == 1);
+    const CalcTypedItem over_zero = calc_sheet_line(made, 4).typed.items[0];
+    CHECK((over_zero.from == 0 && over_zero.to == 3));
+    REQUIRE(over_zero.row_count == 2);
+    REQUIRE(over_zero.rows[1].count == 1);
+    CHECK((over_zero.rows[1].items[0].from == 2 && over_zero.rows[1].items[0].to == 3));
     CHECK(calc_sheet_line(made, 5).kind == CalcLineEmpty);
     CHECK(calc_sheet_line(made, 5).formula == nullptr);
 

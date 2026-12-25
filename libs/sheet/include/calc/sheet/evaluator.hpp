@@ -1,12 +1,13 @@
 #pragma once
 
 #include <cstddef>
-#include <expected>
 #include <map>
+#include <optional>
 #include <string>
 
 #include "calc/expr/trig.hpp"
 #include "calc/sheet/expression.hpp"
+#include "calc/sheet/problem.hpp"
 
 namespace calc::sheet {
 
@@ -41,10 +42,17 @@ Prepared prepare(const Expression& expression, const Values& values);
 // prepared expression (derivative.hpp).
 Prepared measure(const ExpressionPtr& expression);
 
-// The value with `parameter` for x, always a finite number and never -0; or why there is none, as
-// a message for the user.
-std::expected<double, std::string> evaluate(const Prepared& prepared, expr::AngleMode angle_mode,
-                                            double parameter = 0);
+// The value with `parameter` for x, always a finite number and never -0. Nothing if there is none.
+std::optional<double> evaluate(const Prepared& prepared, expr::AngleMode angle_mode,
+                               double parameter = 0);
+
+// Why evaluate() gives nothing: "Division by zero, because x − 3 is 0", and the part of the line
+// that is 0. For an expression that has a value, the problem is empty.
+Problem why_no_value(const Prepared& prepared, expr::AngleMode angle_mode, double parameter = 0);
+
+// The same for an expression that has no value for any x, because a part without x has none, as
+// the 1/0 of x + 1/0. Nothing if there is no such part.
+std::optional<Problem> why_never_a_value(const Prepared& prepared, expr::AngleMode angle_mode);
 
 // Whether there is no value because a number on the way is too large for a double, as x^-2 is in
 // ln(x^-2) at 10^-200.

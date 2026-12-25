@@ -2,7 +2,6 @@
 
 #include <cmath>
 #include <cstddef>
-#include <expected>
 #include <limits>
 #include <optional>
 #include <string>
@@ -57,20 +56,20 @@ struct Solutions {
 inline constexpr std::size_t kMostSolutions = 64;
 
 // The solutions of left = right within `range`. Both are prepared with the unknown as their
-// parameter. An error if a part without the unknown has no value, as sqrt(-1) in sqrt(-1) x = 2.
+// parameter. Where a side has no value, there is no solution; why_never_a_value() (evaluator.hpp)
+// says so if that is everywhere, as for sqrt(-1) x = 2.
 //
 // A polynomial (x^3 = 2x) is solved with formulas up to degree 2 and exactly, if its numbers are
 // fractions; above that its real solutions are separated by those of its derivative. An equation
 // whose unknown is only inside sin, cos and tan of a x + b is periodic: it is solved within one
 // period. Others are searched from -1000 to 1000, and farther if nothing is there.
-std::expected<Solutions, std::string> solve(const Prepared& left, const Prepared& right,
-                                            expr::AngleMode angle_mode, const Interval& range);
+Solutions solve(const Prepared& left, const Prepared& right, expr::AngleMode angle_mode,
+                const Interval& range);
 
-// For an equation without an unknown, such as 2^10 = 1024: "true", or "false" and the values of
-// the sides, as in "false: 1024 ≠ 1000". The sides are equal if they differ by less than 10^-14
-// times the numbers that make them, so sin(π/6) − 1/2 = 0 is true. An error if a side has no value.
-std::expected<ShownValue, std::string> check(const Prepared& left, const Prepared& right,
-                                             expr::AngleMode angle_mode);
+// For an equation without an unknown, such as 2^10 = 1024, whose sides have values: "true", or
+// "false" and those values, as in "false: 1024 ≠ 1000". The sides are equal if they differ by less
+// than 10^-14 times the numbers that make them, so sin(π/6) − 1/2 = 0 is true.
+ShownValue check(const Prepared& left, const Prepared& right, expr::AngleMode angle_mode);
 
 // The rows that show the solutions: "x = −√2 ≈ −1.414213562", or "x = π/6 + 2kπ" and at the end
 // "k ∈ ℤ"; at most kShownSolutions, then "and 5 more". "No solution", "No real solution" and

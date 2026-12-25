@@ -53,8 +53,9 @@ struct Stop: Equatable {
 struct FormulaStyle: Equatable {
     var ink: CGColor
     var quiet: CGColor  // a ) that is not typed yet
-    var wrong: CGColor  // a sign without a meaning
+    var wrong: CGColor  // a sign without a meaning, and the part of a line that is wrong
     var emptyBox: CGColor
+    var wrongPart: Range<Int>?  // of a line as it is typed: where that part is, in bytes
 
     init(ink: CGColor) {
         self.ink = ink
@@ -68,6 +69,24 @@ struct FormulaStyle: Equatable {
         quiet = theme.unfinishedCG
         wrong = theme.badCG
         emptyBox = theme.emptyBoxCG
+    }
+
+    /// The colors for an item, and for what is in it: all of it is wrong, or only a part of it, or
+    /// nothing.
+    func style(of item: TypedItem) -> FormulaStyle {
+        guard let part = wrongPart, part.overlaps(item.bytes) || item.bytes.isEmpty else {
+            return self
+        }
+        let inside =
+            item.bytes.isEmpty
+            ? part.lowerBound < item.bytes.lowerBound && item.bytes.lowerBound < part.upperBound
+            : part.lowerBound <= item.bytes.lowerBound && item.bytes.upperBound <= part.upperBound
+        guard inside else { return self }
+        var style = self
+        style.ink = wrong
+        style.quiet = wrong
+        style.wrongPart = nil
+        return style
     }
 }
 
@@ -145,7 +164,8 @@ struct FormulaLayout {
             x = ans.width + (row.items.first?.kind == .operatorSign ? 0 : size * 0.16)
         }
         for i in row.items.indices {
-            let item = box(row.items[i], over: boxes.last?.box.ascent, size)
+            let item = FormulaLayout(base: base, style: style.style(of: row.items[i]))
+                .box(row.items[i], over: boxes.last?.box.ascent, size)
             var (before, after) = gaps(row.items, i, size)
             if i == 0 && !row.afterResult { before = 0 }
             if i == row.items.count - 1 && row.items[i].kind == .upright { after = size * 0.03 }
