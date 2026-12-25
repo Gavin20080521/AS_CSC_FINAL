@@ -30,8 +30,8 @@ enum SelfTest {
         let parts: [(name: String, run: () -> Void)] = [
             ("keys", test.keys), ("formulas", test.formulas), ("mouse", test.mouseInFormulas),
             ("rows", test.calmRows), ("functions", test.functions), ("changes", test.changes),
-            ("undo", test.undo), ("angles", test.angles), ("exact", test.exact),
-            ("equations", test.equations),
+            ("undo", test.undo), ("names", test.offeredNames), ("angles", test.angles),
+            ("exact", test.exact), ("equations", test.equations),
             ("derivatives", test.derivatives), ("integrals", test.integrals),
             ("graph", test.graph), ("saving", test.saving), ("layout", test.layout),
         ]
@@ -675,6 +675,188 @@ final class SelfTestRun {
             "and the other lines are what they were", Array(results().prefix(6)) == radians,
             "\(results())")
         pressEscape()
+    }
+
+    // MARK: The names that are offered
+
+    /// The list, and * is before the name that was chosen: "radius 3.7, *ratio x/2".
+    private var offered: String {
+        guard let names = model.names else { return "none" }
+        return names.items.enumerated().map { i, item in
+            (i == names.selection ? "*" : "") + "\(item.name) \(item.detail)"
+        }.joined(separator: ", ")
+    }
+
+    /// Clicks name `k` of the list, where it is seen.
+    private func clickName(_ k: Int) {
+        guard let names = model.names, let x = names.x, let line = field else { return }
+        let field = line.convert(line.bounds, to: nil)
+        // From the top of the list to the middle of the row
+        let down = (NameListView.height(k) + NameListView.height(k + 1)) / 2
+        let y =
+            names.isAbove
+            ? field.maxY + 3 + NameListView.height(names.items.count) - down
+            : field.minY - 3 - down
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            window.sendEvent(
+                NSEvent.mouseEvent(
+                    with: type, location: CGPoint(x: field.minX + x + 30, y: y), modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                    pressure: 1)!)
+        }
+        settle(0.3)
+    }
+
+    func offeredNames() {
+        open(["radius = 3.7", "ratio(x) = x/2", "", "k = 1", "Rate = -1/4", ""])
+        model.requestFocus(id(2), caret: .end)
+        settle(0.3)
+        let all = "radius 3.7, ratio x/2, Rate -0.25"
+        let below = top(3)
+        type("2r")
+        check("one letter offers no names", model.names == nil, offered)
+        type("a")
+        check("two letters offer those that begin with them", offered == all, offered)
+        settle(1)
+        check(
+            "the lines below stay where they are, also after a pause",
+            model.typingID == nil && top(3) == below, "\(below) → \(top(3))")
+        pressTab()
+        check(
+            "Tab types the first one",
+            texts[safe: 2] == "2radius" && editing.isAtEnd && model.names == nil
+                && cursorLine == id(2) && model.lines[safe: 2]?.resultText == "7.4",
+            "\(texts), \(offered)")
+        model.undo()
+        settle()
+        check(
+            "which is one step to undo", texts[safe: 2] == "2ra" && model.names == nil,
+            "\(texts), \(offered)")
+
+        type("t")
+        check("the next letter offers fewer", offered == "ratio x/2, Rate -0.25", offered)
+        pressBackspace()
+        check("and ⌫ more", offered == all, offered)
+        for _ in 0..<4 { pressDown() }
+        check(
+            "↓ chooses another one, down to the last",
+            offered == "radius 3.7, ratio x/2, *Rate -0.25" && cursorLine == id(2), offered)
+        pressUp()
+        check("and ↑ the one above", offered == "radius 3.7, *ratio x/2, Rate -0.25", offered)
+        pressReturn()
+        type("4")
+        check(
+            "Return then types it, with the cursor in its parentheses",
+            texts[safe: 2] == "2ratio(4)" && texts.count == 6 && cursorLine == id(2)
+                && model.lines[safe: 2]?.resultText == "4", "\(texts)")
+
+        pressEscape()
+        model.requestFocus(id(5), caret: .end)
+        settle()
+        type("ra")
+        pressReturn()
+        check(
+            "without a choice Return makes a new line",
+            texts.suffix(2) == ["ra", ""] && cursorLine == id(6) && model.names == nil,
+            "\(texts), \(offered)")
+
+        type("ra")
+        settle(1)
+        let next = top(7)
+        pressEscape()
+        settle(0.3)
+        check("Esc closes only the list", model.names == nil && cursorLine == id(6), offered)
+        check(
+            "and what the letters lack is said then", top(7) < next - 15, "\(next) → \(top(7))")
+        type("d")
+        check("for as long as one types this name", model.names == nil, offered)
+        type("+ra")
+        check("the next one has a list again", offered == all, offered)
+        pressLeft()
+        check("← closes it", model.names == nil && editing.caret == 5, offered)
+        pressEscape()
+        check("without a list Esc leaves the line", cursorLine == nil)
+        model.requestFocus(id(6), caret: .end)
+        settle()
+        type(" ra")
+        pressUp()
+        check(
+            "↑ goes to the line above if none was chosen",
+            cursorLine == id(5) && model.names == nil, offered)
+
+        typeOtherNames()
+        clickNames()
+    }
+
+    private func typeOtherNames() {
+        open(["radius = 3.7", ""])
+        for (keys, text) in [
+            ("sin(30de", "sin(30°)"), ("sq", "sqrt()"), ("x^ra", "x^radius"), ("2/ra", "2/radius"),
+        ] {
+            model.requestFocus(id(1), caret: .end)
+            settle()
+            type(keys)
+            pressTab()
+            check("\(keys) and Tab", texts[safe: 1] == text, texts[safe: 1])
+            field?.selectAll(nil)
+            check("a selection has no list", model.names == nil, offered)
+            pressBackspace()
+        }
+        type("ra")
+        field?.selectAll(nil)
+        check("selecting closes the list", model.names == nil, offered)
+    }
+
+    /// With the mouse: SwiftUI takes clicks only in a window that is shown.
+    private func clickNames() {
+        open(["radius = 3.7", ""])
+        showFarAway()
+        model.requestFocus(id(1), caret: .end)
+        settle(0.3)
+        type("ra+1")
+        pressLeft()
+        pressLeft()
+        pressBackspace()
+        type("a")
+        clickName(0)
+        check(
+            "a name is clicked in the empty part under the last line, and not that part",
+            texts[safe: 1] == "radius+1" && editing.caret == 6, "\(texts), \(editing.caret)")
+
+        open(["radius = 3.7", "ratio(x) = x/2", "", "Rate = 1/3", "k = 1", "m = 2", ""])
+        showFarAway()
+        defer { window.orderOut(nil) }
+        model.requestFocus(id(2), caret: .end)
+        settle(0.3)
+        type("1+ra")
+        clickName(1)
+        check(
+            "a click on a name types it",
+            texts[safe: 2] == "1+ratio()" && cursorLine == id(2) && model.names == nil, "\(texts)")
+        type("6")
+        check(
+            "and one can type on", model.lines[safe: 2]?.resultText == "4",
+            model.lines[safe: 2]?.resultText)
+
+        window.setContentSize(NSSize(width: 900, height: 420))
+        settle(0.3)
+        model.requestFocus(id(6), caret: .end)
+        settle(0.3)
+        type("ra")
+        check("without room below, the list is above the line", model.names?.isAbove == true)
+        clickName(0)
+        check("where it can be clicked too", texts[safe: 6] == "radius", "\(texts)")
+        type("+ra")
+        if let field {
+            let point = CGPoint(x: 2, y: field.bounds.midY)
+            field.mouseDown(with: mouse(.leftMouseDown, at: point, in: field))
+            field.mouseUp(with: mouse(.leftMouseUp, at: point, in: field))
+            settle()
+        }
+        check(
+            "a click elsewhere in the line closes it", model.names == nil && editing.isAtStart,
+            offered)
     }
 
     // MARK: Undo

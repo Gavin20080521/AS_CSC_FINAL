@@ -16,6 +16,17 @@ struct Box {
 
     var height: CGFloat { ascent + descent }
 
+    /// A smaller one, to look at only: it has no stops.
+    func scaled(by factor: CGFloat) -> Box {
+        Box(width: width * factor, ascent: ascent * factor, descent: descent * factor) { cg, p in
+            cg.saveGState()
+            cg.translateBy(x: p.x, y: p.y)
+            cg.scaleBy(x: factor, y: factor)
+            draw(cg, .zero)
+            cg.restoreGState()
+        }
+    }
+
     /// The stops, for a box that has this one in it at a point.
     fileprivate func stops(at p: CGPoint) -> [Stop] {
         stops.map { stop in
@@ -550,6 +561,7 @@ struct BoxView: View {
         }
         .frame(width: width, height: height, alignment: .leading)
         .clipped()
+        .alignmentGuide(.firstTextBaseline) { _ in top + 1 }
         .accessibilityElement()
         .accessibilityLabel(label)
     }

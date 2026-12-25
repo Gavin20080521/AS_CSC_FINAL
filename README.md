@@ -209,6 +209,12 @@ empty box where something is missing. `+`, `-`, `=` and `,` leave them by themse
 Letters go where a textbook has them: `1/2x` is half of x, `(x+1)/2a` has 2a below, and
 `e^2x` is e to the 2x. A `)` that you have not typed yet is gray, and need not be typed.
 
+After two letters of a name, a list under the line offers the names that begin with them: first
+those of your sheet, with their values and formulas, then the ones that every sheet knows, such as
+√. Tab types the first one. The Down and Up arrows choose another, and then Return types it too;
+so does a click. As long as you have chosen none, Return starts a new line as always. Esc closes
+the list. `30de` and Tab give 30°.
+
 Results are exact where a textbook writes them exactly: `1/3 + 1/4` gives 7/12 ≈ 0.5833333333,
 `sin(pi/4)` gives √2/2 ≈ 0.7071067812, `1/4 - 5/2` gives −9/4 = −2.25. A line with a decimal
 point, such as `2.5 * 3`, or one that uses such a line, gets only the decimal, as `pi radius^2`
@@ -260,13 +266,14 @@ open /Applications/Calc.app
 | Left, Right, or a click | one sign to the left or right, also into fractions, exponents and roots |
 | Up, Down | from a denominator to its numerator and back; otherwise the line above or below |
 | Tab, Shift-Tab | the next or the previous empty box; if there is none, the next or the previous line |
+| Tab, or Down, Up and Return, in a list of names | types the first name, or the one that you choose |
 | Shift with the arrows, a drag, a double click, Command-A | selects; then `(`, `/`, `^` or √ takes what is selected into parentheses, above a fraction line, and so on |
 | Backspace | deletes one sign; behind a fraction, the last one in it |
 | Backspace at the start of a line | joins it to the line above; an empty line is deleted |
 | Command-Z, Shift-Command-Z | undo and redo: a number, a name or a sign at a time, and also slider drags, deleted lines and the switch between radians and degrees |
 | Command-D | the derivative of the curve on this line, on a new line below |
 | Command-I | the integral of the curve on this line, between the first two zeros that the graph shows, on a new line below |
-| Esc | leaves the line |
+| Esc | closes the list of names; without one, leaves the line |
 
 | On the graph | What it does |
 |---|---|
@@ -290,8 +297,9 @@ sheet. While a line has the cursor, the app types with Latin letters, even if a 
 method is on, and switches back afterwards.
 
 `Calc.app/Contents/MacOS/Calc --self-test` opens the window without showing it and checks
-typing in formulas, the keys, sliders, undo, exact results, equations, derivatives, integrals, the
-graph's mouse and trackpad handling, its points and saving; `ctest` runs it as the test `mac_app`.
+typing in formulas, the names that are offered, the keys, sliders, undo, exact results, equations,
+derivatives, integrals, the graph's mouse and trackpad handling, its points and saving; `ctest`
+runs it as the test `mac_app`.
 `--snapshot picture.png` draws the window into a picture.
 
 The app is signed only on the Mac that built it. Copied to another Mac, it is blocked the

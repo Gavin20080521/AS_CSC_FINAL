@@ -58,6 +58,11 @@ final class SheetModel: ObservableObject {
     /// the view of the line has the keyboard: keys that are typed fast, right after Return, are for
     /// the new line. `entries` gets its text after each key.
     private(set) var editor: LineEditor?
+    /// The names offered for the letters before the cursor. Every change of the sheet and of the
+    /// cursor closes the list; after a letter there is a new one.
+    @Published private(set) var names: NameList?
+    /// Where the letters begin whose list was closed with Esc: none opens for them again.
+    private var declined: Int?
     @Published private(set) var undoName: String?
     @Published private(set) var redoName: String?
 
@@ -136,16 +141,59 @@ final class SheetModel: ObservableObject {
 
     /// What the keyboard gives, key by key. A line that is full takes no more.
     func type(_ keys: [String]) {
+        let old = names
         let taken = keys.allSatisfy { key in
             edit("Typing", continuing: true) { $0.type(key) }
         }
         if !taken { NSSound.beep() }
+        offerNames(after: old)
     }
 
     /// A command of the keyboard, such as ⌫ or →. False if there is nothing to do.
     @discardableResult
     func perform(_ command: CalcEditorCommand) -> Bool {
-        edit("Typing", continuing: true) { $0.perform(command) }
+        let old = names
+        let done = edit("Typing", continuing: true) { $0.perform(command) }
+        closeNames()
+        if old != nil && command == CalcEditorErase { offerNames(after: old) }
+        return done
+    }
+
+    private func offerNames(after old: NameList?) {
+        guard let editor, let i = index(of: editor.id) else { return closeNames() }
+        let list = editor.names(from: sheet, line: i, after: old)
+        if list?.start != declined { declined = nil }
+        names = declined == nil ? list : nil
+    }
+
+    func closeNames() { if names != nil { names = nil } }
+
+    /// The view of the line says where its list goes (NameList.place).
+    func placeNames(x: CGFloat, below: CGFloat, above: CGFloat) {
+        var placed = names
+        placed?.place(x: x, below: below, above: above)
+        if placed != names { names = placed }
+    }
+
+    /// A key that can be for the list of names. False if it is not, or if there is no list.
+    func pressInNames(_ key: NameList.Key) -> Bool {
+        guard var list = names else { return false }
+        switch list.press(key) {
+        case .none: return false
+        case .select: names = list
+        case .close:
+            declined = list.start
+            closeNames()
+        case .type(let i): takeName(i)
+        }
+        return true
+    }
+
+    /// Types a name of the list. That is one step to undo.
+    func takeName(_ i: Int) {
+        guard let names, names.items.indices.contains(i) else { return }
+        if !edit("Typing", { $0.complete(i) }) { NSSound.beep() }
+        closeNames()
     }
 
     /// Another text for the line, from VoiceOver or another program.
@@ -806,6 +854,7 @@ final class SheetModel: ObservableObject {
     /// The cursor leaves its line: the gray parentheses are there now, as if they were typed. That
     /// is no step to undo.
     private func stopEditing() {
+        closeNames()
         guard let editor else { return }
         self.editor = nil
         guard let i = index(of: editor.id), editor.state.text == entries[i].text else { return }
@@ -946,6 +995,7 @@ final class SheetModel: ObservableObject {
     // MARK: Calculating
 
     private func changed() {
+        closeNames()
         recalculate()
         scheduleSave()
     }

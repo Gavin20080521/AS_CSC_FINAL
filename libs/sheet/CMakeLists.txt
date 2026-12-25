@@ -9,13 +9,15 @@
 # near.cpp calculates values there with all their digits. For angles that were most likely meant in
 # degrees, or in radians, angles.cpp finds them in a line. A line that is typed is seen as in a
 # textbook too, with the cursor in it: how a text is seen (typed.cpp), its text again
-# (typed_text.cpp), and what each key does (editor.cpp).
+# (typed_text.cpp), what each key does (editor.cpp), and the names that the letters before the
+# cursor can become (completion.cpp).
 # c_interface/ is the same for Swift, which can call C but not this C++.
 # Depends on calc_expr for the arithmetic, so the app and the terminal program give the same results.
 add_library(calc_sheet STATIC
     src/angles.cpp
     src/bounds.cpp
     src/c_interface.cpp
+    src/completion.cpp
     src/curve.cpp
     src/derivative.cpp
     src/editor.cpp

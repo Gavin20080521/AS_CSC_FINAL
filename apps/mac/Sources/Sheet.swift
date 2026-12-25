@@ -303,6 +303,11 @@ final class Sheet {
         calc_editor_set_names(editor, pointer, line)
     }
 
+    /// The names for the letters before the cursor of an editor that has line `line`.
+    func completions(for editor: OpaquePointer, line: Int) -> CalcCompletions {
+        calc_editor_completions(editor, pointer, line)
+    }
+
     static func typed(_ row: CalcTypedRow) -> TypedRow {
         TypedRow(
             items: (0..<row.count).map { i in

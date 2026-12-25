@@ -246,9 +246,26 @@ final class LineView: NSView, NSTextInputClient, NSMenuItemValidation {
     }
     private var blinks: Bool { window?.isVisible ?? false }
 
+    /// The list of names is under the line, where the letters begin, or above the line if there is
+    /// no room. It closes when the cursor goes elsewhere.
+    private func placeNames() {
+        guard let model, let names = model.names, names.line == lineID, let state = editor?.state
+        else { return }
+        guard state.caret == names.caret && state.selection.isEmpty else {
+            return model.closeNames()
+        }
+        scrollToCaret()
+        guard let start = rect(of: names.start) else { return }
+        let field = convert(bounds, to: nil)  // y goes up in a window
+        let seen = enclosingScrollView.map { $0.convert($0.bounds, to: nil) } ?? field
+        model.placeNames(
+            x: start.midX, below: field.minY - seen.minY, above: seen.maxY - field.maxY)
+    }
+
     /// Shows the cursor, and lets it blink from now on. After each key it is there at once, also if
     /// the sheet was scrolled away from it.
     private func showCaret() {
+        placeNames()
         caretShown = true
         needsDisplay = true
         if let caret = caretRect, !visibleRect.contains(caret.insetBy(dx: 1, dy: 1)) {
@@ -380,8 +397,15 @@ final class LineView: NSView, NSTextInputClient, NSMenuItemValidation {
         }
     }
 
+    /// The keys that the list of names takes, if there is one.
+    private static let nameKeys: [Selector: NameList.Key] = [
+        #selector(moveUp(_:)): .up, #selector(moveDown(_:)): .down, #selector(insertTab(_:)): .tab,
+        #selector(insertNewline(_:)): .enter, #selector(cancelOperation(_:)): .escape,
+    ]
+
     override func doCommand(by selector: Selector) {
         guard let model, let editor = model.editor else { return }
+        if let key = LineView.nameKeys[selector], model.pressInNames(key) { return showCaret() }
         let command: CalcEditorCommand
         switch selector {
         case #selector(moveLeft(_:)), #selector(moveBackward(_:)): command = CalcEditorLeft

@@ -1,11 +1,10 @@
 // `Calc --snapshot picture.png [--size 1180x760] [--dark] [--degrees] [--lines lines.txt]
 // [--focus N [--type KEYS]] [--hover X,Y] [--pin X,Y]` draws the window into a PNG file without
 // showing it: for the pictures in the docs, and to look at the window without a screen. --focus
-// gives line N (from 0) the cursor; --type then types KEYS one by one, where ← → ⇧← ⇧→ ⇥ ⌫ ⏎ are
-// those keys; --hover puts the pointer over the point (X, Y) of the graph; --pin fixes the label of
-// the marked point nearest to (X, Y), as a click does.
+// gives line N (from 0) the cursor; --type then types KEYS one by one, where ← → ↑ ↓ ⇧← ⇧→ ⇥ ⌫ ⏎
+// are those keys; --hover puts the pointer over the point (X, Y) of the graph; --pin fixes the
+// label of the marked point nearest to (X, Y), as a click does.
 import AppKit
-import CalcSheetC
 import SwiftUI
 
 @MainActor
@@ -58,18 +57,28 @@ enum Snapshot {
         window.contentView = host
         window.setContentSize(size)
         Offscreen.settle(host, 0.8)
+        let commands: [Character: Selector] = [
+            "←": #selector(NSResponder.moveLeft(_:)), "→": #selector(NSResponder.moveRight(_:)),
+            "↑": #selector(NSResponder.moveUp(_:)), "↓": #selector(NSResponder.moveDown(_:)),
+            "⇥": #selector(NSResponder.insertTab(_:)),
+            "⌫": #selector(NSResponder.deleteBackward(_:)),
+            "⏎": #selector(NSResponder.insertNewline(_:)),
+        ]
+        let withShift: [Character: Selector] = [
+            "←": #selector(NSResponder.moveLeftAndModifySelection(_:)),
+            "→": #selector(NSResponder.moveRightAndModifySelection(_:)),
+        ]
         var shift = false
         for key in value("--type") ?? "" {
             defer { shift = key == "⇧" }
-            switch key {
-            case "⇧": break
-            case "←": model.perform(shift ? CalcEditorSelectLeft : CalcEditorLeft)
-            case "→": model.perform(shift ? CalcEditorSelectRight : CalcEditorRight)
-            case "⇥": model.perform(CalcEditorNextBox)
-            case "⌫": model.perform(CalcEditorErase)
-            case "⏎": model.newLine()
-            default: model.type([String(key)])
+            guard key != "⇧", let field = window.firstResponder as? LineView else { continue }
+            if let command = (shift ? withShift : commands)[key] {
+                field.doCommand(by: command)
+            } else {
+                field.insertText(
+                    String(key), replacementRange: NSRange(location: NSNotFound, length: 0))
             }
+            Offscreen.settle(host, 0.05)
         }
         if value("--type") != nil { Offscreen.settle(host, 1) }
         if let point = value("--pin")?.split(separator: ",").compactMap({ Double($0) }),

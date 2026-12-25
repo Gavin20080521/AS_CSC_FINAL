@@ -18,10 +18,11 @@ shows things and handles the keyboard, mouse and trackpad:
 |---|---|
 | `CalcApp.swift` | Starts `--self-test`, `--snapshot` or the app; the window, menus (Edit, View, Math) and keyboard shortcuts |
 | `Sheet.swift` | Swift types around the C interface: `Sheet`, `LineInfo`, `Formula`, the rows and solutions of an equation (`ResultRow`, `Solution`), what the graph needs to shade an integral (`IntegralInfo`); exact coordinates (`Sheet.exactLabel`) and exact numbers to type (`Sheet.exactInput`) |
-| `SheetModel.swift` | The state of the window: lines, colors (of curves, equations for x and integrals), the line with the cursor (`editor`) and what each key does to the sheet, undo and redo, sliders, ⌘D and ⌘I (which curve, which name, which new line), dragging the ends of integrals, radians and degrees (`writeDegrees`, `closeHint`), what the graph shows until it is moved (`standardPlane`), saving |
+| `SheetModel.swift` | The state of the window: lines, colors (of curves, equations for x and integrals), the line with the cursor (`editor`) and what each key does to the sheet, the names that are offered (`names`), undo and redo, sliders, ⌘D and ⌘I (which curve, which name, which new line), dragging the ends of integrals, radians and degrees (`writeDegrees`, `closeHint`), what the graph shows until it is moved (`standardPlane`), saving |
 | `Storage.swift` | `Sheet.json`: where it is, its format, what happens to a file that cannot be read |
 | `SheetView.swift` | The left side: rows, results and the solutions of equations one under the other (`Shown`; a right click copies one), messages, hints about angles, sliders, "Add a slider", the Derivative and Integral buttons |
 | `LineEditor.swift` | The line with the cursor: the C++ editor (`CalcEditor`), which decides what a key does in a formula, and what is seen after it (`State`) |
+| `NameList.swift` | The names offered for the letters before the cursor: what the keys do with the list (`NameList`), and how it looks (`NameListView`). Which names there are is decided in C++ (`completion.cpp`) |
 | `LineField.swift` | `LineView`, the view of a line, whether it has the cursor or not: draws the formula, the cursor and what is selected; takes the keyboard, the mouse, the clipboard and the input method |
 | `FormulaView.swift` | `FormulaLayout` sets a line as it is typed (`TypedRow`) or a result (`Formula`) as in a textbook, with the STIX Two fonts of macOS (the ∫ from STIX Two Math); `Stop` is a place where the cursor can be |
 | `Graph.swift` | `Plane` (the view of the graph; `Viewport.moved` says whether the user moved it), curves for the screen (`CurveCache`), the marked points and their fixed labels (`PointCache`; `Mark.coordinates` writes them exactly, as (√3, 0)), the dashed lines at solutions (`SolutionLine`), the shaded areas of integrals with their edges and handles (`ShadeCache`, `Shade`), grid steps, numbers as text |
@@ -57,10 +58,11 @@ open build/debug/apps/mac/Calc.app --args --data-folder /tmp/calc-try
 - `--snapshot` draws the window into a PNG without showing it and without any permission.
   `--lines` takes a file with one line of the sheet on each line (without it, the first sheet
   of a new user), `--focus N` puts the cursor in line N (counted from 0), `--type KEYS` then
-  types there (← → ⇧← ⇧→ ⇥ ⌫ ⏎ are these keys), `--hover X,Y` puts
-  the pointer on the point (X, Y) of the graph, `--pin X,Y` fixes the label of the marked point
-  nearest to (X, Y) as a click does, `--size 1180x760`, `--dark` and `--degrees` are what they
-  say. Look at the picture after every change to the window.
+  types there as the keyboard does (← → ↑ ↓ ⇧← ⇧→ ⇥ ⌫ ⏎ are these keys), so that a list of names
+  is in the picture too, `--hover X,Y` puts the pointer on the point (X, Y) of the graph,
+  `--pin X,Y` fixes the label of the marked point nearest to (X, Y) as a click does,
+  `--size 1180x760`, `--dark` and `--degrees` are what they say. Look at the picture after every
+  change to the window.
 - `--data-folder` keeps `Sheet.json` in another folder, so trying the app does not touch the
   user's sheet in `~/Library/Application Support/io.github.gavin20080521.calc`.
 
@@ -125,7 +127,9 @@ ditto build/release/apps/mac/Calc.app /Applications/Calc.app
   of sight, AppKit takes the keyboard away from a view that is hidden, and the keys typed after
   scrolling would go nowhere.
 - A hidden window does not take mouse events that go through `NSWindow.sendEvent`. For those, the
-  self-test opens its window far outside the screen (`mouseInFormulas`).
+  self-test opens its window far outside the screen (`showFarAway`).
+- An `.alignmentGuide` on a view in `.overlay { if let … }` does nothing: the list of names sat on
+  the corner of its row. `RowView.Floating`, a small `Layout`, puts it under the letters.
 - `NSEvent.mouseEvent` cannot make a `.mouseExited` event: AppKit raises an assertion and the
   app ends. The self-test passes a `.mouseMoved` event to `mouseExited(with:)`.
 - On GitHub's macOS runners, the first drawing of a row can take longer than a tenth of a second

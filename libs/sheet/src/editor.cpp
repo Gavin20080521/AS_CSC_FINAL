@@ -376,6 +376,34 @@ void Editor::type_key(std::string_view key) {
     type_sign(key, fresh);
 }
 
+Editor::Before Editor::before_caret() const {
+    for (std::size_t home = home_;; ++home) {
+        const Way way = first_levels(caret_.way, home);
+        TypedRow left = row_at(row_, way);
+        const Items right = take_from(left, after_caret(home));
+        const TypedRow row = left;
+        const Place inner{.way = Way(caret_.way.begin() + static_cast<std::ptrdiff_t>(way.size()),
+                                     caret_.way.end()),
+                          .at = caret_.at};
+        insert(row_at(left, inner.way), inner.at, TypedItem{.kind = TypedKind::Caret});
+
+        // What the exponent behind the cursor belongs to, if there is one, stays where it is.
+        const bool raised = !right.empty() && (right.front().kind == TypedKind::Power ||
+                                               right.front().kind == TypedKind::Mark);
+        for (const bool as_typed : {true, false}) {
+            if (as_typed && raised) continue;
+            TypedText text = write_before_caret(left, as_typed);
+            text.added.closing.clear();
+            // The line can have changed since it was typed. And after 1/(x+1 the text 1/x+1 does
+            // not say that the 1 is below the line: then the sign goes where the cursor is.
+            if (look_same(read_typed(text.text, names_, parameter_, home == 0, text.added), row) ||
+                (!as_typed && home == levels())) {
+                return {.home = home, .text = std::move(text)};
+            }
+        }
+    }
+}
+
 // Types a sign as if the row at home_ was typed from its start up to the cursor.
 void Editor::type_sign(std::string_view key, bool fresh) {
     // The space that was typed before it says something only if the sign goes on with a name or a
@@ -384,51 +412,27 @@ void Editor::type_sign(std::string_view key, bool fresh) {
     const bool apart =
         sign == TokenKind::Word || sign == TokenKind::Number || sign == TokenKind::Unknown;
     const std::string typed = (std::exchange(space_, false) && apart ? " " : "") + std::string(key);
-    for (std::size_t home = home_;; ++home) {
-        const Way way = first_levels(caret_.way, home);
-        TypedRow line = row_;
-        TypedRow& row = row_at(line, way);
-        Items right = take_from(row, after_caret(home));
 
-        TypedRow left = row;
-        const Place inner{.way = Way(caret_.way.begin() + static_cast<std::ptrdiff_t>(way.size()),
-                                     caret_.way.end()),
-                          .at = caret_.at};
-        insert(row_at(left, inner.way), inner.at, TypedItem{.kind = TypedKind::Caret});
-        TypedText before;
-        const auto read = [&](const std::string& text) {
-            return read_typed(text, names_, parameter_, home == 0, before.added);
-        };
-        // Whether the text before the cursor still says what is seen there.
-        const auto take = [&](bool as_typed) {
-            before = write_before_caret(left, as_typed);
-            before.added.closing.clear();
-            return look_same(read(before.text), row);
-        };
-        // What the exponent behind the cursor belongs to, if there is one, stays where it is.
-        const bool raised = !right.empty() && (right.front().kind == TypedKind::Power ||
-                                               right.front().kind == TypedKind::Mark);
-        const bool same = (!raised && take(true)) || take(false);
-        // After 1/(x+1 the text 1/x+1 does not say that the 1 is below the line. Then the sign
-        // goes where the cursor is.
-        if (home < levels() && !same) continue;
+    const Before before = before_caret();
+    const Way way = first_levels(caret_.way, before.home);
+    TypedRow line = row_;
+    TypedRow& row = row_at(line, way);
+    Items right = take_from(row, after_caret(before.home));
+    TypedRow now = read_typed(before.text.text + typed, names_, parameter_, before.home == 0,
+                              before.text.added);
+    row.items = std::move(now.items);
+    row.after_result = now.after_result;
+    Place caret = end_of_typing(row, way, key);
+    // A ( takes what is behind it, up to the end of the row.
+    TypedRow& last = row_at(line, caret.way);
+    const bool opened =
+        caret.way.size() == way.size() + 2 && last.items.empty() && is_group(row.items.back());
+    insert(opened ? last : row, opened ? 0 : row.items.size(), std::move(right));
+    show(std::move(line), caret);
 
-        TypedRow now = read(before.text + typed);
-        row.items = std::move(now.items);
-        row.after_result = now.after_result;
-        Place caret = end_of_typing(row, way, key);
-        // A ( takes what is behind it, up to the end of the row.
-        TypedRow& last = row_at(line, caret.way);
-        const bool opened =
-            caret.way.size() == way.size() + 2 && last.items.empty() && is_group(row.items.back());
-        insert(opened ? last : row, opened ? 0 : row.items.size(), std::move(right));
-        show(std::move(line), caret);
-
-        const TypedItem* around = levels() > 0 ? &item_around(levels()) : nullptr;
-        fresh_ = around != nullptr && around->kind == TypedKind::Integral &&
-                 (fresh || is_empty_integral(*around)) && caret_.way.back() == 0;
-        return;
-    }
+    const TypedItem* around = levels() > 0 ? &item_around(levels()) : nullptr;
+    fresh_ = around != nullptr && around->kind == TypedKind::Integral &&
+             (fresh || is_empty_integral(*around)) && caret_.way.back() == 0;
 }
 
 // Where the cursor is after a key: at the end of the row, or in what the key has started there.

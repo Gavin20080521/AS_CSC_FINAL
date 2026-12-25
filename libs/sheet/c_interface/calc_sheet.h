@@ -328,6 +328,27 @@ void calc_editor_select_item(CalcEditor* editor, size_t place);  // the name beh
 // editor. False if the cursor is inside of something, such as a fraction, which stays in one piece.
 bool calc_editor_split(CalcEditor* editor, const char** before, const char** behind);
 
+// A name that the letters before the cursor can become: for "ra" the radius of another line, and
+// for "sq" the square root.
+typedef struct CalcCompletion {
+    const char* name;    // "radius", "√"
+    const char* detail;  // beside it: "3.7", "x^2-2", "Square root"; "" if there is nothing to say
+    bool is_defined;     // by a line of the sheet, `line`
+    size_t line;
+} CalcCompletion;
+
+typedef struct CalcCompletions {
+    const CalcCompletion* names;
+    size_t count;  // at most 5; 0 if the letters mean something already
+    size_t start;  // the place where the letters begin
+} CalcCompletions;
+
+// For line `line` of the sheet, which the editor has the names of. Valid until the next call with
+// the same editor.
+CalcCompletions calc_editor_completions(CalcEditor* editor, const CalcSheet* sheet, size_t line);
+// Types one of these names, as long as nothing has changed since. False if the line is full.
+bool calc_editor_complete(CalcEditor* editor, size_t name);
+
 // For ↑ and ↓: the first place of the row above or below the cursor, such as the denominator below
 // a numerator. False if there is none.
 bool calc_editor_row_beside(const CalcEditor* editor, bool above, size_t* place);

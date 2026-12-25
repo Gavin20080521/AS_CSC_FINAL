@@ -51,6 +51,9 @@ class Editor {
     // belong to the same step: 1 for the 2 of 12, and 2 for the n of sin, also in xsin, where the
     // s looked like a part of a name xs before.
     std::size_t same_step() const { return step_.changes; }
+    // The text that the next key goes on from: what is before the cursor, from the start of the
+    // line, or of the parentheses that the cursor is in. 1/2a if that was typed, not 1/2 a.
+    std::string text_before_caret() const { return before_caret().text.text; }
 
     // The names that the sheet defines can change with each key.
     void set_names(Names names, std::string parameter);
@@ -112,6 +115,14 @@ class Editor {
     void count_typed(std::string_view key);
     void count_deleted(const std::vector<TypedItem>& items, std::size_t i, bool forward);
     std::size_t length_of_typed(TokenKind sign) const;
+
+    // The text before the cursor in the row at the level `home`, and what is in the denominators
+    // and so on around the cursor.
+    struct Before {
+        std::size_t home = 0;
+        TypedText text{};
+    };
+    Before before_caret() const;
 
     void type_key(std::string_view key);
     void type_sign(std::string_view key, bool fresh = false);

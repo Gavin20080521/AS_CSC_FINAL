@@ -14,6 +14,7 @@ set(app_sources
     Sources/GraphView.swift
     Sources/LineEditor.swift
     Sources/LineField.swift
+    Sources/NameList.swift
     Sources/SelfTest.swift
     Sources/Sheet.swift
     Sources/SheetModel.swift

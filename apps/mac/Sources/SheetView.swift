@@ -19,6 +19,7 @@ struct SheetView: View {
                         ForEach(rows) { row in
                             RowView(model: model, row: row, grown: { reader.scrollTo(row.id) })
                                 .equatable()
+                                .zIndex(row.names == nil ? 0 : 1)  // its list is over the others
                         }
                     }
                     // A click under the lines goes to the last line.
@@ -52,7 +53,9 @@ struct SheetView: View {
             row.request = model.focusRequest?.id == id ? model.focusRequest : nil
             row.focused = model.focusedID == id || row.request != nil
             row.selected = model.selectedID == id
-            row.typing = row.focused && model.typingID == id
+            row.names = model.names?.line == id ? model.names : nil
+            // While names are offered, one is not done with the letters.
+            row.typing = row.focused && (model.typingID == id || row.names != nil)
             row.dragging = model.dragging
             row.angleHint = model.angleHint(for: i)
             if line.hasCurve && (row.focused || row.selected) {
@@ -121,6 +124,7 @@ struct RowView: View, Equatable {
         var integral: SheetModel.IntegralPlan?
         var range: ClosedRange<Double>?  // of the slider, if the line has one
         var angleHint: AngleHint?  // unless the user closed it
+        var names: NameList?  // offered for the letters before the cursor
         var id: Int { entry.id }
     }
     let model: SheetModel  // only for what a click does
@@ -147,6 +151,7 @@ struct RowView: View, Equatable {
     @LocalState private var restHeight: CGFloat = 0
     @LocalState private var height: CGFloat = 0
 
+    static let padding: CGFloat = 9  // above and below
     static let dotColumn: CGFloat = 34
     static let deleteColumn: CGFloat = 30
     static let mathSize: CGFloat = 20
@@ -165,7 +170,7 @@ struct RowView: View, Equatable {
             .frame(width: content, alignment: .leading)
             deleteButton.frame(width: RowView.deleteColumn, height: 28).padding(.top, middle)
         }
-        .padding(.vertical, 9)
+        .padding(.vertical, RowView.padding)
         .frame(width: row.width, alignment: .leading)
         .frame(minHeight: still ? restHeight : nil, alignment: .top)
         .onGeometryChange(for: CGFloat.self) {
@@ -193,6 +198,50 @@ struct RowView: View, Equatable {
             if model.editor?.id != entry.id { model.requestFocus(entry.id, caret: .end) }
         }
         .onHover { hovering = $0 }
+        .overlay(alignment: .topLeading) {
+            names(under: LineView.height(set.box, ascent: set.ascent, width: content))
+        }
+    }
+
+    /// The list of names floats over the lines below: they stay where they are.
+    @ViewBuilder private func names(under lineHeight: CGFloat) -> some View {
+        if let names = row.names, let x = names.x {
+            Floating(
+                left: RowView.dotColumn + x - NameListView.inset, width: row.width,
+                top: RowView.padding, bottom: RowView.padding + lineHeight, isAbove: names.isAbove
+            ) {
+                NameListView(
+                    names: names, theme: theme, width: row.width - 2 * Floating.margin,
+                    take: model.takeName)
+            }
+        }
+    }
+
+    /// Puts a view under a line, or above it, without taking any room itself.
+    private struct Floating: Layout {
+        let left: CGFloat  // where the view begins, if it is not too wide for that
+        let width: CGFloat
+        let top: CGFloat  // of the line
+        let bottom: CGFloat
+        let isAbove: Bool
+        static let margin: CGFloat = 8  // beside the view
+        private static let gap: CGFloat = 3  // to the line
+
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ())
+            -> CGSize
+        { .zero }
+
+        func placeSubviews(
+            in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+        ) {
+            for view in subviews {
+                let size = view.sizeThatFits(.unspecified)
+                let x = max(Floating.margin, min(left, width - Floating.margin - size.width))
+                let y = isAbove ? top - Floating.gap - size.height : bottom + Floating.gap
+                view.place(
+                    at: CGPoint(x: bounds.minX + x, y: bounds.minY + y), proposal: .unspecified)
+            }
+        }
     }
 
     @ViewBuilder private var dot: some View {

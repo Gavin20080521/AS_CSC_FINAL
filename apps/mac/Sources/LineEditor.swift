@@ -63,6 +63,19 @@ final class LineEditor {
         return calc_editor_type(pointer, key)
     }
 
+    /// The names that the letters before the cursor can become, if this is line `line` of the
+    /// sheet. `old` is the list before the last letter.
+    func names(from sheet: Sheet, line: Int, after old: NameList?) -> NameList? {
+        NameList(
+            sheet.completions(for: pointer, line: line), lines: sheet.lines, of: self, after: old)
+    }
+
+    /// Types a name of the last list, which must still be right. False if the line is full.
+    func complete(_ name: Int) -> Bool {
+        defer { look() }
+        return calc_editor_complete(pointer, name)
+    }
+
     /// The cursor is behind the text then, or else before it, as when the next line joins this one.
     func paste(_ text: String, caretBehind: Bool = true) -> Bool {
         defer { look() }

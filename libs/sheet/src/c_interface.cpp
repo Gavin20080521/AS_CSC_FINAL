@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 
+#include "calc/sheet/completion.hpp"
 #include "calc/sheet/editor.hpp"
 #include "calc/sheet/exact.hpp"
 #include "calc/sheet/formula.hpp"
@@ -362,6 +363,8 @@ struct CalcEditor {
     TypedStorage storage{};  // of the last calc_editor_state()
     std::string selected{};
     std::pair<std::string, std::string> halves{};  // of the last calc_editor_split()
+    std::vector<sheet::Completion> completions{};  // of the last calc_editor_completions()
+    std::vector<CalcCompletion> names{};
 };
 
 CalcEditor* calc_editor_create(const char* text) {
@@ -463,6 +466,26 @@ void calc_editor_select(CalcEditor* editor, size_t from, size_t to) {
 
 void calc_editor_select_item(CalcEditor* editor, size_t place) {
     editor->editor.select_word(editor->editor.place(place));
+}
+
+CalcCompletions calc_editor_completions(CalcEditor* editor, const CalcSheet* sheet, size_t line) {
+    sheet::Completions found = sheet::completions(sheet->sheet, line, editor->editor);
+    editor->completions = std::move(found.names);
+    editor->names.clear();
+    for (const sheet::Completion& completion : editor->completions) {
+        editor->names.push_back({.name = completion.name.c_str(),
+                                 .detail = completion.detail.c_str(),
+                                 .is_defined = completion.line.has_value(),
+                                 .line = completion.line.value_or(0)});
+    }
+    return {.names = editor->names.data(),
+            .count = editor->names.size(),
+            .start = editor->editor.number_of(found.start)};
+}
+
+bool calc_editor_complete(CalcEditor* editor, size_t name) {
+    return name < editor->completions.size() &&
+           sheet::complete(editor->editor, editor->completions[name]);
 }
 
 bool calc_editor_row_beside(const CalcEditor* editor, bool above, size_t* place) {
