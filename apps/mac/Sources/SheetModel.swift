@@ -28,12 +28,13 @@ final class SheetModel: ObservableObject {
         var serial: Int  // so that asking twice for the same line is a change too
     }
 
-    /// The sheet as it was before a change, with the line that had the cursor and its place there.
+    /// The sheet as it was before a change.
     private struct Step {
         var name: String  // for the menu: Undo Typing, Undo Delete Line
         var entries: [Entry]
-        var focus: Int?
-        var caret: Int?
+        var degrees: Bool
+        var editor: LineEditor?  // a copy: the line that had the cursor, and where it was
+        var together = 0  // how many steps before it are undone with it: 2 for the n of sin
     }
 
     /// The first sheet, shown until the user writes their own.
@@ -41,7 +42,9 @@ final class SheetModel: ObservableObject {
         "f(x) = x^2 - 2", "f(3)", "a = 1.5", "g(x) = sin(a x)", "radius = 3.7", "pi radius^2",
     ]
     static let maxLines = 1000  // as in libs/sheet (kMaxLines)
-    static let undoLimit = 200
+    /// Each key that was typed counts. So many steps need about 110 MB in a sheet of 1000 lines,
+    /// and 8 MB in one of 20.
+    static let undoLimit = 2000
 
     @Published private(set) var entries: [Entry] = []
     @Published private(set) var lines: [LineInfo] = []  // lines[i] is what entries[i] means
@@ -80,7 +83,8 @@ final class SheetModel: ObservableObject {
     private var serial = 0
     private var undoStack: [Step] = []
     private var redoStack: [Step] = []
-    private var lastTyping: (id: Int, time: Date)?
+    /// If the last steps are changes by typing in one line: which line, and how many steps.
+    private var lastTyping: (id: Int, count: Int)?
     private var sliding: (id: Int, remembered: Bool)? { didSet { showDragging() } }
     /// An end of a shaded integral being dragged on the graph: its line, the text before and after
     /// the end, the x where it stops (the points of the graph near it), and whether the drag is a
@@ -132,8 +136,8 @@ final class SheetModel: ObservableObject {
 
     /// What the keyboard gives, key by key. A line that is full takes no more.
     func type(_ keys: [String]) {
-        let taken = edit("Typing", continuing: true) { editor in
-            keys.allSatisfy { editor.type($0) }
+        let taken = keys.allSatisfy { key in
+            edit("Typing", continuing: true) { $0.type(key) }
         }
         if !taken { NSSound.beep() }
     }
@@ -154,21 +158,20 @@ final class SheetModel: ObservableObject {
 
     func text(of id: Int) -> String { index(of: id).map { entries[$0].text } ?? "" }
 
-    /// Lets the editor change its line. A change is a step to undo; one that continues, a short
-    /// time after the last one, belongs to the same step.
+    /// Lets the editor change its line. A change is a step to undo; one that continues can belong
+    /// to the same number or name as the last ones, and is undone with them then.
     private func edit(
         _ name: String, continuing: Bool = false, _ change: (LineEditor) -> Bool
     ) -> Bool {
         guard let editor, let i = index(of: editor.id) else { return false }
         let id = editor.id
-        let caret = editor.state.caret
+        let before = LineEditor(copyOf: editor)
         let done = change(editor)
         guard editor.state.text != entries[i].text else { return done }
-        let now = Date()
-        let same =
-            lastTyping.map { $0.id == id && now.timeIntervalSince($0.time) < 1.5 } ?? false
-        if !(continuing && same) { remember(name, caret: caret) }
-        lastTyping = continuing ? (id, now) : nil
+        // What the editor counts can have another step in between, such as a slider that moved.
+        let count = continuing && lastTyping?.id == id ? lastTyping?.count ?? 0 : 0
+        remember(name, editor: before, together: min(editor.state.sameStep, count))
+        lastTyping = continuing ? (id, count + 1) : nil
         entries[i].text = editor.state.text
         sliderRanges[id] = nil
         if typingID != id { typingID = id }
@@ -392,6 +395,7 @@ final class SheetModel: ObservableObject {
 
     func setDegrees(_ on: Bool) {
         guard degrees != on else { return }
+        remember("Angle Mode")
         degrees = on
         changed()
     }
@@ -858,7 +862,9 @@ final class SheetModel: ObservableObject {
     // MARK: Undo
 
     func undo() {
-        guard let step = undoStack.popLast() else { return }
+        guard let last = undoStack.last else { return }
+        undoStack.removeLast(min(last.together, undoStack.count - 1))
+        let step = undoStack.removeLast()  // the first of those that are undone together
         redoStack.append(now(step.name))
         restore(step)
     }
@@ -869,14 +875,15 @@ final class SheetModel: ObservableObject {
         restore(step)
     }
 
-    /// The sheet as it is. `caret` is the place of the cursor if it has moved already.
-    private func now(_ name: String, caret: Int? = nil) -> Step {
-        Step(
-            name: name, entries: entries, focus: editor?.id, caret: caret ?? editor?.state.caret)
+    /// The sheet as it is. `before` is the editor as it was, if it has changed already.
+    private func now(_ name: String, editor before: LineEditor? = nil, together: Int = 0) -> Step {
+        let editor = before ?? self.editor.map(LineEditor.init(copyOf:))
+        return Step(
+            name: name, entries: entries, degrees: degrees, editor: editor, together: together)
     }
 
-    private func remember(_ name: String, caret: Int? = nil) {
-        undoStack.append(now(name, caret: caret))
+    private func remember(_ name: String, editor before: LineEditor? = nil, together: Int = 0) {
+        undoStack.append(now(name, editor: before, together: together))
         if undoStack.count > SheetModel.undoLimit {
             undoStack.removeFirst(undoStack.count - SheetModel.undoLimit)
         }
@@ -887,14 +894,19 @@ final class SheetModel: ObservableObject {
 
     private func restore(_ step: Step) {
         entries = step.entries
+        if degrees != step.degrees { degrees = step.degrees }
         lastTyping = nil
         sliding = nil
         edgeDrag = nil
         sliderRanges = [:]
         changed()
         showUndoNames()
-        if let id = step.focus, index(of: id) != nil {
-            requestFocus(id, caret: .place(step.caret ?? 0))
+        if let old = step.editor, let i = index(of: old.id) {
+            requestFocus(old.id, caret: .place(old.state.caret))
+            // Not only the place of the cursor: after x^2, a + leaves the exponent, but not if the
+            // cursor was put there with an arrow or a click. The editor knows that.
+            old.takeNames(from: sheet, line: i)
+            editor = old
         }
     }
 

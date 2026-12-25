@@ -265,6 +265,9 @@ typedef struct CalcEditor CalcEditor;
 
 // The cursor is at the end of the text.
 CalcEditor* calc_editor_create(const char* text);
+// The editor as it is, for Undo to go back to: what is typed then goes where it would have gone
+// now. It needs calc_editor_set_names() before it is used.
+CalcEditor* calc_editor_copy(const CalcEditor* editor);
 void calc_editor_destroy(CalcEditor* editor);
 
 // Tells the editor what the sheet defines, for the line that it edits: after each change, and at
@@ -280,6 +283,10 @@ typedef struct CalcEditorState {
     size_t selection_to;
     const char* selected_text;
     bool after_space;  // a space was just typed: the next letter starts a new name
+    // For Undo, a number, a name and any other sign are one step each, typed or deleted: how many
+    // changes of the text by calc_editor_type(), CalcEditorErase or CalcEditorEraseNext, right
+    // before the last one, belong to the same step. 1 for the 2 of 12, and 2 for the n of sin.
+    size_t same_step;
 } CalcEditorState;
 CalcEditorState calc_editor_state(CalcEditor* editor);
 

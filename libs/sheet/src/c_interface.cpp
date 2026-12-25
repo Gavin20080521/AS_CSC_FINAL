@@ -368,6 +368,12 @@ CalcEditor* calc_editor_create(const char* text) {
     return new CalcEditor{.editor = sheet::Editor(text)};
 }
 
+CalcEditor* calc_editor_copy(const CalcEditor* editor) {
+    auto* copy = new CalcEditor{.editor = editor->editor};
+    copy->editor.forget_names();
+    return copy;
+}
+
 void calc_editor_destroy(CalcEditor* editor) { delete editor; }
 
 void calc_editor_set_names(CalcEditor* editor, const CalcSheet* sheet, size_t line) {
@@ -382,7 +388,8 @@ CalcEditorState calc_editor_state(CalcEditor* editor) {
                           .row = c_line(e.row(), editor->storage),
                           .caret = e.number_of(e.caret()),
                           .selected_text = editor->selected.c_str(),
-                          .after_space = e.after_space()};
+                          .after_space = e.after_space(),
+                          .same_step = e.same_step()};
     state.selection_from = state.selection_to = state.caret;
     if (const std::optional<sheet::Selection> selection = e.selection()) {
         state.selection_from = e.number_of({.way = selection->way, .at = selection->first});

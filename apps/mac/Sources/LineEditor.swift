@@ -13,6 +13,7 @@ final class LineEditor {
         var selection = 0..<0  // two places in one row; empty if nothing is selected
         var selectedText = ""
         var afterSpace = false  // a space was just typed: the next letter starts a new name
+        var sameStep = 0  // how many changes by typing, before the last one, are undone with it
 
         var isAtStart: Bool { caret == 0 && selection.isEmpty }
         var isAtEnd: Bool { caret == row.end && selection.isEmpty }
@@ -27,6 +28,15 @@ final class LineEditor {
         self.id = id
         pointer = calc_editor_create(text)
         look()
+    }
+
+    /// The editor as it is now, for Undo to go back to. Undo keeps many, so they are small: until
+    /// this one takes the names of the sheet, it cannot be used, and its `state` has no row.
+    init(copyOf other: LineEditor) {
+        id = other.id
+        state = other.state
+        state.row = TypedRow()
+        pointer = calc_editor_copy(other.pointer)
     }
 
     deinit { calc_editor_destroy(pointer) }
@@ -104,6 +114,7 @@ final class LineEditor {
         state = State(
             text: String(cString: seen.text), row: Sheet.typed(seen.row), caret: seen.caret,
             selection: seen.selection_from..<max(seen.selection_from, seen.selection_to),
-            selectedText: String(cString: seen.selected_text), afterSpace: seen.after_space)
+            selectedText: String(cString: seen.selected_text), afterSpace: seen.after_space,
+            sameStep: seen.same_step)
     }
 }

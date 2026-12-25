@@ -420,6 +420,83 @@ TEST_CASE("Typed: ⌫, ⌦ and the arrows") {
     CHECK(line.text() == "x");
 }
 
+// What Undo goes back to, step by step, after keys were pressed in an empty line. Like the app, it
+// keeps what was there before each change of the text.
+static std::string undone(std::string_view keys) {
+    struct Change {
+        std::string before;
+        std::size_t same_step;
+    };
+    std::vector<Change> changes;
+    Editor editor("", names());
+    for (std::size_t i = 0; i < keys.size();) {
+        const std::size_t length = calc::expr::decode_utf8(keys, i).length;
+        const std::string text = editor.text();
+        const std::string before = shown(editor);
+        press(editor, keys.substr(i, length));
+        i += length;
+        if (editor.text() != text) changes.push_back({before, editor.same_step()});
+    }
+    std::string all;
+    while (!changes.empty()) {
+        REQUIRE(changes.back().same_step < changes.size());
+        changes.resize(changes.size() - changes.back().same_step);
+        all += changes.back().before + (changes.size() > 1 ? "  " : "");
+        changes.pop_back();
+    }
+    return all;
+}
+
+TEST_CASE("Typed: a number, a name and any other sign are one step to undo") {
+    struct Example {
+        std::string_view keys;
+        std::string_view undone;
+    };
+    const Example examples[] = {
+        {"12.5+radius", "12.5+¦  12.5¦  ¦"},
+        {"1/2+3", "{1/2}+¦  {1/2¦}  {1/¦□}  1¦  ¦"},
+        {"sin(pi/6)", "'sin({π/¦□}⟩  'sin(π¦⟩  'sin(¦□⟩  'sin¦  ¦"},
+        {"int0⇥1⇥x", "∫{0,1}{¦□ dx}  ∫{0,¦□}{□ dx}  ∫{¦□,□}{□ dx}  ¦"},
+        {"0<=x>=2", "0≤x≥¦  0≤x¦  0≤¦  0¦  ¦"},
+        {"-.5theta", "~−.5¦  ~−¦  ¦"},
+        {"2e-3x", "2e−3¦  ¦"},
+        {"v0=v_max", "v₋0=¦  v₋0¦  ¦"},
+        // Which letters are one name is only known at the last one.
+        {"exp(x)", "'exp(¦□⟩  'exp¦  ¦"},
+        {"xsin2x", "x'sin2¦  x'sin¦  x¦  ¦"},
+        {"asqrt2", "a√{¦□}  a¦  ¦"},
+        {"ax", "a¦  ¦"},    // a times x
+        {"interest", "¦"},  // int was an integral
+        // A space, an arrow and so on: something else begins.
+        {"a b", "a¦  ¦"},
+        {"x^2 3", "x^{2}¦  x^{¦□}  x¦  ¦"},
+        {"12←3", "1¦2  ¦"},
+        {"12←→3", "12¦  ¦"},
+        {"12⇐3", "1¦2  ¦"},
+        // Deleting
+        {"12+radius⌫⌫⌫⌫⌫⌫⌫⌫", "12¦  12+¦  12+\"radius¦  12+¦  12¦  ¦"},
+        {"radius⌫⌫⌫", "\"radius¦  ¦"},
+        {"1/pi⌫⌫⌫", "1¦  {1/¦□}  {1/π¦}  {1/¦□}  1¦  ¦"},
+        {"2e-3⌫⌫⌫⌫", "2e−3¦  ¦"},
+        {"int⌫⌫⌫", "∫{¦□,□}{□ dx}  ¦"},
+        {"12⌫3⌫", "13¦  1¦  12¦  ¦"},
+        {"12⌫←→⌫", "1¦  12¦  ¦"},
+        {"12a+3←←←←←⌦⌦⌦", "¦a+3  ¦12a+3  12a+¦  12a¦  12¦  ¦"},
+        {"123←⌫⌦", "1¦3  12¦3  ¦"},  // in two directions
+    };
+    for (const Example& example : examples) {
+        INFO(example.keys);
+        CHECK(undone(example.keys) == example.undone);
+    }
+    for (const std::string_view name :
+         {"radius", "interest", "sqrt",    "cbrt",  "int", "asin", "acos", "atan",
+          "sin",    "cos",      "tan",     "exp",   "ln",  "log",  "abs",  "root",
+          "Ans",    "pi",       "epsilon", "theta", "rho", "x1"}) {
+        INFO(name);
+        CHECK(undone("2+" + std::string(name)) == "2+¦  2¦  ¦");
+    }
+}
+
 TEST_CASE("Typed: with something selected") {
     struct Example {
         std::string_view start;
@@ -659,11 +736,17 @@ TEST_CASE("Typed: any keys in any order") {
     for (int round = 0; round < 1000; ++round) {
         Editor editor(one_of(starts), names());
         std::string pressed(editor.text());
+        std::size_t changes = 0;
         for (int k = 0; k < 12; ++k) {
             const std::string_view key = one_of(keys);
             pressed += " ";
             pressed += key;
+            const std::string before = editor.text();
             press(editor, key);
+            // A step to undo has no more changes than there were since the cursor has moved.
+            if (editor.text() == before) changes = 0;
+            if (editor.same_step() > changes) FAIL_CHECK(pressed << ": " << editor.same_step());
+            if (editor.text() != before) ++changes;
             // What is seen is what is saved and calculated.
             const auto written = write_typed(editor.row());
             const TypedRow again = read_typed(written.text, names(), "x", true, written.added);
@@ -754,9 +837,27 @@ TEST_CASE("Typed: the C interface, as the Mac app uses it") {
     CHECK(calc_editor_do(editor, CalcEditorErase));
     CHECK(std::string_view(calc_editor_state(editor).text).empty());
     CHECK_FALSE(calc_editor_do(editor, CalcEditorErase));
+    calc_editor_type(editor, "2");
+    calc_editor_type(editor, ".");
+    calc_editor_type(editor, "5");
+    CHECK(calc_editor_state(editor).same_step == 2);
     calc_editor_type(editor, "a");
+    CHECK(calc_editor_state(editor).same_step == 0);
     calc_editor_type(editor, " ");
     CHECK(calc_editor_state(editor).after_space);
+
+    // A copy, as Undo uses it, goes on like the editor that it was made from: a + leaves the
+    // exponent, although the cursor is in it, and the ) that nobody typed stays gray.
+    calc_editor_do(editor, CalcEditorSelectAll);
+    calc_editor_do(editor, CalcEditorErase);
+    for (const char* key : {"(", "x", "^", "2"}) calc_editor_type(editor, key);
+    CalcEditor* copy = calc_editor_copy(editor);
+    calc_editor_do(editor, CalcEditorErase);
     calc_editor_destroy(editor);
+    calc_editor_set_names(copy, sheet, 1);
+    CHECK(calc_editor_state(copy).row.items[0].open);
+    calc_editor_type(copy, "+");
+    CHECK(std::string_view(calc_editor_state(copy).text) == "(x^2+)");
+    calc_editor_destroy(copy);
     calc_sheet_destroy(sheet);
 }

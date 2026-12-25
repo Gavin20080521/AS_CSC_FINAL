@@ -67,6 +67,27 @@ void drop(TypedRow& row, std::size_t first, std::size_t last) {
                     row.items.begin() + static_cast<std::ptrdiff_t>(last));
 }
 
+// The end of the name, the number or the fraction that is at items[i], or its start.
+std::size_t end_of_item(const Items& items, std::size_t i) {
+    ++i;
+    while (i < items.size() && items[i].joined) ++i;
+    return i;
+}
+std::size_t start_of_item(const Items& items, std::size_t i) {
+    while (i > 0 && items[i].joined) --i;
+    return i;
+}
+
+// How long the items from `first` up to `last` are as they are typed: 2 for π, which is pi. The _
+// of v_max does not count: it is only seen until the m is typed.
+std::size_t typed_length(const Items& items, std::size_t first, std::size_t last) {
+    std::size_t length = 0;
+    for (std::size_t i = first; i < last; ++i) {
+        if (items[i].typed != "_") length += items[i].typed.size();
+    }
+    return length;
+}
+
 TypedItem group_of(Items items) {
     TypedItem group{.kind = TypedKind::Parentheses, .typed = "("};
     group.rows.push_back({.items = std::move(items)});
@@ -310,7 +331,13 @@ void Editor::leave(std::size_t level) {
 
 bool Editor::type(std::string_view key) {
     full_ = false;
+    const std::string before = text_;
     type_key(key);
+    if (text_ == before) {
+        step_ = {};  // the cursor has only moved, as with a space, or the line is full
+    } else {
+        count_typed(key);
+    }
     return !full_;
 }
 
@@ -769,7 +796,7 @@ bool Editor::paste(std::string_view text, bool caret_behind) {
     full_ = false;
     if (anchor_ && selection()->first < selection()->last) erase_selection();
     anchor_.reset();
-    space_ = closed_ = fresh_ = false;
+    stop_typing();
     TypedRow pasted = read_typed(text, names_, parameter_, false);
     if (pasted.items.empty()) return true;
     TypedRow line = row_;
@@ -792,9 +819,62 @@ std::optional<std::pair<std::string, std::string>> Editor::split() const {
     return std::pair(write_typed(left).text, write_typed(right).text);
 }
 
+// ---- Steps to undo ----
+
+void Editor::stop_typing() {
+    closed_ = fresh_ = space_ = false;
+    step_ = {};
+}
+
+// How long the number, the name or the ≤ is that the last key has gone on with, as typed_length()
+// has it; 0 if the key is a sign of its own.
+std::size_t Editor::length_of_typed(TokenKind sign) const {
+    const Items& items = caret_row().items;
+    const bool letter = sign == TokenKind::Word;
+    if (caret_.at == 0) {  // the last letter of sqrt or int, which are a √ and an ∫ now
+        return letter && levels() > 0 ? item_around(levels()).typed.size() : 0;
+    }
+    const TypedItem& last = items[caret_.at - 1];
+    if (sign == TokenKind::Equals && last.kind == TypedKind::Relation) return last.typed.size();
+    // Unknown is the . of .5.
+    const bool part = letter || sign == TokenKind::Number || sign == TokenKind::Unknown;
+    return part ? typed_length(items, start_of_item(items, caret_.at - 1), caret_.at) : 0;
+}
+
+// Which of the keys before this one were for the same number or name is only known now: ex are two
+// names, and exp is one.
+void Editor::count_typed(std::string_view key) {
+    if (step_.kind != Step::Kind::Typed) typed_keys_.clear();
+    const std::vector<Token> tokens = all_tokens(key);
+    const std::string& name = tokens.front().text;  // pi for π
+    typed_keys_.push_back(key == "_" ? 0 : name.empty() ? key.size() : name.size());
+
+    const std::size_t all = length_of_typed(sign_of(key));
+    std::size_t length = typed_keys_.back();
+    step_ = {.kind = Step::Kind::Typed};
+    while (length < all && step_.changes + 1 < typed_keys_.size()) {
+        ++step_.changes;
+        length += typed_keys_[typed_keys_.size() - 1 - step_.changes];
+    }
+}
+
+// Before items[i] is deleted: with ⌫ and ⌦, a number or a name goes away sign by sign.
+void Editor::count_deleted(const Items& items, std::size_t i, bool forward) {
+    const std::size_t length = typed_length(items, i, i + 1);
+    step_ = {.kind = forward ? Step::Kind::DeletedNext : Step::Kind::Deleted};
+    if (last_step_.kind == step_.kind && last_step_.left > 0 && last_step_.left >= length) {
+        step_.changes = last_step_.changes + 1;
+        step_.left = last_step_.left - length;
+    } else if (is_in_name(items[i]) || is_digit(items[i])) {
+        step_.left = forward ? typed_length(items, i + 1, end_of_item(items, i))
+                             : typed_length(items, start_of_item(items, i), i);
+    }
+}
+
 // ---- Deleting ----
 
 bool Editor::erase() {
+    last_step_ = std::exchange(step_, {});
     closed_ = false;
     const bool fresh = std::exchange(fresh_, false);
     if (anchor_ && selection()->first < selection()->last) {
@@ -809,6 +889,7 @@ bool Editor::erase() {
         Place caret{.way = first_levels(caret_.way, levels() - 1),
                     .at = caret_.way[caret_.way.size() - 2]};
         TypedRow& row = row_at(line, caret.way);
+        step_ = {.kind = Step::Kind::Deleted, .left = 2};  // i and n
         row.items[caret.at] = {.kind = TypedKind::Word, .text = "i", .typed = "i"};
         insert(row, caret.at + 1,
                TypedItem{.kind = TypedKind::Word, .text = "n", .typed = "n", .joined = true});
@@ -828,6 +909,7 @@ bool Editor::erase_before(Place place) {
         if (item.rows.empty()) {
             --place.at;
             if (!item.added) {  // the · of x²·3 stays as long as it is needed
+                count_deleted(row.items, place.at, false);
                 drop(row, place.at, place.at + 1);
                 keep_function_apart(row, place.at);
             }
@@ -932,6 +1014,7 @@ bool Editor::erase_start_of(Place place) {
 }
 
 bool Editor::erase_next() {
+    last_step_ = std::exchange(step_, {});
     closed_ = fresh_ = false;
     if (anchor_ && selection()->first < selection()->last) return erase();
     anchor_.reset();
@@ -957,6 +1040,7 @@ bool Editor::erase_next() {
             };
             if (joined(row_at(row_, caret_.way)) != joined(row_at(seen, caret_.way))) return true;
         }
+        count_deleted(changed.items, caret_.at, true);
         drop(changed, caret_.at, caret_.at + 1);
         keep_function_apart(changed, caret_.at);
         show(std::move(line), caret_);
@@ -1025,19 +1109,8 @@ Place Editor::place(std::size_t number) const {
     return all[std::min(number, all.size() - 1)];
 }
 
-// The end of the name, the number or the fraction that is at items[i], or its start.
-static std::size_t end_of_item(const Items& items, std::size_t i) {
-    ++i;
-    while (i < items.size() && items[i].joined) ++i;
-    return i;
-}
-static std::size_t start_of_item(const Items& items, std::size_t i) {
-    while (i > 0 && items[i].joined) --i;
-    return i;
-}
-
 bool Editor::move(bool forward, bool by_item, bool selecting) {
-    closed_ = fresh_ = space_ = false;
+    stop_typing();
     if (!selecting && anchor_) {  // to an end of what was selected
         const Selection chosen = *selection();
         anchor_.reset();
@@ -1071,7 +1144,7 @@ bool Editor::move(bool forward, bool by_item, bool selecting) {
 }
 
 void Editor::move_to_end(bool forward, bool selecting) {
-    closed_ = fresh_ = space_ = false;
+    stop_typing();
     if (!selecting) {
         anchor_.reset();
     } else if (!anchor_) {
@@ -1081,7 +1154,7 @@ void Editor::move_to_end(bool forward, bool selecting) {
 }
 
 bool Editor::move_to_box(bool forward) {
-    closed_ = fresh_ = space_ = false;
+    stop_typing();
     std::vector<Place> all = places();
     if (!forward) std::ranges::reverse(all);
     const auto here = std::ranges::find(all, caret_);
@@ -1110,13 +1183,13 @@ std::optional<Way> Editor::row_beside(bool above) const {
 }
 
 void Editor::put_caret(const Place& place) {
-    closed_ = fresh_ = space_ = false;
+    stop_typing();
     anchor_.reset();
     put_by_hand(place);
 }
 
 void Editor::select(const Place& from, const Place& to) {
-    closed_ = fresh_ = space_ = false;
+    stop_typing();
     anchor_ = from;
     put_by_hand(to);
 }
@@ -1162,7 +1235,7 @@ bool close_all(TypedRow& row) {
 }  // namespace
 
 void Editor::finish() {
-    closed_ = fresh_ = space_ = false;
+    stop_typing();
     anchor_.reset();
     TypedRow line = row_;
     const std::size_t end = line.items.size();

@@ -679,9 +679,120 @@ final class SelfTestRun {
 
     // MARK: Undo
 
+    func undo() {
+        undoTyping()
+        undoRandomWork()
+    }
+
+    /// A number, a name and any other sign are one step each, however fast they are typed.
+    private func undoTyping() {
+        /// What is seen after each of so many times Undo or Redo: the line with the cursor, which
+        /// is |. In a fraction and so on, the number of its place follows the text.
+        func seen(_ times: Int, _ step: () -> Void) -> [String] {
+            (0..<times).map { _ in
+                step()
+                guard let editor = model.editor else { return "no cursor" }
+                return editor.split().map { $0.before + "|" + $0.behind }
+                    ?? "\(editor.state.text) \(editor.state.caret)"
+            }
+        }
+        /// Undo up to the start, where the first line is empty.
+        func checkUndo(_ what: String, _ expected: [String]) {
+            let undone = seen(expected.count, model.undo)
+            check(what, undone == expected && model.undoName == nil, "\(undone)")
+            while model.undoName != nil { model.undo() }
+        }
+        open(["", "a = 3", "radius = 3.7"])
+        model.requestFocus(id(0), caret: .end)
+        settle()
+
+        type("12.5+radius")
+        let undone = seen(3, model.undo)
+        check(
+            "Undo takes back a number, a name or another sign, however fast they are typed",
+            undone == ["12.5+|", "12.5|", "|"] && model.undoName == nil, "\(undone)")
+        let redone = seen(3, model.redo)
+        check(
+            "Redo brings them again one by one",
+            redone == ["12.5|", "12.5+|", "12.5+radius|"] && model.redoName == nil, "\(redone)")
+        checkUndo("and Undo takes them back again", ["12.5+|", "12.5|", "|"])
+
+        type("1/2+3")
+        checkUndo(
+            "in a fraction, the cursor goes back into it",
+            ["1/2+|", "1/2 4", "1/() 3", "1|", "|"])
+
+        type("(1/2+3")
+        _ = seen(2, model.undo)
+        type("-x^2+1")
+        _ = seen(2, model.undo)
+        type("-3")
+        check(
+            "what is typed after Undo goes where it went before",
+            texts[safe: 0] == "(1/2-x^2-3)", "\(texts)")
+        while model.undoName != nil { model.undo() }
+
+        type("12")
+        settle(1.6)
+        type("5")
+        checkUndo("a number stays one step after a pause", ["|"])
+
+        type("12+radius")
+        for _ in 0..<8 { field?.doCommand(by: #selector(NSResponder.deleteBackward(_:))) }
+        check("⌫ deletes sign by sign", texts[safe: 0] == "1", "\(texts)")
+        checkUndo(
+            "what was deleted comes back in the same steps",
+            ["12|", "12+|", "12+radius|", "12+|", "12|", "|"])
+
+        type("123")
+        if let line = field(0), let place = line.rect(of: 2) {
+            let point = CGPoint(x: place.midX, y: place.midY)
+            line.mouseDown(with: mouse(.leftMouseDown, at: point, in: line))
+            line.mouseUp(with: mouse(.leftMouseUp, at: point, in: line))
+            settle()
+        }
+        type("4")
+        checkUndo("a click ends a step", ["12|3", "|"])
+
+        type("12")
+        pressReturn()
+        type("3")
+        pressUp()
+        type("4")
+        checkUndo("and so does another line", ["12|", "|", "12|", "|"])
+
+        type("1")
+        model.slideStarted(id(1))
+        _ = model.sliderRange(for: id(1), value: 3)
+        model.slide(id(1), to: 5)
+        model.slideEnded(id(1))
+        type("2")
+        model.undo()
+        check(
+            "a slider that moves in between is a step of its own",
+            texts[safe: 0] == "1" && texts[safe: 1] == "a = 5", "\(texts)")
+        checkUndo("which is undone after what was typed then", ["1|", "|"])
+
+        insert("sin(2")
+        settle()
+        checkUndo("signs that come at once are undone one by one", ["sin() 4", "sin|", "|"])
+        pressEscape()
+
+        let sheet = SheetModel(storage: nil, texts: [""])
+        for _ in 0..<150 { sheet.type(["1", "+"]) }
+        var steps = 0
+        while sheet.undoName != nil {
+            sheet.undo()
+            steps += 1
+        }
+        check(
+            "Undo reaches back over hundreds of signs",
+            steps == 300 && sheet.entries.map(\.text) == [""], "\(steps)")
+    }
+
     /// Random work on a sheet. Then Undo must go back through what the sheet was, up to its start,
     /// and Redo the same way forward. This only needs the model, not the window.
-    func undo() {
+    private func undoRandomWork() {
         let sheet = SheetModel(storage: nil, texts: ["a = 1"])
         sheet.define(["b"], before: sheet.entries[0].id)
         sheet.undo()
@@ -758,13 +869,15 @@ final class SelfTestRun {
     }
 
     /// One of the things that people do with a sheet. True if it is a step to undo of its own;
-    /// typing is not, because Undo takes several keys back at once.
+    /// typing is not always, because Undo takes back all keys of a number or a name at once.
     private func work(on model: SheetModel, _ random: inout some RandomNumberGenerator) -> Bool {
         guard let line = model.entries.indices.randomElement(using: &random) else { return false }
         let id = model.entries[line].id
         switch Int.random(in: 0..<20, using: &random) {
         case 0...6:
-            model.type([Array("x2/+-(^)a,.3=πs|").map(String.init).randomElement(using: &random)!])
+            model.type([
+                Array("x2/+-(^)a,.3=πsin<|").map(String.init).randomElement(using: &random)!
+            ])
         case 7...9:
             model.perform(
                 [
@@ -825,7 +938,16 @@ final class SelfTestRun {
         check(
             "in degrees, sin(30) = 1/2", model.lines[safe: 2]?.resultText == "1/2 = 0.5",
             model.lines[safe: 2]?.resultText)
-        model.setDegrees(false)
+        model.setDegrees(true)
+        model.undo()
+        settle()
+        check(
+            "Undo goes back to radians",
+            !model.degrees && model.lines[safe: 2]?.resultText.hasPrefix("-0.988") == true,
+            model.lines[safe: 2]?.resultText)
+        model.redo()
+        check("and Redo to degrees", model.degrees && model.redoName == nil)
+        model.undo()
 
         let before = texts
         model.remove(id(2))
@@ -913,8 +1035,10 @@ final class SelfTestRun {
         settle(0.3)
         type("+sin(60)")
         settle(1)
-        model.undo()
-        check("for good, whatever happens to the line", model.angleHint(for: 0) == nil)
+        for _ in 0..<4 { model.undo() }  // 60, (, sin and +
+        check(
+            "for good, whatever happens to the line",
+            texts[safe: 0] == "sin(30)" && model.angleHint(for: 0) == nil, texts[safe: 0])
         model.saveNow()
         let again = SheetModel(storage: Storage(folder: folder))
         check(

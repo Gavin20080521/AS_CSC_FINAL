@@ -263,7 +263,7 @@ open /Applications/Calc.app
 | Shift with the arrows, a drag, a double click, Command-A | selects; then `(`, `/`, `^` or √ takes what is selected into parentheses, above a fraction line, and so on |
 | Backspace | deletes one sign; behind a fraction, the last one in it |
 | Backspace at the start of a line | joins it to the line above; an empty line is deleted |
-| Command-Z, Shift-Command-Z | undo and redo, also of slider drags and deleted lines |
+| Command-Z, Shift-Command-Z | undo and redo: a number, a name or a sign at a time, and also slider drags, deleted lines and the switch between radians and degrees |
 | Command-D | the derivative of the curve on this line, on a new line below |
 | Command-I | the integral of the curve on this line, between the first two zeros that the graph shows, on a new line below |
 | Esc | leaves the line |

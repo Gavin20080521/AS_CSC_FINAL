@@ -105,6 +105,9 @@ ditto build/release/apps/mac/Calc.app /Applications/Calc.app
   `HoverLayer` on top draws what is under the pointer, and is drawn again at every move.
   `GraphView` keeps `Hover` in `@LocalState`, not `@StateObject`, so that it does not watch
   it; the self-test counts the paintings (`GraphPainter.paintCount`).
+- Each change of a line is a step to undo that keeps a copy of its editor (`SheetModel.Step`).
+  `same_step` from the C++ editor says which of them belong to one number or name and are undone
+  together.
 - The points of curves are found in C++ (`calc_sheet_points`) for three times the width of the
   graph, and found again only when the sheet or the chosen line changes, the graph moves out of
   that range, or the scale changes twice or more. At each step of a slider they are found

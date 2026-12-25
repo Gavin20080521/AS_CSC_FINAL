@@ -46,9 +46,17 @@ class Editor {
     std::optional<Selection> selection() const;
     // Whether a space was just typed. The next letter then starts a new name.
     bool after_space() const { return space_; }
+    // For Undo, a number, a name and any other sign are one step each, typed or deleted. This is
+    // how many changes of the text by type(), erase() or erase_next(), right before the last one,
+    // belong to the same step: 1 for the 2 of 12, and 2 for the n of sin, also in xsin, where the
+    // s looked like a part of a name xs before.
+    std::size_t same_step() const { return step_.changes; }
 
     // The names that the sheet defines can change with each key.
     void set_names(Names names, std::string parameter);
+    // For a copy that is kept for Undo: a sheet can define a thousand names. Before the copy is
+    // used, it gets them again.
+    void forget_names() { names_ = {}; }
 
     // One key, such as "x", "(" or " ". False if the line is full: it can have 1000 bytes.
     bool type(std::string_view key);
@@ -99,6 +107,12 @@ class Editor {
     void put_by_hand(Place place);
     void leave(std::size_t level);
 
+    // Something else than typing: what is typed or deleted next is a new step to undo.
+    void stop_typing();
+    void count_typed(std::string_view key);
+    void count_deleted(const std::vector<TypedItem>& items, std::size_t i, bool forward);
+    std::size_t length_of_typed(TokenKind sign) const;
+
     void type_key(std::string_view key);
     void type_sign(std::string_view key, bool fresh = false);
     static Place end_of_typing(const TypedRow& row, std::vector<std::size_t> way,
@@ -135,6 +149,16 @@ class Editor {
     bool closed_ = false;  // a ) was just typed that is not shown: 1/(2x) and then ^2
     bool fresh_ = false;   // int was just typed, and only letters after it
     bool full_ = false;    // the last change was refused, because the line would be too long
+
+    // The step to undo that the last change belongs to. See same_step().
+    struct Step {
+        enum class Kind { None, Typed, Deleted, DeletedNext } kind = Kind::None;
+        std::size_t changes = 0;  // before the last one
+        std::size_t left = 0;     // what is left to delete of a number or a name, in bytes
+    };
+    Step step_;
+    Step last_step_;                       // while something is deleted: the one before it
+    std::vector<std::size_t> typed_keys_;  // the length of each key since typing began, in bytes
 };
 
 }  // namespace calc::sheet
