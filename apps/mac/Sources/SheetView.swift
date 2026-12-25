@@ -62,8 +62,8 @@ struct SheetView: View {
             row.dragging = model.dragging
             row.angleHint = model.angleHint(for: i)
             if line.hasCurve && (row.focused || row.selected) {
-                row.derivative = model.derivativePlan(for: id)
-                row.integral = model.integralPlan(for: id)
+                row.derivative = model.derivativeText(for: id)
+                row.integrand = model.integrandText(for: id)
             }
             if line.adjustable && line.value.isFinite {
                 row.range = model.sliderRange(for: id, value: line.value)
@@ -172,8 +172,8 @@ struct RowView: View, Equatable {
         var typing = false
         var dragging = false  // a slider or an end of an integral
         var request: SheetModel.FocusRequest?
-        var derivative: SheetModel.DerivativePlan?  // what ⌘D and ⌘I would do, for the buttons
-        var integral: SheetModel.IntegralPlan?
+        var derivative: String?  // what ⌘D would add, and what ⌘I would integrate
+        var integrand: String?
         var range: ClosedRange<Double>?  // of the slider, if the line has one
         var angleHint: AngleHint?  // unless the user closed it
         var names: NameList?  // offered for the letters before the cursor
@@ -454,40 +454,30 @@ struct RowView: View, Equatable {
 
     /// Under a curve with the cursor: the buttons that do what ⌘D and ⌘I do.
     @ViewBuilder private var mathButtons: some View {
-        let derivative = row.derivative
-        let integral = row.integral
-        if derivative != nil || integral != nil {
+        if row.derivative != nil || row.integrand != nil {
             HStack(spacing: 6) {
-                if let plan = derivative {
-                    let added = plan.added.replacingOccurrences(of: "'", with: "′")
+                if let derivative = row.derivative {
                     Text("Derivative:").font(.system(size: 11.5)).foregroundStyle(theme.quiet)
-                    chip(added, help: help(plan.renamed, then: "add \(added)", key: "⌘D")) {
+                    chip(
+                        derivative.replacingOccurrences(of: "'", with: "′"),
+                        help: "Add the derivative below (⌘D)"
+                    ) {
                         model.addDerivative(of: entry.id)
                     }
                 }
-                if let plan = integral {
-                    let call = plan.call.replacingOccurrences(of: "'", with: "′")
+                if let integrand = row.integrand {
                     Text("Integral:").font(.system(size: 11.5)).foregroundStyle(theme.quiet)
-                        .padding(.leading, derivative == nil ? 0 : 6)
+                        .padding(.leading, row.derivative == nil ? 0 : 6)
                     chip(
-                        "∫ \(call) dx",
-                        help: help(
-                            plan.renamed,
-                            then: "add its integral between the first two zeros that the graph "
-                                + "shows", key: "⌘I")
+                        "∫ \(integrand.replacingOccurrences(of: "'", with: "′")) dx",
+                        help: "Add the integral below, between the first two zeros that the graph "
+                            + "shows (⌘I)"
                     ) {
                         model.addIntegral(of: entry.id)
                     }
                 }
             }
         }
-    }
-
-    private func help(_ renamed: String?, then what: String, key: String) -> String {
-        guard let renamed else {
-            return what.prefix(1).uppercased() + what.dropFirst() + " (\(key))"
-        }
-        return "Name the curve \(renamed.prefix { $0 != "(" }), then \(what) (\(key))"
     }
 
     private var addButtons: some View {

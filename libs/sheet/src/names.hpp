@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -19,6 +20,16 @@ std::string_view greek_word(std::string_view letter);
 
 // The name as plain text for the user: "θ1" for theta1, and "v0" for v0.
 std::string shown_name(std::string_view name);
+
+// The y of y' or ∫(y, 0, 1) is the curve of another line, such as y = x^2. Inside, it is a function
+// like f: "y@" as read_expression() reads it, and "y@3" when the sheet has found that it is the
+// curve of line 3. So y' is "y@3'" there. Nobody can type such a name.
+inline constexpr std::string_view kCurveOfY = "y@";
+std::string curve_of_y(std::size_t line);
+bool is_curve_of_y(std::string_view name);
+
+// The name of a function, maybe with ' after it, for the user: "y'" for "y@3'", and "f'" for f'.
+std::string shown_function(std::string_view name);
 
 // Texts in a sentence: "a", "a and b" or "a, b and c".
 std::string listed(const std::vector<std::string>& texts);

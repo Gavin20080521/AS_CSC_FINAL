@@ -453,15 +453,6 @@ final class SheetModel: ObservableObject {
 
     // MARK: Derivatives
 
-    /// What ⌘D does for a line: the line it adds below, and the line's own new text if its curve
-    /// needs a name first (x^2 becomes f(x) = x^2, so that f'(x) can say whose derivative it is).
-    struct DerivativePlan: Equatable {
-        var renamed: String?
-        var added: String  // f'(x)
-    }
-
-    static let maxDerivativeOrder = 9  // as in libs/sheet (kMaxDerivativeOrder)
-
     /// The line that ⌘D and ⌘I work on: the line with the cursor if it has a curve; from an empty
     /// line, the nearest curve above it, which was most likely just typed; otherwise the chosen
     /// line.
@@ -478,42 +469,42 @@ final class SheetModel: ObservableObject {
         return nil
     }
 
-    func derivativePlan(for id: Int) -> DerivativePlan? {
+    /// What ⌘D adds below a line with a curve: f'(x), y' below y = x^2, (x^2)' below x^2. The line
+    /// itself stays as it is. Nil for a line without a curve.
+    func derivativeText(for id: Int) -> String? {
         guard let i = index(of: id), i < lines.count, lines[i].hasCurve else { return nil }
-        let line = lines[i]
-        if line.kind == .function && !line.name.isEmpty {
-            return DerivativePlan(added: line.name + "'(x)")
-        }
-        let body = SheetModel.curveBody(entries[i].text)
-        if let (name, order) = call(in: body) {  // f(x), f'(x) or y = f(x)
-            guard order < SheetModel.maxDerivativeOrder else { return nil }
-            return DerivativePlan(added: name + String(repeating: "'", count: order + 1) + "(x)")
-        }
-        let name = freeName()  // x^2 or y = sin(x): sin'(x) cannot be written
-        return DerivativePlan(renamed: "\(name)(x) = \(body)", added: name + "'(x)")
+        return sheet.derivativeText(i)
     }
 
-    /// ⌘D: adds the derivative of a line below it and gives it the cursor; one step to undo. If
-    /// the derivative is on the sheet already, the cursor goes there.
+    /// ⌘D: adds the derivative of a line below it.
     func addDerivative(of id: Int? = nil) {
         guard let id = id ?? curveSource, let i = index(of: id),
-            let plan = derivativePlan(for: id)
+            let text = derivativeText(for: id)
         else {
             NSSound.beep()
             return
         }
-        let added = SheetModel.compact(plan.added)
-        if let there = entries.first(where: { SheetModel.compact($0.text) == added }) {
-            requestFocus(there.id, caret: .end)
+        add(text, below: i, step: "Add Derivative")
+    }
+
+    /// Adds a line that uses the curve of line `i` below it, and gives it the cursor; one step to
+    /// undo. If the same line is on the sheet already, the cursor goes there; the y' of another
+    /// y = … is not the same.
+    private func add(_ text: String, below i: Int, step: String) {
+        let y = lines[safe: i]?.yLine ?? i
+        if let there = entries.indices.first(where: {
+            SheetModel.compact(entries[$0].text) == SheetModel.compact(text)
+                && (lines[safe: $0]?.yLine ?? y) == y
+        }) {
+            requestFocus(entries[there].id, caret: .end)
             return
         }
         guard entries.count < SheetModel.maxLines else {
             NSSound.beep()
             return
         }
-        remember("Add Derivative")
-        if let renamed = plan.renamed { entries[i].text = renamed }
-        let new = Entry(id: takeID(), text: plan.added)
+        remember(step)
+        let new = Entry(id: takeID(), text: text)
         entries.insert(new, at: i + 1)
         changed()
         requestFocus(new.id, caret: .end)
@@ -521,54 +512,23 @@ final class SheetModel: ObservableObject {
 
     // MARK: Integrals
 
-    /// What ⌘I does for a line (step 20): what its integral integrates, f(x) or f'(x), and the
-    /// line's own new text if its curve needs a name first, as for ⌘D.
-    struct IntegralPlan: Equatable {
-        var renamed: String?
-        var call: String
-    }
-
-    func integralPlan(for id: Int) -> IntegralPlan? {
+    /// What the integral that ⌘I adds below a line integrates: f(x), y, or x^2 - 2 for a curve
+    /// without a name. Nil for a line without a curve.
+    func integrandText(for id: Int) -> String? {
         guard let i = index(of: id), i < lines.count, lines[i].hasCurve else { return nil }
-        let line = lines[i]
-        if line.kind == .function && !line.name.isEmpty {
-            return IntegralPlan(call: line.name + "(x)")
-        }
-        let body = SheetModel.curveBody(entries[i].text)
-        if let (name, order) = call(in: body) {  // f(x), f'(x) or y = f(x)
-            return IntegralPlan(call: name + String(repeating: "'", count: order) + "(x)")
-        }
-        let name = freeName()
-        return IntegralPlan(renamed: "\(name)(x) = \(body)", call: name + "(x)")
+        return sheet.integrandText(i)
     }
 
     /// ⌘I: adds the integral of a line's curve below it, from the first zero that the graph shows
-    /// to the next one, or from 0 to 1, and gives it the cursor; one step to undo. If the same
-    /// line is on the sheet already, the cursor goes there.
+    /// to the next one, or from 0 to 1.
     func addIntegral(of id: Int? = nil) {
-        guard let id = id ?? curveSource, let i = index(of: id), let plan = integralPlan(for: id)
+        guard let id = id ?? curveSource, let i = index(of: id), let text = integrandText(for: id)
         else {
             NSSound.beep()
             return
         }
         let (from, to) = integralEnds(of: i)
-        let added = "∫(\(plan.call), \(from), \(to))"
-        if let there = entries.first(where: {
-            SheetModel.compact($0.text) == SheetModel.compact(added)
-        }) {
-            requestFocus(there.id, caret: .end)
-            return
-        }
-        guard entries.count < SheetModel.maxLines else {
-            NSSound.beep()
-            return
-        }
-        remember("Add Integral")
-        if let renamed = plan.renamed { entries[i].text = renamed }
-        let new = Entry(id: takeID(), text: added)
-        entries.insert(new, at: i + 1)
-        changed()
-        requestFocus(new.id, caret: .end)
+        add("∫(\(text), \(from), \(to))", below: i, step: "Add Integral")
     }
 
     /// The ends for ⌘I: the first two zeros of the curve of line `i` that the graph shows, from
@@ -669,69 +629,9 @@ final class SheetModel: ObservableObject {
         return start..<end
     }
 
-    /// What the graph calls the curve of line `i`: f for f(x) = …, f′ for f'(x); nil for a curve
-    /// without a name, such as y = x^2.
-    func functionName(of i: Int) -> String? {
-        guard i < lines.count, i < entries.count else { return nil }
-        if lines[i].kind == .function && !lines[i].name.isEmpty { return lines[i].name }
-        guard let (name, order) = call(in: SheetModel.curveBody(entries[i].text)) else {
-            return nil
-        }
-        return name + String(repeating: "′", count: order)
-    }
-
-    /// The name of a function of the sheet and its number of ' in a line that is only a call of
-    /// it with x, as f(x) or f''(x); nil for sin(x), which is no function of the sheet.
-    private func call(in text: String) -> (name: String, order: Int)? {
-        guard let (name, order) = SheetModel.call(in: text),
-            lines.contains(where: { $0.kind == .function && $0.name == name })
-        else { return nil }
-        return (name, order)
-    }
-
-    /// The right side of y = …; any other text as it is.
-    static func curveBody(_ text: String) -> String {
-        let body = text.trimmingCharacters(in: .whitespaces)
-        guard let equals = body.firstIndex(where: { $0 == "=" || $0 == "＝" }),
-            body[..<equals].trimmingCharacters(in: .whitespaces) == "y"
-        else { return body }
-        return body[body.index(after: equals)...].trimmingCharacters(in: .whitespaces)
-    }
-
-    /// The name of a function and its number of ' in a line that is only a call of it with x, as
-    /// f(x) or f''(x).
-    static func call(in text: String) -> (name: String, order: Int)? {
-        let primes: Set<Character> = ["'", "′", "’", "‘"]
-        let compact = text.filter { !$0.isWhitespace }
-        guard compact.hasSuffix("(x)"), let first = compact.first, first.isLetter else {
-            return nil
-        }
-        let head = compact.dropLast(3)
-        let name = head.prefix { !primes.contains($0) }
-        let marks = head.dropFirst(name.count)
-        guard name.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }),
-            marks.allSatisfy(primes.contains)
-        else { return nil }
-        return (String(name), marks.count)
-    }
-
     /// The text without spaces, with ' for each kind of prime: f′(x) and f'( x ) are the same.
     private static func compact(_ text: String) -> String {
         String(text.filter { !$0.isWhitespace }.map { "′’‘".contains($0) ? "'" : $0 })
-    }
-
-    /// A short name that no line uses: f, then g, h and so on.
-    private func freeName() -> String {
-        var used = Set(lines.map(\.name))
-        for line in lines { used.formUnion(line.missing) }
-        for entry in entries {
-            let words = entry.text.split { !($0.isLetter || $0.isNumber || $0 == "_") }
-            used.formUnion(words.map(String.init))
-        }
-        let names =
-            ["f", "g", "h", "p", "q", "r", "u", "v", "w", "k"]
-            + "abcdefghijklmnopqrstuvwxyz".map { "f" + String($0) }
-        return names.first { !used.contains($0) } ?? "f"
     }
 
     // MARK: Sliders

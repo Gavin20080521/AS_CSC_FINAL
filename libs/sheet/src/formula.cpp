@@ -97,7 +97,10 @@ class Typesetter {
             case Kind::Builtin:
                 return builtin(e);
             case Kind::Call:
+                if (is_bare_call(e)) return function_name(e.name);
                 return row({function_name(e.name), arguments(e)});
+            case Kind::Derivative:
+                return row({parentheses(formula(*e.parts[0])), primes(e.name.size())});
             case Kind::Integral:
                 return group(
                     FormulaKind::Integral,
@@ -108,13 +111,24 @@ class Typesetter {
     }
 
   private:
-    // f, or f′ for its derivative: the ' of f'(x) is set as a prime.
+    // The ' of f'(x) are set as primes.
+    static Formula primes(std::size_t count) {
+        std::string signs;
+        for (std::size_t i = 0; i < count; ++i) signs += "′";
+        return text(FormulaKind::Number, signs);
+    }
+
+    // f, or f′ for its derivative.
     static Formula function_name(std::string_view name) {
         const DerivativeName split = split_derivative_name(name);
-        if (split.order == 0) return name_formula(name);
-        std::string primes;
-        for (std::size_t i = 0; i < split.order; ++i) primes += "′";
-        return row({name_formula(split.function), text(FormulaKind::Number, primes)});
+        const Formula function = name_formula(is_curve_of_y(split.function) ? "y" : split.function);
+        if (split.order == 0) return function;
+        return row({function, primes(split.order)});
+    }
+
+    // y and y′ are set without the (x), as in a textbook.
+    static bool is_bare_call(const Expression& e) {
+        return e.kind == Kind::Call && is_curve_of_y(e.name) && e.parts[0]->kind == Kind::Parameter;
     }
 
     static bool negative(const Expression& e, std::size_t part) {
@@ -148,8 +162,10 @@ class Typesetter {
         const Expression& before = last_factor(left);
         const Expression& after = first_factor(right);
         std::vector<Formula> parts{in_parentheses(left, is_sum(left))};
+        // y′ · (x + 1), because y′(x + 1) is y′ at x + 1
+        const bool like_call = is_bare_call(before) && (is_sum(right) || negative(e, 1));
         if (is_number(after) || after.kind == Kind::Divide || after.kind == Kind::Negate ||
-            (is_word(before) && is_word(after))) {
+            (is_word(before) && is_word(after)) || like_call) {
             parts.push_back(sign("·"));
         } else if (!is_sum(right) &&
                    (after.kind == Kind::Builtin || after.kind == Kind::Ans ||

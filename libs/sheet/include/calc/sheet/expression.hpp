@@ -22,6 +22,9 @@ enum class Kind {
     Power,
     Builtin,  // sqrt(2)
     Call,     // f(2), whether a line such as f(x) = x^2 defines it or not
+    // (x^2)': the derivative of its part by the parameter, once for each ' in `name`. The sheet
+    // puts what it is in its place before it calculates.
+    Derivative,
     // ∫(x^2, 0, 1): the parts are what is integrated, and its two ends. A Parameter in the first
     // part is the x that the integral is over, whose name is `name` ("t" in ∫(4.9t^2, 0, 2)).
     Integral
@@ -37,7 +40,8 @@ struct Expression {
     double value = 0;                            // Number and Constant; after prepare()
                                                  // (evaluator.hpp) also Variable and Ans
     std::string name{};                          // Variable, Parameter, Call and Integral:
-                                                 // "radius". Number: its digits as they were
+                                                 // "radius". Derivative: "'" or "''" and so on.
+                                                 // Number: its digits as they were
                                                  // typed, "2.50". Divide: "°" if it is an
                                                  // angle (degrees_in_radians())
     const expr::BuiltinInfo* builtin = nullptr;  // Constant and Builtin

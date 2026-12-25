@@ -668,14 +668,14 @@ final class SelfTestRun {
         model.addDerivative(of: id(2))
         settle()
         check(
-            "⌘D gives f(g(x)) a name, and its derivative by the chain rule",
-            texts[safe: 2] == "h(x) = f(g(x))" && texts[safe: 3] == "h'(x)"
+            "⌘D on f(g(x)) adds (f(g(x)))', by the chain rule",
+            texts[safe: 2] == "f(g(x))" && texts[safe: 3] == "(f(g(x)))'"
                 && model.lines[safe: 3]?.resultText == "f'(g(x)) g'(x)"
                 && model.sheet.value(3, at: 1) == 12,
             "\(texts), \(model.lines[safe: 3]?.resultText ?? "")")
         model.undo()
         settle()
-        check("one Undo takes both back", texts == before, "\(texts)")
+        check("one Undo takes it back", texts == before, "\(texts)")
 
         open(["sin(30°)", "sin(30)", "asin(1/2)", "f(x) = sin(x)", "f(90)", "f'(0)", ""])
         func results() -> [String] { model.lines.dropLast().map(\.resultText) }
@@ -1554,8 +1554,8 @@ final class SelfTestRun {
         settle()
         check("⌘D works on the line with the cursor", model.curveSource == id(0))
         check(
-            "its button offers f'(x)",
-            model.derivativePlan(for: id(0)) == SheetModel.DerivativePlan(added: "f'(x)"))
+            "its button offers f'(x)", model.derivativeText(for: id(0)) == "f'(x)",
+            model.derivativeText(for: id(0)))
         model.addDerivative()
         settle()
         check("⌘D adds f'(x) under f(x) = …", texts[safe: 1] == "f'(x)", "\(texts)")
@@ -1572,24 +1572,61 @@ final class SelfTestRun {
         model.addDerivative(of: id(3))  // x^2
         settle()
         check(
-            "a curve without a name gets one first",
-            texts[safe: 3] == "g(x) = x^2" && texts[safe: 4] == "g'(x)"
+            "x^2 stays as it is, with (x^2)' under it",
+            texts[safe: 3] == "x^2" && texts[safe: 4] == "(x^2)'"
                 && model.lines[safe: 4]?.resultText == "2x",
             "\(texts)")
+        model.addDerivative()
+        settle()
+        check(
+            "and then (x^2)''",
+            texts[safe: 5] == "(x^2)''" && model.lines[safe: 5]?.resultText == "2", "\(texts)")
+
+        // What the user tried on 2026-12-24: y = x^2 became p(x) = x^2.
+        open(["y = x^2", "y = sin(x)", "2 + 3"])
+        model.requestFocus(id(0), caret: .end)
+        settle()
+        model.addDerivative()
+        settle()
+        check(
+            "⌘D on y = x^2 adds y' under it, and y = x^2 stays",
+            texts == ["y = x^2", "y'", "y = sin(x)", "2 + 3", ""]
+                && model.lines[safe: 1]?.resultText == "2x", "\(texts)")
+        model.addDerivative(of: id(2))
+        settle()
+        check(
+            "each y = … has a y' of its own",
+            texts == ["y = x^2", "y'", "y = sin(x)", "y'", "2 + 3", ""]
+                && model.lines[safe: 1]?.resultText == "2x"
+                && model.lines[safe: 3]?.resultText == "cos(x)", "\(texts)")
+        model.addDerivative(of: id(0))
+        settle()
+        check(
+            "when it is there already, ⌘D goes to it",
+            texts.count == 6 && cursorLine == id(1), "\(String(describing: cursorLine))")
         model.undo()
         settle()
         check(
-            "one Undo takes both back", texts[safe: 3] == "x^2" && !texts.contains("g'(x)"),
-            "\(texts)")
+            "one Undo takes one of them back",
+            texts == ["y = x^2", "y'", "y = sin(x)", "2 + 3", ""], "\(texts)")
+        if let graph = graphView {
+            let size = graph.bounds.size
+            let plane = model.viewport.plane
+            let found = HoverInfo.find(
+                model, plane: plane, size: size, at: plane.point(1, 2, in: size))
+            check(
+                "the pointer on it says y′(1) = 2",
+                found?.text == "y′(1) = 2" && found?.slopeText == "y′′(1) = 2",
+                "\(found?.text ?? "nothing"), \(found?.slopeText ?? "")")
+        }
 
         open(["f(x) = x^3 - 3x", "y = f(x)", "sin(x)", "2 + 3"])
         check(
-            "on y = f(x), ⌘D adds f'(x)",
-            model.derivativePlan(for: id(1)) == SheetModel.DerivativePlan(added: "f'(x)"))
+            "on y = f(x), ⌘D adds f'(x)", model.derivativeText(for: id(1)) == "f'(x)",
+            model.derivativeText(for: id(1)))
         check(
-            "sin(x) gets a name first: sin'(x) cannot be written",
-            model.derivativePlan(for: id(2))
-                == SheetModel.DerivativePlan(renamed: "g(x) = sin(x)", added: "g'(x)"))
+            "and on sin(x), (sin(x))'", model.derivativeText(for: id(2)) == "(sin(x))'",
+            model.derivativeText(for: id(2)))
         model.addDerivative(of: id(1))
         settle()
         check(
@@ -1733,13 +1770,13 @@ final class SelfTestRun {
         }
 
         // ⌘I
-        open(["f(x) = x^2 - 2", "x^2 - 1", "x^2 + 1", "2 + 3"])
+        open(["f(x) = x^2 - 2", "x^2 - 1", "y = x^2 + 1", "2 + 3"])
         model.requestFocus(id(0), caret: .end)
         settle()
         check("⌘I works on the line with the cursor", model.curveSource == id(0))
         check(
-            "its button offers ∫ f(x) dx",
-            model.integralPlan(for: id(0)) == SheetModel.IntegralPlan(call: "f(x)"))
+            "its button offers ∫ f(x) dx", model.integrandText(for: id(0)) == "f(x)",
+            model.integrandText(for: id(0)))
         model.addIntegral()
         settle()
         check(
@@ -1752,26 +1789,22 @@ final class SelfTestRun {
         check(
             "when it is there already, ⌘I goes to it",
             texts.filter { $0.hasPrefix("∫") }.count == 1 && cursorLine == id(1), "\(texts)")
-        check(
-            "a curve without a name gets one first",
-            model.integralPlan(for: id(2))
-                == SheetModel.IntegralPlan(renamed: "g(x) = x^2 - 1", call: "g(x)"))
         model.addIntegral(of: id(2))
         settle()
         check(
-            "and its integral under it",
-            texts[safe: 2] == "g(x) = x^2 - 1" && texts[safe: 3] == "∫(g(x), -1, 1)"
+            "x^2 - 1 stays as it is, with its integral under it",
+            texts[safe: 2] == "x^2 - 1" && texts[safe: 3] == "∫(x^2 - 1, -1, 1)"
                 && model.lines[safe: 3]?.resultText == "-4/3 ≈ -1.333333333", "\(texts)")
         model.undo()
         settle()
         check(
-            "one Undo takes both back",
-            texts[safe: 2] == "x^2 - 1" && !texts.contains { $0.contains("g(x)") }, "\(texts)")
+            "one Undo takes it back", texts[safe: 3] == "y = x^2 + 1", "\(texts)")
         model.addIntegral(of: id(3))
         settle()
         check(
-            "without two zeros on the graph, from 0 to 1",
-            texts[safe: 3] == "g(x) = x^2 + 1" && texts[safe: 4] == "∫(g(x), 0, 1)", "\(texts)")
+            "without two zeros on the graph, from 0 to 1, and y = … is ∫ y dx",
+            texts[safe: 3] == "y = x^2 + 1" && texts[safe: 4] == "∫(y, 0, 1)"
+                && model.lines[safe: 4]?.resultText == "4/3 ≈ 1.333333333", "\(texts)")
         let before = texts
         model.addIntegral(of: id(5))  // 2 + 3
         settle()

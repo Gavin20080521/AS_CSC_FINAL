@@ -297,8 +297,8 @@ struct GraphPainter {
         }
     }
 
-    /// The name of a curve on the graph: f for f(x) = …, f′ for the line f'(x), the formula for
-    /// y = x^2, and y = … for a line such as x^2 − 2.
+    /// The name of a curve on the graph: f for f(x) = …, f′ for the line f'(x), y′ for y', the
+    /// formula for y = x^2, and y = … for a line such as x^2 − 2, and for (x^2)', which is y = 2x.
     static func name(of line: LineInfo) -> Formula? {
         guard let formula = line.formula else { return nil }
         if line.kind == .function {
@@ -320,7 +320,8 @@ struct GraphPainter {
         return Formula(
             kind: .row,
             parts: [
-                Formula(kind: .name, text: "y"), Formula(kind: .operatorSign, text: "="), formula,
+                Formula(kind: .name, text: "y"), Formula(kind: .operatorSign, text: "="),
+                line.result ?? formula,
             ])
     }
 }
@@ -359,7 +360,9 @@ struct HoverInfo {
             if !y.isFinite { y = plane.y(at: point.y, in: size) }
         }
         let slope = model.sheet.slope(curve.line, at: x)
-        let name = model.functionName(of: curve.line)
+        let name = model.lines[safe: curve.line].flatMap {
+            $0.curveName.isEmpty ? nil : $0.curveName.replacingOccurrences(of: "'", with: "′")
+        }
         let xText = NumberText.coordinate(x, scale: plane.scaleX)
         let yText = NumberText.short(y)
         let text = name.map { "\($0)(\(xText)) = \(yText)" } ?? "(\(xText), \(yText))"

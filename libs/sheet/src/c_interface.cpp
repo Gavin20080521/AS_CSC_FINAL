@@ -39,6 +39,7 @@ struct CalcSheet {
     std::deque<CalcIntegral> integrals{};
     std::vector<CalcPoint> points{};                 // of the last curve
     std::vector<CalcSpecialPoint> special_points{};  // of the last calc_sheet_points()
+    std::string text{};  // of the last calc_sheet_derivative_text() or calc_sheet_integrand_text()
 };
 
 namespace {
@@ -285,6 +286,9 @@ CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degree
              .solution_count = solutions.size(),
              .unknown = line.unknown.c_str(),
              .integral = integral,
+             .uses_y = line.y_line.has_value(),
+             .y_line = line.y_line.value_or(0),
+             .curve_name = line.curve_name.c_str(),
              .hint = hint,
              .wave = line.wave});
     }
@@ -294,6 +298,16 @@ CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degree
 void calc_sheet_destroy(CalcSheet* sheet) { delete sheet; }
 
 CalcLine calc_sheet_line(const CalcSheet* sheet, size_t line) { return sheet->lines[line]; }
+
+const char* calc_sheet_derivative_text(CalcSheet* sheet, size_t line) {
+    sheet->text = sheet->sheet.derivative_text(line);
+    return sheet->text.c_str();
+}
+
+const char* calc_sheet_integrand_text(CalcSheet* sheet, size_t line) {
+    sheet->text = sheet->sheet.integrand_text(line);
+    return sheet->text.c_str();
+}
 
 bool calc_sheet_uses_angles(const CalcSheet* sheet) { return sheet->sheet.uses_angles(); }
 

@@ -107,6 +107,8 @@ std::string to_text(const Expression& expression) {
             }
             return text + ")";
         }
+        case Kind::Derivative:
+            return to_text(*expression.parts[0]) + expression.name;
         case Kind::Integral:
             return "∫(" + to_text(*expression.parts[0]) + " d" + expression.name + ", " +
                    to_text(*expression.parts[1]) + ", " + to_text(*expression.parts[2]) + ")";

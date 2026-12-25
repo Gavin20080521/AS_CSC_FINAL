@@ -163,7 +163,8 @@ class BoundsFinder {
                 return Bounds{e.value, e.value};
             case Kind::Parameter:
                 return x;
-            case Kind::Integral:  // the sheet calculates integrals first
+            case Kind::Derivative:  // the sheet calculates them first
+            case Kind::Integral:
                 return kAnything;
             default:
                 break;

@@ -572,7 +572,8 @@ class NearEvaluator {
                 return builtin(e, operand(0), x);
             case Kind::Call:
                 return part(*e.parts[1], operand(0));
-            case Kind::Integral:  // the sheet calculates integrals first
+            case Kind::Derivative:  // the sheet calculates them first
+            case Kind::Integral:
                 break;
         }
         return {};

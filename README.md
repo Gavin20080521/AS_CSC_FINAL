@@ -235,14 +235,16 @@ no value (`2r + 3 = 11` gives r = 4); with nothing to solve for, it says whether
 line.
 
 Command-D (in the Math menu), or the Derivative button under a curve, adds its derivative on
-the line below: `f'(x)`, with its formula as a textbook writes it, and its curve. On `f'(x)` it
-adds `f''(x)`; a curve without a name, such as `x^2`, first gets a free name, as in
-`g(x) = x^2`. `f'(2)` is the slope at 2, and `f'` can be used in other lines like any function.
+the line below, with its formula as a textbook writes it, and its curve: `f'(x)` below
+`f(x) = x^2`, `y'` below `y = x^2`, and `(x^2)'` below `x^2`. The line of the curve stays as you
+wrote it. On `f'(x)` it adds `f''(x)`. `f'(2)` and `y'(2)` are slopes at 2, and `f'` and `y'` can
+be used in other lines: `y' = 0` finds where y is flat. With more than one `y = …`, y is the
+nearest one above.
 
 `∫(x^2, 0, 1)` is a definite integral, set as ∫₀¹ x² dx, with the value 1/3 ≈ 0.3333333333.
 Option-B types ∫, and `int(x^2, 0, 1)` is the same; `dx` may be written after what is
 integrated, or left out. Without x, it is over the one name that has no value
-(`∫(4.9t^2, 0, 2)`). The ends may be names, `pi` and sliders. The digits that are shown are
+(`∫(4.9t^2, 0, 2)`); below `y = x^2`, `∫(y, 0, 1)` is ∫₀¹ y dx. The ends may be names, `pi` and sliders. The digits that are shown are
 right: ten of them, or fewer where the parts above and below the x axis almost cancel, as for
 `∫(sin(x), 0, 6.28)`. When not even those can be calculated, the line says so, and
 `∫(1/x, 0, 1)` says that the integral is infinite. The graph shades the area between the curve

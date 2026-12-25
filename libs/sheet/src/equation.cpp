@@ -220,7 +220,8 @@ class Expander {
                 const Binding inner{.argument = &e.parts[0], .outer = binding};
                 return expand(e.parts[1], &inner);
             }
-            case Kind::Integral:  // the sheet puts its value in its place first
+            case Kind::Derivative:  // the sheet puts what they are in their place first
+            case Kind::Integral:
                 return not_polynomial();
         }
         return not_polynomial();  // not reached

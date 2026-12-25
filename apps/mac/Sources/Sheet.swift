@@ -123,6 +123,8 @@ struct LineInfo: Equatable {
     var solutions: [Solution] = []
     var unknown = ""
     var integral: IntegralInfo?
+    var yLine: Int?  // the line of its y: of y = x^2 for the lines y' and ∫(y, 0, 1) below it
+    var curveName = ""  // "f" for f(x) = x^2, "f'", "y'"; "" for a curve without a name
     var angleHint: AngleHint?
     var wave = false  // what the line draws or solves has sin, cos or tan of something with x
 
@@ -141,7 +143,8 @@ struct LineInfo: Equatable {
             && a.copies == b.copies && (a.value == b.value || (a.value.isNaN && b.value.isNaN))
             && a.hasCurve == b.hasCurve && a.adjustable == b.adjustable && a.decimal == b.decimal
             && a.rows == b.rows && a.solutions == b.solutions && a.unknown == b.unknown
-            && a.integral == b.integral && a.angleHint == b.angleHint && a.wave == b.wave
+            && a.integral == b.integral && a.yLine == b.yLine && a.curveName == b.curveName
+            && a.angleHint == b.angleHint && a.wave == b.wave
     }
 }
 
@@ -172,6 +175,19 @@ final class Sheet {
 
     /// The slope of the curve of a line at one x, from its derivative; NaN where it has none.
     func slope(_ line: Int, at x: Double) -> Double { calc_sheet_slope(pointer, line, x) }
+
+    /// What to type on a line below for the derivative of the curve of a line: "f'(x)", "y'" or
+    /// "(x^2)'"; nil if there is none (calc_sheet_derivative_text).
+    func derivativeText(_ line: Int) -> String? {
+        let text = String(cString: calc_sheet_derivative_text(pointer, line))
+        return text.isEmpty ? nil : text
+    }
+
+    /// And in an integral for the curve itself: "f(x)", "y" or "x^2".
+    func integrandText(_ line: Int) -> String? {
+        let text = String(cString: calc_sheet_integrand_text(pointer, line))
+        return text.isEmpty ? nil : text
+    }
 
     /// The zeros, maxima and minima of the curves of `lines`, and where they cross the curves of
     /// `others` (calc_sheet_points). `count` values from `from` to `to` are looked at.
@@ -257,6 +273,8 @@ final class Sheet {
                 toBytes: found.to_start..<max(found.to_start, found.to_end),
                 fromDraggable: found.from_draggable, toDraggable: found.to_draggable)
         }
+        info.yLine = line.uses_y ? line.y_line : nil
+        info.curveName = String(cString: line.curve_name)
         let hint = AngleHint(
             message: String(cString: line.hint.message),
             written: String(cString: line.hint.written),

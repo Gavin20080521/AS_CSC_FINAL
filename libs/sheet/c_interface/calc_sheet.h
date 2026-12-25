@@ -188,6 +188,11 @@ typedef struct CalcLine {
     size_t solution_count;
     const char* unknown;
     const CalcIntegral* integral;  // NULL if the line is not just an integral
+    // The line of the y in y', y(2) or ∫(y, 0, 1), such as y = x^2: `uses_y` is true, and `y_line`
+    // is that line.
+    bool uses_y;
+    size_t y_line;
+    const char* curve_name;  // "f" for f(x) = x^2, "f'", "y'"; "" for a curve without a name
     CalcAngleHint hint;
     // The curve, a side of the equation or what the integral integrates has sin, cos or tan of
     // something that changes with x: in degrees, that can only be seen from −360 to 360.
@@ -195,6 +200,12 @@ typedef struct CalcLine {
 } CalcLine;
 
 CalcLine calc_sheet_line(const CalcSheet* sheet, size_t line);
+
+// What to type on a line below line `line` for the derivative of its curve: "f'(x)", "y'" or
+// "(x^2)'"; and in an integral for the curve itself: "f(x)", "y" or "x^2". "" if there is none. The
+// text is valid until the next call of one of the two with this sheet.
+const char* calc_sheet_derivative_text(CalcSheet* sheet, size_t line);
+const char* calc_sheet_integrand_text(CalcSheet* sheet, size_t line);
 
 // Whether a line has sin, asin or another function of angles, or a °: then the user should see
 // whether angles are in radians or in degrees.

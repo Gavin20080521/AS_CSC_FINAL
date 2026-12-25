@@ -677,6 +677,68 @@ TEST_CASE("Typed: functions of the sheet in each other, and angles") {
     }
 }
 
+TEST_CASE("Typed: y', and the derivative of what is in parentheses") {
+    const std::vector<std::string> definitions{"y = x^3 + 1", "f(x) = x^2 + 1", "a = 2"};
+    const Names names{.variables = {"a"}, .functions = {"f"}, .y = true};
+    for (const std::string_view formula : {"y'",
+                                           "y''",
+                                           "y'(2)",
+                                           "y(2)",
+                                           "y'(a)",
+                                           "xy'",
+                                           "x y'+1",
+                                           "y'(2x)",
+                                           "y'x",
+                                           "2y'",
+                                           "ay'",
+                                           "y'=3",
+                                           "y'/2",
+                                           "1/y'",
+                                           "y'^2",
+                                           "e^y'",
+                                           "sqrt(y')",
+                                           "f(y')",
+                                           "y'(2)/y(2)",
+                                           "y'(1/x)",
+                                           "(x^2)'",
+                                           "(x^2)''",
+                                           "(1/x)'",
+                                           "(1/x)'+1",
+                                           "2(x^2-1)'",
+                                           "sin(x)'",
+                                           "sqrt(x)'",
+                                           "|x|'",
+                                           "(x+1)/(x-1)'",
+                                           "((x+1)/(x-1))'",
+                                           "f(x)+(x^3)'",
+                                           "(f(2x))'",
+                                           "(x^2)'^2",
+                                           "x(x^2)'",
+                                           "e^(x^2)'",
+                                           "(x^2)'/2",
+                                           "((x^3)'+x)'",
+                                           "root(x,3)'",
+                                           "(x^2)'*(x+1)",
+                                           "y'*(x+1)",
+                                           "int(y,0,1)",
+                                           "int(y',0,a)",
+                                           "int(xy,0,1)",
+                                           "int(y,0,1)^2",
+                                           "int(y dx,0,1)",
+                                           "int(y dy,0,1)",
+                                           "int(y,y,0,1)",
+                                           "int((x^2)',0,2)"}) {
+        INFO(formula);
+        Editor editor = typed_below(definitions, names, formula, calc::expr::AngleMode::Radians);
+        for (int k = 0; k < 40 && !editor.text().empty(); ++k) editor.erase();
+        CHECK(editor.text().empty());
+    }
+
+    // The dx that is seen is the one that is calculated: ∫ y dx, if a line says what y is.
+    CHECK(shown(read_typed("int(y,0,1)", names)) == "∫{0,1}{y dx}");
+    CHECK(shown(read_typed("int(y,0,1)", {})) == "∫{0,1}{y dy}");
+}
+
 TEST_CASE("Typed: a formula typed key by key is worth what its text is worth") {
     const std::vector<std::string> definitions{"a = 1.5",  "b = -4",     "c = 0.7",       "k = 3",
                                                "r = 0.4",  "g = 9.8",    "h = 2.3",       "n = 5",
@@ -753,14 +815,16 @@ TEST_CASE("Typed: any keys in any order") {
     const std::vector<std::string_view> keys{
         "x", "a", "b", "2", "3", ".", "e", "p", "i", "n", "t", "s", "q", "r", "f", "+", "-",
         "*", "/", "/", "^", "^", "(", "(", ")", ")", "|", ",", "=", "<", "'", "°", "√", "∫",
-        " ", " ", "⌫", "⌫", "⌦", "←", "←", "→", "⇐", "⇒", "⇥", "⇤", "⏎", "_", "0", "$"};
+        " ", " ", "⌫", "⌫", "⌦", "←", "←", "→", "⇐", "⇒", "⇥", "⇤", "⏎", "_", "0", "$", "y"};
     const std::vector<std::string_view> starts{"",       "(x+1)/(2x)", "int(x^2,0,1)", "e^2x",
                                                "|x|/2",  "root(8,3)",  "y=x^2,0<x<1",  "(1/2)^2",
                                                "f(x,a)", "2radius"};
     std::mt19937 random(21);  // the same keys each time
     const auto one_of = [&random](const auto& all) { return all[random() % all.size()]; };
     for (int round = 0; round < 1000; ++round) {
-        Editor editor(one_of(starts), names());
+        Names names = ::names();
+        names.y = round % 2 == 1;  // whether a line says what y is
+        Editor editor(one_of(starts), names);
         std::string pressed(editor.text());
         std::size_t changes = 0;
         for (int k = 0; k < 12; ++k) {
@@ -775,7 +839,7 @@ TEST_CASE("Typed: any keys in any order") {
             if (editor.text() != before) ++changes;
             // What is seen is what is saved and calculated.
             const auto written = write_typed(editor.row());
-            const TypedRow again = read_typed(written.text, names(), "x", true, written.added);
+            const TypedRow again = read_typed(written.text, names, "x", true, written.added);
             const Place caret = editor.place(editor.number_of(editor.caret()));
             if (!look_same(again, editor.row()) || caret != editor.caret()) {
                 FAIL_CHECK(pressed << ": " << shown(editor) << " is not " << written.text);

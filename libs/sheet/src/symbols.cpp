@@ -108,6 +108,7 @@ class NameFinder {
     Symbol symbol(const Token& token, bool called) const {
         if (called && names_->functions.contains(token.text)) return {token, Meaning::Function};
         if (token.text == parameter_) return {token, Meaning::Parameter};
+        if (called && names_->y && token.text == "y") return {token, Meaning::Function};
         if (names_->variables.contains(token.text)) return {token, Meaning::Variable};
         if (names_->functions.contains(token.text)) return {token, Meaning::Function};
         const expr::BuiltinInfo* builtin = find_known_name(token.text);

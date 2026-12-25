@@ -11,6 +11,7 @@
 #include "calc/expr/builtins.hpp"
 #include "calc/expr/display.hpp"
 #include "calc/sheet/evaluator.hpp"
+#include "names.hpp"
 #include "rational.hpp"
 
 namespace calc::sheet {
@@ -96,6 +97,7 @@ bool equal(const Expression& a, const Expression& b) {
         case Kind::Variable:
         case Kind::Parameter:
         case Kind::Call:
+        case Kind::Derivative:
         case Kind::Integral:
             if (a.name != b.name) return false;
             break;
@@ -169,6 +171,8 @@ class Deriver {
                 return builtin_rule(pointer);
             case Kind::Call:
                 return chain_rule(e);
+            case Kind::Derivative:  // (x^2)'' for (x^2)'
+                return make({.kind = Kind::Derivative, .name = e.name + "'", .parts = e.parts});
             case Kind::Integral:  // its ends cannot use x
                 return integer(0);
         }
@@ -742,7 +746,10 @@ std::string input_text(const Expression& e) {
         case Kind::Parameter:
             return e.name;
         case Kind::Call:
-            return e.name + "(" + input_text(*e.parts[0]) + ")";
+            return (is_curve_of_y(e.name) ? shown_function(e.name) : e.name) + "(" +
+                   input_text(*e.parts[0]) + ")";
+        case Kind::Derivative:
+            return "(" + input_text(*e.parts[0]) + ")" + e.name;
         case Kind::Builtin: {
             if (e.builtin->id == Builtin::Abs) return "|" + input_text(*e.parts[0]) + "|";
             std::string text = std::string(e.builtin->name) + "(";
@@ -770,7 +777,8 @@ std::string input_text(const Expression& e) {
             const std::string before = wrapped(left, precedence(left) < 2);
             const std::string after =
                 wrapped(right, precedence(right) < 2 || right.kind == Kind::Negate);
-            if (starts_with_digit(after)) return before + "*" + after;
+            const bool call = before.ends_with('\'') && after.starts_with('(');  // (x^2)' (x + 1)
+            if (starts_with_digit(after) || call) return before + "*" + after;
             return before + (left.kind == Kind::Number ? "" : " ") + after;
         }
         case Kind::Divide: {

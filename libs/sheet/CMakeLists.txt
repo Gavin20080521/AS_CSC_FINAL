@@ -5,12 +5,13 @@
 # (equation.cpp, with zeros_beside.cpp for solutions that are very small, very large or right next
 # to a pole, bounds.cpp for where there can be none, and identity.cpp for equations that are true
 # for every x), integrals (integral.cpp), and the sheet itself, whose lines can use each other's
-# names (sheet.cpp). For equations and integrals, places.cpp says where to look closely, and
-# near.cpp calculates values there with all their digits. For angles that were most likely meant in
-# degrees, or in radians, angles.cpp finds them in a line. A line that is typed is seen as in a
-# textbook too, with the cursor in it: how a text is seen (typed.cpp), its text again
-# (typed_text.cpp), what each key does (editor.cpp), and the names that the letters before the
-# cursor can become (completion.cpp).
+# names (sheet.cpp), with what to type on a new line for the derivative or the integral of a curve
+# (next_line.cpp). For equations and integrals, places.cpp says where to look closely, and near.cpp
+# calculates values there with all their digits. For angles that were most likely meant in degrees,
+# or in radians, angles.cpp finds them in a line. A line that is typed is seen as in a textbook too,
+# with the cursor in it: how a text is seen (typed.cpp), its text again (typed_text.cpp), what each
+# key does (editor.cpp), and the names that the letters before the cursor can become
+# (completion.cpp).
 # c_interface/ is the same for Swift, which can call C but not this C++.
 # Depends on calc_expr for the arithmetic, so the app and the terminal program give the same results.
 add_library(calc_sheet STATIC
@@ -30,6 +31,7 @@ add_library(calc_sheet STATIC
     src/integral.cpp
     src/names.cpp
     src/near.cpp
+    src/next_line.cpp
     src/places.cpp
     src/points.cpp
     src/reader.cpp

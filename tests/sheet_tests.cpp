@@ -304,9 +304,11 @@ TEST_CASE("Sheet: what cannot be read, and what is only not finished") {
         {"f(1,2)", "problem: f takes one value, as in f(2)"},
         {"f'2", "problem: f' is a function: write f'(2)"},
         {"f''''''''''(2)", "problem: A function can have at most 9 ', as in f''(x)"},
-        {"a'", "problem: ' is only for functions, as in f'(2)"},
+        {"a'", "problem: A ' goes after a function or a ), as in f'(x) and (x^2)'"},
+        {"x^2'", "problem: A ' goes after a function or a ), as in f'(x) and (x^2)'"},
         {"g' + 1", "problem: g' is a function: write g'(2)"},
-        {"sin'(x)", "problem: For the derivative, write f(x) = sin(x), then f'(x)"},
+        {"sin'(x)", "problem: For the derivative, write sin(x)'"},
+        {"f(2)'", "problem: Write the ' before the (, as in f'(2)"},
         {"5!", "problem: ! cannot be used yet"},
         {"2 ; 3", "problem: ; has no meaning here"},
     };
@@ -887,12 +889,12 @@ TEST_CASE("Sheet: nothing takes forever, and nothing overflows the stack") {
 
 TEST_CASE("Sheet: whatever is typed, each line has what its kind promises") {
     const std::vector<std::string> pieces{
-        "a",           "b",       "x",    "f",    "y",   "(",   ")",    "=",  "+",     "-",
-        "*",           "/",       "^",    ",",    "|",   " ",   "1",    "2",  ".",     "e",
-        "pi",          "√",       "²",    "'",    "\"",  "sin", "!",    "（", "f(",    "x)",
-        "Ans",         "_0",      "ln",   "θ",    "0",   "∛",   "root", "\n", "\xff",  "\xe5",
-        "a = ",        "f(x) = ", "f(2)", "y = ", "角",  "<",   "≤",    ">=", "tan",   "cos",
-        ", 0 ≤ x ≤ 9", "∫(",      "int(", "dx",   " dt", "t",   "30",   "°",  "sin 45"};
+        "a",  "b",  "x",  "f",      "y",   "(",    ")",           "=",    "+",       "-",    "*",
+        "/",  "^",  ",",  "|",      " ",   "1",    "2",           ".",    "e",       "pi",   "√",
+        "²",  "'",  "\"", "sin",    "!",   "（",   "f(",          "x)",   "Ans",     "_0",   "ln",
+        "θ",  "0",  "∛",  "root",   "\n",  "\xff", "\xe5",        "a = ", "f(x) = ", "f(2)", "y = ",
+        "角", "<",  "≤",  ">=",     "tan", "cos",  ", 0 ≤ x ≤ 9", "∫(",   "int(",    "dx",   " dt",
+        "t",  "30", "°",  "sin 45", "y'",  ")'",   "y''("};
     std::mt19937_64 random(20261218);
     const auto choose = [&random](std::size_t count) {
         return std::uniform_int_distribution<std::size_t>(0, count - 1)(random);
@@ -913,6 +915,16 @@ TEST_CASE("Sheet: whatever is typed, each line has what its kind promises") {
             CHECK((line.kind != LineKind::Wrong || !line.message.empty()));
             CHECK((!(number || line.has_curve()) || (line.formula && line.message.empty())));
             CHECK((!line.adjustable || line.kind == LineKind::Variable));
+            if (const std::string added = sheet.derivative_text(k); !added.empty()) {
+                Texts more = texts;
+                more.insert(more.begin() + static_cast<std::ptrdiff_t>(k) + 1, added);
+                const Sheet after = sheet_of(more);
+                const Line& derived = after.lines()[k + 1];
+                INFO("its derivative: " << added << " is " << describe(derived));
+                CHECK(describe(after.lines()[k]) == describe(line));
+                CHECK((derived.has_curve() || derived.kind == LineKind::Number ||
+                       derived.message.ends_with("takes too long to calculate")));
+            }
             if (line.hint) {
                 CHECK((line.message.empty() && !line.hint->message.empty()));
                 Texts written = texts;
@@ -1087,15 +1099,17 @@ TEST_CASE("Derivative: the value is the slope of the curve") {
     }
 }
 
+// Curves of all kinds, for the next tests.
+constexpr std::string_view kCurves[] = {
+    "x^3 - 3x", "sin(3x)",   "x^2 sin(x)", "(x+1)/(x-1)", "x/(x^2+1)", "x^(1/3)",
+    "2.5x^2",   "2^x",       "exp(-x^2)",  "x^x",         "log(x)",    "|x - 1|",
+    "tan(x)",   "asin(x/4)", "atan(x)",    "root(x, 4)",  "x^-2",      "sin(x)^2",
+    "x^(-1/3)", "cbrt(x^2)", "1/(1+e^-x)", "e^(2x)/x",    "3/(6x)",    "-x^2/(2x+1)",
+};
+
 TEST_CASE("Derivative: the text of the formula is read back as the same function") {
-    const std::string_view functions[] = {
-        "x^3 - 3x", "sin(3x)",   "x^2 sin(x)", "(x+1)/(x-1)", "x/(x^2+1)", "x^(1/3)",
-        "2.5x^2",   "2^x",       "exp(-x^2)",  "x^x",         "log(x)",    "|x - 1|",
-        "tan(x)",   "asin(x/4)", "atan(x)",    "root(x, 4)",  "x^-2",      "sin(x)^2",
-        "x^(-1/3)", "cbrt(x^2)", "1/(1+e^-x)", "e^(2x)/x",    "3/(6x)",    "-x^2/(2x+1)",
-    };
     for (const auto angle_mode : {expr::AngleMode::Radians, expr::AngleMode::Degrees}) {
-        for (const std::string_view function : functions) {
+        for (const std::string_view function : kCurves) {
             const std::string definition = "f(x) = " + std::string(function);
             const Line shown = sheet_of({definition, "f'(x)"}, angle_mode).lines()[1];
             INFO(definition << ", f'(x) is " << describe(shown));
@@ -1241,6 +1255,191 @@ TEST_CASE("Derivative: f'', f'(2), and what cannot be done") {
     CHECK(sheet.slope_at(15, 2) == 12);
     CHECK(std::isnan(sheet.slope_at(13, 0)));
     CHECK(std::isnan(sheet.slope_at(0, 0)));  // a = 3 has no curve
+}
+
+TEST_CASE("Derivative: y', where another line says what y is") {
+    const Sheet sheet = sheet_of({
+        "y' + 1",        // 0: no line above says it, so the nearest one below does
+        "y = x^3",       // 1
+        "y'",            // 2
+        "y''",           // 3
+        "y'(2)",         // 4
+        "y(2)",          // 5
+        "y' = 12",       // 6
+        "y = sin(2x)",   // 7
+        "x^2",           // 8: this does not say what y is
+        "y'",            // 9
+        "a = y'(0)",     // 10
+        "x y' - 2xy'",   // 11: xy' is x times y'
+        "g(x) = y'^2",   // 12
+        "g'(x)",         // 13
+        "y = y' + 1",    // 14: this uses the y of line 7, so it is not the y of other lines
+        "y'",            // 15
+        "y(y + 1) = 6",  // 16: here y is the unknown
+        "2y + 3 = 11",   // 17
+        "y(x + 1)",      // 18: it could be y times x + 1
+    });
+    const Texts expected{
+        "curve",
+        "curve",
+        "curve 3x^2",
+        "curve 6x",
+        "number 12",
+        "number 8",
+        "equation x = -2; x = 2",
+        "curve",
+        "curve",
+        "curve 2cos(2x)",
+        "variable 2",
+        "curve",
+        "function",
+        "curve 2y'(x) y''(x)",
+        "curve",
+        "curve 2cos(2x)",
+        "equation y = -3; y = 2",
+        "equation y = 4",
+        "unfinished: y can only be at the start of a line, as in y = x^2",
+    };
+    CHECK(describe(sheet) == expected);
+    const std::vector<Line>& lines = sheet.lines();
+    CHECK(lines[0].y_line == 1);
+    CHECK(lines[4].y_line == 1);
+    CHECK(lines[6].y_line == 1);
+    CHECK(lines[9].y_line == 7);
+    CHECK(lines[14].y_line == 7);
+    CHECK(lines[15].y_line == 7);
+    CHECK_FALSE(lines[1].y_line);
+    CHECK_FALSE(lines[17].y_line);
+    CHECK(lines[1].curve_name.empty());
+    CHECK(lines[3].curve_name == "y''");
+    CHECK(latex(*lines[2].formula) == "y′");
+    CHECK(latex(*lines[4].formula) == "y′(2)");
+    CHECK(latex(*lines[11].formula) == "xy′ - 2xy′");
+    CHECK(sheet.value_at(2, 2) == 12);
+    CHECK_THAT(sheet.value_at(13, 0.3), WithinRel(-8 * std::sin(1.2), 1e-12));
+    // y′(x + 1) would be y′ at x + 1.
+    CHECK(latex(*sheet_of({"y = x^2", "y' * (x + 1)"}).lines()[1].formula) == "y′ \\cdot (x + 1)");
+
+    const std::string nothing =
+        "unfinished: For y', another line has to say what y is, as in y = x^2";
+    CHECK(describe(sheet_of({"y'"})) == Texts{nothing});
+    CHECK(describe(sheet_of({"y = y' + 1"})) == Texts{nothing});
+    CHECK(describe(sheet_of({"y = x^2 +", "y'"})) ==
+          Texts{"unfinished", "unfinished: y has no value yet"});
+    CHECK(describe(sheet_of({"y = f(x)", "f(x) = y'"})).back() ==
+          "wrong: y and f need each other, so none has a value");
+    CHECK(describe(sheet_of({"y = 1/x", "y'(0)"})).back() == "wrong: y'(0): Division by zero");
+    CHECK(describe(sheet_of({"y(t) = 4.9t^2", "y'(3)", "y'"})) ==
+          Texts{"curve", "number 29.4", "curve 9.8x"});
+    CHECK(describe(Sheet({"y = sin(x)", "y'"}, expr::AngleMode::Degrees)).back() ==
+          "curve pi cos(x)/180");
+}
+
+TEST_CASE("Derivative: (x^2)', of what is in the parentheses") {
+    struct Example {
+        std::string_view text;
+        std::string_view line;
+    };
+    const Example examples[] = {
+        {"(x^2)'", "curve 2x"},
+        {"(x^2)''", "curve 2"},
+        {"(x^2 - 3x)' = 0", "equation x = 3/2 = 1.5"},
+        {"sin(x)'", "curve cos(x)"},
+        {"|x|'", "curve x/|x|"},
+        {"f(x) = (x^3)' + x", "function"},
+        {"((x^3)' + x)'", "curve 6x + 1"},
+        {"s(t) = (4.9t^2)'", "function 9.8t"},
+        {"(5)'", "number 0"},
+        {"∫((x^3)', 0, 2)", "number 8"},
+        {"∫((t^3)', 0, 2)", "number 8"},
+        {"(x^2)' * (x+1)", "curve"},
+        {"(t^2)'", "wrong: This derivative is by x. For one by t, write f(t) = …, then f'(t)"},
+        {"(x^2)'(3)",
+         "wrong: For the derivative at 3, write f(x) = x^2, then f'(3). To multiply, write a *"},
+        {"(x)''''''''''", "wrong: A function can have at most 9 ', as in f''(x)"},
+    };
+    for (const Example& example : examples) {
+        INFO("line: " << example.text);
+        CHECK(describe(last_line({std::string(example.text)})) == example.line);
+    }
+    CHECK(describe(
+              sheet_of({"a = 3", "h(x) = a x^2", "(h(x) + a x)'", "f(x) = (x^3)' + a", "f'(x)"})) ==
+          Texts{"variable", "function", "curve h'(x) + a", "function", "curve 6x"});
+    CHECK(latex(*last_line({"(x^2)'"}).formula) == "(x^{2})′");
+    CHECK(latex(*last_line({"2(x^2)''"}).formula) == "2(x^{2})′′");
+}
+
+TEST_CASE("Derivative: a new line for the derivative or the integral of a curve") {
+    struct Example {
+        Texts lines;  // the curve is on the last one
+        std::string_view derivative;
+        std::string_view integrand;
+    };
+    const Example examples[] = {
+        {{"f(x) = x^2"}, "f'(x)", "f(x)"},
+        {{"s(t) = 4.9t^2"}, "s'(x)", "s(x)"},
+        {{"f(x) = x^2", "f'(x)"}, "f''(x)", "f'(x)"},
+        {{"f(x) = x^2", "y = f(x)"}, "f'(x)", "f(x)"},
+        {{"f(x) = x^2", "f(2x)"}, "(f(2x))'", "f(2x)"},
+        {{"y = x^2"}, "y'", "y"},
+        {{"y(t) = 4.9t^2"}, "y'", "y"},
+        {{"y = x^2", "y'"}, "y''", "y'"},
+        {{"y = x^2", "y = y' + 1"}, "(y' + 1)'", "y' + 1"},
+        {{"x^2 - 2"}, "(x^2 - 2)'", "x^2 - 2"},
+        {{" x^2 = "}, "(x^2)'", "x^2"},
+        {{"sin(x"}, "(sin(x))'", "sin(x)"},
+        {{"(x+1)(x-1)"}, "((x+1)(x-1))'", "(x+1)(x-1)"},
+        {{"(x+1)"}, "(x+1)'", "(x+1)"},
+        {{"(x^2)'"}, "(x^2)''", "(x^2)'"},
+        {{"sin(x)'"}, "sin(x)''", "sin(x)'"},
+        {{"5", "*x"}, "(Ans*x)'", "Ans*x"},
+        // There are at most 9 '
+        {{"f(x) = x^2", "f'''''''''(x)"}, "", "f'''''''''(x)"},
+        {{"(x^2)'''''''''"}, "", "(x^2)'''''''''"},
+        // No curve
+        {{"a = 3"}, "", ""},
+        {{"x^2 = 2"}, "", ""},
+        {{"∫(x, 0, 1)"}, "", ""},
+        {{"y ="}, "", ""},
+    };
+    for (const Example& example : examples) {
+        INFO("line: " << example.lines.back());
+        const Sheet sheet = sheet_of(example.lines);
+        const std::size_t i = example.lines.size() - 1;
+        CHECK(sheet.derivative_text(i) == example.derivative);
+        CHECK(sheet.integrand_text(i) == example.integrand);
+        if (example.derivative.empty()) continue;
+        Texts more = example.lines;
+        more.push_back(sheet.derivative_text(i));
+        more.push_back("∫(" + sheet.integrand_text(i) + ", 1, 2)");
+        const Sheet after = sheet_of(more);
+        INFO(describe(after.lines()[i + 1]) << "; " << describe(after.lines()[i + 2]));
+        REQUIRE(after.lines()[i + 1].has_curve());
+        CHECK_THAT(after.value_at(i + 1, 1.7), WithinRel(sheet.slope_at(i, 1.7), 1e-12));
+        CHECK(after.integrand_at(i + 2, 1.7) == sheet.value_at(i, 1.7));
+    }
+    // The same curve written in three ways has the same derivative, as a formula and as a curve.
+    for (const auto angle_mode : {expr::AngleMode::Radians, expr::AngleMode::Degrees}) {
+        for (const std::string_view curve : kCurves) {
+            INFO("curve: " << curve);
+            const std::string text(curve);
+            const Sheet sheet = sheet_of({"f(x) = " + text, "f'(x)", "y = " + text, "y'", text,
+                                          sheet_of({text}, angle_mode).derivative_text(0)},
+                                         angle_mode);
+            const std::vector<Line>& lines = sheet.lines();
+            CHECK(!lines[1].result_text.empty());
+            CHECK(lines[3].result_text == lines[1].result_text);
+            CHECK(lines[5].result_text == lines[1].result_text);
+            for (const double x : {-2.7, -0.6, 0.0, 0.35, 1.0, 1.3, 2.2}) {
+                INFO("x = " << x);
+                const double slope = sheet.slope_at(0, x);
+                for (const std::size_t i : {1U, 3U, 5U}) {
+                    const double value = sheet.value_at(i, x);
+                    CHECK((value == slope || (std::isnan(value) && std::isnan(slope))));
+                }
+            }
+        }
+    }
 }
 
 TEST_CASE("Derivative: nothing takes forever") {
@@ -2551,6 +2750,16 @@ TEST_CASE("Integral: its value in a line") {
     CHECK(describe(sheet_of({"f(x) = x^2", "g(x) = x", "∫(g(x) - f(x), 0, 1)"})).back() ==
           "number 1/6 ≈ 0.1666666667");
     CHECK(describe(sheet_of({"A = ∫(sin(x), 0, pi)", "A + 1"})) == Texts{"variable 2", "number 3"});
+    // ∫ y dx, where a line says what y is. Otherwise y is a name like any other.
+    const Texts of_y{"y = x^2",       "∫(y, 0, 1)",       "∫(y dx, 0, 1)",
+                     "∫(x y, 0, 1)",  "∫(y', 0, 3)",      "∫(y dy, 0, 1)",
+                     "∫(y, y, 0, 1)", "a ∫(y, 0, 1) = 2", "∫(y dt, 0, 1)"};
+    CHECK(describe(sheet_of(of_y)) ==
+          Texts{"curve", "number 1/3 ≈ 0.3333333333", "number 1/3 ≈ 0.3333333333",
+                "number 1/4 = 0.25", "number 9", "number 1/2 = 0.5", "number 1/2 = 0.5",
+                "equation a = 6", "wrong: x cannot be used in an integral over t yet"});
+    CHECK(latex(*sheet_of(of_y).lines()[1].formula) == "\\int_{0}^{1} y \\,dx");
+    CHECK(describe(last_line({"∫(y, 0, 1)"})) == "number 1/2 = 0.5");
     // Between the smallest numbers that a double can have. Once, this did not end.
     CHECK(describe(last_line({"∫(x/10^40, -10^-323, 10^-323)"})) == "number 0");
     // Numbers whose squares are infinite or 0. Once, these were 0.
@@ -2771,6 +2980,21 @@ TEST_CASE("C interface: the same sheet, for Swift") {
     CHECK(high == 2);
     CHECK_FALSE(calc_sheet_good_range(made, 6, -4, -1, &low, &high));
     calc_sheet_destroy(made);
+
+    const char* const curves_of_y[] = {"x", "y = x^2", "y'", "∫(y, 0, 1)"};
+    CalcSheet* const with_y = calc_sheet_create(curves_of_y, std::size(curves_of_y), false);
+    CHECK_FALSE(calc_sheet_line(with_y, 1).uses_y);
+    CHECK(calc_sheet_line(with_y, 2).uses_y);
+    CHECK(calc_sheet_line(with_y, 2).y_line == 1);
+    CHECK(calc_sheet_line(with_y, 2).curve_name == std::string("y'"));
+    CHECK(calc_sheet_derivative_text(with_y, 1) == std::string("y'"));
+    CHECK(calc_sheet_integrand_text(with_y, 1) == std::string("y"));
+    CHECK(calc_sheet_derivative_text(with_y, 3) == std::string(""));
+    // ∫ y dx: the dx that is seen is the one that is calculated.
+    const CalcTypedRow typed = calc_sheet_line(with_y, 3).typed;
+    REQUIRE(typed.count == 1);
+    CHECK(typed.items[0].text == std::string("x"));
+    calc_sheet_destroy(with_y);
 
     CalcSheet* const empty = calc_sheet_create(nullptr, 0, true);
     calc_sheet_destroy(empty);

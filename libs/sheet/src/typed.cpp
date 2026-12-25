@@ -31,8 +31,10 @@ bool only_say_where(const TypedItem& group) {
 // says, so they are those that the parser (reader.cpp) calculates with.
 class RowReader {
   public:
-    RowReader(std::span<const Symbol> symbols, std::string_view parameter, const AddedSigns& added)
-        : symbols_(symbols), parameter_(parameter), added_(&added) {}
+    // `y` says whether a line of the sheet says what y is (Names).
+    RowReader(std::span<const Symbol> symbols, std::string_view parameter, bool y,
+              const AddedSigns& added)
+        : symbols_(symbols), parameter_(parameter), y_(y), added_(&added) {}
 
     // All of the symbols. `after_result` says that the line goes on from the result above it.
     TypedRow read(bool after_result) {
@@ -566,7 +568,7 @@ class RowReader {
         for (std::size_t i = 0; i < body.size(); ++i) {
             const std::string_view name = body[i].token.text;
             if (body[i].token.kind != TokenKind::Word) continue;
-            if (name == "x") return "x";
+            if (name == "x" || (name == "y" && y_)) return "x";
             parameter = parameter || body[i].meaning == Meaning::Parameter;
             const TokenKind after = symbols_[first + i + 1].token.kind;
             if (body[i].meaning == Meaning::Unknown && after != TokenKind::Open &&
@@ -593,6 +595,7 @@ class RowReader {
 
     std::span<const Symbol> symbols_;
     std::string_view parameter_;
+    bool y_;
     const AddedSigns* added_;
     std::size_t next_ = 0;   // index of the next symbol to read
     std::size_t depth_ = 0;  // parentheses and bars that are inside each other
@@ -625,7 +628,7 @@ TypedRow read_typed(std::string_view text, const Names& names, std::string_view 
                               (first == TokenKind::Plus || first == TokenKind::Times ||
                                first == TokenKind::Divide || first == TokenKind::Caret) &&
                               !std::ranges::contains(tokens, TokenKind::Equals, &Token::kind);
-    return RowReader(symbols, parameter, added).read(after_result);
+    return RowReader(symbols, parameter, names.y, added).read(after_result);
 }
 
 bool look_same(const TypedRow& one, const TypedRow& other) {

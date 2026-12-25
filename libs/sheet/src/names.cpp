@@ -49,6 +49,16 @@ std::string shown_name(std::string_view name) {
     return std::string(parts.greek) + std::string(name.substr(parts.main.size()));
 }
 
+std::string curve_of_y(std::size_t line) { return std::string(kCurveOfY) + std::to_string(line); }
+
+bool is_curve_of_y(std::string_view name) { return name.starts_with(kCurveOfY); }
+
+std::string shown_function(std::string_view name) {
+    if (!is_curve_of_y(name)) return shown_name(name);
+    const std::size_t primes = std::min(name.find('\''), name.size());
+    return "y" + std::string(name.substr(primes));
+}
+
 std::string listed(const std::vector<std::string>& texts) {
     std::string text;
     for (std::size_t i = 0; i < texts.size(); ++i) {

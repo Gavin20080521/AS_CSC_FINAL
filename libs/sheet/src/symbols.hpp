@@ -20,7 +20,7 @@ enum class Meaning {
     Constant,  // pi and e
     Ans,
     Builtin,      // sqrt, sin
-    Function,     // f, which a line of the sheet defines
+    Function,     // f, which a line of the sheet defines, or the y of y'
     Integral,     // the word int
     Differential  // d, and then x: the dx of ∫(x^2 dx, 0, 1)
 };

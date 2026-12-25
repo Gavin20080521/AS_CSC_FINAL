@@ -101,6 +101,13 @@ struct Line {
     std::vector<Solution> solutions{};  // Equation: sorted
     std::string unknown{};  // Equation: "x", or the one name without a value; "" if there is none
     std::optional<LineIntegral> integral{};
+    // The line of the y in y', y(2) or ∫(y, 0, 1): the nearest one above that starts with y =, as
+    // y = x^2 does, or if there is none, the nearest one below. Lines that use such a y themselves
+    // do not count.
+    std::optional<std::size_t> y_line{};
+    // A curve: what the graph calls it, "f" for f(x) = x^2, "f'" for f'(x) and "y'" for y'. Empty
+    // if it has no name, as y = x^2 and x^2.
+    std::string curve_name{};
     std::optional<AngleHint> hint{};
     // The curve, a side of the equation or what the integral integrates has sin, cos or tan of
     // something that changes with x: in degrees, that can only be seen from −360 to 360.
@@ -123,6 +130,13 @@ class Sheet {
     // What the lines define. read_typed() and the editor need it to show a line as it is
     // calculated: whether ab is one name, or a times b.
     const Names& names() const { return names_; }
+
+    // What to type on a line below line `i`, which has a curve, for the derivative of that curve:
+    // "f'(x)" below f(x) = x^2 and "f''(x)" below f'(x), "y'" below y = x^2, and "(x^2)'" below
+    // x^2. And what to type in an integral for the curve itself: "f(x)", "y" or "x^2". Empty if
+    // there is no such text, as for a derivative after the ninth.
+    std::string derivative_text(std::size_t i) const;
+    std::string integrand_text(std::size_t i) const;
 
     // Whether a line has sin, asin or another function of angles, or a °: then the user should see
     // whether angles are in radians or in degrees.
@@ -155,6 +169,8 @@ class Sheet {
     const Prepared* slope_of(std::size_t i) const;
     // What line `i` draws: its curve, or what its integral integrates.
     const Prepared& drawn(std::size_t i) const;
+    // What the curve of line `i` is, as it is typed: "x^2" in y = x^2 and in x^2.
+    std::string body_text(std::size_t i) const;
 
     expr::AngleMode angle_mode_;
     bool uses_angles_ = false;
@@ -162,6 +178,7 @@ class Sheet {
     std::vector<Line> lines_;
     std::vector<Prepared> curves_;      // for each line, what its curve shows
     std::vector<Prepared> integrands_;  // for each line, what its integral integrates
+    std::vector<std::size_t> y_lines_;  // those that say what y is in other lines, as y = x^2 does
     // For each line, the derivative of its curve, made when it is first needed. A Prepared without
     // an expression if there is none.
     mutable std::vector<std::optional<Prepared>> slopes_;

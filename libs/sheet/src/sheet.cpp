@@ -21,6 +21,7 @@
 #include "calc/sheet/integral.hpp"
 #include "calc/sheet/reader.hpp"
 #include "names.hpp"
+#include "symbols.hpp"
 
 namespace calc::sheet {
 namespace {
@@ -77,6 +78,59 @@ std::string_view comparison_sign(TokenKind kind) {
     }
 }
 
+// The expression, with `change(part)` in the place of each of its first `count` parts. If that
+// changes nothing, it is the same one.
+template <class Change>
+ExpressionPtr with_parts(const ExpressionPtr& e, std::size_t count, Change change) {
+    std::optional<Expression> copy;
+    for (std::size_t k = 0; k < count; ++k) {
+        ExpressionPtr part = change(e->parts[k]);
+        if (part == e->parts[k]) continue;
+        if (!copy) copy = *e;
+        copy->parts[k] = std::move(part);
+    }
+    return copy ? std::make_shared<const Expression>(std::move(*copy)) : e;
+}
+
+// The expression, with `curve` as the y that it uses: "y@3", if line 3 says what y is.
+ExpressionPtr with_curve_of_y(const ExpressionPtr& e, const std::string& curve) {
+    const ExpressionPtr changed =
+        with_parts(e, e->parts.size(),
+                   [&curve](const ExpressionPtr& part) { return with_curve_of_y(part, curve); });
+    if (e->kind != Kind::Call || !is_curve_of_y(e->name)) return changed;
+    Expression call = *changed;
+    call.name = curve + e->name.substr(kCurveOfY.size());
+    return std::make_shared<const Expression>(std::move(call));
+}
+
+// The derivative of a prepared expression, to calculate with. Nothing if that takes too long.
+std::optional<Prepared> prepared_derivative(const ExpressionPtr& expression,
+                                            expr::AngleMode angle_mode) {
+    const std::optional<ExpressionPtr> found = derivative_in_domain(expression, angle_mode);
+    if (!found) return std::nullopt;
+    const Prepared prepared = measure(*found);
+    if (prepared.steps > kMaxSteps || prepared.depth > kMaxDepth) return std::nullopt;
+    return prepared;
+}
+
+// The expression, with what each derivative such as (x^2)' is in its place. `derive` finds it for
+// one '. Null if `derive` gives null.
+template <class Derive>
+ExpressionPtr with_derivatives(const ExpressionPtr& e, Derive derive) {
+    bool found_all = true;
+    const std::size_t count = e->kind == Kind::Call ? 1 : e->parts.size();  // not in its function
+    ExpressionPtr result = with_parts(e, count, [&](const ExpressionPtr& part) {
+        ExpressionPtr inner = with_derivatives(part, derive);
+        found_all = found_all && inner;
+        return inner ? inner : part;
+    });
+    if (!found_all) return nullptr;
+    if (e->kind != Kind::Derivative) return result;
+    result = result->parts[0];
+    for (std::size_t k = 0; result && k < e->name.size(); ++k) result = derive(result);
+    return result;
+}
+
 // All the names, functions and other things that the expressions use.
 Uses uses_of_all(std::span<const Expression* const> expressions) {
     Uses all;
@@ -111,6 +165,7 @@ class Calculation {
             wrong(i, "There are too many lines");
         const std::size_t count = std::min(lines_.size(), kMaxLines);
         for (std::size_t i = 0; i < count; ++i) read_left_side(i);
+        find_curves_of_y(count);
         for (std::size_t i = 0; i < count; ++i) read_right_side(i);
         uses_angles_ = std::ranges::any_of(work_, [this](const Work& work) {
             return has_angles(work.tokens, work) || has_angles(work.right_tokens, work) ||
@@ -124,6 +179,7 @@ class Calculation {
     std::vector<Line> take_lines() { return std::move(lines_); }
     std::vector<Prepared> take_curves() { return std::move(curves_); }
     std::vector<Prepared> take_integrands() { return std::move(integrands_); }
+    std::vector<std::size_t> take_y_lines() { return std::move(y_lines_); }
     bool uses_angles() const { return uses_angles_; }
 
   private:
@@ -257,7 +313,39 @@ class Calculation {
         return true;
     }
 
+    // Finds the lines that say what the y of other lines is.
+    void find_curves_of_y(std::size_t count) {
+        names_.y = true;
+        const auto is_y = [](const Symbol& symbol) {
+            return symbol.token.kind == TokenKind::Word && symbol.token.text == "y";
+        };
+        for (std::size_t i = 0; i < count; ++i) {
+            const Work& work = work_[i];
+            if (!work.starts_with_y) continue;
+            if (!work.tokens.empty() &&
+                std::ranges::any_of(symbols_of(work.tokens, names_, work.parameter), is_y)) {
+                continue;
+            }
+            y_lines_.push_back(i);
+            defined_in_.emplace(curve_of_y(i), i);
+        }
+        names_.y = !y_lines_.empty();
+    }
+
+    // The line that says what y is in line `i`.
+    std::size_t y_line_of(std::size_t i) const {
+        const auto below = std::ranges::upper_bound(y_lines_, i);
+        return below == y_lines_.begin() ? *below : *std::prev(below);
+    }
+
     // ---- Second round: the expressions ----
+
+    // Reads an expression of line `i`.
+    std::expected<ExpressionPtr, Problem> read(std::span<const Token> tokens, std::size_t i) const {
+        auto expression = read_expression(tokens, names_, work_[i].parameter);
+        if (!expression || y_lines_.empty()) return expression;
+        return with_curve_of_y(*expression, curve_of_y(y_line_of(i)));
+    }
 
     void read_right_side(std::size_t i) {
         Work& work = work_[i];
@@ -267,7 +355,7 @@ class Calculation {
         if (line.kind == LineKind::Number && goes_on(work.tokens.front().kind)) {
             work.tokens.insert(work.tokens.begin(), {TokenKind::Word, "Ans"});
         }
-        const auto expression = read_expression(work.tokens, names_, work.parameter);
+        const auto expression = read(work.tokens, i);
         if (!expression) return set_problem(i, expression.error());
         work.expression = *expression;
         const Uses uses = uses_of(**expression);
@@ -345,7 +433,8 @@ class Calculation {
             if (!names_.variables.contains(name)) undefined.push_back(name);
         }
         const auto defined = [this](const std::string& name) {  // f' is defined with f
-            return names_.functions.contains(split_derivative_name(name).function);
+            const std::string_view function = split_derivative_name(name).function;
+            return names_.functions.contains(function) || is_curve_of_y(function);
         };
         const bool only_variables = std::ranges::all_of(uses.functions, defined);
         if (!only_variables) {
@@ -373,6 +462,7 @@ class Calculation {
             if (!need(i, defined_in_.find(name)->second, name)) return false;
         }
         for (const std::string& name : uses.functions) {
+            if (is_curve_of_y(name)) lines_[i].y_line = y_line_of(i);
             if (split_derivative_name(name).order > 0) {
                 if (!derive(i, name)) return false;
             } else if (!need(i, defined_in_.find(name)->second, name)) {
@@ -391,25 +481,55 @@ class Calculation {
         if (values_.functions.contains(name)) return true;
         const std::string previous = name.substr(0, name.size() - 1);
         if (split.order > 1 && !derive(i, previous)) return false;
-        const std::optional<ExpressionPtr> found =
-            derivative_in_domain(values_.functions.find(previous)->second.expression, angle_mode_);
-        Prepared prepared = found ? measure(*found) : Prepared{};
-        if (!found || prepared.steps > kMaxSteps || prepared.depth > kMaxDepth) {
-            wrong(i, std::format("The derivative of {} takes too long to calculate", function));
+        const std::optional<Prepared> found =
+            prepared_derivative(values_.functions.find(previous)->second.expression, angle_mode_);
+        if (!found) {
+            wrong(i, std::format("The derivative of {} takes too long to calculate",
+                                 shown_function(function)));
             return false;
         }
-        values_.functions.emplace(name, std::move(prepared));
+        values_.functions.emplace(name, *found);
         return true;
     }
 
-    // f'(x) shows the derivative as a formula, such as 3x^2 - a.
+    // An expression of a line, ready to calculate. Its names have their values. An error if that
+    // takes too long.
+    std::expected<Prepared, std::string> ready(const Expression& expression) const {
+        Prepared prepared = prepare(expression, values_);
+        if (prepared.steps <= kMaxSteps && prepared.depth <= kMaxDepth) {
+            const ExpressionPtr derived =
+                with_derivatives(prepared.expression, [this](const ExpressionPtr& e) {
+                    const std::optional<Prepared> found = prepared_derivative(e, angle_mode_);
+                    return found ? found->expression : nullptr;
+                });
+            if (!derived) return std::unexpected("This derivative takes too long to calculate");
+            if (derived != prepared.expression) prepared = measure(derived);
+        }
+        if (prepared.steps > kMaxSteps || prepared.depth > kMaxDepth) {
+            return std::unexpected("This takes too long to calculate");
+        }
+        return prepared;
+    }
+
+    // An expression of a line as a textbook writes it, with 2x for (x^2)'. Null if it is too long.
+    ExpressionPtr written(const ExpressionPtr& expression) const {
+        return with_derivatives(expression, [this](const ExpressionPtr& e) {
+            return derivative(e, angle_mode_).value_or(nullptr);
+        });
+    }
+
+    // f'(x) and (x^3 - a x)' show the derivative as a formula, such as 3x^2 - a.
     void show_derivative(std::size_t i) {
         const Expression& expression = *work_[i].expression;
-        if (expression.kind != Kind::Call || expression.parts[0]->kind != Kind::Parameter) return;
-        if (split_derivative_name(expression.name).order == 0) return;
-        const ExpressionPtr written = written_derivative(expression.name);
-        if (!written) return;
-        const ExpressionPtr shown = with_parameter(written, expression.parts[0]->name);
+        ExpressionPtr shown;
+        if (expression.kind == Kind::Derivative) {
+            shown = written(work_[i].expression);
+        } else if (expression.kind == Kind::Call && expression.parts[0]->kind == Kind::Parameter &&
+                   split_derivative_name(expression.name).order > 0) {
+            shown = written_derivative(expression.name);
+            if (shown) shown = with_parameter(shown, expression.parts[0]->name);
+        }
+        if (!shown) return;
         lines_[i].result = formula_of(*shown);
         lines_[i].result_text = input_text(*shown);
         lines_[i].copies = {lines_[i].result_text};
@@ -422,7 +542,7 @@ class Calculation {
         if (found != written_.end()) return found->second;
         const DerivativeName split = split_derivative_name(name);
         const ExpressionPtr source =
-            split.order == 1 ? work_[defined_in_.find(split.function)->second].expression
+            split.order == 1 ? written(work_[defined_in_.find(split.function)->second].expression)
                              : written_derivative(name.substr(0, name.size() - 1));
         ExpressionPtr result = source ? derivative(source, angle_mode_).value_or(nullptr) : nullptr;
         written_.emplace(name, result);
@@ -455,7 +575,7 @@ class Calculation {
         calculate(other);
         if (lines_[i].kind == LineKind::Wrong) return false;  // they need each other
         if (lines_[other].value || curves_[other].expression) return true;
-        set_problem(i, {std::format("{} has no value yet", name), true});
+        set_problem(i, {std::format("{} has no value yet", shown_function(name)), true});
         return false;
     }
 
@@ -481,7 +601,10 @@ class Calculation {
         const auto first = std::ranges::find(active_, i);
         std::vector<std::string> names;
         for (auto line = first; line != active_.end(); ++line) {
-            names.push_back(lines_[*line].name.empty() ? "a line with Ans" : lines_[*line].name);
+            const std::string& name = lines_[*line].name;
+            names.push_back(!name.empty()                ? name
+                            : work_[*line].starts_with_y ? "y"
+                                                         : "a line with Ans");
         }
         const std::string message =
             names.size() == 1
@@ -496,10 +619,9 @@ class Calculation {
         Line& line = lines_[i];
         const Expression& expression = *work_[i].expression;
         line.decimal = uses_decimal(i);
-        Prepared prepared = prepare(expression, values_);
-        if (prepared.steps > kMaxSteps || prepared.depth > kMaxDepth) {
-            return wrong(i, "This takes too long to calculate");
-        }
+        auto found = ready(expression);
+        if (!found) return wrong(i, found.error());
+        Prepared prepared = std::move(*found);
         if (expression.kind == Kind::Integral) {
             integrands_[i] = measure(prepared.expression->parts[0]);
             line.integral = LineIntegral{.variable = expression.name};
@@ -517,6 +639,8 @@ class Calculation {
         prepared = measure(*computed);
         if (line.has_curve()) {
             if (line.kind == LineKind::Function) values_.functions[line.name] = prepared;
+            if (work_[i].starts_with_y) values_.functions[curve_of_y(i)] = prepared;
+            line.curve_name = curve_name_of(i);
             line.wave = is_wave(*prepared.expression);
             curves_[i] = std::move(prepared);
             show_derivative(i);
@@ -539,6 +663,15 @@ class Calculation {
         line.result = std::move(shown.formula);
         line.result_text = std::move(shown.text);
         line.copies = std::move(shown.copies);
+    }
+
+    std::string curve_name_of(std::size_t i) const {
+        if (lines_[i].kind == LineKind::Function) return lines_[i].name;
+        const Expression& expression = *work_[i].expression;
+        const bool call =
+            expression.kind == Kind::Call && expression.parts[0]->kind == Kind::Parameter;
+        if (!call) return "";
+        return is_curve_of_y(expression.name) ? shown_function(expression.name) : expression.name;
     }
 
     // ---- Integrals (step 20) ----
@@ -759,7 +892,7 @@ class Calculation {
         }
         std::vector<Token> tokens = angle.tokens;
         tokens.push_back({TokenKind::End});
-        const auto expression = read_expression(tokens, names_, work_[i].parameter);
+        const auto expression = read(tokens, i);
         if (!expression) return std::nullopt;
         const std::array<const Expression*, 1> all{expression->get()};
         AngleValue found{.radians = is_in_radians(all, i)};
@@ -772,9 +905,9 @@ class Calculation {
             !std::ranges::all_of(uses.functions, has_value)) {
             return found;
         }
-        const Prepared prepared = prepare(**expression, values_);
-        if (prepared.steps > kMaxSteps || prepared.depth > kMaxDepth) return found;
-        if (const auto value = evaluate(prepared, angle_mode_)) found.value = *value;
+        const auto prepared = ready(**expression);
+        if (!prepared) return found;
+        if (const auto value = evaluate(*prepared, angle_mode_)) found.value = *value;
         return found;
     }
 
@@ -894,8 +1027,8 @@ class Calculation {
 
     bool read_sides(std::size_t i) {
         Work& work = work_[i];
-        const auto left = read_expression(work.tokens, names_, work.parameter);
-        const auto right = read_expression(work.right_tokens, names_, work.parameter);
+        const auto left = read(work.tokens, i);
+        const auto right = read(work.right_tokens, i);
         if (!left || !right) {
             set_problem(i, !left ? left.error() : right.error());
             work.expression.reset();  // nothing to calculate, even if a first reading had
@@ -964,7 +1097,7 @@ class Calculation {
                 continue;
             }
             pieces[k].push_back({TokenKind::End});
-            const auto end = read_expression(pieces[k], names_, work.parameter);
+            const auto end = read(pieces[k], i);
             if (!end) {
                 set_problem(i, end.error());
                 return false;
@@ -992,20 +1125,22 @@ class Calculation {
         Line& line = lines_[i];
         const Work& work = work_[i];
         line.decimal = uses_decimal(i);
-        Prepared left = prepare(*work.expression, values_);
-        Prepared right = prepare(*work.right, values_);
-        if (left.steps + right.steps >= kMaxSteps ||
-            std::max(left.depth, right.depth) >= kMaxDepth) {
+        auto left = ready(*work.expression);
+        if (!left) return wrong(i, left.error());
+        auto right = ready(*work.right);
+        if (!right) return wrong(i, right.error());
+        if (left->steps + right->steps >= kMaxSteps ||
+            std::max(left->depth, right->depth) >= kMaxDepth) {
             return wrong(i, "This takes too long to calculate");
         }
         std::optional<LineIntegral> none;
-        for (Prepared* side : {&left, &right}) {
+        for (Prepared* side : {&*left, &*right}) {
             const auto computed = with_integrals(side->expression, none);
             if (!computed) return wrong(i, computed.error());
             *side = measure(*computed);
         }
         if (line.unknown.empty()) {
-            auto checked = check(left, right, angle_mode_);
+            auto checked = check(*left, *right, angle_mode_);
             if (!checked) return wrong(i, checked.error());
             return show_rows(i, {std::move(*checked)});
         }
@@ -1013,8 +1148,9 @@ class Calculation {
         for (const bool start : {true, false}) {
             const std::optional<End>& end = start ? work.from : work.to;
             if (!end) continue;
-            const auto computed =
-                with_integrals(prepare(*end->expression, values_).expression, none);
+            const auto prepared = ready(*end->expression);
+            if (!prepared) return wrong(i, prepared.error());
+            const auto computed = with_integrals(prepared->expression, none);
             if (!computed) return wrong(i, computed.error());
             const auto value = evaluate(measure(*computed), angle_mode_);
             if (!value) return wrong(i, value.error());
@@ -1025,7 +1161,7 @@ class Calculation {
             !(range.from == range.to && range.from_included && range.to_included)) {
             return wrong(i, "There is no number in this range");
         }
-        const auto solved = solve(left, right, angle_mode_, range);
+        const auto solved = solve(*left, *right, angle_mode_, range);
         if (!solved) return wrong(i, solved.error());
         if (solved->outcome == Solutions::Outcome::TooMany) {
             return set_problem(i, {too_many(line.unknown, range), true});
@@ -1036,7 +1172,7 @@ class Calculation {
                                         line.unknown));
         }
         line.solutions = solved->list;
-        line.wave = is_wave(*left.expression) || is_wave(*right.expression);
+        line.wave = is_wave(*left->expression) || is_wave(*right->expression);
         // x = 2 says its solution itself.
         if (work.expression->kind == Kind::Parameter && is_plain_number(*work.right) &&
             !work.range_formula) {
@@ -1089,6 +1225,7 @@ class Calculation {
     Names names_;
     bool uses_angles_ = false;
     std::map<std::string, std::size_t, std::less<>> defined_in_;  // the line of each name
+    std::vector<std::size_t> y_lines_;  // those such as y = x^2, which say what y is in y'
     Values values_;
     std::vector<std::size_t> active_;  // lines being calculated right now, each needed by the last
     std::vector<std::size_t> ans_line_;  // for each line with Ans, the line of its value
@@ -1105,6 +1242,7 @@ Sheet::Sheet(const std::vector<std::string>& texts, expr::AngleMode angle_mode)
     lines_ = calculation.take_lines();
     curves_ = calculation.take_curves();
     integrands_ = calculation.take_integrands();
+    y_lines_ = calculation.take_y_lines();
 }
 
 double Sheet::value_at(std::size_t i, double x) const {
@@ -1124,11 +1262,7 @@ const Prepared* Sheet::slope_of(std::size_t i) const {
     if (slopes_.size() != lines_.size()) slopes_.resize(lines_.size());
     std::optional<Prepared>& slope = slopes_[i];
     if (!slope) {
-        const std::optional<ExpressionPtr> found =
-            derivative_in_domain(drawn(i).expression, angle_mode_);
-        const Prepared prepared = found ? measure(*found) : Prepared{};
-        const bool usable = found && prepared.steps <= kMaxSteps && prepared.depth <= kMaxDepth;
-        slope = usable ? prepared : Prepared{};
+        slope = prepared_derivative(drawn(i).expression, angle_mode_).value_or(Prepared{});
     }
     return slope->expression ? &*slope : nullptr;
 }

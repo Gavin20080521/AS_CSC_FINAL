@@ -8,6 +8,7 @@
 
 #include "calc/expr/limits.hpp"
 #include "calc/sheet/derivative.hpp"
+#include "names.hpp"
 #include "symbols.hpp"
 
 namespace calc::sheet {
@@ -111,12 +112,13 @@ void add_undefined(const Expression& e, const Names& names, std::vector<std::str
     for (const ExpressionPtr& part : e.parts) add_undefined(*part, names, found);
 }
 
-// The expression, with the Variable `name` as its Parameter: t in 4.9t^2, for ∫(4.9t^2, 0, 2).
-ExpressionPtr with_variable_as_parameter(const ExpressionPtr& e, std::string_view name) {
-    if (e->kind == Kind::Variable && e->name == name) return make_name(Kind::Parameter, e->name);
-    if (!has_name(*e, Kind::Variable, name)) return e;
+// The expression, with `other` in the place of the Variable or the Parameter `name`.
+ExpressionPtr with_name_as(const ExpressionPtr& e, Kind kind, std::string_view name,
+                           const ExpressionPtr& other) {
+    if (e->kind == kind && e->name == name) return other;
+    if (!has_name(*e, kind, name)) return e;
     Expression copy = *e;
-    for (ExpressionPtr& part : copy.parts) part = with_variable_as_parameter(part, name);
+    for (ExpressionPtr& part : copy.parts) part = with_name_as(part, kind, name, other);
     return std::make_shared<const Expression>(std::move(copy));
 }
 
@@ -206,12 +208,45 @@ class Parser {
         if (depth_ == 2 * expr::kMaxNestingDepth) return too_complicated();
         ++depth_;
         Reading operand = read_any_operand();
-        while (operand && peek().kind == TokenKind::Degree) {
-            advance();
-            operand = degrees(*operand);
+        while (operand) {
+            if (peek().kind == TokenKind::Degree) {
+                advance();
+                operand = degrees(*operand);
+            } else if (peek().kind == TokenKind::Prime && is_after_closing()) {
+                operand = read_derivative(*operand);
+            } else {
+                break;
+            }
         }
         --depth_;
         return operand;
+    }
+
+    // Whether the last symbol was the ) of (x+1) or sin(x), or the second | of |x|.
+    bool is_after_closing() const {
+        const TokenKind last = symbols_[next_ - 1].token.kind;
+        return last == TokenKind::Close || last == TokenKind::Bar;
+    }
+
+    // (x^2)' and sin(x)'': the derivative of `operand` by the x of the line.
+    Reading read_derivative(const ExpressionPtr& operand) {
+        const std::expected<std::string, Problem> primes = read_primes("");
+        if (!primes) return std::unexpected(primes.error());
+        if (peek().kind == TokenKind::Open) {
+            return wrong(
+                "For the derivative at 3, write f(x) = x^2, then f'(3). To multiply, write a *");
+        }
+        std::vector<std::string> undefined;
+        add_undefined(*operand, *names_, undefined);
+        if (!in_integral_ && !has_parameter(*operand) && undefined.size() == 1) {
+            const std::string name = shown_name(undefined[0]);
+            return wrong(
+                std::format("This derivative is by {}. For one by {}, write f({}) = …, "
+                            "then f'({})",
+                            parameter_, name, name, name));
+        }
+        return std::make_shared<const Expression>(
+            Expression{.kind = Kind::Derivative, .name = *primes, .parts = {operand}});
     }
 
     // 30° is 30 in degrees and 30·π/180 in radians, so that sin(30°) is 1/2 in both.
@@ -263,6 +298,8 @@ class Parser {
                 return wrong("A line can have only one =");
             case TokenKind::Degree:
                 return wrong("A ° goes after a number, as in sin(30°)");
+            case TokenKind::Prime:
+                return misplaced_prime();
             default:
                 return missing_operand();
         }
@@ -331,7 +368,7 @@ class Parser {
             case Meaning::Builtin:
                 return read_builtin(name);
             case Meaning::Function:
-                return read_call(name.token.text);
+                return name.token.text == "y" ? read_y() : read_call(name.token.text);
             case Meaning::Integral:
                 return read_integral();
             case Meaning::Differential:  // not reached
@@ -356,18 +393,55 @@ class Parser {
         if (peek().kind != TokenKind::Open) {
             return wrong(std::format("{} is a function: write {}(2)", *called, *called));
         }
-        Parts arguments = read_inside(TokenKind::Close);
-        if (!arguments) return std::unexpected(arguments.error());
-        if (arguments->size() != 1) {
-            return wrong(std::format("{} takes one value, as in {}(2)", *called, *called));
+        const Reading argument = read_value(*called);
+        if (!argument) return argument;
+        return make_call(*called, {*argument});
+    }
+
+    // The ( … ) behind `called`, a function of one value.
+    Reading read_value(const std::string& called) {
+        const Parts values = read_inside(TokenKind::Close);
+        if (!values) return std::unexpected(values.error());
+        if (values->size() != 1) {
+            return wrong(std::format("{} takes one value, as in {}(2)", called, called));
         }
-        return make_call(*called, std::move(*arguments));
+        if (peek().kind == TokenKind::Prime) {  // f(2)' is not f'(2)
+            return wrong(std::format("Write the ' before the (, as in {}'(2)", called));
+        }
+        return values->front();
+    }
+
+    // y', y'' and y(2), where a line such as y = x^2 says what y is. A y' without a ( is at the x
+    // of the line, as in a textbook.
+    Reading read_y() {
+        const std::expected<std::string, Problem> primes = read_primes("");
+        if (!primes) return std::unexpected(primes.error());
+        const std::string name = std::string(kCurveOfY) + *primes;
+        if (peek().kind != TokenKind::Open) {
+            return make_call(name, {read_as(in_integral_ ? "x" : std::string(parameter_))});
+        }
+        const Reading argument = read_value("y" + *primes);
+        if (!argument) return argument;
+        // y(x + 1) can also be y times x + 1.
+        const bool unclear = primes->empty() && (has_parameter(**argument) ||
+                                                 has_name(**argument, Kind::Variable, "y"));
+        return make_call(unclear ? "y" : name, {*argument});
+    }
+
+    // A name that no line defines, as it is read: in an equation about a, x is no Parameter.
+    ExpressionPtr read_as(const std::string& name) const {
+        return make_name(name == parameter_ ? Kind::Parameter : Kind::Variable, name);
     }
 
     // g(2) or g'(2), where nothing defines g. The line is read to its end all the same.
     Reading read_unknown_call(const std::string& name) {
         const std::expected<std::string, Problem> called = read_primes(name);
         if (!called) return std::unexpected(called.error());
+        if (name == "y" && *called != name) {
+            return std::unexpected(Problem{
+                std::format("For {}, another line has to say what y is, as in y = x^2", *called),
+                true});
+        }
         if (peek().kind == TokenKind::End) return unfinished();
         if (peek().kind != TokenKind::Open) {  // g' + 1
             return wrong(std::format("{} is a function: write {}(2)", *called, *called));
@@ -399,9 +473,8 @@ class Parser {
     // sqrt(2), root(8, 3), sin x, sin^2 x or sin^-1 x.
     Reading read_builtin(const Symbol& name) {
         const expr::BuiltinInfo& function = *name.builtin;
-        if (peek().kind == TokenKind::Prime) {  // sin'(x): only functions of the sheet have a '
-            return wrong(
-                std::format("For the derivative, write f(x) = {}(x), then f'(x)", function.name));
+        if (peek().kind == TokenKind::Prime) {  // sin'(x)
+            return wrong(std::format("For the derivative, write {}(x)'", function.name));
         }
         ExpressionPtr exponent;
         if (peek().kind == TokenKind::Caret && function.arguments == 1) {
@@ -513,6 +586,11 @@ class Parser {
             variable = parts[1]->name;
         }
         ExpressionPtr integrand = parts.front();
+        // ∫(y, 0, 1) is ∫ y dx where a line such as y = x^2 says what y is, but not ∫(y dy, 0, 1).
+        if (names_->y && variable != "y") {
+            integrand = with_name_as(integrand, read_as("y")->kind, "y",
+                                     make_call(std::string(kCurveOfY), {read_as("x")}));
+        }
         if (!variable) {
             std::vector<std::string> undefined;
             add_undefined(*integrand, *names_, undefined);
@@ -536,7 +614,8 @@ class Parser {
                 return wrong(std::format("{} cannot be used in an integral over {} yet", parameter_,
                                          *variable));
             }
-            integrand = with_variable_as_parameter(integrand, *variable);
+            integrand = with_name_as(integrand, Kind::Variable, *variable,
+                                     make_name(Kind::Parameter, *variable));
         }
         const ExpressionPtr& from = parts[parts.size() - 2];
         const ExpressionPtr& to = parts.back();
@@ -588,7 +667,7 @@ class Parser {
             case TokenKind::Number:
                 return wrong(std::format("Something is missing before {}", peek().text));
             case TokenKind::Prime:
-                return wrong("' is only for functions, as in f'(2)");
+                return misplaced_prime();
             case TokenKind::Equals:
                 return wrong("A line can have only one =");
             case TokenKind::Less:
@@ -601,6 +680,9 @@ class Parser {
         }
     }
 
+    static std::unexpected<Problem> misplaced_prime() {
+        return wrong("A ' goes after a function or a ), as in f'(x) and (x^2)'");
+    }
     static std::unexpected<Problem> misplaced_comma() {
         return wrong("A comma only separates the values of a function");
     }

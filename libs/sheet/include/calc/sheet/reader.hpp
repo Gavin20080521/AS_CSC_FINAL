@@ -78,6 +78,8 @@ std::vector<Token> all_tokens(std::string_view line);
 struct Names {
     std::set<std::string, std::less<>> variables{};
     std::set<std::string, std::less<>> functions{};
+    // Whether a line such as y = x^2 says what y is in y', y(2) and ∫(y, 0, 1).
+    bool y = false;
     expr::AngleMode angle_mode = expr::AngleMode::Radians;
 };
 
@@ -89,7 +91,7 @@ const expr::BuiltinInfo* find_known_name(std::string_view name, bool any_case = 
 // Reads an expression. `tokens` is all of it, and ends with End. `parameter` is the name that
 // stands for the number on the x axis or the argument of a function: "x", or "t" for s(t) = 4.9t^2.
 // A name that is not in `names` is not a problem here: it becomes a Variable, or a Call if a (
-// follows it.
+// follows it. The y of y' becomes a Call of kCurveOfY (names.hpp).
 std::expected<ExpressionPtr, Problem> read_expression(std::span<const Token> tokens,
                                                       const Names& names,
                                                       std::string_view parameter = "x");

@@ -12,6 +12,7 @@
 
 #include "calc/expr/arithmetic.hpp"
 #include "calc/expr/display.hpp"
+#include "names.hpp"
 #include "root_exponent.hpp"
 
 namespace calc::sheet {
@@ -60,9 +61,9 @@ class Evaluator {
                 return call_function(e, parameter);
             case Kind::Power:
                 return power(e, parameter);
-            case Kind::Integral:  // the sheet calculates integrals first (integral.hpp)
-                return expr::fail(ErrorKind::Domain, "An integral cannot be calculated here yet",
-                                  {});
+            case Kind::Derivative:  // the sheet calculates them first
+            case Kind::Integral:
+                return expr::fail(ErrorKind::Domain, "This cannot be calculated here yet", {});
             default: {
                 const Result<double> left = value_of(*e.parts[0], parameter);
                 if (!left) return left;
@@ -155,7 +156,8 @@ class Evaluator {
         if (!argument) return argument;
         Result<double> value = value_of(*call.parts[1], *argument);
         if (!value && failed_in_.empty()) {  // only the innermost function: that is where it is
-            failed_in_ = std::format("{}({})", call.name, expr::format_for_display(*argument));
+            failed_in_ = std::format("{}({})", shown_function(call.name),
+                                     expr::format_for_display(*argument));
         }
         return value;
     }
