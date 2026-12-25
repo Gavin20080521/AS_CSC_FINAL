@@ -27,7 +27,6 @@ final class LineView: NSView, NSTextInputClient, NSMenuItemValidation {
         var row = TypedRow()
         var box = Box(width: 0, ascent: 0, descent: 0, draw: { _, _ in })
         var ascent: CGFloat = 0  // of the line and what is beside it: they share a baseline
-        var placeholder = ""
         var theme = Theme(dark: false)
         var chosen = false  // the row behind it has another color
     }
@@ -159,18 +158,9 @@ final class LineView: NSView, NSTextInputClient, NSMenuItemValidation {
     override func draw(_ dirtyRect: NSRect) {
         guard let cg = NSGraphicsContext.current?.cgContext else { return }
         scrollToCaret()
-        let theme = content.theme
         let box = box
         let scale = scale(box)
         let origin = origin(scale)
-        if box.width == 0 && marked.isEmpty && !content.placeholder.isEmpty {
-            let text = NSAttributedString(
-                string: content.placeholder,
-                attributes: [
-                    .font: NSFont.systemFont(ofSize: 15), .foregroundColor: theme.quietNS,
-                ])
-            text.draw(with: CGRect(x: 2, y: origin.y, width: 10000, height: 0))
-        }
         cg.saveGState()
         cg.clip(to: bounds)
         cg.translateBy(x: origin.x, y: origin.y)
@@ -657,7 +647,6 @@ final class LineView: NSView, NSTextInputClient, NSMenuItemValidation {
     override func accessibilityRole() -> NSAccessibility.Role? { .textField }
     override func accessibilityLabel() -> String? { "Line" }
     override func accessibilityValue() -> Any? { model?.text(of: lineID) }
-    override func accessibilityPlaceholderValue() -> String? { content.placeholder }
     override func accessibilitySelectedText() -> String? { editor?.state.selectedText ?? "" }
     override func isAccessibilityFocused() -> Bool { window?.firstResponder === self }
     override func setAccessibilityFocused(_ focused: Bool) {

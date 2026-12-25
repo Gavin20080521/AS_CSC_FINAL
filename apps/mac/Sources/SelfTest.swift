@@ -308,6 +308,44 @@ final class SelfTestRun {
         check(
             "Esc leaves the line",
             model.focusedID == nil && cursorLine == nil && model.editor == nil)
+        blankLine()
+    }
+
+    /// The line at the end is blank: it shows no example of what to type.
+    private func blankLine() {
+        open(["a = 3", "2 + 3"])
+        guard let field, field.lineID == id(2) else {
+            check("the empty line has the cursor", false)
+            return
+        }
+        let line = field.convert(field.bounds, to: host)
+        let behindCursor = line.divided(atDistance: 8, from: .minXEdge).remainder
+        check("an empty line with the cursor is blank", isBlank(behindCursor))
+        check(
+            "VoiceOver finds it by its name, and reads no example",
+            field.accessibilityLabel() == "Line"
+                && (field.accessibilityPlaceholderValue() ?? "").isEmpty,
+            field.accessibilityPlaceholderValue())
+        pressEscape()
+        check("without the cursor it is blank too", cursorLine == nil && isBlank(line))
+        model.requestFocus(id(2), caret: .end)
+        settle()
+        type("7*8")
+        check(
+            "and what is typed there is seen",
+            texts == ["a = 3", "2 + 3", "7*8", ""] && !isBlank(behindCursor), "\(texts)")
+    }
+
+    /// True if nothing is drawn in a part of the window: all of it has the same color.
+    private func isBlank(_ part: CGRect) -> Bool {
+        guard let picture = host.bitmapImageRepForCachingDisplay(in: part) else { return false }
+        host.cacheDisplay(in: part, to: picture)
+        guard let first = picture.bitmapData else { return false }
+        let size = picture.bitsPerPixel / 8
+        return (0..<picture.pixelsHigh).allSatisfy { y in
+            let row = first + y * picture.bytesPerRow
+            return (0..<picture.pixelsWide).allSatisfy { memcmp(row + $0 * size, first, size) == 0 }
+        }
     }
 
     // MARK: Typing in a formula (step 21)

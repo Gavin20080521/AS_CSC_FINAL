@@ -38,7 +38,6 @@ struct Theme: Equatable {
     var chosenCG: CGColor { Theme.cgColor(pick(0xF1F6F0, 0x202C26)) }
     var quietCG: CGColor { Theme.cgColor(pick(0x64736A, 0x95A49B)) }
     var inkNS: NSColor { NSColor(cgColor: inkCG) ?? .textColor }
-    var quietNS: NSColor { NSColor(cgColor: quietCG) ?? .secondaryLabelColor }
 
     func curve(_ index: Int) -> Color {
         let colors = dark ? Theme.darkCurves : Theme.lightCurves

@@ -143,7 +143,6 @@ struct RowView: View, Equatable {
     static let dotColumn: CGFloat = 34
     static let deleteColumn: CGFloat = 30
     static let mathSize: CGFloat = 20
-    static let placeholder = "2 + 3,  a = 3  or  f(x) = x^2"
 
     var body: some View {
         let content = max(60, row.width - RowView.dotColumn - RowView.deleteColumn)
@@ -260,9 +259,7 @@ struct RowView: View, Equatable {
         LineField(
             model: model, id: entry.id,
             content: LineView.Content(
-                row: line.typed, box: box, ascent: ascent,
-                placeholder: row.isLast ? RowView.placeholder : "", theme: theme,
-                chosen: row.selected),
+                row: line.typed, box: box, ascent: ascent, theme: theme, chosen: row.selected),
             request: row.request)
     }
 
