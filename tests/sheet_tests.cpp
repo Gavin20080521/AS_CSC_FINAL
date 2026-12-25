@@ -1400,8 +1400,8 @@ TEST_CASE("Points: many curves at once have the same points as two at a time") {
         std::vector<std::pair<std::size_t, std::size_t>> seen;
         for (const std::size_t i : some) {
             for (const std::size_t j : all) {
-                const auto pair = std::minmax(i, j);
-                if (i == j || std::ranges::find(seen, std::pair(pair)) != seen.end()) continue;
+                const std::pair<std::size_t, std::size_t> pair = std::minmax(i, j);
+                if (i == j || std::ranges::contains(seen, pair)) continue;
                 seen.push_back(pair);
                 for (const auto& point : sheet.points(std::vector{i}, std::vector{j}, search)) {
                     if (point.kind == sheet::PointKind::Intersection) expected.push_back(point);
