@@ -12,6 +12,7 @@ enum CaretTarget: Equatable {
     case place(Int)  // as in TypedItem.place
     case nearTop(CGFloat)  // from the line above: the nearest to an x
     case nearBottom(CGFloat)
+    case lowerEnd  // of an integral: all of it is selected
 }
 
 final class LineView: NSView, NSTextInputClient, NSMenuItemValidation {

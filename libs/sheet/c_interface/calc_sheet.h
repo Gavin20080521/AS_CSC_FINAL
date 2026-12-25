@@ -322,9 +322,10 @@ typedef enum CalcEditorCommand {
     CalcEditorSelectToStart,
     CalcEditorSelectToEnd,
     CalcEditorSelectAll,
-    CalcEditorNextBox,  // Tab
+    CalcEditorNextBox,  // Tab, also from one end of an integral to the other
     CalcEditorPreviousBox,
-    CalcEditorFinish  // the cursor leaves the line: what is still open is closed
+    CalcEditorSelectLowerEnd,  // of the first integral in the line
+    CalcEditorFinish           // the cursor leaves the line: what is still open is closed
 } CalcEditorCommand;
 
 // False if there is nothing to do: at the start or the end of the line, or without an empty box.

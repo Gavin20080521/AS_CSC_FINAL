@@ -1781,10 +1781,17 @@ final class SelfTestRun {
         model.addIntegral()
         settle()
         check(
-            "⌘I adds the integral between the first two zeros that the graph shows",
+            "⌘I adds the integral between two zeros that the graph shows",
             texts[safe: 1] == "∫(f(x), -sqrt(2), sqrt(2))"
                 && model.lines[safe: 1]?.resultText == "-8√2/3 ≈ -3.771236166", "\(texts)")
-        check("and gives it the cursor", cursorLine == id(1), "\(String(describing: cursorLine))")
+        check(
+            "and gives it the cursor, with the lower end selected",
+            cursorLine == id(1) && editing.selectedText == "-sqrt(2)", editing.selectedText)
+        check(
+            "a line under it says where the ends come from",
+            model.endsHint?.id == id(1)
+                && model.endsHint?.message.hasPrefix("From the zero −√2 to the zero √2. ") == true,
+            model.endsHint?.message)
         model.addIntegral(of: id(0))
         settle()
         check(
@@ -1806,10 +1813,43 @@ final class SelfTestRun {
             "without two zeros on the graph, from 0 to 1, and y = … is ∫ y dx",
             texts[safe: 3] == "y = x^2 + 1" && texts[safe: 4] == "∫(y, 0, 1)"
                 && model.lines[safe: 4]?.resultText == "4/3 ≈ 1.333333333", "\(texts)")
+        check(
+            "and that is said too",
+            model.endsHint?.message.hasPrefix("From 0 to 1, to begin with. ") == true,
+            model.endsHint?.message)
+        type("1/2")
+        check(
+            "typing replaces the lower end",
+            texts[safe: 4] == "∫(y,1/2,1)", texts[safe: 4])
+        pressTab()
+        check("Tab goes to the upper one", editing.selectedText == "1", editing.selectedText)
+        type("3")
+        pressTab()
+        check(
+            "and then to the next line",
+            texts[safe: 4] == "∫(y,1/2,3)" && cursorLine == id(5) && model.endsHint == nil,
+            texts[safe: 4])
         let before = texts
         model.addIntegral(of: id(5))  // 2 + 3
         settle()
         check("a line without a curve has no integral", texts == before, "\(texts)")
+        for (curve, wanted) in [
+            // Of two pairs of zeros, the one on the right
+            ("sin(x)", "∫(sin(x), 0, pi)"), ("x^3 - 4x", "∫(x^3 - 4x, 0, 2)"),
+            ("cos(x)", "∫(cos(x), -pi/2, pi/2)"),
+            // Where the integral would be infinite, the next numbers
+            ("1/x", "∫(1/x, 1, 2)"), ("tan(x)", "∫(tan(x), 0, 1)"),
+            ("sqrt(x - 3)", "∫(sqrt(x - 3), 3, 4)"),
+        ] {
+            open([curve, ""])
+            model.addIntegral(of: id(0))
+            settle()
+            check(
+                "⌘I on \(curve) starts where the integral has a value",
+                texts[safe: 1] == wanted && model.lines[safe: 1]?.message.isEmpty == true,
+                texts[safe: 1])
+        }
+        open(["2 + 3", ""])
 
         let last = model.entries.count - 1
         model.requestFocus(id(last), caret: .end)
@@ -1856,6 +1896,12 @@ final class SelfTestRun {
         check(
             "near a zero of what is integrated, it stops there, written exactly",
             texts[safe: 0] == "∫(x^2 - 2, 0, sqrt(2))", "\(texts)")
+        let written = model.shades.shades(of: model, plane: drawn, size: size).first?.ends(
+            in: model)
+        check(
+            "the graph writes the ends beside their handles",
+            written?.map(\.text) == ["0", "√2"] && written?.map(\.onLeft) == [true, false],
+            "\(written?.map(\.text) ?? [])")
         graph.mouseUp(with: mouse(.leftMouseUp, at: start, in: graph))
         settle()
         check(

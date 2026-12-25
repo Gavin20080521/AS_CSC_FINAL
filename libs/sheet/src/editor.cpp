@@ -1182,10 +1182,40 @@ bool Editor::move_to_box(bool forward) {
     const auto box = std::find_if(here + 1, all.end(), [this](const Place& place) {
         return !place.way.empty() && row_at(row_, place.way).items.empty();
     });
+    if (std::optional<Way> end = other_end(forward)) {
+        // An empty box in one of the two ends comes first.
+        const std::size_t part = end->size() - 1;
+        const bool in_ends = box != all.end() && box->way.size() > part && box->way[part] < 2 &&
+                             std::equal(end->begin(), end->end() - 1, box->way.begin());
+        if (!in_ends) {
+            select_row(std::move(*end));
+            return true;
+        }
+    }
     if (box == all.end()) return false;
     anchor_.reset();
     put_by_hand(*box);
     return true;
+}
+
+bool Editor::select_lower_end() {
+    const auto integral = std::ranges::find(row_.items, TypedKind::Integral, &TypedItem::kind);
+    if (integral == row_.items.end()) return false;
+    select_row({static_cast<std::size_t>(integral - row_.items.begin()), 0});
+    return true;
+}
+
+// The upper end of the innermost integral whose lower end the cursor is in, or the other way round.
+std::optional<Way> Editor::other_end(bool upper) const {
+    for (std::size_t level = levels(); level > 0; --level) {
+        Way way = first_levels(caret_.way, level);
+        if (item_around(level).kind != TypedKind::Integral || way.back() != (upper ? 0 : 1)) {
+            continue;
+        }
+        way.back() = upper ? 1 : 0;
+        return way;
+    }
+    return std::nullopt;
 }
 
 std::optional<Way> Editor::row_beside(bool above) const {
@@ -1213,6 +1243,13 @@ void Editor::select(const Place& from, const Place& to) {
     stop_typing();
     anchor_ = from;
     put_by_hand(to);
+}
+
+void Editor::select_row(Way way) {
+    const std::size_t end = row_at(row_, way).items.size();
+    if (end == 0) return put_caret({.way = std::move(way)});
+    const Place start{.way = way};
+    select(start, {.way = std::move(way), .at = end});
 }
 
 void Editor::select_word(const Place& place) {

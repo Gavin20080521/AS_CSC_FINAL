@@ -74,7 +74,11 @@ class Editor {
     bool move(bool forward, bool by_item = false, bool selecting = false);  // ← →, with ⌥ and ⇧
 
     void move_to_end(bool forward, bool selecting = false);  // ⌘← ⌘→
-    bool move_to_box(bool forward);                          // Tab and ⇧Tab
+    // Tab and ⇧Tab: to the next empty box; from one end of an integral to the other, selecting what
+    // is there, so that typing replaces it. False if there is neither.
+    bool move_to_box(bool forward);
+    // The lower end of the first integral in the line. False if it has none.
+    bool select_lower_end();
     // The row above or below the cursor, for ↑ and ↓: from a numerator to its denominator.
     std::optional<std::vector<std::size_t>> row_beside(bool above) const;
 
@@ -112,6 +116,8 @@ class Editor {
 
     // Something else than typing: what is typed or deleted next is a new step to undo.
     void stop_typing();
+    void select_row(std::vector<std::size_t> way);
+    std::optional<std::vector<std::size_t>> other_end(bool upper) const;
     void count_typed(std::string_view key);
     void count_deleted(const std::vector<TypedItem>& items, std::size_t i, bool forward);
     std::size_t length_of_typed(TokenKind sign) const;

@@ -249,8 +249,10 @@ right: ten of them, or fewer where the parts above and below the x axis almost c
 `∫(sin(x), 0, 6.28)`. When not even those can be calculated, the line says so, and
 `∫(1/x, 0, 1)` says that the integral is infinite. The graph shades the area between the curve
 and the x axis, or between the two curves of `∫(f(x) - g(x), 0, 1)`, in the color of the line.
-Command-I, or the Integral button under a curve, adds its integral from one zero that the graph
-shows to the next one.
+Command-I, or the Integral button under a curve, adds its integral between two zeros that the graph
+shows next to each other, near its middle, or from 0 to 1. A line under it says where the ends come
+from. The lower end is selected: type another one, then Tab, and the upper one. Or drag the edges of
+the area on the graph.
 
 On a Mac, the build commands above also build the app, as `build/debug/apps/mac/Calc.app`.
 To put the faster release version into Applications and open it:
@@ -267,14 +269,14 @@ open /Applications/Calc.app
 | Return | a new line below; at the start of a line, a new line above |
 | Left, Right, or a click | one sign to the left or right, also into fractions, exponents and roots |
 | Up, Down | from a denominator to its numerator and back; otherwise the line above or below |
-| Tab, Shift-Tab | the next or the previous empty box; if there is none, the next or the previous line |
+| Tab, Shift-Tab | the next or the previous empty box, or the other end of an integral; if there is none, the next or the previous line |
 | Tab, or Down, Up and Return, in a list of names | types the first name, or the one that you choose |
 | Shift with the arrows, a drag, a double click, Command-A | selects; then `(`, `/`, `^` or √ takes what is selected into parentheses, above a fraction line, and so on |
 | Backspace | deletes one sign; behind a fraction, the last one in it |
 | Backspace at the start of a line | joins it to the line above; an empty line is deleted |
 | Command-Z, Shift-Command-Z | undo and redo: a number, a name or a sign at a time, and also slider drags, deleted lines and the switch between radians and degrees |
 | Command-D | the derivative of the curve on this line, on a new line below |
-| Command-I | the integral of the curve on this line, between the first two zeros that the graph shows, on a new line below |
+| Command-I | the integral of the curve on this line, between two zeros that the graph shows, on a new line below |
 | a click on the colored dot, or Shift-Command-H | hides what the line draws on the graph, or shows it again; the line still counts for the others. The View menu, and a right click on the dot, also have Hide All Others and Show All on Graph |
 | Esc | closes the list of names; without one, leaves the line |
 

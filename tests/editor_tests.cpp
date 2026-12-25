@@ -562,6 +562,44 @@ TEST_CASE("Typed: with something selected") {
     CHECK(words.copy() == "125");
 }
 
+TEST_CASE("Typed: from one end of an integral to the other") {
+    Editor editor("∫(x^2-2,-sqrt(2),sqrt(2))");
+    REQUIRE(editor.select_lower_end());
+    CHECK(editor.copy() == "-sqrt(2)");
+    // Typing replaces it, and Tab goes to the upper end
+    press(editor, "0⇥");
+    CHECK(editor.text() == "∫(x^2-2,0,sqrt(2))");
+    CHECK(editor.copy() == "sqrt(2)");
+    press(editor, "⇤");
+    CHECK(editor.copy() == "0");
+    press(editor, "⇥1/2");
+    CHECK(shown(editor) == "∫{0,{1/2¦}}{x^{2}−2 dx}");
+    // From the upper end, Tab leaves the integral, and so does ⇧Tab from the lower one
+    CHECK_FALSE(editor.move_to_box(true));
+    CHECK(editor.move_to_box(false));
+    CHECK_FALSE(editor.move_to_box(false));
+    CHECK(editor.copy() == "0");
+
+    // An empty box in the ends comes first, and one behind them later
+    editor = Editor("∫(,0,1/)");
+    REQUIRE(editor.select_lower_end());
+    press(editor, "⇥");
+    CHECK(shown(editor) == "∫{0,{1/¦□}}{□ dx}");
+    press(editor, "4⇤⇥");
+    CHECK(editor.copy() == "1/4");
+    press(editor, "⇥x");
+    CHECK(shown(editor) == "∫{0,{1/4}}{x¦ dx}");
+
+    // The integral need not be first in the line, but it must be there
+    editor = Editor("a=∫(x,,1)");
+    REQUIRE(editor.select_lower_end());
+    CHECK(editor.copy().empty());
+    CHECK(shown(editor) == "a=∫{¦□,1}{x dx}");
+    editor = Editor("1/2");
+    CHECK_FALSE(editor.select_lower_end());
+    CHECK(shown(editor) == "{1/2}¦");
+}
+
 TEST_CASE("Typed: a space only stays between two names or numbers") {
     Editor editor("", names());
     press(editor, "y = m x + 2 (a - 1)");

@@ -61,6 +61,9 @@ struct SheetView: View {
             row.typing = row.focused && (model.typingID == id || row.names != nil)
             row.dragging = model.dragging
             row.angleHint = model.angleHint(for: i)
+            if let hint = model.endsHint, hint.id == id, hint.text == entry.text {
+                row.endsHint = hint.message
+            }
             if line.hasCurve && (row.focused || row.selected) {
                 row.derivative = model.derivativeText(for: id)
                 row.integrand = model.integrandText(for: id)
@@ -227,6 +230,7 @@ struct RowView: View, Equatable {
         var integrand: String?
         var range: ClosedRange<Double>?  // of the slider, if the line has one
         var angleHint: AngleHint?  // unless the user closed it
+        var endsHint: String?  // of a new integral: where its ends come from
         var names: NameList?  // offered for the letters before the cursor
         var id: Int { entry.id }
     }
@@ -289,7 +293,7 @@ struct RowView: View, Equatable {
                 ? nil
                 : Rest(
                     slider: row.range != nil, buttons: line.hasCurve,
-                    words: !line.message.isEmpty || row.angleHint != nil),
+                    words: !line.message.isEmpty || row.angleHint != nil || row.endsHint != nil),
             initial: true
         ) {
             if let now = $1 { rest = now }
@@ -460,6 +464,11 @@ struct RowView: View, Equatable {
                 .foregroundStyle(line.kind == .wrong ? theme.bad : theme.quiet)
                 .fixedSize(horizontal: false, vertical: true)
             if !line.missing.isEmpty { addButtons }
+        }
+        if let hint = row.endsHint, saysMore {
+            Text(hint)
+                .font(.system(size: 12)).foregroundStyle(theme.quiet)
+                .fixedSize(horizontal: false, vertical: true)
         }
         if let range = row.range, !row.typing || rest.slider { slider(range) }
         if !row.typing || rest.buttons { mathButtons }

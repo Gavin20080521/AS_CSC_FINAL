@@ -2,9 +2,9 @@
 // [--hide N,N…] [--focus N [--type KEYS]] [--hover X,Y] [--pin X,Y]` draws the window into a PNG
 // file without showing it: for the pictures in the docs, and to look at the window without a
 // screen. --hide hides lines on the graph, as a click on their dots does; --focus gives line N
-// (from 0) the cursor; --type then types KEYS one by one, where ← → ↑ ↓ ⇧← ⇧→ ⇥ ⌫ ⏎ are those keys;
-// --hover puts the pointer over the point (X, Y) of the graph; --pin fixes the label of the marked
-// point nearest to (X, Y), as a click does.
+// (from 0) the cursor; --type then types KEYS one by one, where ← → ↑ ↓ ⇧← ⇧→ ⇥ ⌫ ⏎ are those keys
+// and ⌘D ⌘I ⌘Z those commands; --hover puts the pointer over the point (X, Y) of the graph; --pin
+// fixes the label of the marked point nearest to (X, Y), as a click does.
 import AppKit
 import SwiftUI
 
@@ -75,11 +75,19 @@ enum Snapshot {
             "←": #selector(NSResponder.moveLeftAndModifySelection(_:)),
             "→": #selector(NSResponder.moveRightAndModifySelection(_:)),
         ]
-        var shift = false
+        let withCommand: [Character: () -> Void] = [
+            "D": { model.addDerivative() }, "I": { model.addIntegral() }, "Z": { model.undo() },
+        ]
+        var before: Character = " "
         for key in value("--type") ?? "" {
-            defer { shift = key == "⇧" }
-            guard key != "⇧", let field = window.firstResponder as? LineView else { continue }
-            if let command = (shift ? withShift : commands)[key] {
+            defer { before = key }
+            guard !"⇧⌘".contains(key), let field = window.firstResponder as? LineView else {
+                continue
+            }
+            if before == "⌘" {
+                withCommand[key]?()
+                Offscreen.settle(host, 0.3)
+            } else if let command = (before == "⇧" ? withShift : commands)[key] {
                 field.doCommand(by: command)
             } else {
                 field.insertText(

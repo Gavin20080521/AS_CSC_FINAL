@@ -81,6 +81,14 @@ struct GraphPainter {
                 path, with: .color(theme.curve(curve.color)),
                 style: StrokeStyle(lineWidth: chosen ? 3 : 2, lineCap: .round, lineJoin: .round))
         }
+        let chosen = model.shades.shades(of: model, plane: plane, size: size).first {
+            $0.id == model.selectedID
+        }
+        // The handles of the chosen integral are on top of the curves, with the values of its ends.
+        let ends = chosen.map { ends(of: $0, g) } ?? []
+        for edge in chosen?.edges ?? [] {
+            GraphPainter.stroke(edge, color: theme.curve(chosen?.color ?? 0), .chosen, g, theme)
+        }
         let marks = model.points.marks(of: model, plane: plane, size: size).filter {
             visible(plane.point($0.x, $0.y, in: size))
         }
@@ -88,7 +96,12 @@ struct GraphPainter {
             GraphPainter.bead(
                 mark, at: plane.point(mark.x, mark.y, in: size), small ? .small : .normal, g, theme)
         }
-        names(curves, marks, g)
+        names(curves, marks, ends.map(\.frame), g)
+        for (text, frame) in ends {
+            g.fill(
+                Path(roundedRect: frame, cornerRadius: 4), with: .color(theme.paper.opacity(0.85)))
+            g.draw(text, at: CGPoint(x: frame.midX, y: frame.midY))
+        }
         for mark in marks where model.points.isPinned(mark) {
             Card.draw(
                 GraphPainter.label(of: mark), near: plane.point(mark.x, mark.y, in: size), g,
@@ -162,23 +175,62 @@ struct GraphPainter {
                 path, with: .color(color),
                 style: StrokeStyle(lineWidth: chosen ? 3 : 2, lineCap: .round, lineJoin: .round))
         }
-        for edge in shade.edges {
-            stroke(edge, color: color, wide: false, g, theme)
+        for edge in shade.edges { stroke(edge, color: color, .plain, g, theme) }
+    }
+
+    /// The values of the ends of the chosen integral, and where they go: outside of the area, beside
+    /// the handles.
+    private func ends(of shade: Shade, _ g: GraphicsContext)
+        -> [(text: GraphicsContext.ResolvedText, frame: CGRect)]
+    {
+        shade.ends(in: model).map { end in
+            let text = g.resolve(
+                Text(end.text).font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(Color(cgColor: theme.nameCG(shade.color))))
+            let measured = text.measure(in: size)
+            let width = measured.width + 6
+            let left = end.edge.x - Shade.arrows - 3 - width
+            let right = end.edge.x + Shade.arrows + 3
+            let fits = end.onLeft ? left >= 4 : right + width <= size.width - 4
+            let y = end.edge.draggable ? end.edge.handle.midY : (end.edge.top + end.edge.bottom) / 2
+            return (
+                text,
+                CGRect(
+                    x: end.onLeft == fits ? left : right, y: y - measured.height / 2 - 1,
+                    width: width, height: measured.height + 2)
+            )
         }
     }
 
+    /// `.chosen`: of the chosen integral; `.held`: under the pointer.
+    enum EdgeStyle { case plain, chosen, held }
+
     static func stroke(
-        _ edge: Shade.Edge, color: Color, wide: Bool, _ g: GraphicsContext, _ theme: Theme
+        _ edge: Shade.Edge, color: Color, _ style: EdgeStyle, _ g: GraphicsContext, _ theme: Theme
     ) {
         let reach = edge.draggable ? edge.reach : edge.top...edge.bottom
         var line = Path()
         line.move(to: CGPoint(x: edge.x, y: reach.lowerBound))
         line.addLine(to: CGPoint(x: edge.x, y: reach.upperBound))
-        g.stroke(line, with: .color(color), lineWidth: wide ? 3 : 1.5)
+        g.stroke(line, with: .color(color), lineWidth: style == .held ? 3 : 1.5)
         guard edge.draggable else { return }
         let handle = Path(roundedRect: edge.handle, cornerRadius: 3.5)
         g.fill(handle, with: .color(color))
         g.stroke(handle, with: .color(theme.paper), lineWidth: 1.5)
+        guard style != .plain else { return }
+        // An arrow on each side says which way it goes.
+        var arrows = Path()
+        for side in [-1.0, 1.0] {
+            let tip = CGPoint(x: edge.x + side * Shade.arrows, y: edge.handle.midY)
+            arrows.move(to: CGPoint(x: tip.x - side * 4, y: tip.y - 4.5))
+            arrows.addLine(to: tip)
+            arrows.addLine(to: CGPoint(x: tip.x - side * 4, y: tip.y + 4.5))
+        }
+        let round = { (width: CGFloat) in
+            StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round)
+        }
+        g.stroke(arrows, with: .color(theme.paper), style: round(5))
+        g.stroke(arrows, with: .color(color), style: round(2))
     }
 
     /// A dashed vertical line at a solution, in the color of its equation. The dashes move with
@@ -300,7 +352,8 @@ struct GraphPainter {
     /// Each curve's name beside it, in its color, near the right edge where there is room: f for
     /// f(x) = …, the whole formula for a short line such as y = x^2.
     private func names(
-        _ curves: [CurveCache.Curve], _ marks: [PointCache.Mark], _ g: GraphicsContext
+        _ curves: [CurveCache.Curve], _ marks: [PointCache.Mark], _ ends: [CGRect],
+        _ g: GraphicsContext
     ) {
         // The chosen curve has the first choice.
         let sorted =
@@ -315,13 +368,14 @@ struct GraphPainter {
         let origin = plane.point(0, 0, in: size)
         let across = min(max(origin.y, 0), size.height - 20)
         let down = min(max(origin.x - 36, 0), size.width - 38)
-        var others = [
-            CGRect(x: 0, y: across, width: size.width, height: 20),
-            CGRect(x: down, y: 0, width: 38, height: size.height),
-            CGRect(
-                x: size.width - buttonsCorner.width, y: size.height - buttonsCorner.height,
-                width: buttonsCorner.width, height: buttonsCorner.height),
-        ]
+        var others =
+            [
+                CGRect(x: 0, y: across, width: size.width, height: 20),
+                CGRect(x: down, y: 0, width: 38, height: size.height),
+                CGRect(
+                    x: size.width - buttonsCorner.width, y: size.height - buttonsCorner.height,
+                    width: buttonsCorner.width, height: buttonsCorner.height),
+            ] + ends
         for mark in marks {
             let q = plane.point(mark.x, mark.y, in: size)
             others.append(CGRect(x: q.x - 6, y: q.y - 6, width: 12, height: 12))
@@ -489,7 +543,7 @@ struct HoverLayer: View {
                 let (shade, edge) = model.shades.edge(
                     near: location, of: model, plane: plane, size: size, within: 6)
             {
-                GraphPainter.stroke(edge, color: theme.curve(shade.color), wide: true, g, theme)
+                GraphPainter.stroke(edge, color: theme.curve(shade.color), .held, g, theme)
                 let line = model.lines[safe: shade.line]
                 let label = Shade.label(
                     of: edge, exact: !(line?.decimal ?? true),

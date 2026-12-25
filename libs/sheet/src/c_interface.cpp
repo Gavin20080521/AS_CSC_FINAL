@@ -463,6 +463,8 @@ bool calc_editor_do(CalcEditor* editor, CalcEditorCommand command) {
         case CalcEditorNextBox:
         case CalcEditorPreviousBox:
             return e.move_to_box(command == CalcEditorNextBox);
+        case CalcEditorSelectLowerEnd:
+            return e.select_lower_end();
         case CalcEditorFinish:
             e.finish();
             return true;

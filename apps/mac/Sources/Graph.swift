@@ -260,6 +260,19 @@ struct Shade {
         return card
     }
 
+    /// How far the arrows beside a handle go from the edge.
+    static let arrows: CGFloat = 12
+
+    /// Where the ends are, as the graph writes it beside the handles of the chosen integral: "−√2"
+    /// on the left of the left one, "√2" on the right of the right one.
+    @MainActor func ends(in model: SheetModel) -> [(text: String, edge: Edge, onLeft: Bool)] {
+        guard let line = model.lines[safe: line], let integral = line.integral else { return [] }
+        let left = integral.from <= integral.to ? IntegralEnd.from : .to
+        return edges.map {
+            (NumberText.exact($0.value, unless: line.decimal), $0, $0.end == left)
+        }
+    }
+
     /// An end as the card at its edge says it: "x = √3 ≈ 1.732051", "x = 1.25".
     static func label(of edge: Edge, exact: Bool, variable: String) -> String {
         let decimal = NumberText.short(edge.value, digits: 7)
@@ -374,7 +387,9 @@ final class ShadeCache {
                 draggable: end == .from ? integral.fromDraggable : integral.toDraggable)
             var middle = (edge.top + edge.bottom) / 2
             if edge.bottom - edge.top < 44 {
-                middle = inside < middle ? edge.top - 20 : edge.bottom + 20
+                // Below the x axis, it hangs under the numbers there.
+                let isOnAxis = abs(edge.bottom - axis) < 8
+                middle = inside < middle ? edge.top - 20 : edge.bottom + (isOnAxis ? 33 : 20)
             }
             middle = min(max(middle, 12), size.height - 12)
             edge.handle = CGRect(x: h - 3.5, y: middle - 11, width: 7, height: 22)
@@ -713,6 +728,12 @@ enum NumberText {
         if value.isNaN { return "no value" }
         if value.isInfinite { return value > 0 ? "∞" : minus + "∞" }
         return pretty(String(format: "%.*g", digits, value))
+    }
+
+    /// "√2" or "−π/2" if there is such a form, unless the number comes from a decimal such as 2.5;
+    /// otherwise with at most 5 digits.
+    static func exact(_ value: Double, unless decimal: Bool) -> String {
+        (decimal ? nil : Sheet.exactLabel(value)) ?? short(value, digits: 5)
     }
 
     /// An x under the pointer, as exact as one point on the screen at `scale` points per unit.

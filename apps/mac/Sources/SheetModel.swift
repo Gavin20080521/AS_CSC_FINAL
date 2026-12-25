@@ -51,7 +51,18 @@ final class SheetModel: ObservableObject {
     @Published private(set) var lines: [LineInfo] = []  // lines[i] is what entries[i] means
     @Published private(set) var degrees = false
     @Published private(set) var focusedID: Int?  // the line with the text cursor
-    @Published private(set) var selectedID: Int?  // the line shown as chosen; its curve is thicker
+    /// The line shown as chosen; its curve is thicker.
+    @Published private(set) var selectedID: Int? {
+        didSet { if endsHint != nil && endsHint?.id != selectedID { endsHint = nil } }
+    }
+    /// Under the integral that ⌘I just added: why it has these ends, and how to change them. It is
+    /// gone when the line is changed or left.
+    struct EndsHint: Equatable {
+        var id: Int
+        var text: String  // of the line that it is about
+        var message: String
+    }
+    @Published private(set) var endsHint: EndsHint?
     @Published private(set) var typingID: Int?  // typed in less than a moment ago
     @Published private(set) var focusRequest: FocusRequest?
     @Published private(set) var dragging = false  // a slider or an end of an integral
@@ -494,26 +505,31 @@ final class SheetModel: ObservableObject {
 
     /// Adds a line that uses the curve of line `i` below it, and gives it the cursor; one step to
     /// undo. If the same line is on the sheet already, the cursor goes there, and the graph shows
-    /// it if it was hidden; the y' of another y = … is not the same.
-    private func add(_ text: String, below i: Int, step: String) {
+    /// it if it was hidden; the y' of another y = … is not the same. Returns the line, or nil if
+    /// the sheet is full.
+    @discardableResult
+    private func add(
+        _ text: String, below i: Int, step: String, caret: CaretTarget = .end
+    ) -> Int? {
         let y = lines[safe: i]?.yLine ?? i
         if let there = entries.indices.first(where: {
             SheetModel.compact(entries[$0].text) == SheetModel.compact(text)
                 && (lines[safe: $0]?.yLine ?? y) == y
         }) {
             if entries[there].hidden { toggleHidden(entries[there].id) }
-            requestFocus(entries[there].id, caret: .end)
-            return
+            requestFocus(entries[there].id, caret: caret)
+            return entries[there].id
         }
         guard entries.count < SheetModel.maxLines else {
             NSSound.beep()
-            return
+            return nil
         }
         remember(step)
         let new = Entry(id: takeID(), text: text)
         entries.insert(new, at: i + 1)
         changed()
-        requestFocus(new.id, caret: .end)
+        requestFocus(new.id, caret: caret)
+        return new.id
     }
 
     // MARK: Integrals
@@ -525,24 +541,70 @@ final class SheetModel: ObservableObject {
         return sheet.integrandText(i)
     }
 
-    /// ⌘I: adds the integral of a line's curve below it, from the first zero that the graph shows
-    /// to the next one, or from 0 to 1.
+    /// ⌘I: adds the integral of a line's curve below it. Its lower end is selected, so that typing
+    /// replaces it, and a line under it says where the ends come from.
     func addIntegral(of id: Int? = nil) {
         guard let id = id ?? curveSource, let i = index(of: id), let text = integrandText(for: id)
         else {
             NSSound.beep()
             return
         }
-        let (from, to) = integralEnds(of: i)
-        add("∫(\(text), \(from), \(to))", below: i, step: "Add Integral")
+        let line = { (ends: Ends) in
+            "∫(\(text), \(SheetModel.endText(ends.from)), \(SheetModel.endText(ends.to)))"
+        }
+        let ends = ends(of: i, line)
+        guard let new = add(line(ends), below: i, step: "Add Integral", caret: .lowerEnd),
+            let k = index(of: new)
+        else { return }
+        let decimal = lines[safe: k]?.decimal ?? true
+        let from = NumberText.exact(ends.from, unless: decimal)
+        let to = NumberText.exact(ends.to, unless: decimal)
+        let why =
+            ends.areZeros
+            ? "From the zero \(from) to the zero \(to)." : "From \(from) to \(to), to begin with."
+        endsHint = EndsHint(
+            id: new, text: entries[k].text,
+            message: why + " Type other ends, or drag the edges on the graph.")
     }
 
-    /// The ends for ⌘I: the first two zeros of the curve of line `i` that the graph shows, from
-    /// the left, written exactly if they can be; 0 and 1 if it shows fewer.
-    private func integralEnds(of i: Int) -> (String, String) {
-        let zeros = stops(for: i, kinds: [CalcPointZero], plane: viewport.plane, size: graphSize)
-        guard zeros.count >= 2 else { return ("0", "1") }
-        return (SheetModel.endText(zeros[0]), SheetModel.endText(zeros[1]))
+    /// The two ends of an integral that ⌘I adds.
+    private struct Ends {
+        var from: Double
+        var to: Double
+        var areZeros: Bool
+        var middle: Double { (from + to) / 2 }
+    }
+
+    /// The ends for the curve of line `i`: two zeros next to each other, the pair nearest to the
+    /// middle of the graph; or else 0 and 1, or other whole numbers next to each other. The first of
+    /// these for which `line`, the text of the integral, has a value.
+    private func ends(of i: Int, _ line: (Ends) -> String) -> Ends {
+        let plane = viewport.plane
+        let xs = plane.xRange(in: graphSize)
+        /// The nearest to the middle first; of two that are as near, the right one.
+        func pairs(_ numbers: [Double], areZeros: Bool) -> [Ends] {
+            let width = xs.upperBound - xs.lowerBound
+            let middle = xs.lowerBound + width * 0.500001
+            return zip(numbers, numbers.dropFirst())
+                .map { Ends(from: $0, to: $1, areZeros: areZeros) }
+                .filter { sheet.value(i, at: $0.middle).isFinite }
+                .sorted { abs($0.middle - middle) < abs($1.middle - middle) }
+        }
+        let zeros = pairs(
+            stops(for: i, kinds: [CalcPointZero], plane: plane, size: graphSize), areZeros: true)
+        // Where 1 is too short on the graph, the numbers along the axis: 0 and 90, in degrees
+        let step =
+            plane.scaleX >= 30 ? 1 : gridSteps(scale: plane.scaleX, degrees: xInDegrees).major
+        let numbers = pairs(multiples(of: step, in: xs), areZeros: false)
+        let first = numbers.filter { $0.from == 0 }
+        var texts = entries.map(\.text)
+        texts.insert("", at: i + 1)
+        let best = (zeros.prefix(6) + first + numbers.prefix(6)).first {
+            texts[i + 1] = line($0)
+            let tried = Sheet(texts: texts, degrees: degrees).lines[safe: i + 1]
+            return tried.map { $0.message.isEmpty && !$0.resultText.isEmpty } ?? false
+        }
+        return best ?? Ends(from: 0, to: step, areZeros: false)
     }
 
     /// The x of the points of line `i` that the graph shows, sorted: of its curve, or of what its
@@ -699,6 +761,7 @@ final class SheetModel: ObservableObject {
         switch caret {
         case .start: editor?.putCaret(at: 0)
         case .place(let place): editor?.putCaret(at: place)
+        case .lowerEnd: _ = editor?.perform(CalcEditorSelectLowerEnd)
         // Only the view knows which place is the nearest to an x.
         case .end, .nearTop, .nearBottom: editor?.putCaret(at: editor?.state.row.end ?? 0)
         }
