@@ -28,7 +28,7 @@ shows things and handles the keyboard, mouse and trackpad:
 | `Graph.swift` | `Plane` (the view of the graph; `Viewport.moved` says whether the user moved it), curves for the screen (`CurveCache`), the marked points and their fixed labels (`PointCache`; `Mark.coordinates` writes them exactly, as (√3, 0)), the dashed lines at solutions (`SolutionLine`), the shaded areas of integrals with their edges and handles (`ShadeCache`, `Shade`), grid steps, numbers as text |
 | `GraphView.swift` | The right side: painting curves, points, solution lines and shaded areas, mouse and trackpad (dragging along a curve or an end of an integral, clicking a point or a solution line), the card under the pointer with value, slope and tangent, the solution or the integral, zoom buttons |
 | `Theme.swift` | Colors for light and dark mode, and the 8 colors of curves |
-| `SelfTest.swift` | `--self-test`, the checks that CTest runs as `mac_app` |
+| `SelfTest.swift` | `--self-test`, the checks that CTest runs as `mac_app.1` to `mac_app.5` |
 | `Snapshot.swift` | `--snapshot`, a picture of the window without showing it |
 
 ## Build, look, test
@@ -40,16 +40,17 @@ needed: the Command Line Tools have `swiftc`, which `apps/mac/CMakeLists.txt` ca
 ```bash
 cmake --preset debug
 cmake --build --preset debug          # also builds build/debug/apps/mac/Calc.app
-ctest --preset debug                  # all tests; the app's own check is mac_app
-ctest --preset debug -R mac_app       # only the app, about 10 seconds
+ctest --preset debug -j 5             # all tests; the app's own check is mac_app.1 to mac_app.5
+ctest --preset debug -j 5 -R mac_app  # only the app, about 25 seconds
 ```
 
 The executable inside the app has three modes besides the normal one:
 
 ```bash
 APP=build/debug/apps/mac/Calc.app/Contents/MacOS/Calc
-$APP --self-test                       # one line per check, "ok" or "FAIL"; about 45 seconds
+$APP --self-test                       # one line per check, "ok" or "FAIL"; about 75 seconds
 $APP --self-test keys undo             # only these parts (`SelfTest.run` lists them)
+$APP --self-test 2/5                   # the second of five shares of the parts, as in CTest
 $APP --snapshot window.png --lines lines.txt --focus 1 --hover 1.5,-1 --pin -1,2 --dark
 $APP --snapshot window.png --lines lines.txt --focus 1 --type "1/2→+x"
 open build/debug/apps/mac/Calc.app --args --data-folder /tmp/calc-try

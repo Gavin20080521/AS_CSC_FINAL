@@ -301,7 +301,7 @@ method is on, and switches back afterwards.
 `Calc.app/Contents/MacOS/Calc --self-test` opens the window without showing it and checks
 typing in formulas, the names that are offered, the keys, sliders, undo, exact results, equations,
 derivatives, integrals, the graph's mouse and trackpad handling, its points and saving; `ctest`
-runs it as the test `mac_app`.
+runs it as the tests `mac_app.1` to `mac_app.5`.
 `--snapshot picture.png` draws the window into a picture.
 
 The app is signed only on the Mac that built it. Copied to another Mac, it is blocked the

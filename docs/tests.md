@@ -25,13 +25,14 @@ runs the tests at the same time, which takes about half as long.
 GitHub Actions runs the same tests on every push: on Ubuntu and macOS, and on Ubuntu also
 with AddressSanitizer and UBSan.
 
-On a Mac, `ctest` also runs `mac_app`: the Mac app's own check (`Calc --self-test`, in
-[SelfTest.swift](../apps/mac/Sources/SelfTest.swift)). It opens the app's window without
-showing it and works it with key, mouse and trackpad events: typing in formulas and the keys of
-the sheet, the names that are offered while typing, functions in functions, both angle modes and
-the hints about them, sliders, undo, the graph's dragging, zooming and pointer, saving and
-reopening, a sheet that cannot be saved, and the layout of long lines and narrow windows, 312
-checks in all on 2026-12-25.
+On a Mac, `ctest` also runs `mac_app.1` to `mac_app.5`: the Mac app's own check
+(`Calc --self-test`, in [SelfTest.swift](../apps/mac/Sources/SelfTest.swift)) in five shares,
+so that they can run at the same time (`ctest --preset debug -j 5` takes about 30 seconds). It
+opens the app's window without showing it and works it with key, mouse and trackpad events:
+typing in formulas and the keys of the sheet, the names that are offered while typing,
+functions in functions, both angle modes and the hints about them, sliders, undo, the graph's
+dragging, zooming and pointer, saving and reopening, a sheet that cannot be saved, and the
+layout of long lines and narrow windows, 312 checks in all on 2026-12-25.
 `Calc --self-test undo` runs one part of them.
 The app's system log is printed too, and SwiftUI's warnings about the window, such as "Cycle
 detected", fail the test. How the app feels to use (the trackpad, the look, a Chinese input

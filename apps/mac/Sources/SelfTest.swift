@@ -1,6 +1,7 @@
 // `Calc --self-test [part…]` opens the window without showing it, works it with key, mouse and
 // scroll events, and checks what happens. With names of parts, as in `--self-test keys undo`, only
-// those are checked. It prints one line for each check, and exits with 0 if all of them passed.
+// those are checked; with `--self-test 2/5`, the second of five shares of them. It prints one line
+// for each check, and exits with 0 if all of them passed.
 // It saves into a folder of its own and pastes from a pasteboard of its own, so the user's sheet and
 // clipboard are left alone.
 import AppKit
@@ -9,7 +10,7 @@ import SwiftUI
 
 @MainActor
 enum SelfTest {
-    /// Runs the parts with the given names, or all of them if there are none.
+    /// Runs the parts with the given names, a share of the parts, or all of them if there are none.
     static func run(_ names: [String]) -> Bool {
         // One line at a time, also into a pipe: if the app ends in a crash, the log still shows
         // the checks before it.
@@ -36,16 +37,28 @@ enum SelfTest {
             ("derivatives", test.derivatives), ("integrals", test.integrals),
             ("graph", test.graph), ("saving", test.saving), ("layout", test.layout),
         ]
-        for name in names where !parts.contains(where: { $0.name == name }) {
-            print("There is no part \(name): \(parts.map(\.name).joined(separator: " "))")
+        let known = Set(parts.map(\.name))
+        var wanted = names.isEmpty ? known : Set(names)
+        if names.count == 1, let share = share(names[0]) {
+            wanted = Set(parts.indices.filter(share).map { parts[$0].name })
+        }
+        if wanted.isEmpty || !wanted.isSubset(of: known) {
+            print("The parts are \(parts.map(\.name).joined(separator: " "))")
             return false
         }
-        for part in parts where names.isEmpty || names.contains(part.name) { part.run() }
+        for part in parts where wanted.contains(part.name) { part.run() }
         print(
             test.failures == 0
                 ? "All \(test.count) checks passed"
                 : "\(test.failures) of \(test.count) checks FAILED")
         return test.failures == 0
+    }
+
+    /// "2/5" is the second, seventh… part: which numbers of parts these are.
+    private static func share(_ text: String) -> ((Int) -> Bool)? {
+        let numbers = text.split(separator: "/").compactMap { Int($0) }
+        guard numbers.count == 2, numbers[1] > 0 else { return nil }
+        return { $0 % numbers[1] == numbers[0] - 1 }
     }
 }
 
