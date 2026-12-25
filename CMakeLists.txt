@@ -42,6 +42,7 @@ add_subdirectory(libs/expr)
 add_subdirectory(libs/graph)
 add_subdirectory(libs/session)
 add_subdirectory(libs/sheet)
+add_subdirectory(libs/stats)
 add_subdirectory(apps/cli)
 
 # The Mac app is built with Swift, which a sanitizer build of the libraries could not link without

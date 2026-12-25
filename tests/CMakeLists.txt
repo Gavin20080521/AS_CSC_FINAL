@@ -22,6 +22,7 @@ add_executable(calc_tests
     graph_tests.cpp
     integral_tests.cpp
     line_editor_tests.cpp
+    linear_fit_tests.cpp
     near_tests.cpp
     repl_tests.cpp
     session_path_tests.cpp
@@ -32,7 +33,7 @@ add_executable(calc_tests
     typing_tests.cpp
 )
 target_link_libraries(calc_tests PRIVATE
-    calc_repl calc_session calc_sheet calc_graph calc_expr Catch2::Catch2WithMain)
+    calc_repl calc_session calc_sheet calc_stats calc_graph calc_expr Catch2::Catch2WithMain)
 calc_enable_warnings(calc_tests)
 
 # The Catch2 program is three CTest tests, which can run at the same time (ctest --parallel 8): the

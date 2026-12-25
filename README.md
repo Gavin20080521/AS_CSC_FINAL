@@ -594,6 +594,8 @@ libs/session/  history, variables, functions, modes, window, session file, file 
 libs/sheet/    the sheet of the Mac app: lines read the way people write mathematics, names
                that lines share, formulas set as in a textbook, curves; a C interface for
                Swift (library calc_sheet)
+libs/stats/    the line that fits points best, for the data that the Mac app will take
+               (library calc_stats)
 apps/cli/      the read-evaluate-print loop, the commands for tables and graphs, the page that
                shows graphs, line editing in a terminal and the default session file's
                location (library calc_repl), and the calc program
