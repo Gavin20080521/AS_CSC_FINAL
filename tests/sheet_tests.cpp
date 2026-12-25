@@ -9,10 +9,12 @@
 #include <format>
 #include <limits>
 #include <numbers>
+#include <numeric>
 #include <optional>
 #include <random>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "calc/expr/evaluator.hpp"
@@ -1340,6 +1342,79 @@ TEST_CASE("Points: where curves cross") {
     // Each pair once, with the lower line first
     CHECK(crossings({0, 1}, {0, 1}) == Texts{"cross -1 1 (0 1)", "cross 2 4 (0 1)"});
     CHECK(crossings({1}, {0}) == Texts{"cross -1 1 (0 1)", "cross 2 4 (0 1)"});
+}
+
+TEST_CASE("Points: curves that only touch") {
+    const std::string_view touching[] = {
+        "(x - 0.37)^2",
+        "1000(x - 0.37)^2",
+        "0.001(x - 0.37)^2",
+        "(x - 0.37)^4",
+        "|x - 0.37|",  // a corner
+        "50|x - 0.37|",
+        "sqrt(|x - 0.37|)",  // a tip; a sharper one is taken for a jump
+        "1 - cos(x/4 - 0.0925)",
+        "1 - e^(-(50(x - 0.37))^2)",  // as narrow as the steps of the search
+        "1 - 1/(1 + (30(x - 0.37))^2)",
+    };
+    const sheet::Search search{.from = -10.03, .to = 9.99, .count = 1000, .y_scale = 10};
+    for (const std::string_view f : touching) {
+        for (const std::string_view line : {"0x", "2", "3x - 40"}) {
+            for (const char sign : {'+', '-'}) {
+                const Sheet sheet = sheet_of({std::format("g(x) = {}", line),
+                                              std::format("y = g(x) {} ({})", sign, f), "g(x)"});
+                INFO(line << ' ' << sign << ' ' << f);
+                auto found =
+                    sheet.points(std::vector<std::size_t>{1}, std::vector<std::size_t>{2}, search);
+                std::erase_if(found, [](const sheet::SpecialPoint& point) {
+                    return point.kind != sheet::PointKind::Intersection;
+                });
+                REQUIRE(found.size() == 1);
+                CHECK_THAT(found[0].x, WithinAbs(0.37, 1e-4));
+                CHECK_THAT(found[0].y, WithinAbs(sheet.value_at(2, 0.37), 1e-3));
+            }
+        }
+    }
+    // Next to each other, but a millionth apart
+    CHECK(points_of({"(x - 0.37)^2 + 10^-6", "0x"}, {0}, {1}).size() == 1);  // only the minimum
+}
+
+TEST_CASE("Points: many curves at once have the same points as two at a time") {
+    const Sheet sheet =
+        sheet_of({"x", "x^2", "1/(x - 0.173)", "x", "(x - 0.37)^2", "0x", "tan(x)", "sqrt(x)",
+                  "(x^2 - 1)^2", "2x - 1", "3cos(5x)", "∫(x, 0, 1)", "ln(x) + 1", "1/x", "7"});
+    std::vector<std::size_t> all(sheet.lines().size());
+    std::iota(all.begin(), all.end(), std::size_t{0});
+    const std::vector<std::size_t> some{5, 2, 0, 2, 11, 6, 14, 4, 1, 3};  // in any order, one twice
+    for (const std::size_t count :
+         {std::size_t{2}, std::size_t{3}, std::size_t{100}, std::size_t{1500}}) {
+        INFO(count << " steps");
+        const sheet::Search search{.from = -2.13, .to = 2.01, .count = count, .y_scale = 4};
+        // The points of each line first, then those of each pair, once
+        std::vector<sheet::SpecialPoint> expected;
+        for (const std::size_t i : some) {
+            for (const auto& point : sheet.points(std::vector{i}, {}, search)) {
+                expected.push_back(point);
+            }
+        }
+        std::vector<std::pair<std::size_t, std::size_t>> seen;
+        for (const std::size_t i : some) {
+            for (const std::size_t j : all) {
+                const auto pair = std::minmax(i, j);
+                if (i == j || std::ranges::find(seen, std::pair(pair)) != seen.end()) continue;
+                seen.push_back(pair);
+                for (const auto& point : sheet.points(std::vector{i}, std::vector{j}, search)) {
+                    if (point.kind == sheet::PointKind::Intersection) expected.push_back(point);
+                }
+            }
+        }
+        const std::vector<sheet::SpecialPoint> found = sheet.points(some, all, search);
+        CHECK(found.empty() == (count == 2));
+        CHECK(std::ranges::equal(found, expected, [](const auto& a, const auto& b) {
+            return a.kind == b.kind && a.line == b.line && a.other == b.other && a.x == b.x &&
+                   a.y == b.y;
+        }));
+    }
 }
 
 TEST_CASE("Curve: ends where the function ends") {

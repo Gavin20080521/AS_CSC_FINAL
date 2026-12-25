@@ -29,19 +29,28 @@ struct Search {
                             // does not count
 };
 
-// The zeros, maxima and minima of y = f(x), sorted by x. `slope` is the derivative of f, if there
-// is one (see derivative.hpp): it finds the x of a maximum more exactly.
+// A curve y = f(x) in a search. Its values at the x of the search are calculated once, however many
+// other curves it is compared with. `slope` is the derivative of f, if there is one (see
+// derivative.hpp): it finds the x of a maximum more exactly. Neither is copied.
+struct SearchedCurve {
+    const Prepared* f = nullptr;
+    const Prepared* slope = nullptr;
+    std::vector<double> values{};  // NaN where there is none
+};
+SearchedCurve searched_curve(const Prepared& f, const Prepared* slope, expr::AngleMode angle_mode,
+                             const Search& search);
+
+// The zeros, maxima and minima of the curve, sorted by x.
 //
 // A curve that touches the x axis, as x^2 does, has a zero there that is also a minimum. A jump,
 // as tan(x) and 1/x have, is never a zero, a maximum or a minimum. A curve that has more than
 // kMostPoints points of one kind waves too fast to mark them: then it has none of that kind.
-std::vector<SpecialPoint> special_points(const Prepared& f, const Prepared* slope,
-                                         expr::AngleMode angle_mode, const Search& search);
+std::vector<SpecialPoint> special_points(const SearchedCurve& curve, expr::AngleMode angle_mode,
+                                         const Search& search);
 
-// Where the curves of f and g cross or touch, sorted by x. Curves that are the same along a part
-// of the search have no points there.
-std::vector<SpecialPoint> intersections(const Prepared& f, const Prepared* f_slope,
-                                        const Prepared& g, const Prepared* g_slope,
+// Where two curves of the same search cross or touch, sorted by x. Curves that are the same along
+// a part of the search have no points there.
+std::vector<SpecialPoint> intersections(const SearchedCurve& f, const SearchedCurve& g,
                                         expr::AngleMode angle_mode, const Search& search);
 
 inline constexpr std::size_t kMostPoints = 64;

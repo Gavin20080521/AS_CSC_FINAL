@@ -32,6 +32,19 @@ double value_of(const Prepared& f, expr::AngleMode angle_mode, double x) {
     return y ? *y : kNoValue;
 }
 
+// The x of value i of a search.
+double x_of(const Search& search, std::size_t i) {
+    const double step = (search.to - search.from) / static_cast<double>(search.count - 1);
+    const double x = search.from + step * static_cast<double>(i);
+    return std::fabs(x) < 1e-9 * step ? 0 : x;  // as in trace(): many curves end at 0
+}
+
+std::vector<double> values_of(const Function& f, const Search& search) {
+    std::vector<double> values(search.count);
+    for (std::size_t i = 0; i < search.count; ++i) values[i] = f(x_of(search, i));
+    return values;
+}
+
 struct Top {
     double x = 0;
     double y = 0;
@@ -43,18 +56,19 @@ struct Top {
 class Finder {
   public:
     // With `tidy`, an x found next to 0 is 0, as for a curve: equations check that themselves.
-    Finder(Function value, Function slope, const Search& search, bool tidy = true)
+    Finder(const Function& value, Function slope, const Search& search, bool tidy = true)
+        : Finder(value, std::move(slope), values_of(value, search), search, tidy) {}
+
+    // With the values of the function at the x of the search.
+    Finder(Function value, Function slope, std::vector<double> values, const Search& search,
+           bool tidy = true)
         : value_(std::move(value)),
           slope_(std::move(slope)),
           step_((search.to - search.from) / static_cast<double>(search.count - 1)),
           tiny_(kTiny * search.y_scale),
-          tidy_(tidy) {
-        for (std::size_t i = 0; i < search.count; ++i) {
-            double x = search.from + step_ * static_cast<double>(i);
-            if (std::fabs(x) < 1e-9 * step_) x = 0;  // as in trace(): many curves end at 0
-            xs_.push_back(x);
-            ys_.push_back(value_(x));
-        }
+          tidy_(tidy),
+          ys_(std::move(values)) {
+        for (std::size_t i = 0; i < search.count; ++i) xs_.push_back(x_of(search, i));
         // Where the function is as good as 0 at two values next to each other, it is 0 along a
         // piece, or rounding makes it wave around 0: what is found there is no point of its own.
         flat_.assign(search.count, false);
@@ -91,15 +105,30 @@ class Finder {
     std::vector<Top> tops(const Pieces& wanted = nullptr) const {
         std::vector<Top> found;
         for (std::size_t i = 1; i + 1 < xs_.size(); ++i) {
-            const double before = ys_[i - 1];
-            const double here = ys_[i];
-            const double after = ys_[i + 1];
-            if (std::isnan(before) || std::isnan(here) || std::isnan(after)) continue;
-            const bool maximum = here >= before && here >= after && (here > before || here > after);
-            const bool minimum = here <= before && here <= after && (here < before || here < after);
-            if ((maximum || minimum) && (!wanted || wanted(xs_[i - 1], xs_[i + 1]))) {
-                if (const std::optional<Top> top = top_near(i, maximum)) found.push_back(*top);
-            }
+            const int side = top_side(i);
+            if (side == 0 || (wanted && !wanted(xs_[i - 1], xs_[i + 1]))) continue;
+            if (const std::optional<Top> top = top_near(i, side > 0)) found.push_back(*top);
+        }
+        return found;
+    }
+
+    // The x where the function touches 0 without changing sign: the maxima and minima that are 0.
+    // The difference of two curves has many others, and looking for the exact top of each would
+    // take most of the time, so those that are too far from 0 are left out first.
+    std::vector<double> touches() const {
+        std::vector<double> found;
+        for (std::size_t i = 1; i + 1 < xs_.size(); ++i) {
+            const int side = top_side(i);
+            if (side == 0) continue;
+            const double height = side * ys_[i];
+            if (height > 2 * tiny_) continue;  // the top is at least as high
+            // The top is higher than value i by 1/8 of the distance to the values next to it if
+            // the curve is smooth, by 1/2 of it in a corner such as -|x|, by 1.4 times as much in
+            // a tip such as -√|x|, at most. Only a peak much narrower than a step is higher.
+            const double lowest = std::min(side * ys_[i - 1], side * ys_[i + 1]);
+            if (height < -100 * (height - lowest)) continue;
+            const std::optional<Top> top = top_near(i, side > 0);
+            if (top && small(top->y)) found.push_back(top->x);
         }
         return found;
     }
@@ -127,6 +156,16 @@ class Finder {
 
   private:
     bool small(double y) const { return std::fabs(y) <= tiny_; }
+
+    // 1 if value i is the highest of three, -1 if it is the lowest, 0 if it is neither.
+    int top_side(std::size_t i) const {
+        const double before = ys_[i - 1];
+        const double here = ys_[i];
+        const double after = ys_[i + 1];
+        if (here >= before && here >= after && (here > before || here > after)) return 1;
+        if (here <= before && here <= after && (here < before || here < after)) return -1;
+        return 0;  // or one of them is no number
+    }
 
     static void add(std::vector<double>& found, std::optional<double> x) {
         if (x) found.push_back(*x);
@@ -286,7 +325,7 @@ class Finder {
     double step_;
     double tiny_;
     bool tidy_;
-    std::vector<double> xs_;
+    std::vector<double> xs_{};
     std::vector<double> ys_;
     std::vector<bool> flat_;
 };
@@ -315,6 +354,12 @@ std::vector<SpecialPoint> tidy(std::vector<SpecialPoint> points, double step) {
     return kept;
 }
 
+bool is_empty(const Search& search) { return search.count < 3 || !(search.from < search.to); }
+
+Function function_of(const Prepared& f, expr::AngleMode angle_mode) {
+    return [&f, angle_mode](double x) { return value_of(f, angle_mode, x); };
+}
+
 Function slope_function(const Prepared* slope, expr::AngleMode angle_mode) {
     if (slope == nullptr || !slope->expression) return [](double) { return kNoValue; };
     return [slope, angle_mode](double x) { return value_of(*slope, angle_mode, x); };
@@ -322,11 +367,17 @@ Function slope_function(const Prepared* slope, expr::AngleMode angle_mode) {
 
 }  // namespace
 
-std::vector<SpecialPoint> special_points(const Prepared& f, const Prepared* slope,
-                                         expr::AngleMode angle_mode, const Search& search) {
-    if (search.count < 3 || !(search.from < search.to)) return {};
-    const Finder finder([&f, angle_mode](double x) { return value_of(f, angle_mode, x); },
-                        slope_function(slope, angle_mode), search);
+SearchedCurve searched_curve(const Prepared& f, const Prepared* slope, expr::AngleMode angle_mode,
+                             const Search& search) {
+    if (is_empty(search)) return {.f = &f, .slope = slope};
+    return {.f = &f, .slope = slope, .values = values_of(function_of(f, angle_mode), search)};
+}
+
+std::vector<SpecialPoint> special_points(const SearchedCurve& curve, expr::AngleMode angle_mode,
+                                         const Search& search) {
+    if (is_empty(search)) return {};
+    const Finder finder(function_of(*curve.f, angle_mode), slope_function(curve.slope, angle_mode),
+                        curve.values, search);
     std::vector<SpecialPoint> points;
     for (const double x : finder.zeros(true)) points.push_back({.x = x, .kind = PointKind::Zero});
     for (const Top& top : finder.tops()) {
@@ -688,24 +739,24 @@ Zeros zeros_of(const Prepared& left, const Prepared& right, const Prepared* slop
     return {.xs = std::move(kept), .too_many = too_many};
 }
 
-std::vector<SpecialPoint> intersections(const Prepared& f, const Prepared* f_slope,
-                                        const Prepared& g, const Prepared* g_slope,
+std::vector<SpecialPoint> intersections(const SearchedCurve& f, const SearchedCurve& g,
                                         expr::AngleMode angle_mode, const Search& search) {
-    if (search.count < 3 || !(search.from < search.to)) return {};
-    const Function slope_f = slope_function(f_slope, angle_mode);
-    const Function slope_g = slope_function(g_slope, angle_mode);
+    if (is_empty(search)) return {};
+    std::vector<double> differences(search.count);
+    std::ranges::transform(f.values, g.values, differences.begin(), std::minus{});
+    const Function slope_f = slope_function(f.slope, angle_mode);
+    const Function slope_g = slope_function(g.slope, angle_mode);
     const Finder finder(
         [&f, &g, angle_mode](double x) {
-            return value_of(f, angle_mode, x) - value_of(g, angle_mode, x);
+            return value_of(*f.f, angle_mode, x) - value_of(*g.f, angle_mode, x);
         },
-        [&slope_f, &slope_g](double x) { return slope_f(x) - slope_g(x); }, search);
+        [&slope_f, &slope_g](double x) { return slope_f(x) - slope_g(x); }, std::move(differences),
+        search);
     std::vector<double> crossings = finder.zeros(false);
-    for (const Top& top : finder.tops()) {
-        if (std::fabs(top.y) <= finder.tiny()) crossings.push_back(top.x);  // they touch
-    }
+    for (const double x : finder.touches()) crossings.push_back(x);
     std::vector<SpecialPoint> points;
     for (const double x : crossings) {
-        const double y = value_of(f, angle_mode, x);
+        const double y = value_of(*f.f, angle_mode, x);
         if (!std::isnan(y)) points.push_back({.x = x, .y = y, .kind = PointKind::Intersection});
     }
     return tidy(std::move(points), finder.step());

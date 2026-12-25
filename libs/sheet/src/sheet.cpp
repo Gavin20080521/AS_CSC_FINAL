@@ -1143,10 +1143,17 @@ double Sheet::slope_at(std::size_t i, double x) const {
 std::vector<SpecialPoint> Sheet::points(std::span<const std::size_t> lines,
                                         std::span<const std::size_t> others,
                                         const Search& search) const {
+    std::map<std::size_t, SearchedCurve> searched;  // by line
+    const auto curve = [&](std::size_t i) -> const SearchedCurve& {
+        const auto known = searched.find(i);
+        if (known != searched.end()) return known->second;
+        return searched.emplace(i, searched_curve(drawn(i), slope_of(i), angle_mode_, search))
+            .first->second;
+    };
     std::vector<SpecialPoint> found;
     for (const std::size_t i : lines) {
         if (!lines_[i].has_curve() && !lines_[i].integral) continue;
-        for (SpecialPoint point : special_points(drawn(i), slope_of(i), angle_mode_, search)) {
+        for (SpecialPoint point : special_points(curve(i), angle_mode_, search)) {
             point.line = i;
             found.push_back(point);
         }
@@ -1160,8 +1167,7 @@ std::vector<SpecialPoint> Sheet::points(std::span<const std::size_t> lines,
         }
     }
     for (const auto& [i, j] : pairs) {
-        for (SpecialPoint point :
-             intersections(curves_[i], slope_of(i), curves_[j], slope_of(j), angle_mode_, search)) {
+        for (SpecialPoint point : intersections(curve(i), curve(j), angle_mode_, search)) {
             point.line = i;
             point.other = j;
             found.push_back(point);
