@@ -30,6 +30,7 @@ struct CalcApp: App {
         Window("Calc", id: "sheet") {
             ContentView(model: model)
                 .frame(minWidth: 380, minHeight: 420)
+                .modifier(Known(to: delegate, model: model))
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1180, height: 760)
@@ -37,9 +38,57 @@ struct CalcApp: App {
     }
 }
 
+/// Gives the delegate the model, and a way to open the window again.
+private struct Known: ViewModifier {
+    let to: AppDelegate
+    let model: SheetModel
+    @Environment(\.openWindow) private var openWindow
+
+    func body(content: Content) -> some View {
+        content.onAppear {
+            to.model = model
+            to.openWindow = { openWindow(id: "sheet") }
+        }
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    weak var model: SheetModel?
+    var openWindow: (() -> Void)?
+
+    enum Answer { case stay, copyAndQuit, quit }
+    /// Asks what to do about a sheet that cannot be saved; the self-test answers itself.
+    var ask: (_ reason: String) -> Answer = AppDelegate.alert
+
     // One window, one sheet: closing it quits, as Calculator does. The sheet is saved on the way.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let model, !model.saveBeforeQuitting() else { return .terminateNow }
+        switch ask(model.saveFailure ?? "") {
+        case .stay:
+            onMain { [weak self] in self?.openWindow?() }  // it can be closed already
+            return .terminateCancel
+        case .copyAndQuit: model.copyAllLines()
+        case .quit: break
+        }
+        return .terminateNow
+    }
+
+    private static func alert(_ reason: String) -> Answer {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Calc cannot save this sheet"
+        alert.informativeText = "\(reason)\n\nIf you quit now, your last changes are lost."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Copy All Lines and Quit")
+        alert.addButton(withTitle: "Quit Anyway").hasDestructiveAction = true
+        switch alert.runModal() {
+        case .alertSecondButtonReturn: return .copyAndQuit
+        case .alertThirdButtonReturn: return .quit
+        default: return .stay
+        }
+    }
 }
 
 struct ContentView: View {

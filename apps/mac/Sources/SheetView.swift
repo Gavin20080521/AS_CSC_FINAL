@@ -10,6 +10,9 @@ struct SheetView: View {
     var body: some View {
         VStack(spacing: 0) {
             TopBar(model: model, theme: theme)
+            if let reason = model.saveFailure {
+                SaveFailureNote(model: model, reason: reason, theme: theme)
+            }
             theme.rule.frame(height: 1)
             ScrollViewReader { reader in
                 ScrollView(.vertical) {
@@ -101,6 +104,55 @@ struct TopBar: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 40)
+    }
+}
+
+/// Under the top bar while the sheet cannot be saved: why, and what helps. It goes away by itself
+/// when a save works again.
+struct SaveFailureNote: View {
+    let model: SheetModel
+    let reason: String
+    let theme: Theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("Calc cannot save this sheet", systemImage: "exclamationmark.triangle.fill")
+                .font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.bad)
+            Text(reason).font(.system(size: 12)).foregroundStyle(theme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 6) {
+                Chip(title: "Try Again", help: "Save now", theme: theme) { model.saveNow() }
+                Chip(
+                    title: "Copy All Lines",
+                    help: "To keep them somewhere else, or paste them back",
+                    theme: theme
+                ) { model.copyAllLines() }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.bottom, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// A small button with a word or a formula.
+struct Chip: View {
+    let title: String
+    let help: String
+    let theme: Theme
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11.5, weight: .medium)).foregroundStyle(theme.ink)
+                .padding(.horizontal, 9).padding(.vertical, 3)
+                .background(
+                    RoundedRectangle(cornerRadius: 6).fill(theme.sheet)
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(theme.majorGrid)))
+        }
+        .buttonStyle(.plain)
+        .help(help)
     }
 }
 
@@ -455,16 +507,7 @@ struct RowView: View, Equatable {
     }
 
     private func chip(_ title: String, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 11.5, weight: .medium)).foregroundStyle(theme.ink)
-                .padding(.horizontal, 9).padding(.vertical, 3)
-                .background(
-                    RoundedRectangle(cornerRadius: 6).fill(theme.sheet)
-                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(theme.majorGrid)))
-        }
-        .buttonStyle(.plain)
-        .help(help)
+        Chip(title: title, help: help, theme: theme, action: action)
     }
 
     private func slider(_ range: ClosedRange<Double>) -> some View {

@@ -14,7 +14,7 @@ struct SavedSheet: Codable {
     var view: Plane?
 }
 
-struct SavedLine: Codable {
+struct SavedLine: Codable, Equatable {
     var text: String
     var color: Int?
     var hintClosed: Bool?  // the user closed the line's hint about angles
@@ -22,9 +22,9 @@ struct SavedLine: Codable {
 
 final class Storage {
     let folder: URL
-    /// False when a file that could not be read could not be moved aside either: then nothing is
-    /// saved, so that the file is never overwritten.
-    private(set) var canSave = true
+    /// Set when a file that could not be read could not be moved aside either: why not. Then
+    /// nothing is saved, so that the file is never overwritten.
+    private(set) var blocked: Error?
 
     init(folder: URL) { self.folder = folder }
 
@@ -44,49 +44,57 @@ final class Storage {
     }
 
     /// The saved sheet; nil if there is none, or if it could not be read. A file that could not be
-    /// read is renamed, never deleted, so that the next save does not overwrite it.
+    /// read is renamed, never deleted, so that the next save does not overwrite it. So is a folder
+    /// with this name.
     func load() -> SavedSheet? {
-        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
-        if let data = try? Data(contentsOf: file),
-            let sheet = try? JSONDecoder().decode(SavedSheet.self, from: data),
-            sheet.version == SavedSheet.currentVersion
-        {
-            return sheet
+        do {
+            let data = try Data(contentsOf: file)
+            if let sheet = try? JSONDecoder().decode(SavedSheet.self, from: data),
+                sheet.version == SavedSheet.currentVersion
+            {
+                return sheet
+            }
+        } catch {
+            if Storage.saysMissing(error) { return nil }
         }
-        moveAside()
+        try? moveAside()
         return nil
     }
 
-    func save(_ sheet: SavedSheet) {
-        guard canSave else { return }
-        do {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try encoder.encode(sheet).write(to: file, options: .atomic)
-        } catch {
-            NSLog("Calc could not save the sheet to %@: %@", file.path, "\(error)")
-        }
+    func save(_ sheet: SavedSheet) throws {
+        if blocked != nil { try moveAside() }  // it may work by now
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(sheet).write(to: file, options: .atomic)
     }
 
-    private func moveAside() {
+    private func moveAside() throws {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
-        let stamp = formatter.string(from: Date())
-        for n in 1...100 {
-            let name = "Sheet (could not be read \(stamp)\(n > 1 ? " \(n)" : "")).json"
-            let target = folder.appendingPathComponent(name)
-            if FileManager.default.fileExists(atPath: target.path) { continue }
-            do {
-                try FileManager.default.moveItem(at: file, to: target)
-                NSLog("Calc could not read %@ and kept it as %@", file.path, target.path)
-                return
-            } catch {
-                break
-            }
+        let name = "Sheet (could not be read \(formatter.string(from: Date()))"
+        var target = folder.appendingPathComponent("\(name)).json")
+        var n = 1
+        while FileManager.default.fileExists(atPath: target.path) {
+            n += 1
+            target = folder.appendingPathComponent("\(name) \(n)).json")
         }
-        canSave = false
-        NSLog("Calc could not read %@ and will not save over it", file.path)
+        do {
+            try FileManager.default.moveItem(at: file, to: target)
+            NSLog("Calc could not read %@ and kept it as %@", file.path, target.path)
+            blocked = nil
+        } catch {
+            blocked = Storage.saysMissing(error) ? nil : error
+            guard let blocked else { return }
+            NSLog("Calc could not read %@ and will not save over it", file.path)
+            throw blocked
+        }
+    }
+
+    /// There is no such file. In a folder that Calc may not look into, there can be one.
+    private static func saysMissing(_ error: Error) -> Bool {
+        guard let code = (error as? CocoaError)?.code else { return false }
+        return code == .fileReadNoSuchFile || code == .fileNoSuchFile
     }
 }

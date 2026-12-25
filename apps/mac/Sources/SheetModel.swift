@@ -82,6 +82,8 @@ final class SheetModel: ObservableObject {
     }
     /// The lines whose hint about angles was closed: they show none again, also after Undo.
     @Published private(set) var closedHints: Set<Int> = []
+    /// Why the sheet cannot be saved; nil while it can.
+    @Published private(set) var saveFailure: String?
 
     private let storage: Storage?
     private var nextID = 1
@@ -100,7 +102,9 @@ final class SheetModel: ObservableObject {
     private var sliderRanges: [Int: ClosedRange<Double>] = [:]
     private var typingTimer: DispatchWorkItem?
     private var saveTimer: DispatchWorkItem?
-    private var terminationObserver: NSObjectProtocol?
+    /// The sheet as it was saved last, or as the window opened with it.
+    private var kept: SavedSheet?
+    private var observers: [NSObjectProtocol] = []
 
     /// The saved sheet from `storage`, or `texts` if given (they are not saved until they change).
     init(storage: Storage?, texts: [String]? = nil) {
@@ -120,19 +124,29 @@ final class SheetModel: ObservableObject {
         recalculate()
         if let last = entries.last { requestFocus(last.id, caret: .end) }
         viewport.changed = { [weak self] in self?.scheduleSave() }
-        if storage != nil {
-            terminationObserver = NotificationCenter.default.addObserver(
-                forName: NSApplication.willTerminateNotification, object: nil, queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.saveNow() }
-            }
+        kept = saved
+        guard let storage else { return }
+        saveFailure = storage.blocked?.localizedDescription
+        observe(NSApplication.willTerminateNotification) { $0.saveNow() }
+        // The user comes back, maybe from making room on the disk.
+        observe(NSApplication.didBecomeActiveNotification) {
+            if $0.saveFailure != nil { $0.saveNow() }
         }
     }
 
-    deinit {
-        if let terminationObserver {
-            NotificationCenter.default.removeObserver(terminationObserver)
+    private func observe(
+        _ name: Notification.Name, _ act: @escaping @MainActor (SheetModel) -> Void
+    ) {
+        let observer = NotificationCenter.default.addObserver(
+            forName: name, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { if let self { act(self) } }
         }
+        observers.append(observer)
+    }
+
+    deinit {
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
     }
 
     // MARK: Typing and the keys of a line
@@ -940,11 +954,36 @@ final class SheetModel: ObservableObject {
         saveTimer = onMain(after: 0.5) { [weak self] in self?.saveNow() }
     }
 
-    func saveNow() {
+    /// Returns false if it does not work; then `saveFailure` says why until it does.
+    @discardableResult
+    func saveNow() -> Bool {
         saveTimer?.cancel()
         saveTimer = nil
-        storage?.save(saved)
+        guard let storage else { return true }
+        let now = saved
+        do {
+            try storage.save(now)
+            kept = now
+            if saveFailure != nil { saveFailure = nil }
+            return true
+        } catch {
+            let reason = error.localizedDescription
+            if saveFailure != reason {
+                NSLog("Calc could not save the sheet to %@: %@", storage.file.path, "\(error)")
+                saveFailure = reason
+            }
+            return false
+        }
     }
+
+    /// Saves on the way out. Returns false if that does not work and lines would be lost: where the
+    /// graph was does not count.
+    func saveBeforeQuitting() -> Bool {
+        saveNow() || (saved.lines == kept?.lines && degrees == kept?.degrees)
+    }
+
+    /// For another app, or for the next start of Calc: pasted into a line, they become lines again.
+    func copyAllLines() { copy(saved.lines.map(\.text).joined(separator: "\n")) }
 
     /// The sheet as it is saved; empty lines at the end are left out.
     var saved: SavedSheet {

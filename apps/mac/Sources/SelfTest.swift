@@ -2123,12 +2123,13 @@ final class SelfTestRun {
 
     // MARK: Saving
 
+    private var file: URL { folder.appendingPathComponent("Sheet.json") }
+
     func saving() {
-        open(["r = 2", "y = r x"])
+        open(["r = 2", "y = r x", "sin(π +"])
         model.setDegrees(true)
         model.viewport.plane.move(dx: 10, dy: 0)
         model.saveNow()
-        let file = folder.appendingPathComponent("Sheet.json")
         check("the sheet is saved", FileManager.default.fileExists(atPath: file.path))
         let again = SheetModel(storage: Storage(folder: folder))
         check(
@@ -2137,25 +2138,146 @@ final class SelfTestRun {
                 && again.entries.map(\.color) == model.entries.map(\.color)
                 && again.degrees && again.viewport.plane == model.viewport.plane,
             "\(again.entries.map(\.text))")
+        try? #"{"version": 1, "lines": [{"text": "x+"}]}"#
+            .write(to: file, atomically: true, encoding: .utf8)
+        let older = SheetModel(storage: Storage(folder: folder))
+        check(
+            "so does a file without colors, angles and view",
+            older.entries.map(\.text) == ["x+", ""] && !older.degrees,
+            "\(older.entries.map(\.text))")
+        unreadable()
+        notSaved()
+        locked()
+    }
 
-        try? "not a sheet".write(to: file, atomically: true, encoding: .utf8)
+    /// What was in the place of the sheet and could not be read, under its new name.
+    private func aside() -> [URL] {
+        let all = try? FileManager.default.contentsOfDirectory(
+            at: folder, includingPropertiesForKeys: nil)
+        return (all ?? []).filter { $0.lastPathComponent.hasPrefix("Sheet (could not be read") }
+    }
+
+    private func text(_ url: URL?) -> String? {
+        url.flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+    }
+
+    private func unreadable() {
+        let files = FileManager.default
+        let newer = #"{"version": 2, "lines": [{"text": "r = 7"}]}"#
+        for (what, content) in [
+            ("a file that cannot be read", "not a sheet"), ("one of a newer Calc", newer),
+        ] {
+            for old in aside() { try? files.removeItem(at: old) }
+            try? content.write(to: file, atomically: true, encoding: .utf8)
+            let fresh = SheetModel(storage: Storage(folder: folder))
+            check(
+                "\(what) is kept under another name",
+                aside().count == 1 && text(aside().first) == content, "\(aside())")
+            check(
+                "and the window starts with the first sheet",
+                Array(fresh.entries.map(\.text).prefix(SheetModel.welcome.count))
+                    == SheetModel.welcome && fresh.saveFailure == nil)
+            fresh.saveNow()
+            let saved = (try? Data(contentsOf: file)).flatMap {
+                try? JSONDecoder().decode(SavedSheet.self, from: $0)
+            }
+            check(
+                "the next save writes a new file", saved?.lines.count == SheetModel.welcome.count)
+        }
+        for old in aside() + [file] { try? files.removeItem(at: old) }
+        try? files.createDirectory(at: file, withIntermediateDirectories: true)
+        try? "mine".write(
+            to: file.appendingPathComponent("a file"), atomically: true, encoding: .utf8)
         let fresh = SheetModel(storage: Storage(folder: folder))
-        let kept = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [])
-            .filter { $0.hasPrefix("Sheet (could not be read") }
-        let keptText = kept.first.flatMap {
-            try? String(contentsOf: folder.appendingPathComponent($0), encoding: .utf8)
-        }
         check(
-            "a file that cannot be read is kept under another name",
-            kept.count == 1 && keptText == "not a sheet", "\(kept)")
-        check(
-            "and the window starts with the first sheet",
-            Array(fresh.entries.map(\.text).prefix(SheetModel.welcome.count)) == SheetModel.welcome)
-        fresh.saveNow()
-        let saved = (try? Data(contentsOf: file)).flatMap {
-            try? JSONDecoder().decode(SavedSheet.self, from: $0)
+            "a folder in the place of the sheet is kept too, with what is in it",
+            text(aside().first?.appendingPathComponent("a file")) == "mine" && fresh.saveNow(),
+            "\(aside())")
+        for old in aside() { try? files.removeItem(at: old) }
+    }
+
+    /// Takes away the right to use the folder, or gives it back.
+    private func allow(_ rights: Int) {
+        try? FileManager.default.setAttributes(
+            [.posixPermissions: rights], ofItemAtPath: folder.path)
+    }
+
+    /// When the sheet cannot be saved, the window says so, and quitting asks first.
+    private func notSaved() {
+        open(["r = 2", "y = r x"])
+        model.saveNow()
+        let delegate = AppDelegate()
+        delegate.model = model
+        var asked: [String] = []
+        var answer = AppDelegate.Answer.stay
+        delegate.ask = {
+            asked.append($0)
+            return answer
         }
-        check("the next save writes a new file", saved?.lines.count == SheetModel.welcome.count)
+        var opened = 0
+        delegate.openWindow = { opened += 1 }
+        func quit() -> NSApplication.TerminateReply { delegate.applicationShouldTerminate(.shared) }
+        func top() -> CGFloat { field(0).map { $0.convert($0.bounds, to: host).minY } ?? 0 }
+        let quiet = top()
+
+        allow(0o500)
+        defer { allow(0o700) }
+        let before = text(file)
+        model.viewport.plane.move(dx: 10, dy: 0)
+        check(
+            "quitting asks nothing if only the place of the graph cannot be saved",
+            quit() == .terminateNow && asked.isEmpty)
+        model.requestFocus(id(1), caret: .end)
+        settle()
+        type("+1")
+        settle(1)
+        check(
+            "a note above the lines says that the sheet cannot be saved",
+            model.saveFailure?.isEmpty == false && top() > quiet + 40,
+            "\(model.saveFailure ?? "no failure"), \(top() - quiet) lower")
+        check(
+            "the old file and the lines are as they were",
+            before != nil && text(file) == before && texts == ["r = 2", "y = r x+1", ""]
+                && model.undoName != nil, "\(texts)")
+        check("quitting asks first", quit() == .terminateCancel && asked == [model.saveFailure])
+        settle()
+        check("and the window stays, or comes back", opened == 1)
+        answer = .copyAndQuit
+        pasteboard.clearContents()
+        check(
+            "Copy All Lines and Quit does both",
+            quit() == .terminateNow && pasteboard.string(forType: .string) == "r = 2\ny = r x+1",
+            pasteboard.string(forType: .string))
+        answer = .quit
+        check("Quit Anyway quits", quit() == .terminateNow && asked.count == 3)
+
+        allow(0o700)
+        NotificationCenter.default.post(
+            name: NSApplication.didBecomeActiveNotification, object: nil)
+        settle()
+        check(
+            "when one comes back to Calc and it works again, the sheet is saved and the note goes",
+            model.saveFailure == nil && abs(top() - quiet) < 1
+                && SheetModel(storage: Storage(folder: folder)).entries.map(\.text) == texts,
+            "\(model.saveFailure ?? "no failure"), \(top() - quiet) lower")
+        check("then quitting asks nothing", quit() == .terminateNow && asked.count == 3)
+    }
+
+    /// Calc starts while it may not look into its folder: there can be a sheet in it.
+    private func locked() {
+        let old = text(file)
+        allow(0)
+        let blocked = SheetModel(storage: Storage(folder: folder))
+        let said = blocked.saveFailure
+        let saved = blocked.saveNow()
+        allow(0o700)
+        check(
+            "a folder that Calc may not use is said at once",
+            said?.isEmpty == false && !saved && old != nil && text(file) == old, said)
+        check(
+            "and the sheet in it is kept when the folder can be used again",
+            blocked.saveNow() && blocked.saveFailure == nil && text(aside().first) == old
+                && text(file)?.contains(SheetModel.welcome[0]) == true, "\(aside())")
     }
 
     // MARK: Layout

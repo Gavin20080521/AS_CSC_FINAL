@@ -293,7 +293,9 @@ open /Applications/Calc.app
 The sheet is saved by itself half a second after each change, with the view of the graph and
 the angle unit, in `~/Library/Application Support/io.github.gavin20080521.calc/Sheet.json`.
 A file that the app cannot read is kept under another name, and the app starts with a new
-sheet. While a line has the cursor, the app types with Latin letters, even if a Chinese input
+sheet. If the sheet cannot be saved, for example because the disk is full, a note above the
+lines says why, with the buttons Try Again and Copy All Lines; it goes away when a save works
+again, and until then quitting asks first. While a line has the cursor, the app types with Latin letters, even if a Chinese input
 method is on, and switches back afterwards.
 
 `Calc.app/Contents/MacOS/Calc --self-test` opens the window without showing it and checks
