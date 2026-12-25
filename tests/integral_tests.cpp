@@ -213,6 +213,49 @@ TEST_CASE("Integral: an infinite integral, and one with a gap, have no value") {
     }
 }
 
+// 0.1*3 is a little more than 3/10, so √(3/10 - x) has no value there. That is only rounding: the
+// integral is meant to go up to the end of the curve. A gap as wide as 10^-12 is meant to be one.
+TEST_CASE("Integral: an end that rounding puts just outside the curve") {
+    for (int k = 1; k <= 60; ++k) {
+        const std::string end = std::format("a = 0.1*{}", k);
+        INFO(end);
+        const Sheet sheet({end, std::format("∫(sqrt({}/10 - x), 0, a)", k),
+                           std::format("∫(ln(x - {}/10), a, a + 1)", k),
+                           std::format("∫(sqrt({0} - x^2), -sqrt({0}), sqrt({0}))", k)},
+                          AngleMode::Radians);
+        const auto& lines = sheet.lines();
+        for (const std::size_t i : {1U, 2U, 3U}) REQUIRE(lines[i].value.has_value());
+        CHECK(difference(*lines[1].value, 2.0 / 3 * std::pow(k / 10.0, 1.5)) < 1e-11);
+        CHECK(difference(*lines[2].value, -1) < 1e-11);
+        CHECK(difference(*lines[3].value, k * kPi / 2) < 1e-11);
+    }
+    for (const std::string_view center : {"0.5", "0.50123"}) {
+        for (const int power : {2, 6, 12, 18, 24}) {
+            const std::string f = std::format("sqrt((x - {})^2 - 10^-{})", center, power);
+            INFO(f);
+            CHECK(shown(std::format("∫({}, 0, 1)", f)).starts_with("There is no value at x = "));
+            CHECK(shown(std::format("∫({}, 1, 0)", f)).starts_with("There is no value at x = "));
+        }
+    }
+}
+
+TEST_CASE("Integral: both angle units, and from right to left") {
+    for (const auto mode : {AngleMode::Radians, AngleMode::Degrees}) {
+        const double unit = mode == AngleMode::Degrees ? 180 / kPi : 1;
+        INFO("a radian is " << unit);
+        const Sheet sheet({"∫(sin(x), 0, 180°)", "∫(10^160 sin(x), 180°, 0)", "∫(asin(x), 0, 1)",
+                           "∫(asin(x), 1, 0)", "∫(tan(x), 0, 180°)"},
+                          mode);
+        const auto& lines = sheet.lines();
+        for (const std::size_t i : {0U, 1U, 2U, 3U}) REQUIRE(lines[i].value.has_value());
+        CHECK(difference(*lines[0].value, 2 * unit) < 1e-11);
+        CHECK(difference(*lines[1].value, -2e160 * unit) < 1e-11);
+        CHECK(difference(*lines[2].value, (kPi / 2 - 1) * unit) < 1e-11);
+        CHECK(*lines[3].value == -*lines[2].value);
+        CHECK(lines[4].message == kInfinite);
+    }
+}
+
 TEST_CASE("Integral: when the digits cannot all be right, it says so") {
     // Each of these is either right to 10 digits or refused: never a wrong number.
     const Integral hard[] = {
