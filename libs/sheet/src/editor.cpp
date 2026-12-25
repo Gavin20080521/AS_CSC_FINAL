@@ -350,7 +350,9 @@ void Editor::type_key(std::string_view key) {
         case TokenKind::End:
             return type_space();
         case TokenKind::Open:
-            if (levels() > 0 && is_empty_integral(item_around(levels()))) {  // int(x^2, 0, 1)
+            // int(x^2, 0, 1): what is integrated comes first. The next ( is one of it.
+            if (levels() > 0 && caret_.way.back() == 0 &&
+                is_empty_integral(item_around(levels()))) {
                 return put_by_hand({.way = inside(first_levels(caret_.way, levels() - 1),
                                                   caret_.way[caret_.way.size() - 2], 2)});
             }

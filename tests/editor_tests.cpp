@@ -357,6 +357,9 @@ TEST_CASE("Typed: key by key") {
         {"int0⇥1⇥x^2", "∫{0,1}{x^{2¦} dx}", "int(x^2,0,1)"},
         {"int(x^2,0,1)", "∫{0,1}{x^{2} dx}¦", "int(x^2,0,1)"},
         {"int(x^2,x,0,1)", "∫{0,1}{x^{2}dx}¦", "int(x^2 dx,0,1)"},
+        {"int((x+1)^2,0,1)", "∫{0,1}{(x+1)^{2} dx}¦", "int((x+1)^2,0,1)"},
+        {"int((x+1)(x-1),0,1)", "∫{0,1}{(x+1)(x−1) dx}¦", "int((x+1)(x-1),0,1)"},
+        {"∫((x+1)/x,1,2)", "∫{1,2}{{x+1/x} dx}¦", "∫((x+1)/x,1,2)"},
         {"interest", "\"interest¦", "interest"},
         {"inter=", "\"inter=¦", "inter="},
         // Commas, bars, and signs of the whole line
