@@ -710,9 +710,11 @@ final class SheetModel: ObservableObject {
 
     /// The range of the slider of a line such as a = 3: −10 to 10, or wider for a larger value.
     /// It changes only when typing takes the value out of it, so that it stays put under the
-    /// pointer while the slider is dragged.
-    func sliderRange(for id: Int, value: Double) -> ClosedRange<Double> {
+    /// pointer while the slider is dragged. None for 10^300 and more: the width of its range would
+    /// be infinite.
+    func sliderRange(for id: Int, value: Double) -> ClosedRange<Double>? {
         if let range = sliderRanges[id], range.contains(value) { return range }
+        guard abs(value) < 1e300 else { return nil }
         let size = max(10, pow(10, floor(log10(abs(value))) + 1))
         let range = -size...size
         sliderRanges[id] = range

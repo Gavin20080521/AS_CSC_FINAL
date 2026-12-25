@@ -52,7 +52,6 @@ using Polynomial = std::vector<Coefficient>;
 
 // Calculating with Wide numbers changes their last digits by this times their size, or less.
 constexpr double kLastDigits = 0x1p-98;
-constexpr double kLargest = 1e300;  // larger values can become too large for a double on the way
 
 double value_of(const Rational& r) {
     return static_cast<double>(r.above) / static_cast<double>(r.below);
@@ -362,8 +361,43 @@ double bound_of_roots(const Polynomial& p) {
     return bound;
 }
 
+// About how large the largest root is: 2 to this power. The terms with coefficients c and d of x^i
+// and x^n are equal at the (n - i)-th root of |c/d|.
+int exponent_of_roots(const Polynomial& p) {
+    const std::size_t n = p.size() - 1;
+    std::optional<int> most;
+    for (std::size_t i = 0; i < n; ++i) {
+        if (p[i].value.high == 0) continue;
+        const int ratio = std::ilogb(p[i].value.high) - std::ilogb(p[n].value.high);
+        const int exponent = ratio / static_cast<int>(n - i);
+        most = std::max(most.value_or(exponent), exponent);
+    }
+    return most.value_or(0);
+}
+
+// p for u = x / 2^k, times a power of 2 that makes its largest coefficient about 1. No digit
+// changes, and no number on the way gets too large or too small for a double, as the square of
+// 10^-200 does.
+Polynomial in_units(const Polynomial& p, int k) {
+    std::optional<int> most;
+    for (std::size_t i = 0; i < p.size(); ++i) {
+        if (p[i].value.high == 0) continue;
+        const int exponent = std::ilogb(p[i].value.high) + static_cast<int>(i) * k;
+        most = std::max(most.value_or(exponent), exponent);
+    }
+    Polynomial scaled;
+    for (std::size_t i = 0; i < p.size(); ++i) {
+        const int shift = static_cast<int>(i) * k - most.value_or(0);
+        const Wide value{std::ldexp(p[i].value.high, shift), std::ldexp(p[i].value.low, shift)};
+        scaled.push_back({value, std::nullopt, std::ldexp(p[i].error, shift)});
+    }
+    return scaled;
+}
+
 // Where the polynomial changes sign between a and b, which have values of opposite signs.
 double halve(const Polynomial& p, double a, double b) {
+    // Halving comes close to 0 but not to it.
+    if (a < 0 && 0 < b && p[0].value.high == 0) return 0;
     double ya = at(p, a);
     for (int i = 0; i < 2000; ++i) {
         const double middle = a + (b - a) / 2;
@@ -644,14 +678,16 @@ std::optional<std::vector<Solution>> numeric_roots(Polynomial p,
         p.clear();
         for (const Rational& r : *distinct) p.push_back(exact_coefficient(r));
     }
-    const double bound = bound_of_roots(p);
-    if (!(std::fabs(at(p, bound)) < kLargest && std::fabs(at(p, -bound)) < kLargest)) {
-        return std::nullopt;
+    for (const Coefficient& c : p) {
+        if (!std::isfinite(c.value.high)) return std::nullopt;
     }
+    const int k = exponent_of_roots(p);
+    p = in_units(p, k);
     std::vector<Solution> roots;
     for (const double root : real_roots(p, distinct.has_value())) {
-        if (!is_accurate(p, root)) return std::nullopt;
-        roots.push_back({root});
+        const double x = std::ldexp(root, k);
+        if (!is_accurate(p, root) || !std::isfinite(x)) return std::nullopt;
+        roots.push_back({x});
     }
     if (!distinct) return roots;
     std::optional<Exact> rest = *distinct;
@@ -981,9 +1017,11 @@ std::optional<Solutions> solve_periodic(const Prepared& left, const Prepared& ri
         const auto steps = static_cast<int>(std::ceil((range.to - range.from) / step)) + 2;
         for (int i = 0; i <= steps; ++i) {
             double value = group.value + (k_from + i) * step;
-            // An end of the range that is a solution but for rounding, as 2π for sin(x) = 0.
+            // An end of the range that is a solution but for rounding, as 2π for sin(x) = 0. The
+            // solution 0 is exact.
             for (const double end : {range.from, range.to}) {
-                if (std::fabs(value - end) <= 1e-12 * std::max(1.0, std::fabs(end))) value = end;
+                const double close = kRelative * std::max(period, std::fabs(end));
+                if (value != 0 && std::fabs(value - end) <= close) value = end;
             }
             if (range.contains(value)) listed.push_back(value);
         }
@@ -995,6 +1033,51 @@ std::optional<Solutions> solve_periodic(const Prepared& left, const Prepared& ri
     for (const double x : listed) solutions.list.push_back({x});
     return solutions;
 }
+
+// ---- Units ----
+
+// An equation for u = x / unit. How far the searches look, and what they take for rounding, is
+// meant for solutions that are about 1 apart or more; those of sin(10^9 x) = 0.5 are 10^-9 apart.
+// The unit is a power of 2, so no digit changes.
+struct InUnits {
+    double unit = 1;
+    Prepared left;
+    Prepared right;
+    Prepared difference;
+    Interval range;
+
+    // `size` is about how large x is, or how far apart the solutions are.
+    InUnits(const Prepared& left_of_x, const Prepared& right_of_x, const Prepared& difference_of_x,
+            const Interval& range_of_x, double size)
+        : left(left_of_x), right(right_of_x), difference(difference_of_x), range(range_of_x) {
+        if (size >= 0.01 || !std::isnormal(size)) return;
+        unit = std::ldexp(1.0, std::ilogb(size));
+        for (Prepared* side : {&left, &right, &difference}) *side = of_u(*side);
+        for (double* end : {&range.from, &range.to}) {
+            constexpr double kMax = std::numeric_limits<double>::max();
+            if (std::isfinite(*end)) *end = std::clamp(*end / unit, -kMax, kMax);
+        }
+    }
+
+    Solutions for_x(Solutions solutions) const {
+        for (Solution& solution : solutions.list) {
+            solution.value *= unit;
+            solution.period *= unit;
+        }
+        return solutions;
+    }
+
+  private:
+    Prepared of_u(const Prepared& of_x) const {
+        const auto part = [](Expression e) {
+            return std::make_shared<const Expression>(std::move(e));
+        };
+        const ExpressionPtr x =
+            part({.kind = Kind::Multiply,
+                  .parts = {part({.value = unit}), part({.kind = Kind::Parameter})}});
+        return measure(part({.kind = Kind::Call, .parts = {x, of_x.expression}}));
+    }
+};
 
 // Why the difference of the sides has no value from -1000 to 1000, if it has none there, as for
 // sin(x) + sqrt(-1) = 0.
@@ -1082,8 +1165,10 @@ std::expected<Solutions, std::string> solve(const Prepared& left, const Prepared
     PeriodFinder finder(expander, angle_mode);
     std::optional<Solutions> solutions;
     if (const std::optional<double> period = finder.period_of(difference.expression)) {
-        solutions =
-            solve_periodic(left, right, difference, *period, finder.shortest(), angle_mode, range);
+        const InUnits e(left, right, difference, range, *period);
+        solutions = solve_periodic(e.left, e.right, e.difference, *period / e.unit,
+                                   finder.shortest() / e.unit, angle_mode, e.range);
+        if (solutions) solutions = e.for_x(std::move(*solutions));
         // Too many in one period, as for sin(x) + sin(100x) = 0.5: within a range, they are
         // searched for as for other equations.
         if (solutions && solutions->outcome == Outcome::TooMany && range.bounded()) {
@@ -1091,7 +1176,11 @@ std::expected<Solutions, std::string> solve(const Prepared& left, const Prepared
         }
     }
     if (!solutions) {
-        solutions = solve_numerically(left, right, difference, finder.longest(), angle_mode, range);
+        // In a range that is wide, or has no end, solutions can still be about 1 apart.
+        const double size = std::min(1.0, std::max(std::fabs(range.from), std::fabs(range.to)));
+        const InUnits e(left, right, difference, range, size);
+        solutions = e.for_x(solve_numerically(e.left, e.right, e.difference,
+                                              finder.longest() / e.unit, angle_mode, e.range));
     }
     if (solutions->outcome == Outcome::None) {
         if (std::optional<std::string> error = no_value(difference, angle_mode)) {

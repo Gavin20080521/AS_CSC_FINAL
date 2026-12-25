@@ -49,6 +49,9 @@ std::optional<ExactNumber> find_root(double value) {
 // (whole + times·√root)/below: a root of A x² + B x + C = 0. For each A and B, the C that is
 // nearest is tried. A root alone (B = 0) was looked for before, as were fractions.
 std::optional<ExactNumber> find_root_sum(double value) {
+    // No root is larger, with A, B and C up to kMaxQuadratic. And the square of a number near
+    // 10^308 is infinite.
+    if (std::fabs(value) > static_cast<double>(kMaxQuadratic + 1)) return std::nullopt;
     const double square = value * value;
     for (std::int64_t a = 1; a <= kMaxQuadratic; ++a) {
         for (std::int64_t b = -kMaxQuadratic; b <= kMaxQuadratic; ++b) {
@@ -210,7 +213,8 @@ std::string spelled(const ExactNumber& number, const Spelling& spelling) {
 }  // namespace
 
 std::optional<ExactNumber> find_exact(double value) {
-    if (!std::isfinite(value)) return std::nullopt;
+    // Not a number, infinite, or so small that a double has fewer digits for it
+    if (value != 0 && !std::isnormal(value)) return std::nullopt;
     if (const std::optional<expr::Fraction> fraction = expr::find_fraction(value)) {
         return ExactNumber{.whole = fraction->numerator, .below = fraction->denominator};
     }

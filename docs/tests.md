@@ -30,7 +30,7 @@ On a Mac, `ctest` also runs `mac_app`: the Mac app's own check (`Calc --self-tes
 showing it and works it with key, mouse and trackpad events: typing in formulas and the keys of
 the sheet, functions in functions, both angle modes and the hints about them, sliders, undo, the
 graph's dragging, zooming and pointer, saving and reopening, and the layout of long lines and
-narrow windows, 259 checks in all on 2026-12-25. `Calc --self-test undo` runs one part of them.
+narrow windows, 260 checks in all on 2026-12-25. `Calc --self-test undo` runs one part of them.
 The app's system log is printed too, and SwiftUI's warnings about the window, such as "Cycle
 detected", fail the test. How the app feels to use (the trackpad, the look, a Chinese input
 method) is for a person.

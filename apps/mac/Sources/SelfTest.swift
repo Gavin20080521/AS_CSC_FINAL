@@ -916,6 +916,10 @@ final class SelfTestRun {
         check(
             "the slider of a = 3 goes from −10 to 10",
             model.sliderRange(for: aID, value: 3) == -10...10)
+        check(
+            "no slider for a number near the largest one",
+            model.sliderRange(for: aID, value: 2e307) == nil
+                && model.sliderRange(for: aID, value: 3) == -10...10)
         model.slideStarted(aID)
         model.slide(aID, to: 5.2)
         model.slide(aID, to: 4.996)

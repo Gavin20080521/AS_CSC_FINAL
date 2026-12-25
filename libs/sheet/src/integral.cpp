@@ -189,9 +189,10 @@ class Integrator {
     // sometimes positive and sometimes negative, so in the sum they grow like the square root of
     // the number of pieces.
     static double noise_of(const std::vector<Piece>& pieces) {
-        double squares = 0;
-        for (const Piece& piece : pieces) squares += piece.absolute * piece.absolute;
-        return kNoise * std::sqrt(squares);
+        // Not from the sum of the squares: the square of 10^200 is infinite.
+        double noise = 0;
+        for (const Piece& piece : pieces) noise = std::hypot(noise, piece.absolute);
+        return kNoise * noise;
     }
 
     // A value that can be wrong by `noise`, without the digits that are not known. That matters
@@ -534,11 +535,13 @@ class Integrator {
     }
 
     End shape_at(double end, double sign, double width) {
-        const End close = law(end, sign, 1e-296, width);
+        constexpr double kClosest = 1e-296;
+        const End close = law(end, sign, kClosest, width);
         if (close.known && !close.is_pole()) return close;
         // Next to a place where a part of the formula is 0 and turns around, as x^3 - 3x + 2 does
         // at 1, the values are only rounding. Then the curve follows another law farther away.
-        End farther = law(end, sign, 1e-12 * std::max(std::fabs(end), std::min(width, 1.0)), width);
+        const double away = 1e-12 * std::max(std::fabs(end), std::min(width, 1.0));
+        End farther = law(end, sign, std::max(away, kClosest), width);
         if (farther.known && farther.drift < 1e-3 &&
             (!close.known || std::fabs(farther.power - close.power) > 0.01)) {
             farther.least = farther.distance;

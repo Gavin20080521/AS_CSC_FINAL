@@ -469,7 +469,9 @@ double middle_of_zeros(const Function& f, double x, double width) {
     const auto end = [&f, x, width](double side) {
         double inside = x;
         double outside = x + side * width;
-        for (double distance = width * 0x1p-60; distance < width; distance *= 2) {
+        // Not from 0, which is what is left of a width below 10^-306.
+        const double least = std::max(width * 0x1p-60, std::numeric_limits<double>::denorm_min());
+        for (double distance = least; distance < width; distance *= 2) {
             const double there = x + side * distance;
             if (there == x) continue;  // less than the last digit of x
             if (f(there) != 0) {       // also if there is no value

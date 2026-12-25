@@ -1384,6 +1384,8 @@ TEST_CASE("Exact: the numbers that a textbook writes exactly") {
         {"1/4 - 5/2", 0.25 - 2.5, "-9/4", "-9/4"},
         {"0.1 + 0.2", 0.1 + 0.2, "3/10", "3/10"},
         {"0", 0, "0", "0"},
+        // The largest with a root and a whole number: a solution of x² − 100x − 100 = 0
+        {"50 + 10sqrt(26)", 50 + 10 * std::sqrt(26.0), "50 + 10√26", "50+10sqrt(26)"},
     };
     for (const Example& example : examples) {
         INFO("value: " << example.text);
@@ -1408,6 +1410,9 @@ TEST_CASE("Exact: the numbers that a textbook writes exactly") {
                            std::sqrt(1003.0),  // more than 1000 under the root
                            std::pow(2.0, 50),  // more than 6 digits
                            std::sqrt(2.0) + 1e-13,
+                           1e307,  // 100 times this is infinite
+                           std::numeric_limits<double>::lowest(),
+                           std::numeric_limits<double>::denorm_min(),  // not 0π
                            std::numeric_limits<double>::quiet_NaN(),
                            std::numeric_limits<double>::infinity()};
     for (const double value : none) {
@@ -1841,6 +1846,88 @@ TEST_CASE("Equation: all the solutions in a range") {
                             expr::AngleMode::Degrees)) ==
           Texts{"equation x = -26906.71592; x = -26726.71592; x = -26546.71592; "
                 "x = -26366.71592; x = -26186.71592; x = -26006.71592"});
+}
+
+TEST_CASE("Equation: x in a unit of any size") {
+    // The solutions for 10^9 x are those for x, divided by 10^9: light has about 10^15 periods in
+    // a second. Without a range, sin(10^9 x) = 0.5 had too many, and sin(10^18 x) = 0.5 only one.
+    const auto with = [](std::string text, const std::string& x) {
+        for (std::size_t i = 0; (i = text.find('X', i)) != std::string::npos; i += x.size()) {
+            text.replace(i, 1, x);
+        }
+        return text;
+    };
+    struct Example {
+        std::string equation;
+        bool has_range = false;
+    };
+    const Example examples[] = {
+        {"sin(X) = 0.5"},       {"cos(X) = 1"},         {"tan(X) = 1"},
+        {"sin(X)^2 = 1/4"},     {"sin(2X) = sin(X)"},   {"sin(X) = 0.99999999"},
+        {"sin(X) = 2"},         {"sin(X) = X/5"},       {"e^(-X) = 0.5"},
+        {"sin(X) = 0.5", true}, {"sin(X) = X/5", true}, {"sin(X^2) = 0.5", true},
+        {"X^3 - X = 0.1"},
+    };
+    for (const auto& [equation, has_range] : examples) {
+        const Line line = last_line({with(equation, "(x)") + (has_range ? ", 0 ≤ x ≤ 12.3" : "")});
+        REQUIRE(!line.rows.empty());
+        for (const int power : {-300, -20, -9, -3, 3, 6, 7, 8, 9, 12, 15, 17, 18, 30, 100, 300}) {
+            if (equation.contains("X^3") && std::abs(power) > 100) continue;  // 10^900
+            const std::string factor = "10^" + std::to_string(power);
+            const std::string text = with(equation, "(" + factor + " x)") +
+                                     (has_range ? ", 0 ≤ x ≤ 12.3/" + factor : "");
+            INFO("line: " << text);
+            const Line found = last_line({text});
+            CHECK(found.rows.size() == line.rows.size());
+            REQUIRE(found.solutions.size() == line.solutions.size());
+            const double k = std::pow(10, power);
+            for (std::size_t i = 0; i < line.solutions.size(); ++i) {
+                const sheet::Solution& expected = line.solutions[i];
+                CHECK_THAT(found.solutions[i].value * k, WithinRel(expected.value, 1e-12));
+                CHECK_THAT(found.solutions[i].period * k, WithinRel(expected.period, 1e-12));
+            }
+        }
+    }
+    CHECK(last_line({"sin(10^306 x) = 1/2"}).solutions.size() == 2);  // once, this did not end
+    // Sides of any size: the square of 10^-200 is 0.
+    for (const int power : {-300, -200, -100, 100, 200, 300}) {
+        const std::string factor = "10^" + std::to_string(power);
+        INFO("factor: " << factor);
+        CHECK(describe(last_line({factor + " (x^2) = " + factor + " (2)"})) ==
+              "equation x = -√2 ≈ -1.414213562; x = √2 ≈ 1.414213562");
+        CHECK(last_line({factor + " (x^3 - x) = " + factor + " (0.1)"}).solutions.size() == 3);
+    }
+}
+
+TEST_CASE("Equation: the solution 0, and the ends of a range") {
+    struct Example {
+        std::string_view text;
+        std::string_view line;
+    };
+    const Example examples[] = {
+        // Once, 0 was 5 × 10^-324 here, and with some ranges it was missing.
+        {"3x^5 = 0.425x^2", "equation x = 0; x = 0.5213018007"},
+        {"0.001x^4 = 0.001x, 0 ≤ x ≤ 10", "equation x = 0; x = 1"},
+        {"-1.4x^5 = 6x^2, 0 ≤ x ≤ 10", "equation x = 0"},
+        {"-1.4x^5 = 6x^2, 0 < x ≤ 10", "equation No solution"},
+        // 2π is an end of the range, but for rounding.
+        {"sin(x) = 0, 0 ≤ x ≤ 2pi", "equation x = 0; x = π ≈ 3.141592654; x = 2π ≈ 6.283185307"},
+        {"sin(x) = 0, 0 < x < 2pi", "equation x = π ≈ 3.141592654"},
+        {"sin(x + pi) = 0, 0 ≤ x ≤ 1", "equation x = 0"},
+        {"sin(x + pi) = 0, 0 < x ≤ 1", "equation No solution"},
+        // The end is close to 0, but it is not 0.
+        {"sin(x) = 0, 0 ≤ x ≤ 10^-20", "equation x = 0"},
+        {"sin(x) = 0, 10^-20 ≤ x ≤ 1", "equation No solution"},
+        {"sin(10^-20 x) = 0, 0 ≤ x ≤ 10", "equation x = 0"},
+        {"cos(10^9 x) = 1, 0 ≤ x ≤ 10^-25", "equation x = 0"},
+    };
+    for (const Example& example : examples) {
+        INFO("line: " << example.text);
+        CHECK(describe(last_line({std::string(example.text)})) == example.line);
+    }
+    const Line line = last_line({"sin(x) = 10^-13, 0 ≤ x ≤ 3"});
+    REQUIRE(line.solutions.size() == 1);
+    CHECK_THAT(line.solutions[0].value, WithinRel(1e-13, 1e-12));
 }
 
 TEST_CASE("Equation: what is only rounding is no solution, and an endless list is not begun") {
@@ -2320,6 +2407,17 @@ TEST_CASE("Integral: its value in a line") {
     CHECK(describe(sheet_of({"f(x) = x^2", "g(x) = x", "∫(g(x) - f(x), 0, 1)"})).back() ==
           "number 1/6 ≈ 0.1666666667");
     CHECK(describe(sheet_of({"A = ∫(sin(x), 0, pi)", "A + 1"})) == Texts{"variable 2", "number 3"});
+    // Between the smallest numbers that a double can have. Once, this did not end.
+    CHECK(describe(last_line({"∫(x/10^40, -10^-323, 10^-323)"})) == "number 0");
+    // Numbers whose squares are infinite or 0. Once, these were 0.
+    CHECK_THAT(last_line({"∫(e^x, 0, 700)"}).value.value_or(0),
+               WithinRel(std::exp(700.0) - 1, 1e-12));
+    for (const int power : {-300, -200, -100, 100, 200, 300}) {
+        const std::string factor = "10^" + std::to_string(power);
+        INFO("factor: " << factor);
+        CHECK_THAT(last_line({"∫(" + factor + " (x^2), 0, 3)"}).value.value_or(0),
+                   WithinRel(9 * std::pow(10, power), 1e-12));
+    }
     const Line missing = last_line({"∫(x, 0, b)"});
     CHECK(describe(missing) == "unfinished: b is not defined");
     CHECK(missing.missing == Texts{"b"});
