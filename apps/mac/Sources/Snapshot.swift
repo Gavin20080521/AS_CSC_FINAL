@@ -36,6 +36,8 @@ enum Snapshot {
             texts = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         }
 
+        setvbuf(stdout, nil, _IOLBF, 0)
+        Offscreen.checkSession()
         let activity = Offscreen.stayAwake("Calc draws a picture of its window")
         defer { ProcessInfo.processInfo.endActivity(activity) }
         NSApplication.shared.setActivationPolicy(.prohibited)
@@ -125,6 +127,13 @@ enum Offscreen {
     static func stayAwake(_ reason: String) -> NSObjectProtocol {
         ProcessInfo.processInfo.beginActivity(
             options: [.userInitiated, .latencyCritical], reason: reason)
+    }
+
+    /// In a sandbox or over ssh there can be no graphical session. Then macOS can end an app that
+    /// opens a window, without a word, so this is said before.
+    static func checkSession() {
+        guard CGSessionCopyCurrentDictionary() == nil else { return }
+        print("note  There is no graphical session here, so macOS may end Calc now")
     }
 
     /// Lets SwiftUI lay out and draw for a while.

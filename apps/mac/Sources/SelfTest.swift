@@ -14,6 +14,7 @@ enum SelfTest {
         // One line at a time, also into a pipe: if the app ends in a crash, the log still shows
         // the checks before it.
         setvbuf(stdout, nil, _IOLBF, 0)
+        Offscreen.checkSession()
         let activity = Offscreen.stayAwake("Calc checks itself")
         defer { ProcessInfo.processInfo.endActivity(activity) }
         NSApplication.shared.setActivationPolicy(.prohibited)
@@ -465,6 +466,26 @@ final class SelfTestRun {
         check(
             "also at its start", field?.caretRect.map { seen.minX <= $0.minX } ?? false,
             "\(String(describing: field?.caretRect))")
+        let edges: [(start: Selector, end: Selector)] = [  // ⌘← and ⌘→, ⌃A and ⌃E, and by name
+            (
+                #selector(NSResponder.moveToLeftEndOfLine(_:)),
+                #selector(NSResponder.moveToRightEndOfLine(_:))
+            ),
+            (
+                #selector(NSResponder.moveToBeginningOfParagraph(_:)),
+                #selector(NSResponder.moveToEndOfParagraph(_:))
+            ),
+            (
+                #selector(NSResponder.moveToBeginningOfLine(_:)),
+                #selector(NSResponder.moveToEndOfLine(_:))
+            ),
+        ]
+        for (start, end) in edges {
+            field?.doCommand(by: end)
+            let atEnd = editing.isAtEnd
+            field?.doCommand(by: start)
+            check("\(end) and \(start)", atEnd && editing.caret == 0, "at \(editing.caret)")
+        }
 
         check(
             "other programs see a text field with the text of the line",
