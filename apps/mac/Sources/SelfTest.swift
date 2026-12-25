@@ -36,7 +36,7 @@ enum SelfTest {
             ("exact", test.exact), ("equations", test.equations),
             ("derivatives", test.derivatives), ("integrals", test.integrals),
             ("graph", test.graph), ("hiding", test.hiding), ("saving", test.saving),
-            ("layout", test.layout),
+            ("layout", test.layout), ("buttons", test.curveButtons),
         ]
         let known = Set(parts.map(\.name))
         var wanted = names.isEmpty ? known : Set(names)
@@ -1554,9 +1554,6 @@ final class SelfTestRun {
         model.requestFocus(id(0), caret: .end)
         settle()
         check("⌘D works on the line with the cursor", model.curveSource == id(0))
-        check(
-            "its button offers f'(x)", model.derivativeText(for: id(0)) == "f'(x)",
-            model.derivativeText(for: id(0)))
         model.addDerivative()
         settle()
         check("⌘D adds f'(x) under f(x) = …", texts[safe: 1] == "f'(x)", "\(texts)")
@@ -1658,6 +1655,60 @@ final class SelfTestRun {
             "and adds its derivative under it",
             texts[safe: h + 1] == "h'(x)" && model.lines[safe: h + 1]?.resultText == "cos(x)",
             "\(texts)")
+    }
+
+    /// d/dx and ∫ at the right end of each line with a curve, also while the line is not chosen.
+    func curveButtons() {
+        let long = "h(x) = 3x^4 - 4x^3 + 2x^2 - 7x + sin(x)"
+        open(["f(x) = x^2 - 2", "2 + 3", long, ""])
+        model.select(nil)
+        showFarAway()
+        let right = ContentView.sheetWidth(for: 1180) - RowView.deleteColumn
+        /// Clicks d/dx (0) or ∫ (1) beside line i, or under it if the line is too long for that.
+        func click(_ button: Int, of i: Int, isUnder: Bool = false) {
+            guard let line = field(i) else { return }
+            let frame = line.convert(line.bounds, to: host)
+            let point = CGPoint(
+                x: right - CurveButtons.width * (button == 0 ? 0.75 : 0.25),
+                y: isUnder ? frame.maxY + 18 : frame.midY)
+            window.sendEvent(mouse(.leftMouseDown, at: point, in: host))
+            window.sendEvent(mouse(.leftMouseUp, at: point, in: host))
+            settle(0.3)
+        }
+        let below = top(1)
+        model.select(id(0))
+        settle(0.3)
+        check("the row of a curve gets no higher when it is chosen", top(1) == below)
+        model.select(nil)
+        settle(0.3)
+        click(0, of: 0)
+        check(
+            "one click on d/dx beside a curve adds its derivative",
+            texts == ["f(x) = x^2 - 2", "f'(x)", "2 + 3", long, ""] && cursorLine == id(1),
+            "\(texts)")
+        click(1, of: 0)
+        check(
+            "and one on ∫ its integral", texts[safe: 1] == "∫(f(x), -sqrt(2), sqrt(2))", "\(texts)")
+        let before = texts
+        click(0, of: 3)  // 2 + 3
+        check("there is none beside a number", texts == before, "\(texts)")
+        click(0, of: 4, isUnder: true)
+        check(
+            "under a long line, they work as well",
+            texts[safe: 4] == long && texts[safe: 5] == "h'(x)", "\(texts)")
+
+        let last = model.entries.count - 1
+        model.requestFocus(id(last), caret: .end)
+        settle()
+        type("f''(x)")
+        let width = field(last)?.bounds.width ?? 0
+        settle(1)
+        check(
+            "while a line is typed, there is room for them, so that its result stays where it is",
+            model.lines[safe: last]?.resultText == "2" && field(last)?.bounds.width == width,
+            "\(width) → \(field(last)?.bounds.width ?? 0)")
+        click(0, of: last)
+        check("and then they are there", texts[safe: last + 1] == "f'''(x)", "\(texts)")
     }
 
     // MARK: Integrals
@@ -1775,9 +1826,6 @@ final class SelfTestRun {
         model.requestFocus(id(0), caret: .end)
         settle()
         check("⌘I works on the line with the cursor", model.curveSource == id(0))
-        check(
-            "its button offers ∫ f(x) dx", model.integrandText(for: id(0)) == "f(x)",
-            model.integrandText(for: id(0)))
         model.addIntegral()
         settle()
         check(

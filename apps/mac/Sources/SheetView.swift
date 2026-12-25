@@ -64,10 +64,6 @@ struct SheetView: View {
             if let hint = model.endsHint, hint.id == id, hint.text == entry.text {
                 row.endsHint = hint.message
             }
-            if line.hasCurve && (row.focused || row.selected) {
-                row.derivative = model.derivativeText(for: id)
-                row.integrand = model.integrandText(for: id)
-            }
             if line.adjustable && line.value.isFinite {
                 row.range = model.sliderRange(for: id, value: line.value)
             }
@@ -190,6 +186,61 @@ struct ColorDot: View {
     }
 }
 
+/// At the right end of every line with a curve: d/dx adds its derivative below, ∫ its integral, as
+/// ⌘D and ⌘I do.
+struct CurveButtons: View {
+    let model: SheetModel  // only for what a click does
+    let id: Int
+    let chosen: Bool
+    let theme: Theme
+
+    static let button = CGSize(width: 34, height: 28)
+    static let width = 2 * button.width + 1
+
+    var body: some View {
+        HStack(spacing: 0) {
+            SignButton(
+                name: "Add Derivative", help: "Add the derivative below (⌘D)",
+                sign: { FormulaLayout.derivativeSign(size: 12.5, color: $0) },
+                chosen: chosen, theme: theme
+            ) { model.addDerivative(of: id) }
+            theme.majorGrid.frame(width: 1)
+            SignButton(
+                name: "Add Integral", help: "Add an integral below (⌘I)",
+                sign: { FormulaLayout.integralSign(size: 23, color: $0) },
+                chosen: chosen, theme: theme
+            ) { model.addIntegral(of: id) }
+        }
+        .frame(height: CurveButtons.button.height)
+        .background(theme.sheet)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(theme.majorGrid))
+    }
+
+    private struct SignButton: View {
+        let name: String
+        let help: String
+        let sign: (CGColor) -> Box
+        let chosen: Bool
+        let theme: Theme
+        let action: () -> Void
+        @LocalState private var hovering = false
+
+        var body: some View {
+            Button(action: action) {
+                BoxView(box: sign(chosen || hovering ? theme.inkCG : theme.quietCG))
+                    .frame(width: CurveButtons.button.width, height: CurveButtons.button.height)
+                    .background(hovering ? theme.minorGrid : .clear)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering = $0 }
+            .help(help)
+            .accessibilityLabel(name)
+        }
+    }
+}
+
 /// The commands that hide what a line draws, in the View menu and in the menu of a dot. The model
 /// is not watched here: each line has these commands, and they would all be made again at each key.
 struct HidingCommands: View {
@@ -226,8 +277,6 @@ struct RowView: View, Equatable {
         var typing = false
         var dragging = false  // a slider or an end of an integral
         var request: SheetModel.FocusRequest?
-        var derivative: String?  // what ⌘D would add, and what ⌘I would integrate
-        var integrand: String?
         var range: ClosedRange<Double>?  // of the slider, if the line has one
         var angleHint: AngleHint?  // unless the user closed it
         var endsHint: String?  // of a new integral: where its ends come from
@@ -250,7 +299,7 @@ struct RowView: View, Equatable {
     /// key that makes the line complete or not, the lines below would jump.
     private struct Rest: Equatable {
         var slider = false
-        var buttons = false
+        var buttons = false  // of a curve
         var words = false  // a message or a hint
     }
     private var still: Bool { row.typing || row.dragging }
@@ -266,8 +315,7 @@ struct RowView: View, Equatable {
     var body: some View {
         let content = max(60, row.width - RowView.dotColumn - RowView.deleteColumn)
         let set = set(in: content)
-        // The dot and the × are beside the middle of the line, such as the bar of a fraction.
-        let middle = max(0, LineView.middle(set.box, ascent: set.ascent, width: content) - 14)
+        let middle = middle(set, content)
         HStack(alignment: .top, spacing: 0) {
             dot.frame(width: RowView.dotColumn, height: 28).padding(.top, middle)
             VStack(alignment: .leading, spacing: 6) {
@@ -308,6 +356,12 @@ struct RowView: View, Equatable {
         .overlay(alignment: .topLeading) {
             names(under: LineView.height(set.box, ascent: set.ascent, width: content))
         }
+    }
+
+    /// Where the dot, the buttons and the × go: they are 28 points high, and beside the middle of
+    /// the line, such as the bar of a fraction.
+    private func middle(_ set: SetLine, _ width: CGFloat) -> CGFloat {
+        max(0, LineView.middle(set.box, ascent: set.ascent, width: width) - 14)
     }
 
     /// The list of names floats over the lines below: they stay where they are.
@@ -386,23 +440,36 @@ struct RowView: View, Equatable {
         ]
     }
 
-    /// The line as a formula, and its result: beside it if there is room, or else under it.
+    /// The line as a formula, and its result: beside it if there is room, or else under it. The
+    /// buttons of a curve are at the right end, under the line only if it is too long for them.
     private struct SetLine {
         var box: Box
         var beside: Shown?
         var others: [Shown]  // under it
+        var buttons: ButtonPlace?
         var ascent: CGFloat  // of the line and what is beside it, which share a baseline
     }
+    /// `.room`: they come when one stops typing, and their place beside the line is free already,
+    /// so that the result does not move then.
+    private enum ButtonPlace { case beside, under, room }
     private static let gap: CGFloat = 16  // between the line and its result
 
     private func set(in width: CGFloat) -> SetLine {
         var shown = shown
         let box = FormulaLayout.box(line.typed, size: RowView.mathSize, style: FormulaStyle(theme))
+        var room = width - box.width - LineView.margin - RowView.gap
+        var buttons: ButtonPlace?
+        let seen = row.typing ? rest.buttons : line.hasCurve
+        if seen || line.hasCurve {
+            let fit = room >= CurveButtons.width
+            buttons = fit ? (seen ? .beside : .room) : (seen ? .under : nil)
+            if fit { room -= CurveButtons.width + RowView.gap }
+        }
         let widest = shown.map(\.box.width).max() ?? 0
-        let fits = box.width + LineView.margin + RowView.gap + widest + 3 <= width
-        let first = fits && !shown.isEmpty ? shown.removeFirst() : nil
+        let first = widest + 3 <= room && !shown.isEmpty ? shown.removeFirst() : nil
         let ascent = max(LineView.ascent, box.ascent, first?.box.ascent ?? 0)
-        return SetLine(box: box, beside: first, others: shown, ascent: ascent)
+        return SetLine(
+            box: box, beside: first, others: shown, buttons: buttons, ascent: ascent)
     }
 
     /// The line is at the same place of the view tree in all cases: otherwise SwiftUI would make a
@@ -410,6 +477,8 @@ struct RowView: View, Equatable {
     private func main(_ set: SetLine, _ width: CGFloat) -> some View {
         // A hint is above the many solutions that a wrong angle can have.
         let hint = saysMore ? row.angleHint : nil
+        let buttons = CurveButtons(
+            model: model, id: entry.id, chosen: row.selected, theme: theme)
         return VStack(alignment: .trailing, spacing: 4) {
             HStack(alignment: .top, spacing: RowView.gap) {
                 field(set.box, ascent: set.ascent)
@@ -419,7 +488,13 @@ struct RowView: View, Equatable {
                         if hint == nil { results(set.others, maxWidth: width) }
                     }
                 }
+                if set.buttons == .beside {
+                    buttons.padding(.top, middle(set, width))
+                } else if set.buttons == .room {
+                    Color.clear.frame(width: CurveButtons.width, height: 0)
+                }
             }
+            if set.buttons == .under { buttons }
             if let hint {
                 angles(hint).padding(.vertical, 2).frame(width: width, alignment: .leading)
             }
@@ -471,7 +546,6 @@ struct RowView: View, Equatable {
                 .fixedSize(horizontal: false, vertical: true)
         }
         if let range = row.range, !row.typing || rest.slider { slider(range) }
-        if !row.typing || rest.buttons { mathButtons }
     }
 
     /// "30 radians, not 30°", with buttons that put it right, and a × for good.
@@ -508,34 +582,6 @@ struct RowView: View, Equatable {
             VStack(alignment: .leading, spacing: 4) {
                 message
                 buttons
-            }
-        }
-    }
-
-    /// Under a curve with the cursor: the buttons that do what ⌘D and ⌘I do.
-    @ViewBuilder private var mathButtons: some View {
-        if row.derivative != nil || row.integrand != nil {
-            HStack(spacing: 6) {
-                if let derivative = row.derivative {
-                    Text("Derivative:").font(.system(size: 11.5)).foregroundStyle(theme.quiet)
-                    chip(
-                        derivative.replacingOccurrences(of: "'", with: "′"),
-                        help: "Add the derivative below (⌘D)"
-                    ) {
-                        model.addDerivative(of: entry.id)
-                    }
-                }
-                if let integrand = row.integrand {
-                    Text("Integral:").font(.system(size: 11.5)).foregroundStyle(theme.quiet)
-                        .padding(.leading, row.derivative == nil ? 0 : 6)
-                    chip(
-                        "∫ \(integrand.replacingOccurrences(of: "'", with: "′")) dx",
-                        help: "Add the integral below, between the first two zeros that the graph "
-                            + "shows (⌘I)"
-                    ) {
-                        model.addIntegral(of: entry.id)
-                    }
-                }
             }
         }
     }

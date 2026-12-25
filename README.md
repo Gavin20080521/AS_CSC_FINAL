@@ -234,7 +234,7 @@ no value (`2r + 3 = 11` gives r = 4); with nothing to solve for, it says whether
 (`2^10 = 1024`). The graph draws a dashed line at each solution for x, so `x = 2` is a vertical
 line.
 
-Command-D (in the Math menu), or the Derivative button under a curve, adds its derivative on
+Command-D (in the Math menu), or the button d/dx beside a curve, adds its derivative on
 the line below, with its formula as a textbook writes it, and its curve: `f'(x)` below
 `f(x) = x^2`, `y'` below `y = x^2`, and `(x^2)'` below `x^2`. The line of the curve stays as you
 wrote it. On `f'(x)` it adds `f''(x)`. `f'(2)` and `y'(2)` are slopes at 2, and `f'` and `y'` can
@@ -249,8 +249,8 @@ right: ten of them, or fewer where the parts above and below the x axis almost c
 `∫(sin(x), 0, 6.28)`. When not even those can be calculated, the line says so, and
 `∫(1/x, 0, 1)` says that the integral is infinite. The graph shades the area between the curve
 and the x axis, or between the two curves of `∫(f(x) - g(x), 0, 1)`, in the color of the line.
-Command-I, or the Integral button under a curve, adds its integral between two zeros that the graph
-shows next to each other, near its middle, or from 0 to 1. A line under it says where the ends come
+Command-I, or the button ∫ beside a curve, adds its integral between two zeros that the graph shows
+next to each other, near its middle, or from 0 to 1. A line under it says where the ends come
 from. The lower end is selected: type another one, then Tab, and the upper one. Or drag the edges of
 the area on the graph.
 

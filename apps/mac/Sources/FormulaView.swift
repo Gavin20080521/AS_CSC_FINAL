@@ -450,6 +450,33 @@ struct FormulaLayout {
                 + inside.stops(at: CGPoint(x: start, y: 0)))
     }
 
+    // MARK: Signs on buttons
+
+    /// d over dx, closer together than in a formula. The bar is on the baseline.
+    static func derivativeSign(size: CGFloat, color: CGColor) -> Box {
+        let layout = FormulaLayout(base: size, style: FormulaStyle(ink: color))
+        let d = layout.upright("d", size)
+        let dx = layout.join([d, layout.italic("x", size)])
+        let gap = size * 0.2
+        let reach = gap + size * 0.69  // as high as a d
+        return Box(width: dx.width + 3, ascent: reach, descent: reach) { cg, p in
+            d.draw(cg, CGPoint(x: p.x + (dx.width + 3 - d.width) / 2, y: p.y - gap))
+            dx.draw(cg, CGPoint(x: p.x + 1.5, y: p.y + reach))
+            cg.setFillColor(color)
+            cg.fill(CGRect(x: p.x, y: p.y - 0.5, width: dx.width + 3, height: 1))
+        }
+    }
+
+    /// ∫ without its ends. Its middle is on the baseline.
+    static func integralSign(size: CGFloat, color: CGColor) -> Box {
+        let layout = FormulaLayout(base: size, style: FormulaStyle(ink: color))
+        let sign = layout.text("∫", FormulaLayout.math(size), color)
+        let reach = size * 0.477
+        return Box(width: sign.width, ascent: reach, descent: reach) { cg, p in
+            sign.draw(cg, CGPoint(x: p.x, y: p.y + size * 0.25))
+        }
+    }
+
     private func join(_ boxes: [Box]) -> Box {
         var x: CGFloat = 0
         let starts = boxes.map { box in
