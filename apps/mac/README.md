@@ -162,6 +162,10 @@ ditto build/release/apps/mac/Calc.app /Applications/Calc.app
   full screen. That is not a bug in the app.
 - STIX Two Text has no ∫; it comes from STIX Two Math (`STIXTwoMath-Regular`), whose ∫ reaches
   0.477 of the font size above and below its middle, 0.25 of the size above the baseline.
+- `NSAlert.runModal()` inside a `DispatchQueue.main` block holds back all later blocks of the main
+  queue until the alert is closed; only timers in the common modes still run. The question before
+  quitting comes from the event loop, where that is no problem; whoever drives the app in a test
+  needs timers. The self-test gives `AppDelegate.ask` an answer instead.
 - In the self-test, `open(...)` makes a new window and a new model: a view found before it
   (`graphView`) belongs to the closed window, and events sent to it change nothing. Find it
   again after each `open`.
