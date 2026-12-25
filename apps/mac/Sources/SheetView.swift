@@ -53,6 +53,8 @@ struct SheetView: View {
             row.focused = model.focusedID == id || row.request != nil
             row.selected = model.selectedID == id
             row.typing = row.focused && model.typingID == id
+            row.dragging = model.dragging
+            row.angleHint = model.angleHint(for: i)
             if line.hasCurve && (row.focused || row.selected) {
                 row.derivative = model.derivativePlan(for: id)
                 row.integral = model.integralPlan(for: id)
@@ -84,13 +86,14 @@ struct TopBar: View {
                 .pickerStyle(.inline)
                 .labelsHidden()
             } label: {
+                // It matters only where a line has an angle.
                 Text(model.degrees ? "Degrees" : "Radians")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 12, weight: model.sheet.usesAngles ? .semibold : .regular))
+                    .foregroundStyle(model.sheet.usesAngles ? theme.ink : theme.quiet)
             }
             .menuStyle(.button)
             .buttonStyle(.borderless)
             .fixedSize()
-            .foregroundStyle(theme.quiet)
             .help("How sin, cos and tan read angles")
         }
         .padding(.horizontal, 14)
@@ -112,10 +115,12 @@ struct RowView: View, Equatable {
         var focused = false
         var selected = false
         var typing = false
+        var dragging = false  // a slider or an end of an integral
         var request: SheetModel.FocusRequest?
         var derivative: SheetModel.DerivativePlan?  // what ⌘D and ⌘I would do, for the buttons
         var integral: SheetModel.IntegralPlan?
         var range: ClosedRange<Double>?  // of the slider, if the line has one
+        var angleHint: AngleHint?  // unless the user closed it
         var id: Int { entry.id }
     }
     let model: SheetModel  // only for what a click does
@@ -129,13 +134,15 @@ struct RowView: View, Equatable {
     private var line: LineInfo { row.line }
     private var theme: Theme { row.theme }
 
-    /// What the row shows under its line, and how high it is, when nobody types in it. While one
-    /// types, it gets no lower, and nothing new comes under the line: with each key that makes the
-    /// line complete or not, the lines below would jump.
+    /// What the row shows under its line, and how high it is, when nobody types in it or drags a
+    /// slider. While one does, it gets no lower, and nothing new comes under the line: with each
+    /// key that makes the line complete or not, the lines below would jump.
     private struct Rest: Equatable {
         var slider = false
         var buttons = false
+        var words = false  // a message or a hint
     }
+    private var still: Bool { row.typing || row.dragging }
     @LocalState private var rest = Rest()
     @LocalState private var restHeight: CGFloat = 0
     @LocalState private var height: CGFloat = 0
@@ -160,17 +167,21 @@ struct RowView: View, Equatable {
         }
         .padding(.vertical, 9)
         .frame(width: row.width, alignment: .leading)
-        .frame(minHeight: row.typing ? restHeight : nil, alignment: .top)
+        .frame(minHeight: still ? restHeight : nil, alignment: .top)
         .onGeometryChange(for: CGFloat.self) {
             $0.size.height
         } action: { new in
             height = new
-            if !row.typing { restHeight = new }
+            if !still { restHeight = new }
             if row.focused { grown() }
         }
-        .onChange(of: row.typing) { _, typing in if !typing { restHeight = height } }
+        .onChange(of: still) { _, still in if !still { restHeight = height } }
         .onChange(
-            of: row.typing ? nil : Rest(slider: row.range != nil, buttons: line.hasCurve),
+            of: still
+                ? nil
+                : Rest(
+                    slider: row.range != nil, buttons: line.hasCurve,
+                    words: !line.message.isEmpty || row.angleHint != nil),
             initial: true
         ) {
             if let now = $1 { rest = now }
@@ -241,19 +252,28 @@ struct RowView: View, Equatable {
     /// The line is at the same place of the view tree in all cases: otherwise SwiftUI would make a
     /// new view for it when the result comes or grows, and the cursor would be gone.
     private func main(_ set: SetLine, _ width: CGFloat) -> some View {
-        VStack(alignment: .trailing, spacing: 4) {
+        // A hint is above the many solutions that a wrong angle can have.
+        let hint = saysMore ? row.angleHint : nil
+        return VStack(alignment: .trailing, spacing: 4) {
             HStack(alignment: .top, spacing: RowView.gap) {
                 field(set.box, ascent: set.ascent)
                 if let first = set.beside {
                     VStack(alignment: .trailing, spacing: 4) {
                         resultView(first, ascent: set.ascent)
-                        results(set.others, maxWidth: width)
+                        if hint == nil { results(set.others, maxWidth: width) }
                     }
                 }
             }
-            if set.beside == nil { results(set.others, maxWidth: width) }
+            if let hint {
+                angles(hint).padding(.vertical, 2).frame(width: width, alignment: .leading)
+            }
+            if set.beside == nil || hint != nil { results(set.others, maxWidth: width) }
         }
     }
+
+    /// Whether a message or a hint can be under the line. While it is typed, they wait for a pause:
+    /// half a line is not wrong yet. While a slider is dragged, none comes that was not there.
+    private var saysMore: Bool { !row.typing && (!row.dragging || rest.words) }
 
     private func field(_ box: Box, ascent: CGFloat) -> some View {
         LineField(
@@ -282,8 +302,7 @@ struct RowView: View, Equatable {
 
     /// Under the line: why it has no result, and its slider.
     @ViewBuilder private var details: some View {
-        // While a line is typed, its message waits for a pause: half a line is not wrong yet.
-        if !line.message.isEmpty && !row.typing {
+        if !line.message.isEmpty && saysMore {
             Text(line.message)
                 .font(.system(size: 12))
                 .foregroundStyle(line.kind == .wrong ? theme.bad : theme.quiet)
@@ -292,6 +311,44 @@ struct RowView: View, Equatable {
         }
         if let range = row.range, !row.typing || rest.slider { slider(range) }
         if !row.typing || rest.buttons { mathButtons }
+    }
+
+    /// "30 radians, not 30°", with buttons that put it right, and a × for good.
+    private func angles(_ hint: AngleHint) -> some View {
+        let message = Text(hint.message).font(.system(size: 12)).foregroundStyle(theme.quiet)
+            .fixedSize(horizontal: false, vertical: true)
+        let buttons = HStack(spacing: 6) {
+            if !hint.writeButton.isEmpty {
+                chip(hint.writeButton, help: "Change this line to \(hint.written)") {
+                    model.writeDegrees(entry.id)
+                }
+            }
+            if !hint.useButton.isEmpty {
+                chip(hint.useButton, help: "For the whole sheet") {
+                    model.setDegrees(hint.useButton == "Use Degrees")
+                }
+            }
+            Button {
+                model.closeHint(entry.id)
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 8.5, weight: .semibold)).foregroundStyle(theme.quiet)
+                    .frame(width: 20, height: 20).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Do not show this for this line again")
+            .accessibilityLabel("Close")
+        }
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                message
+                buttons
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                message
+                buttons
+            }
+        }
     }
 
     /// Under a curve with the cursor: the buttons that do what ⌘D and ⌘I do.

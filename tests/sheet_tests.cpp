@@ -588,8 +588,8 @@ TEST_CASE("Sheet: the same lines in radians and in degrees") {
         {"cos(pi)", "number -1", "number 0.9984971499"},
         {"tan(45)", "number 1.619775191", "number 1"},
         // What an inverse function gives is an angle.
-        {"asin(1/2)", "number π/6 ≈ 0.5235987756", "number 30"},
-        {"acos(cos(200°))", "number 8π/9 ≈ 2.792526803", "number 160"},
+        {"asin(1/2)", "number π/6 ≈ 0.5235987756 = 30°", "number 30"},
+        {"acos(cos(200°))", "number 8π/9 ≈ 2.792526803 = 160°", "number 160"},
         {"sin(asin(0.3))", "number 0.3", "number 0.3"},
         // In a function, in its slope and under an integral
         {"f(x) = sin(2x)", "function", "function"},
@@ -612,6 +612,233 @@ TEST_CASE("Sheet: the same lines in radians and in degrees") {
     }
     CHECK(describe(sheet_of(texts, expr::AngleMode::Radians)) == radians);
     CHECK(describe(sheet_of(texts, expr::AngleMode::Degrees)) == degrees);
+}
+
+// The hint of the last line of a sheet with these lines: what it says, its buttons, and the line
+// that the first one writes. "" if there is none.
+std::string hint(const Texts& texts, expr::AngleMode angle_mode = expr::AngleMode::Radians) {
+    const std::optional<sheet::AngleHint> found = sheet_of(texts, angle_mode).lines().back().hint;
+    if (!found) return "";
+    std::string text = found->message;
+    if (!found->write_button.empty()) {
+        text += std::format(" [{}: {}]", found->write_button, found->written);
+    }
+    if (!found->use_button.empty()) text += std::format(" [{}]", found->use_button);
+    return text;
+}
+
+TEST_CASE("Angles: a number of degrees in sin, cos or tan, where angles are in radians") {
+    CHECK(hint({"sin(30)"}) == "30 radians, not 30° [Write 30°: sin(30°)] [Use Degrees]");
+    CHECK(hint({"sin 30"}) == "30 radians, not 30° [Write 30°: sin 30°] [Use Degrees]");
+    CHECK(hint({"tan(-45)"}) == "−45 radians, not −45° [Write −45°: tan(-45°)] [Use Degrees]");
+    CHECK(hint({"a = 35", "tan(a)"}) == "35 radians, not 35° [Write a°: tan(a°)] [Use Degrees]");
+    CHECK(hint({"theta = 45", "5cos(theta)^2"}) ==
+          "45 radians, not 45° [Write θ°: 5cos(theta°)^2] [Use Degrees]");
+    CHECK(hint({"sin^2(45)"}) == "45 radians, not 45° [Write 45°: sin^2(45°)] [Use Degrees]");
+    CHECK(hint({"30", "sin(Ans)"}) == "30 radians, not 30° [Write Ans°: sin(Ans°)] [Use Degrees]");
+
+    // More than a number or a name needs parentheses.
+    CHECK(hint({"cos(90 - 35)"}) == "55 radians, not 55° [Write °: cos((90 - 35)°)] [Use Degrees]");
+    CHECK(hint({"a = 20", "sin 2a + 1"}) ==
+          "40 radians, not 40° [Write °: sin ((2a)°) + 1] [Use Degrees]");
+    CHECK(hint({"sin(1000/3)"}) ==
+          "333.3333333 radians, not degrees [Write °: sin((1000/3)°)] [Use Degrees]");
+
+    // Several angles
+    CHECK(hint({"sin(30) + cos(60)"}) ==
+          "30 and 60 radians, not degrees [Write 30° and 60°: sin(30°) + cos(60°)] [Use Degrees]");
+    CHECK(hint({"sin(30)^2 + cos(30)^2"}) ==
+          "30 radians, not 30° [Write 30°: sin(30°)^2 + cos(30°)^2] [Use Degrees]");
+    CHECK(hint({"sin 10 + sin 20 + sin 30"}) ==
+          "10, 20 and 30 radians, not degrees [Write °: sin 10° + sin 20° + sin 30°] "
+          "[Use Degrees]");
+    CHECK(hint({"sin 10 + sin 20 + sin 30 + sin 40"}) ==
+          "The angles are in radians, not degrees "
+          "[Write °: sin 10° + sin 20° + sin 30° + sin 40°] [Use Degrees]");
+    CHECK(hint({"sin(5) + cos(60)"}) ==
+          "60 radians, not 60° [Write 60°: sin(5) + cos(60°)] [Use Degrees]");
+    CHECK(hint({"sin(2cos 60)"}) == "60 radians, not 60° [Write 60°: sin(2cos 60°)] [Use Degrees]");
+    CHECK(hint({"sin(20 + cos 60)"}) ==
+          "19.04758702 and 60 radians, not degrees "
+          "[Write °: sin((20 + cos 60°)°)] [Use Degrees]");
+
+    // In curves and equations
+    CHECK(hint({"y = x tan(35)"}) ==
+          "35 radians, not 35° [Write 35°: y = x tan(35°)] [Use Degrees]");
+    CHECK(hint({"5 / sin(40) = x / sin(60)"}) ==
+          "40 and 60 radians, not degrees "
+          "[Write 40° and 60°: 5 / sin(40°) = x / sin(60°)] [Use Degrees]");
+
+    // What may well be meant in radians
+    for (const std::string text :
+         {"sin(9)", "sin(400)", "sin(30°)", "sin(10pi)", "sin(20 + 2pi)", "asin(0.3)", "sin(-5)",
+          "sin^-1(1/30)", "ln(30)", "y = sin(30x)", "y = sin(x - 45)", "sin(asin(0.3) + 20)",
+          "f(30) = 2", "", "sin(", "sin()", "1/0 + sin(30)", "∫(sin(30t), t, 0, 1)"}) {
+        INFO(text);
+        CHECK(hint({text}) == "");
+    }
+    CHECK(hint({"a = 30°", "sin(20 + a)"}) == "");
+    CHECK(hint({"w = 2pi", "sin(5w)"}) == "");
+    CHECK(hint({"f(x) = pi x", "sin(f(10))"}) == "");
+}
+
+TEST_CASE("Angles: the ends of a range or an integral, where angles are in radians") {
+    CHECK(hint({"sin(x) = 1/2, 0 ≤ x ≤ 360"}) ==
+          "360 radians, not 360° [Write 360°: sin(x) = 1/2, 0 ≤ x ≤ 360°] [Use Degrees]");
+    CHECK(hint({"sin(x) = 1/2, -180 < x < 180"}) ==
+          "−180 and 180 radians, not degrees "
+          "[Write −180° and 180°: sin(x) = 1/2, -180° < x < 180°] [Use Degrees]");
+    CHECK(hint({"a = 90", "tan(2t) = 1, 10 ≤ t ≤ a"}) ==
+          "10 and 90 radians, not degrees "
+          "[Write 10° and a°: tan(2t) = 1, 10° ≤ t ≤ a°] [Use Degrees]");
+    CHECK(hint({"sin(x) = 1/2, 0 ≤ x ≤ 10"}) == "");
+    CHECK(hint({"sin(x) = 1/2, 0 ≤ x ≤ 100"}) == "");
+    CHECK(hint({"sin(x) = 1/2, 0 ≤ x ≤ 45pi"}) == "");
+    CHECK(hint({"sin(x) = 1/2, 0 ≤ x ≤ 360°"}) == "");
+    CHECK(hint({"x^2 = 2, 0 ≤ x ≤ 360"}) == "");
+
+    // In degrees this integral is another number, so that is no way to put it right.
+    CHECK(hint({"∫(sin(x), 0, 90)"}) == "90 radians, not 90° [Write 90°: ∫(sin(x), 0, 90°)]");
+    CHECK(hint({"∫(sin(x), 0, 10)"}) == "");
+    CHECK(hint({"∫(x^2, 0, 90)"}) == "");
+}
+
+TEST_CASE("Angles: pi in sin, cos or tan, where angles are in degrees") {
+    const auto degrees = [](const Texts& texts) { return hint(texts, expr::AngleMode::Degrees); };
+    CHECK(degrees({"sin(pi/6)"}) == "π/6 degrees, not radians [Use Radians]");
+    CHECK(degrees({"sin(-pi/6)"}) == "−π/6 degrees, not radians [Use Radians]");
+    CHECK(degrees({"cos 2pi"}) == "2π degrees, not radians [Use Radians]");
+    CHECK(degrees({"sin(pi/6) + cos(pi/3)"}) == "π/6 and π/3 degrees, not radians [Use Radians]");
+    CHECK(degrees({"a = pi/4", "tan(a)"}) == "π/4 degrees, not radians [Use Radians]");
+    CHECK(degrees({"y = sin(2pi x)"}) == "The angle is in degrees, not radians [Use Radians]");
+    CHECK(degrees({"y = sin(pi x) + cos(pi x)"}) ==
+          "The angles are in degrees, not radians [Use Radians]");
+    CHECK(degrees({"sin(x) = 1/2, 0 ≤ x ≤ 2pi"}) == "2π degrees, not radians [Use Radians]");
+    CHECK(degrees({"sin(x) = 1/2, -pi < x < pi"}) == "−π and π degrees, not radians [Use Radians]");
+    CHECK(degrees({"∫(sin(x), 0, pi)"}) == "π degrees, not radians [Use Radians]");
+
+    // What may well be meant in degrees; 180/pi makes degrees of radians.
+    for (const std::string text :
+         {"sin(30)", "sin(0.5)", "sin(30°)", "pi sin(30)", "sin(180/pi)", "sin(0.5*180/pi)",
+          "y = sin(x)", "sin(x) = 1/2, 0 ≤ x ≤ 360", "2pi r = 3", "∫(x, 0, pi)", "asin(1/2)"}) {
+        INFO(text);
+        CHECK(degrees({text}) == "");
+    }
+}
+
+TEST_CASE("Angles: with the ° that a hint writes, a line is what it is in degrees") {
+    // Sums, products and quotients of sin, cos and tan of whole numbers of degrees.
+    std::mt19937_64 random(20261225);
+    const auto choose = [&random](int low, int high) {
+        return std::uniform_int_distribution<int>(low, high)(random);
+    };
+    const Texts functions{"sin", "cos", "tan", "sin^2", "cos ^ 3", "2sin", "4 cos"};
+    const Texts signs{" + ", " - ", "*", " ", "/"};
+    int written = 0;
+    for (int i = 0; i < 2000; ++i) {
+        std::string text;
+        for (int k = choose(1, 4); k > 0; --k) {
+            text += functions[static_cast<std::size_t>(choose(0, 6))];
+            const int angle = choose(10, 360);
+            switch (choose(0, 4)) {
+                case 0:
+                    text += std::format(" {}", angle);
+                    break;
+                case 1:
+                    text += std::format("(-{})", angle);
+                    break;
+                case 2:
+                    text += std::format("({} + 1)", angle - 1);
+                    break;
+                case 3:
+                    text += std::format(" 2a{}", choose(1, 3));
+                    break;
+                default:
+                    text += std::format("({})", angle);
+            }
+            if (k > 1) text += signs[static_cast<std::size_t>(choose(0, 4))];
+        }
+        const Texts names{"a1 = 15", "a2 = 45", "a3 = 77"};
+        const auto calculated = [&names](const std::string& line, expr::AngleMode angle_mode) {
+            Texts texts = names;
+            texts.push_back(line);
+            return sheet_of(texts, angle_mode).lines().back();
+        };
+        const Line radians = calculated(text, expr::AngleMode::Radians);
+        const Line degrees = calculated(text, expr::AngleMode::Degrees);
+        INFO(text);
+        if (!radians.value) continue;
+        REQUIRE(radians.hint);
+        const Line with_degrees = calculated(radians.hint->written, expr::AngleMode::Radians);
+        INFO(radians.hint->written);
+        CHECK_FALSE(with_degrees.hint);
+        CHECK(with_degrees.value.has_value() == degrees.value.has_value());
+        if (degrees.value && with_degrees.value) {
+            CHECK_THAT(*with_degrees.value,
+                       WithinRel(*degrees.value, 1e-11) || WithinAbs(*degrees.value, 1e-11));
+            ++written;
+        }
+    }
+    CHECK(written > 500);
+}
+
+TEST_CASE("Angles: what asin, acos and atan give, in degrees too") {
+    const struct {
+        std::string text, result;
+    } lines[] = {
+        {"asin(1/2)", "π/6 ≈ 0.5235987756 = 30°"},
+        {"asin(0.5)", "0.5235987756 = 30°"},
+        {"acos(-1)", "π ≈ 3.141592654 = 180°"},
+        {"asin(0.3)", "0.304692654 ≈ 17.45760312°"},
+        {"sin^-1(-1/2)", "-π/6 ≈ -0.5235987756 = -30°"},
+        {"asin(0)", "0"},
+        // Still an angle
+        {"2atan(1)", "π/2 ≈ 1.570796327 = 90°"},
+        {"-atan(1)/3", "-π/12 ≈ -0.2617993878 = -15°"},
+        {"pi - asin(1/2)", "5π/6 ≈ 2.617993878 = 150°"},
+        {"acos(1/2) + asin(1/2)", "π/2 ≈ 1.570796327 = 90°"},
+        {"acos(0) - 60°", "π/6 ≈ 0.5235987756 = 30°"},
+        // Not an angle
+        {"sin(asin(0.3))", "0.3"},
+        {"asin(1) + 1", "2.570796327"},
+        {"5asin(1)^2", "12.3370055"},
+        {"pi/6", "0.5235987756"},
+        {"30°", "π/6 ≈ 0.5235987756"},
+    };
+    for (const auto& line : lines) {
+        INFO(line.text);
+        CHECK(last_line({line.text}).result_text == line.result);
+    }
+    const Sheet sheet = sheet_of({"a = asin(1/2)", "b = 2a", "*3", "b r", "r = 3"});
+    CHECK(describe(sheet) ==
+          Texts{"variable π/6 ≈ 0.5235987756 = 30°", "variable π/3 ≈ 1.047197551 = 60°",
+                "number π ≈ 3.141592654 = 180°", "number π ≈ 3.141592654", "variable"});
+    CHECK(sheet.lines()[0].copies == Texts{"π/6", "0.5235987756", "30°"});
+}
+
+TEST_CASE("Angles: whether a sheet has any, and which curves are waves") {
+    const auto uses_angles = [](const Texts& texts) { return sheet_of(texts).uses_angles(); };
+    CHECK(uses_angles({"1 + 1", "sin(30)"}));
+    CHECK(uses_angles({"y = 2 atan(x)"}));
+    CHECK(uses_angles({"x^2 = cos(x)"}));
+    CHECK(uses_angles({"x = 2, 0 ≤ x ≤ tan(1)"}));
+    CHECK(uses_angles({"30°"}));
+    CHECK(uses_angles({"sin("}));  // while it is typed
+    CHECK_FALSE(uses_angles({"1 + 1", "y = x^2", "pi r^2", "single = 3", "ln(x) = 1", ""}));
+
+    const auto is_wave = [](const Texts& texts) { return last_line(texts).wave; };
+    CHECK(is_wave({"y = 2sin(x) + 1"}));
+    CHECK(is_wave({"f(x) = x cos(2x)"}));
+    CHECK(is_wave({"g(x) = sin(x)", "y = g(x)^2"}));
+    CHECK(is_wave({"g(x) = sin(x)", "g'(x)"}));
+    CHECK(is_wave({"g(x) = 2x", "y = tan(g(x))"}));
+    CHECK(is_wave({"sin(x) = 1/2"}));
+    CHECK(is_wave({"∫(sin(x), 0, 1)"}));
+    CHECK_FALSE(is_wave({"y = x sin(30)"}));
+    CHECK_FALSE(is_wave({"g(x) = sin(x)", "y = x g(30)"}));
+    CHECK_FALSE(is_wave({"y = asin(x)"}));
+    CHECK_FALSE(is_wave({"sin(30)"}));
+    CHECK_FALSE(is_wave({"y = x^2"}));
 }
 
 TEST_CASE("Sheet: nothing takes forever, and nothing overflows the stack") {
@@ -658,12 +885,12 @@ TEST_CASE("Sheet: nothing takes forever, and nothing overflows the stack") {
 
 TEST_CASE("Sheet: whatever is typed, each line has what its kind promises") {
     const std::vector<std::string> pieces{
-        "a",           "b",       "x",    "f",    "y",   "(",   ")",    "=",  "+",    "-",
-        "*",           "/",       "^",    ",",    "|",   " ",   "1",    "2",  ".",    "e",
-        "pi",          "√",       "²",    "'",    "\"",  "sin", "!",    "（", "f(",   "x)",
-        "Ans",         "_0",      "ln",   "θ",    "0",   "∛",   "root", "\n", "\xff", "\xe5",
-        "a = ",        "f(x) = ", "f(2)", "y = ", "角",  "<",   "≤",    ">=", "tan",  "cos",
-        ", 0 ≤ x ≤ 9", "∫(",      "int(", "dx",   " dt", "t"};
+        "a",           "b",       "x",    "f",    "y",   "(",   ")",    "=",  "+",     "-",
+        "*",           "/",       "^",    ",",    "|",   " ",   "1",    "2",  ".",     "e",
+        "pi",          "√",       "²",    "'",    "\"",  "sin", "!",    "（", "f(",    "x)",
+        "Ans",         "_0",      "ln",   "θ",    "0",   "∛",   "root", "\n", "\xff",  "\xe5",
+        "a = ",        "f(x) = ", "f(2)", "y = ", "角",  "<",   "≤",    ">=", "tan",   "cos",
+        ", 0 ≤ x ≤ 9", "∫(",      "int(", "dx",   " dt", "t",   "30",   "°",  "sin 45"};
     std::mt19937_64 random(20261218);
     const auto choose = [&random](std::size_t count) {
         return std::uniform_int_distribution<std::size_t>(0, count - 1)(random);
@@ -684,6 +911,15 @@ TEST_CASE("Sheet: whatever is typed, each line has what its kind promises") {
             CHECK((line.kind != LineKind::Wrong || !line.message.empty()));
             CHECK((!(number || line.has_curve()) || (line.formula && line.message.empty())));
             CHECK((!line.adjustable || line.kind == LineKind::Variable));
+            if (line.hint) {
+                CHECK((line.message.empty() && !line.hint->message.empty()));
+                Texts written = texts;
+                written[k] = line.hint->written;
+                const Line after = sheet_of(written).lines()[k];
+                INFO("written: " << after.text << " is " << describe(after));
+                CHECK_FALSE(after.hint);
+                CHECK((after.kind == line.kind || after.kind == LineKind::Wrong));
+            }
             if (line.kind == LineKind::Equation) {
                 CHECK((line.formula && line.message.empty()));
                 std::string rows;
@@ -2325,8 +2561,22 @@ TEST_CASE("C interface: the same sheet, for Swift") {
     CHECK(check.rows[0].text == std::string("true"));
     calc_sheet_destroy(solved);
 
+    const char* const angles[] = {"sin(30)", "y = sin(x)", "1 + 1"};
+    CalcSheet* const in_radians = calc_sheet_create(angles, std::size(angles), false);
+    const CalcAngleHint hint = calc_sheet_line(in_radians, 0).hint;
+    CHECK(hint.message == std::string("30 radians, not 30°"));
+    CHECK(hint.written == std::string("sin(30°)"));
+    CHECK(hint.write_button == std::string("Write 30°"));
+    CHECK(hint.use_button == std::string("Use Degrees"));
+    CHECK(calc_sheet_line(in_radians, 1).hint.message == std::string(""));
+    CHECK(calc_sheet_line(in_radians, 1).wave);
+    CHECK_FALSE(calc_sheet_line(in_radians, 0).wave);
+    CHECK(calc_sheet_uses_angles(in_radians));
+    calc_sheet_destroy(in_radians);
+
     const char* const decimals[] = {"2.5 * 3", "sqrt(18)"};
     CalcSheet* const decimal = calc_sheet_create(decimals, std::size(decimals), false);
+    CHECK_FALSE(calc_sheet_uses_angles(decimal));
     CHECK(calc_sheet_line(decimal, 0).decimal);
     CHECK(calc_sheet_line(decimal, 0).result_text == std::string("7.5"));
     CHECK_FALSE(calc_sheet_line(decimal, 1).decimal);

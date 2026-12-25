@@ -57,6 +57,19 @@ struct LineIntegral {
     bool to_draggable = false;
 };
 
+// sin(30) where angles are in radians, or sin(pi/6) where they are in degrees: most likely not what
+// was meant (step 21).
+struct AngleHint {
+    std::string message{};  // "30 radians, not 30°", or "π/6 degrees, not radians"
+    // Where angles are in radians, the line with a ° where it is missing, "sin(30°)", and what the
+    // button that writes it says, "Write 30°". Both are empty if there is nothing to write.
+    std::string written{};
+    std::string write_button{};
+    // What the button that changes the unit of the whole sheet says, "Use Degrees". Empty if that
+    // would not help.
+    std::string use_button{};
+};
+
 // One line of a sheet, and everything that the app shows for it.
 struct Line {
     std::string text{};  // as it was typed
@@ -88,6 +101,10 @@ struct Line {
     std::vector<Solution> solutions{};  // Equation: sorted
     std::string unknown{};  // Equation: "x", or the one name without a value; "" if there is none
     std::optional<LineIntegral> integral{};
+    std::optional<AngleHint> hint{};
+    // The curve, a side of the equation or what the integral integrates has sin, cos or tan of
+    // something that changes with x: in degrees, that can only be seen from −360 to 360.
+    bool wave = false;
 
     bool has_curve() const { return kind == LineKind::Function || kind == LineKind::Curve; }
 };
@@ -106,6 +123,10 @@ class Sheet {
     // What the lines define. read_typed() and the editor need it to show a line as it is
     // calculated: whether ab is one name, or a times b.
     const Names& names() const { return names_; }
+
+    // Whether a line has sin, asin or another function of angles, or a °: then the user should see
+    // whether angles are in radians or in degrees.
+    bool uses_angles() const { return uses_angles_; }
 
     // The curve of line `i` at one x. NaN if it has no value there, or if the line has no curve.
     double value_at(std::size_t i, double x) const;
@@ -136,6 +157,7 @@ class Sheet {
     const Prepared& drawn(std::size_t i) const;
 
     expr::AngleMode angle_mode_;
+    bool uses_angles_ = false;
     Names names_;
     std::vector<Line> lines_;
     std::vector<Prepared> curves_;      // for each line, what its curve shows

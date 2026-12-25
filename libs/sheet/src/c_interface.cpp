@@ -253,6 +253,13 @@ CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degree
                                                            .from_draggable = found->from_draggable,
                                                            .to_draggable = found->to_draggable});
         }
+        CalcAngleHint hint{.message = "", .written = "", .write_button = "", .use_button = ""};
+        if (const std::optional<sheet::AngleHint>& found = line.hint) {
+            hint = {.message = found->message.c_str(),
+                    .written = found->written.c_str(),
+                    .write_button = found->write_button.c_str(),
+                    .use_button = found->use_button.c_str()};
+        }
         const sheet::TypedRow& typed = made->typed.emplace_back(
             sheet::read_typed(line.text, made->sheet.names(), line.parameter));
         made->lines.push_back(
@@ -276,7 +283,9 @@ CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degree
              .solutions = solutions.data(),
              .solution_count = solutions.size(),
              .unknown = line.unknown.c_str(),
-             .integral = integral});
+             .integral = integral,
+             .hint = hint,
+             .wave = line.wave});
     }
     return made;
 }
@@ -284,6 +293,8 @@ CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degree
 void calc_sheet_destroy(CalcSheet* sheet) { delete sheet; }
 
 CalcLine calc_sheet_line(const CalcSheet* sheet, size_t line) { return sheet->lines[line]; }
+
+bool calc_sheet_uses_angles(const CalcSheet* sheet) { return sheet->sheet.uses_angles(); }
 
 double calc_sheet_value(const CalcSheet* sheet, size_t line, double x) {
     return sheet->sheet.value_at(line, x);

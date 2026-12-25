@@ -176,7 +176,7 @@ struct GraphPainter {
     private func grid(_ g: GraphicsContext) {
         let xs = plane.xRange(in: size)
         let ys = plane.yRange(in: size)
-        let stepX = gridSteps(scale: plane.scaleX)
+        let stepX = gridSteps(scale: plane.scaleX, degrees: model.xInDegrees)
         let stepY = gridSteps(scale: plane.scaleY)
         func lines(_ dx: Double, _ dy: Double, _ color: Color) {
             var path = Path()

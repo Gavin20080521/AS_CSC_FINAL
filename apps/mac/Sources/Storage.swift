@@ -2,8 +2,9 @@
 // The window saves a moment after each change and when the app quits; there is no Save command.
 import Foundation
 
-/// What is saved. A file without `degrees` or `view` still opens; a file with another `version` is
-/// kept aside, because this app cannot know what is in it.
+/// What is saved. `view` is nil until the graph is moved. A file without `degrees`, `view` or
+/// `hintClosed` still opens; a file with another `version` is kept aside, because this app cannot
+/// know what is in it.
 struct SavedSheet: Codable {
     static let currentVersion = 1
 
@@ -16,6 +17,7 @@ struct SavedSheet: Codable {
 struct SavedLine: Codable {
     var text: String
     var color: Int?
+    var hintClosed: Bool?  // the user closed the line's hint about angles
 }
 
 final class Storage {

@@ -50,6 +50,7 @@ final class SheetModel: ObservableObject {
     @Published private(set) var selectedID: Int?  // the line shown as chosen; its curve is thicker
     @Published private(set) var typingID: Int?  // typed in less than a moment ago
     @Published private(set) var focusRequest: FocusRequest?
+    @Published private(set) var dragging = false  // a slider or an end of an integral
     /// The line with the cursor. It is this one as soon as the cursor is asked to go there, before
     /// the view of the line has the keyboard: keys that are typed fast, right after Return, are for
     /// the new line. `entries` gets its text after each key.
@@ -63,8 +64,16 @@ final class SheetModel: ObservableObject {
     let shades = ShadeCache()
     private(set) var sheet = Sheet(texts: [], degrees: false)
     private(set) var version = 0  // counts the calculations, for CurveCache
-    /// The size of the graph, for the zoom commands, which have no pointer to zoom at.
-    var graphSize = CGSize(width: 760, height: 720)
+    /// x on the graph is an angle in degrees: angles are in degrees, and a curve such as sin(x) is
+    /// drawn. It stays so while that line is typed and has no curve for a moment.
+    private(set) var xInDegrees = false
+    /// The size of the graph, for its standard view, and for the zoom commands, which have no
+    /// pointer to zoom at.
+    var graphSize = CGSize(width: 760, height: 720) {
+        didSet { if graphSize != oldValue && !viewport.moved { standardView() } }
+    }
+    /// The lines whose hint about angles was closed: they show none again, also after Undo.
+    @Published private(set) var closedHints: Set<Int> = []
 
     private let storage: Storage?
     private var nextID = 1
@@ -72,12 +81,13 @@ final class SheetModel: ObservableObject {
     private var undoStack: [Step] = []
     private var redoStack: [Step] = []
     private var lastTyping: (id: Int, time: Date)?
-    private var sliding: (id: Int, remembered: Bool)?
+    private var sliding: (id: Int, remembered: Bool)? { didSet { showDragging() } }
     /// An end of a shaded integral being dragged on the graph: its line, the text before and after
     /// the end, the x where it stops (the points of the graph near it), and whether the drag is a
     /// step to undo yet.
     private var edgeDrag:
         (id: Int, before: String, after: String, stops: [Double], remembered: Bool)?
+    { didSet { showDragging() } }
     private var sliderRanges: [Int: ClosedRange<Double>] = [:]
     private var typingTimer: DispatchWorkItem?
     private var saveTimer: DispatchWorkItem?
@@ -91,6 +101,8 @@ final class SheetModel: ObservableObject {
                 let color = line.color.flatMap { (0..<Theme.curveCount).contains($0) ? $0 : nil }
                 return Entry(id: takeID(), text: line.text, color: color)
             }
+            closedHints = Set(
+                zip(entries, saved.lines).filter { $1.hintClosed == true }.map(\.0.id))
             degrees = saved.degrees ?? false
             if let view = saved.view { viewport.plane = view.clamped() }
         } else {
@@ -376,10 +388,35 @@ final class SheetModel: ObservableObject {
         if let first = entries.first { requestFocus(first.id, caret: .end) }
     }
 
+    // MARK: Angles
+
     func setDegrees(_ on: Bool) {
         guard degrees != on else { return }
         degrees = on
         changed()
+    }
+
+    /// What a line shows about its angles, "30 radians, not 30°", unless the user closed it.
+    func angleHint(for i: Int) -> AngleHint? {
+        closedHints.contains(entries[i].id) ? nil : lines[i].angleHint
+    }
+
+    /// The button "Write 30°" of a hint: sin(30) becomes sin(30°).
+    func writeDegrees(_ id: Int) {
+        guard let i = index(of: id), i < lines.count, let hint = lines[i].angleHint,
+            !hint.written.isEmpty
+        else { return }
+        let atEnd = editor?.id == id && editor?.state.isAtEnd == true
+        remember("Write Degrees")
+        entries[i].text = hint.written
+        changed()
+        if atEnd { requestFocus(id, caret: .end) }
+    }
+
+    /// The × of a hint: this line shows none again.
+    func closeHint(_ id: Int) {
+        closedHints.insert(id)
+        scheduleSave()
     }
 
     // MARK: Derivatives
@@ -681,6 +718,11 @@ final class SheetModel: ObservableObject {
     func slideStarted(_ id: Int) { sliding = (id, false) }
     func slideEnded(_ id: Int) { sliding = nil }
 
+    private func showDragging() {
+        let now = sliding != nil || edgeDrag != nil
+        if dragging != now { dragging = now }
+    }
+
     /// The slider of a line moved: the number after = changes. One drag is one step to undo.
     func slide(_ id: Int, to value: Double) {
         guard let i = index(of: id), let range = sliderRanges[id] else { return }
@@ -778,7 +820,16 @@ final class SheetModel: ObservableObject {
         viewport.plane.zoom(by: factor, at: middle, in: graphSize)
     }
 
-    func standardView() { viewport.plane = Plane() }
+    func standardView() { viewport.showStandard(standardPlane) }
+
+    /// What the graph shows until it is moved. Where x is an angle in degrees, sin(x) would look
+    /// like a straight line from −5 to 5, so there x goes from −360 to 360, with room for these
+    /// numbers.
+    private var standardPlane: Plane {
+        var plane = Plane()
+        if xInDegrees { plane.scaleX = max(Double(graphSize.width) - 48, 48) / 720 }
+        return plane
+    }
 
     /// Shows the curves from top to bottom, for the x that the graph shows now.
     func fitCurves() {
@@ -871,8 +922,11 @@ final class SheetModel: ObservableObject {
         var kept = entries
         while let last = kept.last, last.text.allSatisfy(\.isWhitespace) { kept.removeLast() }
         return SavedSheet(
-            lines: kept.map { SavedLine(text: $0.text, color: $0.color) }, degrees: degrees,
-            view: viewport.plane)
+            lines: kept.map {
+                SavedLine(
+                    text: $0.text, color: $0.color,
+                    hintClosed: closedHints.contains($0.id) ? true : nil)
+            }, degrees: degrees, view: viewport.moved ? viewport.plane : nil)
     }
 
     // MARK: Calculating
@@ -894,6 +948,13 @@ final class SheetModel: ObservableObject {
         self.sheet = sheet
         lines = sheet.lines
         version += 1
+        let waves = lines.contains { $0.wave && $0.hasColor }
+        xInDegrees = degrees && (waves || (xInDegrees && sheet.usesAngles))
+        if !viewport.moved { standardView() }
+        // A slider that is gone cannot say that its drag has ended.
+        if let id = sliding?.id, index(of: id).map({ lines[$0].adjustable }) != true {
+            sliding = nil
+        }
         guard let editor else { return }
         if let i = index(of: editor.id) {
             if editor.state.text != entries[i].text { editor.replace(with: entries[i].text) }

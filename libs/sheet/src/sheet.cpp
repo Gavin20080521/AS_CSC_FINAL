@@ -4,12 +4,15 @@
 #include <array>
 #include <cmath>
 #include <format>
+#include <iterator>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <span>
 #include <string_view>
 #include <utility>
 
+#include "angles.hpp"
 #include "calc/expr/display.hpp"
 #include "calc/expr/limits.hpp"
 #include "calc/sheet/derivative.hpp"
@@ -22,14 +25,9 @@
 namespace calc::sheet {
 namespace {
 
-// "a", "a and b" or "a, b and c".
-std::string listed(const std::vector<std::string>& names) {
-    std::string text;
-    for (std::size_t i = 0; i < names.size(); ++i) {
-        if (i > 0) text += i + 1 == names.size() ? " and " : ", ";
-        text += shown_name(names[i]);
-    }
-    return text;
+std::vector<std::string> shown_names(std::vector<std::string> names) {
+    std::ranges::transform(names, names.begin(), shown_name);
+    return names;
 }
 
 // Lines can need each other one after the other, which is recursive, so a sheet has a limit.
@@ -50,6 +48,13 @@ bool has_decimal(const Expression& expression) {
 bool is_plain_number(const Expression& expression) {
     if (expression.kind == Kind::Negate) return expression.parts[0]->kind == Kind::Number;
     return expression.kind == Kind::Number;
+}
+
+// 2, -2, 1/2 or -3/4: only numbers.
+bool is_ratio(const Expression& e) {
+    if (e.kind == Kind::Negate) return is_ratio(*e.parts[0]);
+    if (e.kind == Kind::Divide) return is_ratio(*e.parts[0]) && is_ratio(*e.parts[1]);
+    return e.kind == Kind::Number;
 }
 
 // <, ≤, > and ≥, which give the range of an equation, as in x^2 = 2, x > 0.
@@ -107,6 +112,10 @@ class Calculation {
         const std::size_t count = std::min(lines_.size(), kMaxLines);
         for (std::size_t i = 0; i < count; ++i) read_left_side(i);
         for (std::size_t i = 0; i < count; ++i) read_right_side(i);
+        uses_angles_ = std::ranges::any_of(work_, [this](const Work& work) {
+            return has_angles(work.tokens, work) || has_angles(work.right_tokens, work) ||
+                   has_angles(work.range_tokens, work);
+        });
         for (std::size_t i = 0; i < count; ++i) calculate(i);
         for (std::size_t i = 0; i < count; ++i) lines_[i].parameter = work_[i].parameter;
     }
@@ -115,6 +124,7 @@ class Calculation {
     std::vector<Line> take_lines() { return std::move(lines_); }
     std::vector<Prepared> take_curves() { return std::move(curves_); }
     std::vector<Prepared> take_integrands() { return std::move(integrands_); }
+    bool uses_angles() const { return uses_angles_; }
 
   private:
     enum class State { New, Active, Done };
@@ -123,6 +133,9 @@ class Calculation {
         ExpressionPtr expression{};
         bool included = true;  // ≤ and ≥, not < and >
     };
+    // Whether a value is an angle in radians: one with asin, acos or atan is; and one with π is, if
+    // it is beside such a one, as in pi - asin(0.6).
+    enum class Angle { None, Pi, Inverse };
     struct Work {
         // What the line calculates: all of it, or what is after the =; for an equation, what is
         // before the =. Empty if there is nothing to calculate, because the line is empty or wrong.
@@ -141,6 +154,12 @@ class Calculation {
         std::optional<End> from{};
         std::optional<End> to{};
         std::optional<Formula> range_formula{};
+
+        // Angles (step 21). The ends of the range, or of the integral that the line is, as they are
+        // written.
+        std::vector<WrittenAngle> ends{};
+        bool radians = false;  // the line, or one that it uses, has an angle in radians, as pi/6
+        Angle angle = Angle::None;  // what its value is
     };
 
     // ---- First round: what is before the = ----
@@ -301,7 +320,14 @@ class Calculation {
         if (work.state == State::Done || !work.expression) return;
         work.state = State::Active;
         active_.push_back(i);
-        if (fill_in(i)) find_result(i);
+        if (fill_in(i)) {
+            work.radians = is_in_radians(expressions_of(i), i);
+            find_result(i);
+            const LineKind kind = lines_[i].kind;
+            if (kind != LineKind::Wrong && kind != LineKind::Unfinished) {
+                lines_[i].hint = angle_hint(i);
+            }
+        }
         active_.pop_back();
         work.state = State::Done;
     }
@@ -339,8 +365,7 @@ class Calculation {
             }
             set_problem(i, {not_defined(undefined), true});
             if (only_variables && std::ranges::none_of(undefined, cannot_be_defined)) {
-                std::ranges::transform(undefined, undefined.begin(), shown_name);
-                lines_[i].missing = std::move(undefined);
+                lines_[i].missing = shown_names(std::move(undefined));
             }
             return false;
         }
@@ -413,7 +438,7 @@ class Calculation {
     }
 
     static std::string not_defined(const std::vector<std::string>& names) {
-        if (names.size() > 1) return listed(names) + " are not defined";
+        if (names.size() > 1) return listed(shown_names(names)) + " are not defined";
         const std::string& name = names.front();
         if (name == "x") return "x is only for curves, and for functions such as f(x) = x^2";
         if (name == "y") return "y can only be at the start of a line, as in y = x^2";
@@ -458,9 +483,10 @@ class Calculation {
         for (auto line = first; line != active_.end(); ++line) {
             names.push_back(lines_[*line].name.empty() ? "a line with Ans" : lines_[*line].name);
         }
-        const std::string message = names.size() == 1
-                                        ? names[0] + " cannot be calculated from itself"
-                                        : listed(names) + " need each other, so none has a value";
+        const std::string message =
+            names.size() == 1
+                ? names[0] + " cannot be calculated from itself"
+                : listed(shown_names(names)) + " need each other, so none has a value";
         for (auto line = first; line != active_.end(); ++line) wrong(*line, message);
     }
 
@@ -483,11 +509,15 @@ class Calculation {
             line.integral.reset();
             integrands_[i] = {};
         }
-        if (line.integral) describe_integral(i);
+        if (line.integral) {
+            describe_integral(i);
+            line.wave = is_wave(*integrands_[i].expression);
+        }
         if (!computed) return wrong(i, computed.error());
         prepared = measure(*computed);
         if (line.has_curve()) {
             if (line.kind == LineKind::Function) values_.functions[line.name] = prepared;
+            line.wave = is_wave(*prepared.expression);
             curves_[i] = std::move(prepared);
             show_derivative(i);
             return;
@@ -495,6 +525,7 @@ class Calculation {
         const auto value = evaluate(prepared, angle_mode_);
         if (!value) return wrong(i, value.error());
         line.value = *value;
+        work_[i].angle = angle_of(expression, i);
         if (line.kind == LineKind::Variable) {
             values_.variables[line.name] = *value;
             line.adjustable =
@@ -504,6 +535,7 @@ class Calculation {
         if (line.adjustable) return;
         const Formula typed = formula_of(expression);
         ShownValue shown = shown_value(*value, line.decimal, &typed);
+        if (work_[i].angle == Angle::Inverse && *value != 0) add_degrees(shown, *value);
         line.result = std::move(shown.formula);
         line.result_text = std::move(shown.text);
         line.copies = std::move(shown.copies);
@@ -553,7 +585,7 @@ class Calculation {
     void describe_integral(std::size_t i) {
         Line& line = lines_[i];
         LineIntegral& integral = *line.integral;
-        const Work& work = work_[i];
+        Work& work = work_[i];
         const Expression& expression = *work.expression;
         if (!std::isnan(integral.area)) {
             integral.area_text = shown_value(integral.area, line.decimal).text;
@@ -603,6 +635,9 @@ class Calculation {
         const auto place = [&](std::pair<std::size_t, std::size_t> part, const Expression& end,
                                std::size_t& from, std::size_t& to, bool& draggable) {
             if (part.first >= part.second) return;
+            work.ends.push_back(
+                {.tokens = {tokens.begin() + static_cast<std::ptrdiff_t>(part.first),
+                            tokens.begin() + static_cast<std::ptrdiff_t>(part.second)}});
             from = tokens[part.first].from;
             to = tokens[part.second - 1].to;
             const Uses uses = uses_of(end);
@@ -621,23 +656,30 @@ class Calculation {
             e.parts, [name](const ExpressionPtr& part) { return inside_integral(*part, name); });
     }
 
-    // Whether line `i` has a number with a decimal point, or uses a line that has one. The lines
-    // that it uses are calculated already.
+    // Whether line `i` has a number with a decimal point, or uses a line that has one.
     bool uses_decimal(std::size_t i) const {
-        const std::vector<const Expression*> expressions = expressions_of(i);
-        if (std::ranges::any_of(expressions, [](const Expression* e) { return has_decimal(*e); })) {
+        return is_in(expressions_of(i), i, has_decimal,
+                     [this](std::size_t other) { return lines_[other].decimal; });
+    }
+
+    // Whether `test` is true for one of the expressions of line `i`, or `is_in_line` for a line
+    // that they use. Those lines are calculated already.
+    template <class Test, class IsInLine>
+    bool is_in(std::span<const Expression* const> expressions, std::size_t i, Test test,
+               IsInLine is_in_line) const {
+        if (std::ranges::any_of(expressions, [&](const Expression* e) { return test(*e); })) {
             return true;
         }
         const Uses uses = uses_of_all(expressions);
-        const auto decimal_in = [this](std::string_view name) {
+        const auto is_in_name = [&](std::string_view name) {
             const auto found = defined_in_.find(name);
-            return found != defined_in_.end() && lines_[found->second].decimal;
+            return found != defined_in_.end() && is_in_line(found->second);
         };
-        if (std::ranges::any_of(uses.variables, decimal_in)) return true;
+        if (std::ranges::any_of(uses.variables, is_in_name)) return true;
         for (const std::string& name : uses.functions) {
-            if (decimal_in(split_derivative_name(name).function)) return true;
+            if (is_in_name(split_derivative_name(name).function)) return true;
         }
-        return uses.ans && lines_[ans_line_[i]].decimal;
+        return uses.ans && is_in_line(ans_line_[i]);
     }
 
     // The expressions of line `i`: what it calculates; for an equation, its sides and the ends of
@@ -652,6 +694,137 @@ class Calculation {
     }
 
     Uses uses_of_line(std::size_t i) const { return uses_of_all(expressions_of(i)); }
+
+    // ---- Angles (step 21) ----
+
+    bool in_degrees() const { return angle_mode_ == expr::AngleMode::Degrees; }
+
+    bool has_angles(const std::vector<Token>& tokens, const Work& work) const {
+        return !tokens.empty() && sheet::uses_angles(tokens, names_, work.parameter);
+    }
+
+    // Whether the expressions, which are in line `i`, have an angle in radians, such as pi/6. Where
+    // angles are in degrees, 180/pi is none: it makes degrees of an angle in radians.
+    bool is_in_radians(std::span<const Expression* const> expressions, std::size_t i) const {
+        return is_in(expressions, i, in_degrees() ? has_pi_above : has_radians,
+                     [this](std::size_t other) { return work_[other].radians; });
+    }
+
+    // Whether an angle of line `i`, which has a result, was most likely meant in degrees where
+    // angles are in radians, or the other way around: then the user should know.
+    std::optional<AngleHint> angle_hint(std::size_t i) const {
+        const Work& work = work_[i];
+        std::vector<OddAngle> odd;
+        for (const std::vector<Token>* tokens : {&work.tokens, &work.right_tokens}) {
+            if (tokens->empty()) continue;
+            for (WrittenAngle& angle : angles_in(*tokens, names_, work.parameter)) {
+                const std::optional<AngleValue> found = value_of(angle, i);
+                if (!found) continue;
+                const double size = std::abs(found->value.value_or(0));
+                const bool like_degrees = !found->radians && size >= 10 && size <= 360;
+                if (in_degrees() ? found->radians : like_degrees) {
+                    odd.push_back({std::move(angle), found->value});
+                }
+            }
+        }
+        if (lines_[i].wave) {
+            // 0 ≤ x ≤ 10 is fine in radians, so one end has to be 90, 180 or such.
+            std::vector<OddAngle> ends;
+            bool like_degrees = false;
+            for (const WrittenAngle& end : work.ends) {
+                const std::optional<AngleValue> found = value_of(end, i);
+                if (!found || found->radians != in_degrees() || found->value == 0) continue;
+                const double size = std::abs(found->value.value_or(0));
+                if (size >= 45 && size <= 720 && std::fmod(size, 45) == 0) like_degrees = true;
+                ends.push_back({end, found->value});
+            }
+            if (in_degrees() || like_degrees) std::ranges::move(ends, std::back_inserter(odd));
+        }
+        if (odd.empty()) return std::nullopt;
+        AngleHint hint = hint_about(odd, lines_[i].text, angle_mode_);
+        // The integral of sin(x) from 0 to 90° is 1, but in degrees the one from 0 to 90 is 57.3.
+        if (lines_[i].integral && !in_degrees()) hint.use_button.clear();
+        return hint;
+    }
+
+    struct AngleValue {
+        std::optional<double> value{};  // nothing if it changes with x
+        bool radians = false;
+    };
+    // An angle of line `i`, whose names have their values. Nothing if it has a °, because then it
+    // is right as it is.
+    std::optional<AngleValue> value_of(const WrittenAngle& angle, std::size_t i) const {
+        if (std::ranges::contains(angle.tokens, TokenKind::Degree, &Token::kind)) {
+            return std::nullopt;
+        }
+        std::vector<Token> tokens = angle.tokens;
+        tokens.push_back({TokenKind::End});
+        const auto expression = read_expression(tokens, names_, work_[i].parameter);
+        if (!expression) return std::nullopt;
+        const std::array<const Expression*, 1> all{expression->get()};
+        AngleValue found{.radians = is_in_radians(all, i)};
+        const Uses uses = uses_of(**expression);
+        // The t of ∫(sin(30t), 0, 1) has no value.
+        const auto has_value = [this](const std::string& name) {
+            return values_.variables.contains(name) || values_.functions.contains(name);
+        };
+        if (uses.parameter || uses.integral || !std::ranges::all_of(uses.variables, has_value) ||
+            !std::ranges::all_of(uses.functions, has_value)) {
+            return found;
+        }
+        const Prepared prepared = prepare(**expression, values_);
+        if (prepared.steps > kMaxSteps || prepared.depth > kMaxDepth) return found;
+        if (const auto value = evaluate(prepared, angle_mode_)) found.value = *value;
+        return found;
+    }
+
+    Angle angle_of(const Expression& e, std::size_t i) const {
+        if (in_degrees()) return Angle::None;
+        if (degrees_of(e) != nullptr) return Angle::Pi;  // 30°
+        const auto part = [&](std::size_t k) { return angle_of(*e.parts[k], i); };
+        switch (e.kind) {
+            case Kind::Constant:
+                return e.builtin->id == expr::Builtin::Pi ? Angle::Pi : Angle::None;
+            case Kind::Builtin:
+                return gives_angle(*e.builtin) ? Angle::Inverse : Angle::None;
+            case Kind::Variable:
+                return work_[defined_in_.find(e.name)->second].angle;
+            case Kind::Ans:
+                return work_[ans_line_[i]].angle;
+            case Kind::Negate:
+                return part(0);
+            case Kind::Add:
+            case Kind::Subtract: {
+                const Angle first = part(0);
+                const Angle second = part(1);
+                if (first == Angle::None || second == Angle::None) return Angle::None;
+                return std::max(first, second);
+            }
+            // An angle times a length is no angle, so only numbers.
+            case Kind::Multiply:
+                return is_ratio(*e.parts[1])   ? part(0)
+                       : is_ratio(*e.parts[0]) ? part(1)
+                                               : Angle::None;
+            case Kind::Divide:
+                return is_ratio(*e.parts[1]) ? part(0) : Angle::None;
+            default:
+                return Angle::None;
+        }
+    }
+
+    // asin(1/2) is π/6 ≈ 0.5235987756 = 30°.
+    static void add_degrees(ShownValue& shown, double radians) {
+        const double degrees = radians * 180 / std::numbers::pi;
+        const std::optional<ExactNumber> exact = find_exact(degrees);
+        const bool equal = exact && shows_exactly(*exact);
+        const std::string text = expr::format_for_display(degrees) + "°";
+        shown.formula = row({std::move(shown.formula),
+                             sign(equal ? "=" : "≈"),
+                             number_formula(degrees),
+                             {.kind = FormulaKind::Number, .text = "°"}});
+        shown.text += (equal ? " = " : " ≈ ") + text;
+        shown.copies.push_back(text);
+    }
 
     // ---- Equations (step 20) ----
 
@@ -807,6 +980,7 @@ class Calculation {
             (start ? work.from : work.to) =
                 End{.expression = *end,
                     .included = !(between == TokenKind::Less || between == TokenKind::Greater)};
+            work.ends.push_back({.tokens = {pieces[k].begin(), pieces[k].end() - 1}});
         }
         work.range_formula = row(std::move(parts));
         return true;
@@ -862,6 +1036,7 @@ class Calculation {
                                         line.unknown));
         }
         line.solutions = solved->list;
+        line.wave = is_wave(*left.expression) || is_wave(*right.expression);
         // x = 2 says its solution itself.
         if (work.expression->kind == Kind::Parameter && is_plain_number(*work.right) &&
             !work.range_formula) {
@@ -912,6 +1087,7 @@ class Calculation {
     std::vector<Prepared> integrands_;
     std::vector<Work> work_;
     Names names_;
+    bool uses_angles_ = false;
     std::map<std::string, std::size_t, std::less<>> defined_in_;  // the line of each name
     Values values_;
     std::vector<std::size_t> active_;  // lines being calculated right now, each needed by the last
@@ -924,6 +1100,7 @@ class Calculation {
 Sheet::Sheet(const std::vector<std::string>& texts, expr::AngleMode angle_mode)
     : angle_mode_(angle_mode) {
     Calculation calculation(texts, angle_mode);
+    uses_angles_ = calculation.uses_angles();
     names_ = calculation.take_names();
     lines_ = calculation.take_lines();
     curves_ = calculation.take_curves();

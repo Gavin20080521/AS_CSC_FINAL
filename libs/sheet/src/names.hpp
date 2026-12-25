@@ -2,6 +2,7 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace calc::sheet {
 
@@ -18,5 +19,8 @@ std::string_view greek_word(std::string_view letter);
 
 // The name as plain text for the user: "θ1" for theta1, and "v0" for v0.
 std::string shown_name(std::string_view name);
+
+// Texts in a sentence: "a", "a and b" or "a, b and c".
+std::string listed(const std::vector<std::string>& texts);
 
 }  // namespace calc::sheet

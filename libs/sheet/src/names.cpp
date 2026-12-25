@@ -49,4 +49,13 @@ std::string shown_name(std::string_view name) {
     return std::string(parts.greek) + std::string(name.substr(parts.main.size()));
 }
 
+std::string listed(const std::vector<std::string>& texts) {
+    std::string text;
+    for (std::size_t i = 0; i < texts.size(); ++i) {
+        if (i > 0) text += i + 1 == texts.size() ? " and " : ", ";
+        text += texts[i];
+    }
+    return text;
+}
+
 }  // namespace calc::sheet

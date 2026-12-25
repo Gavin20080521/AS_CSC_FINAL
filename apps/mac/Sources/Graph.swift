@@ -89,9 +89,21 @@ struct Plane: Equatable, Codable {
 @MainActor
 final class Viewport: ObservableObject {
     @Published var plane = Plane() {
-        didSet { if plane != oldValue { changed?() } }
+        didSet {
+            guard plane != oldValue else { return }
+            moved = true
+            changed?()
+        }
     }
+    /// The graph was moved or zoomed. Until then, it shows the standard view of the sheet, which
+    /// changes with the sheet (SheetModel.standardPlane).
+    private(set) var moved = false
     var changed: (() -> Void)?
+
+    func showStandard(_ standard: Plane) {
+        if plane != standard { plane = standard }
+        moved = false
+    }
 }
 
 /// Where the pointer is over the graph, in points from the top left; nil when it is not there.
@@ -658,9 +670,15 @@ struct SolutionLine: Equatable {
 }
 
 /// The distance between grid lines for `scale` points per unit: 1, 2 or 5 times a power of ten,
-/// at least 90 points apart. The thin lines split a step in 5, or a step of 2 in 4.
-func gridSteps(scale: Double) -> (major: Double, minor: Double) {
+/// at least 90 points apart. The thin lines split a step in 5, or a step of 2 in 4. For angles in
+/// degrees, it is 90, 180 and such.
+func gridSteps(scale: Double, degrees: Bool = false) -> (major: Double, minor: Double) {
     let wanted = 90 / scale
+    if degrees && wanted > 10 {
+        let steps = [(15.0, 5.0), (30, 10), (45, 15), (90, 30), (180, 45), (360, 90), (720, 180)]
+        // These numbers are short, so they can be closer to each other.
+        if let step = steps.first(where: { $0.0 * scale >= 60 }) { return step }
+    }
     let power = pow(10, floor(log10(wanted)))
     for m in [1.0, 2, 5] where m * power >= wanted * 0.999 {
         return (m * power, m * power / (m == 2 ? 4 : 5))

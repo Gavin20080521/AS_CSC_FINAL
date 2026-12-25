@@ -194,8 +194,13 @@ y = m x + b             "m and b are not defined", with buttons that add them as
 ```
 
 Names can be as long as you like, the lines can come in any order, and a change to one line
-changes every line that uses it. At the top, the angles can be switched between radians and
-degrees; `sin(30°)` is 1/2 with both, and Option-Shift-8 types °.
+changes every line that uses it.
+
+At the top, the angles can be switched between radians and degrees; `sin(30°)` is 1/2 with
+both, and Option-Shift-8 types °. In radians, `sin(30)` says "30 radians, not 30°", with a
+button that writes the ° and one that switches to degrees; in degrees, `sin(pi/6)` says the
+opposite. `asin(1/2)` gives π/6 ≈ 0.5235987756 = 30°. In degrees, a graph with `sin(x)` shows x
+from −360 to 360 until you move it.
 
 Every line is set as in a textbook, also the one you are typing: what you see is what is
 calculated. `/` opens a fraction, `^` an exponent, `sqrt` a root and `int` an integral, with an

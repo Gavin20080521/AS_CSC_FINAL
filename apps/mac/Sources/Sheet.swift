@@ -92,6 +92,15 @@ struct IntegralInfo: Equatable {
     }
 }
 
+/// sin(30) where angles are in radians, or sin(pi/6) where they are in degrees: most likely not
+/// what was meant (CalcAngleHint, step 21).
+struct AngleHint: Equatable {
+    var message = ""  // "30 radians, not 30°"
+    var written = ""  // the line with the ° that is missing, "sin(30°)"; "" if there is none
+    var writeButton = ""  // "Write 30°"
+    var useButton = ""  // "Use Degrees"; "" if another unit for the whole sheet would not help
+}
+
 /// What the sheet found out about one line (CalcLine in calc_sheet.h).
 struct LineInfo: Equatable {
     var kind = LineKind.empty
@@ -114,6 +123,8 @@ struct LineInfo: Equatable {
     var solutions: [Solution] = []
     var unknown = ""
     var integral: IntegralInfo?
+    var angleHint: AngleHint?
+    var wave = false  // what the line draws or solves has sin, cos or tan of something with x
 
     /// An equation for x with solutions: the graph draws a dashed vertical line at each.
     var hasSolutionLines: Bool { kind == .equation && unknown == "x" && !solutions.isEmpty }
@@ -130,7 +141,7 @@ struct LineInfo: Equatable {
             && a.copies == b.copies && (a.value == b.value || (a.value.isNaN && b.value.isNaN))
             && a.hasCurve == b.hasCurve && a.adjustable == b.adjustable && a.decimal == b.decimal
             && a.rows == b.rows && a.solutions == b.solutions && a.unknown == b.unknown
-            && a.integral == b.integral
+            && a.integral == b.integral && a.angleHint == b.angleHint && a.wave == b.wave
     }
 }
 
@@ -138,6 +149,8 @@ struct LineInfo: Equatable {
 /// app makes a new Sheet.
 final class Sheet {
     let lines: [LineInfo]
+    /// A line has sin, asin or such, or a °: whether angles are in radians or degrees matters.
+    let usesAngles: Bool
     private let pointer: OpaquePointer
 
     init(texts: [String], degrees: Bool) {
@@ -149,6 +162,7 @@ final class Sheet {
         }
         pointer = sheet
         lines = texts.indices.map { Sheet.info(calc_sheet_line(sheet, $0)) }
+        usesAngles = calc_sheet_uses_angles(sheet)
     }
 
     deinit { calc_sheet_destroy(pointer) }
@@ -243,6 +257,13 @@ final class Sheet {
                 toBytes: found.to_start..<max(found.to_start, found.to_end),
                 fromDraggable: found.from_draggable, toDraggable: found.to_draggable)
         }
+        let hint = AngleHint(
+            message: String(cString: line.hint.message),
+            written: String(cString: line.hint.written),
+            writeButton: String(cString: line.hint.write_button),
+            useButton: String(cString: line.hint.use_button))
+        if !hint.message.isEmpty { info.angleHint = hint }
+        info.wave = line.wave
         return info
     }
 

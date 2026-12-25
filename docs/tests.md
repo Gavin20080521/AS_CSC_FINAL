@@ -28,11 +28,12 @@ with AddressSanitizer and UBSan.
 On a Mac, `ctest` also runs `mac_app`: the Mac app's own check (`Calc --self-test`, in
 [SelfTest.swift](../apps/mac/Sources/SelfTest.swift)). It opens the app's window without
 showing it and works it with key, mouse and trackpad events: typing in formulas and the keys of
-the sheet, functions in functions, both angle modes, sliders, undo, the graph's dragging, zooming
-and pointer, saving and reopening, and the layout of long lines and narrow windows, 212 checks in
-all on 2026-12-25. `Calc --self-test undo` runs one part of them. The app's system log is
-printed too, and SwiftUI's warnings about the window, such as "Cycle detected", fail the test.
-How the app feels to use (the trackpad, the look, a Chinese input method) is for a person.
+the sheet, functions in functions, both angle modes and the hints about them, sliders, undo, the
+graph's dragging, zooming and pointer, saving and reopening, and the layout of long lines and
+narrow windows, 243 checks in all on 2026-12-25. `Calc --self-test undo` runs one part of them.
+The app's system log is printed too, and SwiftUI's warnings about the window, such as "Cycle
+detected", fail the test. How the app feels to use (the trackpad, the look, a Chinese input
+method) is for a person.
 
 The tests must run with the computer awake. If it sleeps while they run (for example, when
 the lid of a laptop is closed), a test that waits for calc can fail: its time limit goes on

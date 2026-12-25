@@ -30,7 +30,8 @@ enum SelfTest {
         let parts: [(name: String, run: () -> Void)] = [
             ("keys", test.keys), ("formulas", test.formulas), ("mouse", test.mouseInFormulas),
             ("rows", test.calmRows), ("functions", test.functions), ("changes", test.changes),
-            ("undo", test.undo), ("exact", test.exact), ("equations", test.equations),
+            ("undo", test.undo), ("angles", test.angles), ("exact", test.exact),
+            ("equations", test.equations),
             ("derivatives", test.derivatives), ("integrals", test.integrals),
             ("graph", test.graph), ("saving", test.saving), ("layout", test.layout),
         ]
@@ -170,6 +171,14 @@ final class SelfTestRun {
             with: type, location: view.convert(point, to: nil), modifierFlags: [],
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
             context: nil, eventNumber: 0, clickCount: clicks, pressure: 1)!
+    }
+
+    /// Puts the window where nobody sees it: SwiftUI takes clicks only in one that is shown.
+    private func showFarAway() {
+        window.styleMask = [.borderless]
+        window.setFrameOrigin(NSPoint(x: -20000, y: -20000))
+        window.orderFrontRegardless()
+        settle(0.3)
     }
 
     // MARK: The keys of the sheet
@@ -464,10 +473,14 @@ final class SelfTestRun {
         pressEscape()
     }
 
+    /// Where line i starts, from the bottom of the window.
+    private func top(_ i: Int) -> CGFloat {
+        field(i).map { $0.convert($0.bounds, to: nil).maxY } ?? 0
+    }
+
     /// While one types, the lines below stay where they are.
     func calmRows() {
         open(["f(x) = x^2", "a = 3", "y = x", ""])
-        func top(_ i: Int) -> CGFloat { field(i).map { $0.convert($0.bounds, to: nil).maxY } ?? 0 }
         model.requestFocus(id(0), caret: .end)
         settle(0.3)
         let below = top(1)
@@ -583,11 +596,8 @@ final class SelfTestRun {
 
         // Through the window, as the mouse does it: the row around the line sees the click, too. A
         // window only takes clicks while it is open, so it is far outside of the screen.
-        window.styleMask = [.borderless]
-        window.setFrameOrigin(NSPoint(x: -20000, y: -20000))
-        window.orderFrontRegardless()
+        showFarAway()
         defer { window.orderOut(nil) }
-        settle(0.3)
         func clickInWindow(_ view: NSView, _ point: CGPoint) {
             window.sendEvent(mouse(.leftMouseDown, at: point, in: view))
             window.sendEvent(mouse(.leftMouseUp, at: point, in: view))
@@ -831,6 +841,181 @@ final class SelfTestRun {
         check(
             "with the colors it had", model.entries[safe: 1]?.color == 0,
             "\(model.entries.map(\.color))")
+    }
+
+    // MARK: Radians and degrees (step 21)
+
+    /// Clicks a button of the hint under line i: 0 and 1 are the first ones, 2 is the ×. The hint
+    /// has to fit in one row.
+    private func clickHint(of i: Int, _ button: Int) {
+        guard let hint = model.angleHint(for: i), let line = field(i) else { return }
+        func width(_ text: String, _ size: CGFloat, _ weight: NSFont.Weight) -> CGFloat {
+            let font = NSFont.systemFont(ofSize: size, weight: weight)
+            return NSAttributedString(string: text, attributes: [.font: font]).size().width
+        }
+        var x = width(hint.message, 12, .regular) + 8
+        for (k, text) in [hint.writeButton, hint.useButton].enumerated() where !text.isEmpty {
+            let chip = width(text, 11.5, .medium) + 18
+            if k == button { x += chip / 2 }
+            if k >= button { break }
+            x += chip + 6
+        }
+        if button == 2 { x += 10 }
+        let start = line.convert(line.bounds, to: nil)
+        let point = CGPoint(x: start.minX + x, y: start.minY - 17)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            window.sendEvent(
+                NSEvent.mouseEvent(
+                    with: type, location: point, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                    pressure: 1)!)
+        }
+        settle(0.3)
+    }
+
+    func angles() {
+        open(["sin(30)", "a = 5", "tan(a)", "1 + 1"])
+        let ofFirst = AngleHint(
+            message: "30 radians, not 30°", written: "sin(30°)", writeButton: "Write 30°",
+            useButton: "Use Degrees")
+        check(
+            "sin(30) in radians says so", model.angleHint(for: 0) == ofFirst,
+            "\(String(describing: model.angleHint(for: 0)))")
+        check("tan(5) says nothing", model.angleHint(for: 2) == nil)
+
+        // Real clicks on its buttons
+        showFarAway()
+        defer { window.orderOut(nil) }
+        clickHint(of: 0, 0)
+        check(
+            "its first button writes the °",
+            texts[safe: 0] == "sin(30°)" && model.lines[safe: 0]?.resultText == "1/2 = 0.5"
+                && model.angleHint(for: 0) == nil, texts[safe: 0])
+        model.undo()
+        settle(0.3)
+        check(
+            "and Undo takes it back", texts[safe: 0] == "sin(30)" && model.angleHint(for: 0) != nil,
+            texts[safe: 0])
+        clickHint(of: 0, 1)
+        check(
+            "the second button changes the whole sheet",
+            model.degrees && texts[safe: 0] == "sin(30)"
+                && model.lines[safe: 0]?.resultText == "1/2 = 0.5", texts[safe: 0])
+        model.setDegrees(false)
+        settle(0.3)
+
+        let below = top(1)
+        clickHint(of: 0, 2)
+        check("the × closes the hint", model.angleHint(for: 0) == nil)
+        check("and the row gets lower", top(1) > below + 15, "\(below) → \(top(1))")
+        model.requestFocus(id(0), caret: .end)
+        settle(0.3)
+        type("+sin(60)")
+        settle(1)
+        model.undo()
+        check("for good, whatever happens to the line", model.angleHint(for: 0) == nil)
+        model.saveNow()
+        let again = SheetModel(storage: Storage(folder: folder))
+        check(
+            "also when the sheet is opened again",
+            again.lines[safe: 0]?.angleHint != nil && again.angleHint(for: 0) == nil)
+
+        // While a slider is dragged, or a line typed, nothing moves up or down.
+        pressEscape()
+        settle(0.3)
+        let aID = id(1)
+        let last = top(3)
+        model.slideStarted(aID)
+        model.slide(aID, to: 8)
+        settle(0.3)
+        model.slide(aID, to: 9.99)
+        _ = model.sliderRange(for: aID, value: 9.99)
+        model.slide(aID, to: 10)
+        settle(0.3)
+        check(
+            "a hint that comes while a slider is dragged",
+            model.angleHint(for: 2)?.message == "10 radians, not 10°",
+            "\(String(describing: model.angleHint(for: 2)))")
+        check("waits for the end of the drag", top(3) == last, "\(last) → \(top(3))")
+        model.slideEnded(aID)
+        settle(0.3)
+        let lower = top(3)
+        check("and is there then", lower < last - 15, "\(last) → \(lower)")
+        model.slideStarted(aID)
+        model.slide(aID, to: 3)
+        settle(0.3)
+        check(
+            "one that goes leaves its place until then",
+            model.angleHint(for: 2) == nil && top(3) == lower, "\(lower) → \(top(3))")
+        model.slideEnded(aID)
+        settle(0.3)
+        check("too", top(3) == last, "\(last) → \(top(3))")
+
+        model.requestFocus(id(3), caret: .end)
+        settle(0.3)
+        let next = top(4)
+        type("+cos(45)")
+        check(
+            "the hint of a line that is typed", model.angleHint(for: 3) != nil && top(4) == next,
+            "\(next) → \(top(4))")
+        settle(1)
+        check("waits for a pause", top(4) < next - 15, "\(next) → \(top(4))")
+        window.orderOut(nil)
+
+        axisOfDegrees()
+    }
+
+    /// Where angles are in degrees, a graph with sin(x) shows x from −360 to 360.
+    private func axisOfDegrees() {
+        func shown() -> ClosedRange<Double> {
+            model.viewport.plane.xRange(in: graphView?.bounds.size ?? .zero)
+        }
+        func isWide() -> Bool {
+            let xs = shown()
+            return xs.lowerBound < -360 && xs.lowerBound > -420 && xs.upperBound > 360
+                && xs.upperBound < 420 && model.viewport.plane.scaleY == Plane.standardScale
+        }
+        open(["y = x^2", ""])
+        check("without sin, cos and such, nothing is said about angles", !model.sheet.usesAngles)
+        model.setDegrees(true)
+        settle(0.3)
+        check("in degrees, the graph of x^2 stays as it is", model.viewport.plane == Plane())
+        model.requestFocus(id(1), caret: .end)
+        settle()
+        type("y = sin(x)")
+        settle(0.3)
+        check("with sin(x), it shows x from −360 to 360", isWide(), "\(shown())")
+        check("and the sheet has angles", model.sheet.usesAngles)
+        type("+")
+        check(
+            "also while the line is not finished",
+            model.lines[safe: 1]?.hasCurve == false && isWide(), "\(shown())")
+        window.setContentSize(NSSize(width: 900, height: 700))
+        settle(0.3)
+        check("and in another window size", isWide(), "\(shown())")
+        pressBackspace()
+        model.setDegrees(false)
+        settle(0.3)
+        check("in radians it is as before", model.viewport.plane == Plane())
+        check("a graph that nobody moved is not saved", model.saved.view == nil)
+
+        model.viewport.plane.move(dx: 30, dy: 0)
+        let moved = model.viewport.plane
+        model.setDegrees(true)
+        settle(0.3)
+        check("a graph that was moved stays where it is", model.viewport.plane == moved)
+        check("and is saved", model.saved.view == moved)
+        model.standardView()
+        settle(0.3)
+        check("until Standard View", isWide(), "\(shown())")
+        for (width, major) in [(360.0, 180.0), (760, 90), (1400, 45)] {
+            let step = gridSteps(scale: (width - 48) / 720, degrees: true).major
+            check(
+                "on \(Int(width)) points, its lines are \(Int(major))° apart", step == major,
+                "\(step)")
+        }
+        check("from near they are 1, 2 or 5 apart", gridSteps(scale: 45, degrees: true).major == 2)
     }
 
     // MARK: Exact results (step 20)
