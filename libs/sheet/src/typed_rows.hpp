@@ -19,6 +19,9 @@ bool is_in_name(const TypedItem& item);
 // (x+1) or |x|.
 bool is_group(const TypedItem& item);
 
+// A denominator, an exponent or a root that nobody has closed with a ).
+bool is_open_part(const TypedItem& item);
+
 // Not one of the signs that are between two things, or in front of one, such as + and =.
 bool is_operand(const TypedItem& item);
 

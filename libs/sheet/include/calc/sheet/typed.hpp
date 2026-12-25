@@ -53,6 +53,9 @@ struct TypedItem {
     bool open = false;
     // Nobody typed it: a · that keeps two numbers apart, as in x²·3 for a 3 typed after x².
     bool added = false;
+    // It was typed right behind a denominator, an exponent or a root, without a space, and is not
+    // part of it: the a of x^ra. With more letters it can still become part of it, as in x^radius.
+    bool right_behind = false;
     std::vector<TypedRow> rows{};
     std::size_t from = 0;  // where it is in the text, in bytes: from `from` up to `to`
     std::size_t to = 0;
@@ -71,6 +74,9 @@ struct AddedSigns {
     std::vector<std::size_t> closing{};  // ) which are gray
     std::vector<std::size_t> dots{};     // *
     std::vector<std::size_t> spaces{};
+    std::vector<std::size_t> spaces_right_behind{};  // those before a TypedItem::right_behind
+    // ( of those around a denominator, an exponent, a root or a fraction
+    std::vector<std::size_t> around{};
 };
 
 // The rows of an item from left to right, as the cursor goes through them: the k-th one. The 3 of
@@ -100,8 +106,10 @@ TypedText write_letters_together(const TypedRow& row);
 
 // The text of what is before the Caret, for typing on: 1/2a and not 1/(2a), so that the next sign
 // goes where it goes if a line is typed from its start. The Caret must be at the end of the
-// denominators, exponents and roots that it is in.
-TypedText write_before_caret(const TypedRow& row);
+// denominators, exponents and roots that it is in. `as_typed` says that what was typed right behind
+// one of them has no space before it, so that x^ra can become x^radius; the text can mean something
+// else then if the line was changed since.
+TypedText write_before_caret(const TypedRow& row, bool as_typed = false);
 
 // Makes a row that was put together from parts one that can be written: adds the · that two numbers
 // need between them, takes away those that are not needed any more, puts (1/2)² in parentheses, and

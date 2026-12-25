@@ -73,6 +73,14 @@ class RowReader {
     bool is_after_space(const Token& token) const {
         return token.space && !std::ranges::contains(added_->spaces, token.from - 1);
     }
+    // Whether nobody has typed these parentheses, which only say how far something goes.
+    bool is_added(const TypedItem& group) const {
+        return std::ranges::contains(added_->around, group.from);
+    }
+    // Whether nobody has left the denominator, the exponent or the root before this token.
+    bool is_right_behind(const Token& token) const {
+        return !token.space || std::ranges::contains(added_->spaces_right_behind, token.from - 1);
+    }
 
     // Reads up to the symbol `limit`, or to one that ends what the row is in: `closing` is Close in
     // parentheses, Bar in |x|, and else End.
@@ -80,6 +88,9 @@ class RowReader {
         while (next_ < limit) {
             const Token& token = symbols_[next_].token;
             const bool call = std::exchange(r.call, false);
+            const std::size_t first = r.row.items.size();
+            const bool right_behind =
+                first > 0 && is_open_part(r.row.items.back()) && is_right_behind(token);
             switch (token.kind) {
                 case TokenKind::Number: {
                     // 2 1/2, where nothing is between the numbers: only the 1 is above the 2.
@@ -200,6 +211,10 @@ class RowReader {
                     break;
                 case TokenKind::End:  // not reached
                     return;
+            }
+            if (right_behind && first < r.row.items.size() && is_operand(r.row.items[first]) &&
+                !is_digit(r.row.items[first])) {
+                r.row.items[first].right_behind = true;
             }
         }
     }
@@ -356,7 +371,8 @@ class RowReader {
         if (next_ < limit && kind() == TokenKind::Open && depth_ < 2 * expr::kMaxNestingDepth) {
             TypedItem group = read_group(limit);
             if (next_ == limit && only_say_where(group)) {
-                return {std::move(group.rows[0]), true};
+                const bool typed = !is_added(group);
+                return {std::move(group.rows[0]), typed};
             }
             add_group(inside, std::move(group), false, limit);
         }
@@ -409,7 +425,8 @@ class RowReader {
         if (next_ < limit && kind() == TokenKind::Open) {
             TypedItem group = read_group(limit);
             if (only_say_where(group)) {
-                inside = {std::move(group.rows[0]), true};
+                const bool typed = !is_added(group);
+                inside = {std::move(group.rows[0]), typed};
             } else {
                 inside.row.items.push_back(std::move(group));
                 inside.row.to = end();
@@ -478,7 +495,7 @@ class RowReader {
             is_lone(group.rows[0], TypedKind::Fraction)) {
             TypedItem fraction = std::move(group.rows[0].items[0]);
             fraction.space = group.space;
-            fraction.open = false;
+            fraction.open = fraction.open && is_added(group);
             fraction.from = group.from;
             fraction.to = group.to;
             return add(r, std::move(fraction));

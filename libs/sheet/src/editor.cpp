@@ -395,14 +395,23 @@ void Editor::type_sign(std::string_view key, bool fresh) {
                                      caret_.way.end()),
                           .at = caret_.at};
         insert(row_at(left, inner.way), inner.at, TypedItem{.kind = TypedKind::Caret});
-        TypedText before = write_before_caret(left);
-        before.added.closing.clear();
+        TypedText before;
         const auto read = [&](const std::string& text) {
             return read_typed(text, names_, parameter_, home == 0, before.added);
         };
+        // Whether the text before the cursor still says what is seen there.
+        const auto take = [&](bool as_typed) {
+            before = write_before_caret(left, as_typed);
+            before.added.closing.clear();
+            return look_same(read(before.text), row);
+        };
+        // What the exponent behind the cursor belongs to, if there is one, stays where it is.
+        const bool raised = !right.empty() && (right.front().kind == TypedKind::Power ||
+                                               right.front().kind == TypedKind::Mark);
+        const bool same = (!raised && take(true)) || take(false);
         // After 1/(x+1 the text 1/x+1 does not say that the 1 is below the line. Then the sign
         // goes where the cursor is.
-        if (home < levels() && !look_same(read(before.text), row)) continue;
+        if (home < levels() && !same) continue;
 
         TypedRow now = read(before.text + typed);
         row.items = std::move(now.items);
@@ -459,7 +468,12 @@ void Editor::type_space() {
     }
     if (row.items.empty()) return;
     if (levels() > home_) {
-        while (levels() > home_) leave(levels());
+        // But not in 1/sin x and 1/sin^2 x: the function takes what comes next.
+        const auto takes_next = [this] {
+            return caret_.at == caret_row().items.size() && ends_with_builtin(caret_row().items);
+        };
+        while (levels() > home_ && !takes_next()) leave(levels());
+        space_ = takes_next();
         return;
     }
     if (levels() > 0) {
@@ -563,6 +577,7 @@ void Editor::close_group(std::size_t level) {
         row.items = std::move(items);
         const std::size_t item = caret.way[caret.way.size() - 2];
         caret = {.way = first_levels(caret.way, level - 2), .at = item + 1};
+        row_at(line, caret.way).items[item].open = false;
     }
     show(std::move(line), caret);
 }

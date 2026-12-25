@@ -233,6 +233,14 @@ constexpr std::string_view kFormulas[] = {
     "√2x+1",
     "f(x+1)^2",
     "f'(x)",
+    "x^radius/radius",
+    "1/x^radius+1",
+    "a^b^radius",
+    "√radius^2",
+    "1/2radius",
+    "5/ln x",
+    "1/sin^2 x",
+    "2^cos x+1",
 };
 
 }  // namespace
@@ -325,6 +333,21 @@ TEST_CASE("Typed: key by key") {
         {"1/2→^2", "({1/2})^{2¦}", "(1/2)^2"},
         {"(1/2)^2", "({1/2})^{2¦}", "(1/2)^2"},
         {"1/(2x)^2", "{1/(2x)^{2¦}}", "1/((2x)^2)"},
+        // Letters that are behind an exponent can still become a longer name in it
+        {"x^ra", "x^{r}a¦", "x^r a"},
+        {"x^radius", "x^{\"radius¦}", "x^radius"},
+        {"x^r^radius+1", "x^{r^{\"radius}}+1¦", "x^(r^radius)+1"},
+        {"1/x^interest", "{1/x^{\"interest¦}}", "1/(x^interest)"},
+        {"√radius", "√{\"radius¦}", "√radius"},
+        {"x^sin(x)", "x^{'sin(x)¦}", "x^(sin(x))"},
+        {"x^r adius", "x^{r}\"adius¦", "x^r adius"},  // but not if it was left
+        {"x^r→adius", "x^{r}\"adius¦", "x^r adius"},
+        {"x^(r)adius", "x^{r}\"adius¦", "x^r adius"},
+        // A function takes what comes after its space
+        {"1/sin x+1", "{1/'sinx}+1¦", "1/(sin x)+1"},
+        {"1/sin^2 x", "{1/'sin^{2}x¦}", "1/(sin^2 x)"},
+        {"x^ln 2", "x^{'ln2¦}", "x^(ln 2)"},
+        {"1/sin x a", "{1/'sinx}a¦", "1/(sin x) a"},
         // Numbers next to each other need a ·
         {"x^2 3", "x^{2}•3¦", "x^2*3"},
         {"(1/2)3", "{1/2}•3¦", "1/2*3"},

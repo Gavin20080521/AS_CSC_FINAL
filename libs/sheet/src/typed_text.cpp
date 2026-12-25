@@ -114,13 +114,16 @@ bool is_mixed_number(const Items& items, std::size_t i) {
 enum class WriteFor {
     Reading,  // all of it, as it is shown and saved
     Letters,  // all of it, without spaces between names
-    Typing    // up to the caret, with what the caret is in left open
+    Typing,   // up to the caret, with what the caret is in left open
+    AsTyped   // the same, without the spaces that nobody typed behind a part
 };
 
 class Writer {
   public:
     explicit Writer(WriteFor purpose)
-        : typing_(purpose == WriteFor::Typing), names_apart_(purpose == WriteFor::Reading) {}
+        : typing_(purpose == WriteFor::Typing || purpose == WriteFor::AsTyped),
+          as_typed_(purpose == WriteFor::AsTyped),
+          names_apart_(purpose == WriteFor::Reading) {}
 
     TypedText take(const TypedRow& row) {
         write(row);
@@ -149,12 +152,16 @@ class Writer {
             if (is_caret(item)) {
                 text_.caret = text_.text.size();
                 at_caret_ = true;
-                if (typing_ && open_end_) put_space();
+                const TypedItem* const last = before(row.items, i);
+                if (typing_ && (open_end_ || (last != nullptr && is_open_part(*last)))) put_space();
                 continue;
             }
             const TypedItem* const previous = before(row.items, i);
             if (previous != nullptr) {
                 if (needs_space(row.items, i, *previous)) {
+                    if (open_end_ && item.right_behind) {
+                        text_.added.spaces_right_behind.push_back(text_.text.size());
+                    }
                     put_space();
                 } else if (item.space) {
                     put(" ");
@@ -167,10 +174,12 @@ class Writer {
     // Whether there has to be a space before items[i], also if the user has not typed one.
     bool needs_space(const Items& items, std::size_t i, const TypedItem& previous) const {
         const TypedItem& item = items[i];
+        if (as_typed_ && item.right_behind) return false;  // x^ra
         const bool never_in_part =
             item.kind == TypedKind::Mark ||
             (item.kind == TypedKind::Parentheses && previous.kind == TypedKind::Power);  // sin^2(x)
         if (open_end_ && is_operand(item) && !never_in_part) return true;
+        if (is_open_part(previous) && !item.right_behind && is_in_name(item)) return true;
         if (previous.typed == "*" && item.typed == "*") return true;  // ** is ^
         if (is_digit(previous)) {
             return names_apart_ && !item.space && is_in_name(item) && looks_like_exponent(items, i);
@@ -182,9 +191,10 @@ class Writer {
         switch (item.kind) {  // these start with a word: a sqrt(2) is not asqrt(2)
             case TypedKind::Root:
             case TypedKind::Integral:
-                return item.typed.size() > 1 && item.typed[0] >= 'a' && item.typed[0] <= 'z';
+                return !as_typed_ && item.typed.size() > 1 && item.typed[0] >= 'a' &&
+                       item.typed[0] <= 'z';
             case TypedKind::Bars:
-                return true;
+                return !as_typed_;
             default:
                 return false;
         }
@@ -246,10 +256,26 @@ class Writer {
         return false;
     }
 
-    void write_in_parentheses(const TypedRow& row) {
+    // `added` says that nobody typed the parentheses.
+    void write_in_parentheses(const TypedRow& row, bool added = false) {
+        if (added) text_.added.around.push_back(text_.text.size());
         put("(");
-        write(row);
+        write_part_of(row, false);
         if (!stopped()) put(")");
+    }
+
+    // Whether what was typed after items[i] is to be written right behind it: x^y^ra, and not
+    // x^(y^r)a.
+    bool goes_on(const Items& items, std::size_t i) const {
+        const TypedItem* const next = after(items, i);
+        return as_typed_ && items[i].open && (next != nullptr ? next->right_behind : goes_on_);
+    }
+
+    // `goes_on` says that what is after the item with this row is to be written right behind it.
+    void write_part_of(const TypedRow& row, bool goes_on) {
+        const bool outside = std::exchange(goes_on_, goes_on);
+        write(row);
+        goes_on_ = outside;
     }
 
     // A denominator, an exponent, or what is under a √: items[i] is what it is a part of. `bare`
@@ -258,7 +284,8 @@ class Writer {
         if (typing_ && has_caret(row)) return write(row);  // and nothing is after it
         const TypedItem* const next = after(items, i);
         const Single one = single(row);
-        bare = bare || one != Single::No;
+        const bool going_on = goes_on(items, i);
+        bare = bare || going_on || one != Single::No;
         // x^2^3 is x^(2^3), and 1/a(2) can be 1 over a of 2
         if (takes_what_is_before(next)) bare = false;
         if (one == Single::Name && next != nullptr &&
@@ -266,22 +293,22 @@ class Writer {
              next->typed == "_")) {
             bare = false;
         }
-        if (!bare) return write_in_parentheses(row);
-        write(row);
+        if (!bare) return write_in_parentheses(row, items[i].open);
+        write_part_of(row, going_on);
         open_end_ = true;
     }
 
     void write_fraction(const Items& items, std::size_t i) {
         const TypedItem& item = items[i];
-        const bool wrap = takes_what_is_before(after(items, i)) ||
-                          (!starts_term(items, i) && !is_mixed_number(items, i));
+        const bool wrap =
+            takes_what_is_before(after(items, i)) ||
+            (!goes_on(items, i) && !starts_term(items, i) && !is_mixed_number(items, i));
+        if (wrap && item.open) text_.added.around.push_back(text_.text.size());
         if (wrap) put("(");
-        if (is_one_term(item.rows[0])) {
-            write(item.rows[0]);
-        } else if (!item.rows[0].after_result) {
-            write_in_parentheses(item.rows[0]);
+        if (is_one_term(item.rows[0]) || item.rows[0].after_result) {
+            write_part_of(item.rows[0], false);
         } else {
-            write(item.rows[0]);
+            write_in_parentheses(item.rows[0]);
         }
         if (stopped()) return;
         put("/");
@@ -304,7 +331,10 @@ class Writer {
         // √x^2 is √(x²), so (√x)² is √(x)^2.
         const bool raised = takes_what_is_before(after(items, i)) ||
                             (typing_ && i + 1 < items.size() && is_caret(items[i + 1]));
-        if (word || raised) return write_in_parentheses(item.rows[0]);
+        if ((word && !goes_on(items, i)) || raised) {
+            return write_in_parentheses(item.rows[0], item.open);
+        }
+        if (word) put(" ");
         write_part(item.rows[0], items, i, false);
     }
 
@@ -312,7 +342,7 @@ class Writer {
     void write_group(const TypedItem& group) {
         for (std::size_t k = 0; k < group.rows.size(); ++k) {
             if (k > 0) put(",");
-            write(group.rows[k]);
+            write_part_of(group.rows[k], false);
             if (stopped()) return;
         }
         if (group.open && group.kind != TypedKind::Root) {
@@ -325,7 +355,7 @@ class Writer {
         put(item.typed);
         put("(");
         for (const std::size_t k : {2UZ, 0UZ, 1UZ}) {  // what is integrated, then the ends
-            write(item.rows[k]);
+            write_part_of(item.rows[k], false);
             if (stopped()) return;
             put(k == 1 ? ")" : ",");
         }
@@ -333,11 +363,13 @@ class Writer {
 
     TypedText text_;
     bool typing_;
+    bool as_typed_;
     bool names_apart_;
     bool at_caret_ = false;
     // The text ends with a denominator, an exponent or a root without parentheses, to which what
     // is written next could belong.
     bool open_end_ = false;
+    bool goes_on_ = false;  // for the last item of the row that is written: see goes_on()
 };
 
 // Whether a · has to be between two things, because without it they would look like something else:
@@ -383,6 +415,11 @@ bool is_in_name(const TypedItem& item) {
 
 bool is_group(const TypedItem& item) {
     return item.kind == TypedKind::Parentheses || item.kind == TypedKind::Bars;
+}
+
+bool is_open_part(const TypedItem& item) {
+    return item.open && (item.kind == TypedKind::Fraction || item.kind == TypedKind::Power ||
+                         item.kind == TypedKind::Root);
 }
 
 bool is_operand(const TypedItem& item) {
@@ -452,7 +489,9 @@ TypedText write_letters_together(const TypedRow& row) {
     return Writer(WriteFor::Letters).take(row);
 }
 
-TypedText write_before_caret(const TypedRow& row) { return Writer(WriteFor::Typing).take(row); }
+TypedText write_before_caret(const TypedRow& row, bool as_typed) {
+    return Writer(as_typed ? WriteFor::AsTyped : WriteFor::Typing).take(row);
+}
 
 void tidy(TypedRow& row) {
     Items items;
