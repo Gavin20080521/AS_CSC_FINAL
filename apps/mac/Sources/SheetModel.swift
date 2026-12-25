@@ -21,18 +21,19 @@ final class SheetModel: ObservableObject {
         var color: Int?  // of its curve; a line keeps its color while it exists
     }
 
-    /// The line that should get the text cursor, and where in its text (UTF-16 units; too large
-    /// means the end).
+    /// The line that should get the text cursor, and where in it.
     struct FocusRequest: Equatable {
         var id: Int
-        var caret: Int
+        var caret: CaretTarget
         var serial: Int  // so that asking twice for the same line is a change too
     }
 
+    /// The sheet as it was before a change, with the line that had the cursor and its place there.
     private struct Step {
         var name: String  // for the menu: Undo Typing, Undo Delete Line
         var entries: [Entry]
         var focus: Int?
+        var caret: Int?
     }
 
     /// The first sheet, shown until the user writes their own.
@@ -49,6 +50,10 @@ final class SheetModel: ObservableObject {
     @Published private(set) var selectedID: Int?  // the line shown as chosen; its curve is thicker
     @Published private(set) var typingID: Int?  // typed in less than a moment ago
     @Published private(set) var focusRequest: FocusRequest?
+    /// The line with the cursor. It is this one as soon as the cursor is asked to go there, before
+    /// the view of the line has the keyboard: keys that are typed fast, right after Return, are for
+    /// the new line. `entries` gets its text after each key.
+    private(set) var editor: LineEditor?
     @Published private(set) var undoName: String?
     @Published private(set) var redoName: String?
 
@@ -92,7 +97,7 @@ final class SheetModel: ObservableObject {
             entries = (texts ?? SheetModel.welcome).map { Entry(id: takeID(), text: $0) }
         }
         recalculate()
-        if let last = entries.last { requestFocus(last.id, caret: 0) }
+        if let last = entries.last { requestFocus(last.id, caret: .end) }
         viewport.changed = { [weak self] in self?.scheduleSave() }
         if storage != nil {
             terminationObserver = NotificationCenter.default.addObserver(
@@ -111,115 +116,201 @@ final class SheetModel: ObservableObject {
 
     // MARK: Typing and the keys of a line
 
-    /// The text of a line changed in its text field.
-    func type(_ text: String, in id: Int) {
-        guard let i = index(of: id), entries[i].text != text else { return }
+    // These work on the line with the cursor, `editor`.
+
+    /// What the keyboard gives, key by key. A line that is full takes no more.
+    func type(_ keys: [String]) {
+        let taken = edit("Typing", continuing: true) { editor in
+            keys.allSatisfy { editor.type($0) }
+        }
+        if !taken { NSSound.beep() }
+    }
+
+    /// A command of the keyboard, such as ⌫ or →. False if there is nothing to do.
+    @discardableResult
+    func perform(_ command: CalcEditorCommand) -> Bool {
+        edit("Typing", continuing: true) { $0.perform(command) }
+    }
+
+    /// Another text for the line, from VoiceOver or another program.
+    func replaceText(with text: String) {
+        _ = edit("Typing") { editor in
+            _ = editor.perform(CalcEditorSelectAll)
+            return editor.paste(text)
+        }
+    }
+
+    func text(of id: Int) -> String { index(of: id).map { entries[$0].text } ?? "" }
+
+    /// Lets the editor change its line. A change is a step to undo; one that continues, a short
+    /// time after the last one, belongs to the same step.
+    private func edit(
+        _ name: String, continuing: Bool = false, _ change: (LineEditor) -> Bool
+    ) -> Bool {
+        guard let editor, let i = index(of: editor.id) else { return false }
+        let id = editor.id
+        let caret = editor.state.caret
+        let done = change(editor)
+        guard editor.state.text != entries[i].text else { return done }
         let now = Date()
-        // Typing without a long pause, in the same line, is one step to undo.
-        let continuing =
+        let same =
             lastTyping.map { $0.id == id && now.timeIntervalSince($0.time) < 1.5 } ?? false
-        if !continuing { remember("Typing") }
-        lastTyping = (id, now)
-        entries[i].text = text
+        if !(continuing && same) { remember(name, caret: caret) }
+        lastTyping = continuing ? (id, now) : nil
+        entries[i].text = editor.state.text
         sliderRanges[id] = nil
         if typingID != id { typingID = id }
         typingTimer?.cancel()
         typingTimer = onMain(after: 0.8) { [weak self] in self?.typingID = nil }
         changed()
+        return done
     }
 
-    /// Return: what follows the cursor goes to a new line below, which gets the cursor.
-    func newLine(at id: Int, selection: NSRange) {
-        guard let i = index(of: id) else { return }
-        let text = entries[i].text as NSString
-        let start = min(selection.location, text.length)
-        let end = min(max(NSMaxRange(selection), start), text.length)
-        let before = text.substring(to: start)
-        let after = text.substring(from: end)
-        if after.isEmpty && selection.length == 0 {
+    /// Return: what follows the cursor goes to a new line below, which gets the cursor. In a
+    /// fraction, a root and so on, or with something selected, nothing is taken apart: there is
+    /// just a new line.
+    func newLine() {
+        guard let editor, let i = index(of: editor.id) else { return }
+        let halves = editor.state.selection.isEmpty ? editor.split() : nil
+        let splits = halves.map { !$0.behind.isEmpty } ?? false
+        if !splits {
             if i + 1 < entries.count && entries[i + 1].text.isEmpty {
-                requestFocus(entries[i + 1].id, caret: 0)  // the empty line below is used
+                requestFocus(entries[i + 1].id, caret: .end)  // the empty line below is used
                 return
             }
-            if before.isEmpty && i == entries.count - 1 { return }  // already a new line
+            if entries[i].text.isEmpty && i == entries.count - 1 { return }  // already a new line
         }
         guard entries.count < SheetModel.maxLines else {
             NSSound.beep()
             return
         }
         remember("New Line")
-        if before.isEmpty && !after.isEmpty && selection.length == 0 {
+        if splits, let halves, halves.before.isEmpty {
             // At the start of a line, an empty line goes above it, and the line keeps its color.
             entries.insert(Entry(id: takeID(), text: ""), at: i)
             changed()
-            requestFocus(id, caret: 0)
-        } else {
-            entries[i].text = before
-            let new = Entry(id: takeID(), text: after)
-            entries.insert(new, at: i + 1)
-            changed()
-            requestFocus(new.id, caret: 0)
+            requestFocus(editor.id, caret: .start)
+            return
         }
+        if splits, let halves { entries[i].text = halves.before }
+        let new = Entry(id: takeID(), text: splits ? halves?.behind ?? "" : "")
+        entries.insert(new, at: i + 1)
+        changed()
+        requestFocus(new.id, caret: .start)
     }
 
     /// ↑ and ↓ (and Tab): the cursor goes to the line above or below. False if there is none.
-    func moveFocus(from id: Int, by step: Int, caret: Int) -> Bool {
-        guard let i = index(of: id), entries.indices.contains(i + step) else { return false }
+    func moveFocus(by step: Int, caret: CaretTarget) -> Bool {
+        guard let i = editor.flatMap({ index(of: $0.id) }), entries.indices.contains(i + step)
+        else { return false }
         requestFocus(entries[i + step].id, caret: caret)
         return true
     }
 
+    /// ⌘↑ and ⌘↓: the first and the last line.
+    func moveToEdge(first: Bool) {
+        guard let line = first ? entries.first : entries.last else { return }
+        requestFocus(line.id, caret: first ? .start : .end)
+    }
+
     /// Backspace at the start of a line: an empty line goes away, another one joins the line above.
     /// False if nothing happens.
-    func backspaceAtStart(of id: Int) -> Bool {
-        guard let i = index(of: id) else { return false }
+    func backspaceAtStart() -> Bool {
+        guard let id = editor?.id, let i = index(of: id), i > 0 else { return false }
+        let above = entries[i - 1]
         if entries[i].text.isEmpty {
-            guard i > 0 else { return false }
-            if i == entries.count - 1 {  // the last line stays; only the cursor goes up
-                requestFocus(entries[i - 1].id, caret: Int.max)
-                return true
+            if i < entries.count - 1 {  // the last line stays; only the cursor goes up
+                remember("Delete Line")
+                entries.remove(at: i)
+                changed()
             }
-            remember("Delete Line")
-            entries.remove(at: i)
-            changed()
-            requestFocus(entries[i - 1].id, caret: Int.max)
+            requestFocus(above.id, caret: .end)
             return true
         }
-        guard i > 0 else { return false }
-        let above = entries[i - 1]
         if above.text.isEmpty {
             remember("Delete Line")
             entries.remove(at: i - 1)
             changed()
-            requestFocus(id, caret: 0)
+            requestFocus(id, caret: .start)
             return true
         }
-        remember("Join Lines")
-        entries[i - 1].text = above.text + entries[i].text
-        entries.remove(at: i)
-        changed()
-        requestFocus(above.id, caret: (above.text as NSString).length)
-        return true
+        return join(i)
     }
 
     /// Delete (fn-Backspace) at the end of a line: the line below joins it. False if there is none.
-    func deleteAtEnd(of id: Int) -> Bool {
-        guard let i = index(of: id), i + 1 < entries.count else { return false }
-        let below = entries[i + 1]
-        if below.text.isEmpty && i + 1 == entries.count - 1 { return false }
-        remember(below.text.isEmpty ? "Delete Line" : "Join Lines")
-        let caret = (entries[i].text as NSString).length
-        entries[i].text += below.text
+    func deleteAtEnd() -> Bool {
+        guard let id = editor?.id, let i = index(of: id), i + 1 < entries.count else {
+            return false
+        }
+        guard entries[i + 1].text.isEmpty else { return join(i + 1) }
+        if i + 1 == entries.count - 1 { return false }
+        remember("Delete Line")
         entries.remove(at: i + 1)
         changed()
-        requestFocus(id, caret: caret)
+        requestFocus(id, caret: .end)
         return true
+    }
+
+    /// Line `i` goes behind the end of the line above it. False if that line would be too long.
+    private func join(_ i: Int) -> Bool {
+        let above = LineEditor(id: entries[i - 1].id, text: entries[i - 1].text)
+        above.takeNames(from: sheet, line: i - 1)
+        guard above.paste(entries[i].text, caretBehind: false) else {
+            NSSound.beep()
+            return false
+        }
+        remember("Join Lines")
+        entries[i - 1].text = above.state.text
+        entries.remove(at: i)
+        changed()
+        requestFocus(above.id, caret: .place(above.state.caret))
+        return true
+    }
+
+    /// Text from the pasteboard goes where the cursor is. Of several lines, the first one does, the
+    /// others become lines below it, and what was behind the cursor goes behind the last one.
+    func paste(_ text: String) {
+        var pieces = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+            .map(String.init)
+        while pieces.count > 1 && pieces.last?.allSatisfy(\.isWhitespace) == true {
+            pieces.removeLast()
+        }
+        guard let editor, let i = index(of: editor.id), let first = pieces.first else { return }
+        if pieces.count == 1 {
+            if !edit("Paste", { $0.paste(first) }) { NSSound.beep() }
+            return
+        }
+        let room = max(1, SheetModel.maxLines - entries.count + 1)
+        var fits = pieces.count <= room
+        remember("Paste")
+        if !editor.state.selection.isEmpty { _ = editor.perform(CalcEditorErase) }
+        let behind = editor.split()?.behind ?? ""
+        if !behind.isEmpty {
+            _ = editor.perform(CalcEditorSelectToEnd)
+            _ = editor.perform(CalcEditorErase)
+        }
+        fits = editor.paste(first) && fits
+        entries[i].text = editor.state.text
+        var added = pieces.prefix(room).dropFirst().map { Entry(id: takeID(), text: $0) }
+        var target = editor.id
+        var caret = editor.state.caret
+        if let last = added.popLast() {
+            let editor = LineEditor(id: last.id, text: last.text)
+            if !behind.isEmpty { fits = editor.paste(behind, caretBehind: false) && fits }
+            target = last.id
+            caret = editor.state.caret
+            added.append(Entry(id: last.id, text: editor.state.text))
+        }
+        entries.insert(contentsOf: added, at: i + 1)
+        changed()
+        requestFocus(target, caret: .place(caret))
+        if !fits { NSSound.beep() }
     }
 
     /// A result, as a right click on it copies it: "3√2" or "4.242640687" (step 20).
     func copy(_ text: String) {
-        LineEditor.pasteboard.clearContents()
-        LineEditor.pasteboard.setString(text, forType: .string)
+        LineView.pasteboard.clearContents()
+        LineView.pasteboard.setString(text, forType: .string)
     }
 
     /// Text of several lines pasted into a line: the first piece goes where the selection was, the
@@ -253,7 +344,7 @@ final class SheetModel: ObservableObject {
             entries.insert(contentsOf: added, at: i + 1)
         }
         changed()
-        requestFocus(target, caret: caret)
+        requestFocus(target, caret: .place(caret))
     }
 
     // MARK: Lines
@@ -282,7 +373,7 @@ final class SheetModel: ObservableObject {
         remember("Clear Sheet")
         entries = []
         changed()
-        if let first = entries.first { requestFocus(first.id, caret: 0) }
+        if let first = entries.first { requestFocus(first.id, caret: .end) }
     }
 
     func setDegrees(_ on: Bool) {
@@ -307,7 +398,7 @@ final class SheetModel: ObservableObject {
     /// line.
     var curveSource: Int? {
         let count = min(entries.count, lines.count)
-        if let id = focusedID ?? focusRequest?.id, let i = index(of: id), i < count {
+        if let id = editor?.id, let i = index(of: id), i < count {
             if lines[i].hasCurve { return id }
             if entries[i].text.allSatisfy(\.isWhitespace) {
                 return (0..<i).last { lines[$0].hasCurve }.map { entries[$0].id }
@@ -344,7 +435,7 @@ final class SheetModel: ObservableObject {
         }
         let added = SheetModel.compact(plan.added)
         if let there = entries.first(where: { SheetModel.compact($0.text) == added }) {
-            requestFocus(there.id, caret: Int.max)
+            requestFocus(there.id, caret: .end)
             return
         }
         guard entries.count < SheetModel.maxLines else {
@@ -356,7 +447,7 @@ final class SheetModel: ObservableObject {
         let new = Entry(id: takeID(), text: plan.added)
         entries.insert(new, at: i + 1)
         changed()
-        requestFocus(new.id, caret: Int.max)
+        requestFocus(new.id, caret: .end)
     }
 
     // MARK: Integrals
@@ -396,7 +487,7 @@ final class SheetModel: ObservableObject {
         if let there = entries.first(where: {
             SheetModel.compact($0.text) == SheetModel.compact(added)
         }) {
-            requestFocus(there.id, caret: Int.max)
+            requestFocus(there.id, caret: .end)
             return
         }
         guard entries.count < SheetModel.maxLines else {
@@ -408,7 +499,7 @@ final class SheetModel: ObservableObject {
         let new = Entry(id: takeID(), text: added)
         entries.insert(new, at: i + 1)
         changed()
-        requestFocus(new.id, caret: Int.max)
+        requestFocus(new.id, caret: .end)
     }
 
     /// The ends for ⌘I: the first two zeros of the curve of line `i` that the graph shows, from
@@ -620,27 +711,60 @@ final class SheetModel: ObservableObject {
 
     // MARK: Focus and selection
 
-    func requestFocus(_ id: Int, caret: Int) {
+    func requestFocus(_ id: Int, caret: CaretTarget) {
+        guard index(of: id) != nil else { return }
+        edit(id)
+        switch caret {
+        case .start: editor?.putCaret(at: 0)
+        case .place(let place): editor?.putCaret(at: place)
+        // Only the view knows which place is the nearest to an x.
+        case .end, .nearTop, .nearBottom: editor?.putCaret(at: editor?.state.row.end ?? 0)
+        }
         serial += 1
         focusRequest = FocusRequest(id: id, caret: caret, serial: serial)
         if selectedID != id { selectedID = id }
     }
 
-    func focusRequestDone(_ request: FocusRequest) {
-        if focusRequest == request { focusRequest = nil }
+    func focusRequestDone() { focusRequest = nil }
+
+    /// The cursor goes nowhere.
+    func dropFocusRequest() {
+        if editor?.id == focusRequest?.id && focusedID != focusRequest?.id { stopEditing() }
+        focusRequest = nil
     }
 
-    func dropFocusRequest() { focusRequest = nil }
+    /// The line `id` is the one that is edited from now on.
+    private func edit(_ id: Int) {
+        guard editor?.id != id else { return }
+        stopEditing()
+        guard let i = index(of: id) else { return }
+        editor = LineEditor(id: id, text: entries[i].text)
+        editor?.takeNames(from: sheet, line: i)
+    }
 
-    /// A text field got the cursor, by a click or by a request.
+    /// The view of a line got the keyboard, by a click or by a request.
     func fieldBegan(_ id: Int) {
+        edit(id)
         if focusedID != id { focusedID = id }
         if selectedID != id { selectedID = id }
     }
 
     func fieldEnded(_ id: Int) {
+        if editor?.id == id && focusRequest?.id != id { stopEditing() }
         if focusedID == id { focusedID = nil }
         if typingID == id { typingID = nil }
+    }
+
+    /// The cursor leaves its line: the gray parentheses are there now, as if they were typed. That
+    /// is no step to undo.
+    private func stopEditing() {
+        guard let editor else { return }
+        self.editor = nil
+        guard let i = index(of: editor.id), editor.state.text == entries[i].text else { return }
+        _ = editor.perform(CalcEditorFinish)
+        guard editor.state.text != entries[i].text else { return }
+        entries[i].text = editor.state.text
+        changed()
     }
 
     func select(_ id: Int?) {
@@ -684,20 +808,24 @@ final class SheetModel: ObservableObject {
 
     func undo() {
         guard let step = undoStack.popLast() else { return }
-        redoStack.append(Step(name: step.name, entries: entries, focus: currentFocus))
+        redoStack.append(now(step.name))
         restore(step)
     }
 
     func redo() {
         guard let step = redoStack.popLast() else { return }
-        undoStack.append(Step(name: step.name, entries: entries, focus: currentFocus))
+        undoStack.append(now(step.name))
         restore(step)
     }
 
-    private var currentFocus: Int? { focusedID ?? focusRequest?.id }
+    /// The sheet as it is. `caret` is the place of the cursor if it has moved already.
+    private func now(_ name: String, caret: Int? = nil) -> Step {
+        Step(
+            name: name, entries: entries, focus: editor?.id, caret: caret ?? editor?.state.caret)
+    }
 
-    private func remember(_ name: String) {
-        undoStack.append(Step(name: name, entries: entries, focus: currentFocus))
+    private func remember(_ name: String, caret: Int? = nil) {
+        undoStack.append(now(name, caret: caret))
         if undoStack.count > SheetModel.undoLimit {
             undoStack.removeFirst(undoStack.count - SheetModel.undoLimit)
         }
@@ -714,8 +842,8 @@ final class SheetModel: ObservableObject {
         sliderRanges = [:]
         changed()
         showUndoNames()
-        if let id = step.focus, let entry = entries.first(where: { $0.id == id }) {
-            requestFocus(id, caret: (entry.text as NSString).length)
+        if let id = step.focus, index(of: id) != nil {
+            requestFocus(id, caret: .place(step.caret ?? 0))
         }
     }
 
@@ -766,6 +894,13 @@ final class SheetModel: ObservableObject {
         self.sheet = sheet
         lines = sheet.lines
         version += 1
+        guard let editor else { return }
+        if let i = index(of: editor.id) {
+            if editor.state.text != entries[i].text { editor.replace(with: entries[i].text) }
+            editor.takeNames(from: sheet, line: i)
+        } else {
+            self.editor = nil  // its line was deleted
+        }
     }
 
     /// Each curve, each equation for x and each integral gets a color of its own while there are

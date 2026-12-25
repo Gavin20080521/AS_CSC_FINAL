@@ -17,6 +17,7 @@
 #include "calc/sheet/exact.hpp"
 #include "calc/sheet/integral.hpp"
 #include "calc/sheet/reader.hpp"
+#include "names.hpp"
 
 namespace calc::sheet {
 namespace {
@@ -26,7 +27,7 @@ std::string listed(const std::vector<std::string>& names) {
     std::string text;
     for (std::size_t i = 0; i < names.size(); ++i) {
         if (i > 0) text += i + 1 == names.size() ? " and " : ", ";
-        text += names[i];
+        text += shown_name(names[i]);
     }
     return text;
 }
@@ -338,6 +339,7 @@ class Calculation {
             }
             set_problem(i, {not_defined(undefined), true});
             if (only_variables && std::ranges::none_of(undefined, cannot_be_defined)) {
+                std::ranges::transform(undefined, undefined.begin(), shown_name);
                 lines_[i].missing = std::move(undefined);
             }
             return false;
@@ -419,7 +421,7 @@ class Calculation {
             return std::format("{} is not defined. A power has a ^, as in {}^{}", name, name[0],
                                name[1]);
         }
-        return name + " is not defined";
+        return shown_name(name) + " is not defined";
     }
 
     // Calculates line `other`, which defines `name`, because line `i` needs it. Returns false if it
@@ -703,7 +705,7 @@ class Calculation {
                     work.expression.reset();  // nothing to calculate
                     return wrong(i, std::format("{} is inside an integral, so this equation "
                                                 "cannot be solved yet",
-                                                unknown));
+                                                shown_name(unknown)));
                 }
                 work.parameter = unknown;
                 line.unknown = work.parameter;

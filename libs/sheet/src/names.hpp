@@ -1,5 +1,6 @@
 #pragma once
 
+#include <string>
 #include <string_view>
 
 namespace calc::sheet {
@@ -14,5 +15,8 @@ NameParts parts_of_name(std::string_view name);
 
 // The word for a Greek letter, "theta" for θ, or "".
 std::string_view greek_word(std::string_view letter);
+
+// The name as plain text for the user: "θ1" for theta1, and "v0" for v0.
+std::string shown_name(std::string_view name);
 
 }  // namespace calc::sheet

@@ -13,29 +13,27 @@ struct SheetView: View {
             theme.rule.frame(height: 1)
             ScrollViewReader { reader in
                 ScrollView(.vertical) {
-                    LazyVStack(spacing: 0) {
+                    // Not a LazyVStack: it takes the lines out of sight away, and the cursor with
+                    // them, so that nothing would happen to the keys typed after scrolling.
+                    VStack(spacing: 0) {
                         ForEach(rows) { row in
-                            RowView(
-                                model: model, entry: row.entry, line: row.line, isLast: row.isLast,
-                                theme: theme, width: width,
-                                focused: model.focusedID == row.id
-                                    || model.focusRequest?.id == row.id,
-                                selected: model.selectedID == row.id,
-                                typing: model.typingID == row.id,
-                                request: model.focusRequest?.id == row.id
-                                    ? model.focusRequest : nil)
+                            RowView(model: model, row: row, grown: { reader.scrollTo(row.id) })
+                                .equatable()
                         }
                     }
                     // A click under the lines goes to the last line.
                     Color.clear.frame(height: 160).contentShape(Rectangle())
                         .onTapGesture {
                             if let last = model.entries.last {
-                                model.requestFocus(last.id, caret: Int.max)
+                                model.requestFocus(last.id, caret: .end)
                             }
                         }
                 }
                 .onChange(of: model.focusRequest) { _, request in
                     if let request { reader.scrollTo(request.id) }
+                }
+                .onAppear {  // a long sheet opens at its end, where the cursor is
+                    if let request = model.focusRequest { reader.scrollTo(request.id) }
                 }
             }
         }
@@ -43,17 +41,26 @@ struct SheetView: View {
         .background(theme.sheet)
     }
 
-    private struct Row: Identifiable {
-        var entry: SheetModel.Entry
-        var line: LineInfo
-        var isLast: Bool
-        var id: Int { entry.id }
-    }
-
-    private var rows: [Row] {
+    private var rows: [RowView.Row] {
         let count = min(model.entries.count, model.lines.count)
-        return (0..<count).map {
-            Row(entry: model.entries[$0], line: model.lines[$0], isLast: $0 == count - 1)
+        return (0..<count).map { i in
+            let entry = model.entries[i]
+            let line = model.lines[i]
+            let id = entry.id
+            var row = RowView.Row(
+                entry: entry, line: line, isLast: i == count - 1, theme: theme, width: width)
+            row.request = model.focusRequest?.id == id ? model.focusRequest : nil
+            row.focused = model.focusedID == id || row.request != nil
+            row.selected = model.selectedID == id
+            row.typing = row.focused && model.typingID == id
+            if line.hasCurve && (row.focused || row.selected) {
+                row.derivative = model.derivativePlan(for: id)
+                row.integral = model.integralPlan(for: id)
+            }
+            if line.adjustable && line.value.isFinite {
+                row.range = model.sliderRange(for: id, value: line.value)
+            }
+            return row
         }
     }
 }
@@ -91,20 +98,47 @@ struct TopBar: View {
     }
 }
 
-/// One line: a dot in the color of its curve, the line as a formula (or its text field while it has
-/// the cursor), the result on the right, and under it a message, buttons or a slider.
-struct RowView: View {
-    let model: SheetModel
-    let entry: SheetModel.Entry
-    let line: LineInfo
-    let isLast: Bool
-    let theme: Theme
-    let width: CGFloat
-    let focused: Bool
-    let selected: Bool
-    let typing: Bool
-    let request: SheetModel.FocusRequest?
+/// One line: a dot in the color of its curve, the line as a formula, which can be typed in, the
+/// result on the right, and under it a message, buttons or a slider.
+struct RowView: View, Equatable {
+    /// All that the row shows. SwiftUI only looks at a row again when this changes, so typing stays
+    /// fast in a long sheet: what is not in here must not be used by `body`.
+    struct Row: Equatable, Identifiable {
+        var entry: SheetModel.Entry
+        var line: LineInfo
+        var isLast: Bool
+        var theme: Theme
+        var width: CGFloat
+        var focused = false
+        var selected = false
+        var typing = false
+        var request: SheetModel.FocusRequest?
+        var derivative: SheetModel.DerivativePlan?  // what ⌘D and ⌘I would do, for the buttons
+        var integral: SheetModel.IntegralPlan?
+        var range: ClosedRange<Double>?  // of the slider, if the line has one
+        var id: Int { entry.id }
+    }
+    let model: SheetModel  // only for what a click does
+    let row: Row
+    /// Scrolls the sheet until all of the row can be seen.
+    let grown: () -> Void
     @LocalState private var hovering = false
+
+    nonisolated static func == (a: RowView, b: RowView) -> Bool { a.row == b.row }
+    private var entry: SheetModel.Entry { row.entry }
+    private var line: LineInfo { row.line }
+    private var theme: Theme { row.theme }
+
+    /// What the row shows under its line, and how high it is, when nobody types in it. While one
+    /// types, it gets no lower, and nothing new comes under the line: with each key that makes the
+    /// line complete or not, the lines below would jump.
+    private struct Rest: Equatable {
+        var slider = false
+        var buttons = false
+    }
+    @LocalState private var rest = Rest()
+    @LocalState private var restHeight: CGFloat = 0
+    @LocalState private var height: CGFloat = 0
 
     static let dotColumn: CGFloat = 34
     static let deleteColumn: CGFloat = 30
@@ -112,23 +146,41 @@ struct RowView: View {
     static let placeholder = "2 + 3,  a = 3  or  f(x) = x^2"
 
     var body: some View {
-        let content = max(60, width - RowView.dotColumn - RowView.deleteColumn)
+        let content = max(60, row.width - RowView.dotColumn - RowView.deleteColumn)
+        let set = set(in: content)
+        // The dot and the × are beside the middle of the line, such as the bar of a fraction.
+        let middle = max(0, LineView.middle(set.box, ascent: set.ascent, width: content) - 14)
         HStack(alignment: .top, spacing: 0) {
-            dot.frame(width: RowView.dotColumn, height: 28)
+            dot.frame(width: RowView.dotColumn, height: 28).padding(.top, middle)
             VStack(alignment: .leading, spacing: 6) {
-                main(content)
-                details(content)
+                main(set, content)
+                details
             }
             .frame(width: content, alignment: .leading)
-            deleteButton.frame(width: RowView.deleteColumn, height: 28)
+            deleteButton.frame(width: RowView.deleteColumn, height: 28).padding(.top, middle)
         }
         .padding(.vertical, 9)
-        .frame(width: width, alignment: .leading)
-        .background(selected ? theme.chosen : theme.sheet)
+        .frame(width: row.width, alignment: .leading)
+        .frame(minHeight: row.typing ? restHeight : nil, alignment: .top)
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.height
+        } action: { new in
+            height = new
+            if !row.typing { restHeight = new }
+            if row.focused { grown() }
+        }
+        .onChange(of: row.typing) { _, typing in if !typing { restHeight = height } }
+        .onChange(
+            of: row.typing ? nil : Rest(slider: row.range != nil, buttons: line.hasCurve),
+            initial: true
+        ) {
+            if let now = $1 { rest = now }
+        }
+        .background(row.selected ? theme.chosen : theme.sheet)
         .overlay(alignment: .bottom) { theme.rule.frame(height: 1) }
         .contentShape(Rectangle())
         .onTapGesture {
-            if !focused { model.requestFocus(entry.id, caret: Int.max) }
+            if model.editor?.id != entry.id { model.requestFocus(entry.id, caret: .end) }
         }
         .onHover { hovering = $0 }
     }
@@ -168,55 +220,50 @@ struct RowView: View {
         ]
     }
 
-    /// The line itself and its result.
-    @ViewBuilder private func main(_ width: CGFloat) -> some View {
-        let shown = shown
-        if focused {
-            let beside = shown.count == 1 && shown[0].box.width + 12 <= width * 0.45
-            VStack(alignment: .trailing, spacing: 4) {
-                HStack(spacing: 12) {
-                    LineField(
-                        model: model, id: entry.id, text: entry.text,
-                        placeholder: isLast ? RowView.placeholder : "", request: request,
-                        theme: theme)
-                    if beside { resultView(shown[0]) }
-                }
-                .frame(minHeight: 28)
-                if !beside { results(shown, maxWidth: width) }
-            }
-        } else if let formula = line.formula, !entry.text.isEmpty {
-            let box = FormulaLayout.box(formula, size: RowView.mathSize, color: theme.inkCG)
-            let widest = shown.map(\.box.width).max() ?? 0
-            if let first = shown.first, box.width + 16 + widest <= width {
-                // The first row on the baseline of the line, the others under it.
-                let ascent = max(box.ascent, first.box.ascent)
-                HStack(alignment: .top, spacing: 0) {
-                    BoxView(box: box, ascent: ascent, label: entry.text)
-                    Spacer(minLength: 16)
+    /// The line as a formula, and its result: beside it if there is room, or else under it.
+    private struct SetLine {
+        var box: Box
+        var beside: Shown?
+        var others: [Shown]  // under it
+        var ascent: CGFloat  // of the line and what is beside it, which share a baseline
+    }
+    private static let gap: CGFloat = 16  // between the line and its result
+
+    private func set(in width: CGFloat) -> SetLine {
+        var shown = shown
+        let box = FormulaLayout.box(line.typed, size: RowView.mathSize, style: FormulaStyle(theme))
+        let widest = shown.map(\.box.width).max() ?? 0
+        let fits = box.width + LineView.margin + RowView.gap + widest + 3 <= width
+        let first = fits && !shown.isEmpty ? shown.removeFirst() : nil
+        let ascent = max(LineView.ascent, box.ascent, first?.box.ascent ?? 0)
+        return SetLine(box: box, beside: first, others: shown, ascent: ascent)
+    }
+
+    /// The line is at the same place of the view tree in all cases: otherwise SwiftUI would make a
+    /// new view for it when the result comes or grows, and the cursor would be gone.
+    private func main(_ set: SetLine, _ width: CGFloat) -> some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            HStack(alignment: .top, spacing: RowView.gap) {
+                field(set.box, ascent: set.ascent)
+                if let first = set.beside {
                     VStack(alignment: .trailing, spacing: 4) {
-                        resultView(first, ascent: ascent)
-                        results(Array(shown.dropFirst()), maxWidth: width)
+                        resultView(first, ascent: set.ascent)
+                        results(set.others, maxWidth: width)
                     }
                 }
-                .frame(minHeight: 28)
-            } else {
-                VStack(alignment: .trailing, spacing: 4) {
-                    BoxView(box: box, maxWidth: width, label: entry.text)
-                        .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-                    results(shown, maxWidth: width)
-                }
             }
-        } else if entry.text.isEmpty {
-            Text(isLast ? RowView.placeholder : " ")
-                .font(.system(size: 15)).foregroundStyle(theme.quiet)
-                .frame(height: 28)
-        } else {
-            // A line that cannot be read is shown as it was typed.
-            Text(entry.text)
-                .font(.system(size: LineField.fontSize)).foregroundStyle(theme.ink)
-                .lineLimit(1).truncationMode(.tail)
-                .frame(height: 28)
+            if set.beside == nil { results(set.others, maxWidth: width) }
         }
+    }
+
+    private func field(_ box: Box, ascent: CGFloat) -> some View {
+        LineField(
+            model: model, id: entry.id,
+            content: LineView.Content(
+                row: line.typed, box: box, ascent: ascent,
+                placeholder: row.isLast ? RowView.placeholder : "", theme: theme,
+                chosen: row.selected),
+            request: row.request)
     }
 
     private func results(_ shown: [Shown], maxWidth: CGFloat) -> some View {
@@ -236,31 +283,24 @@ struct RowView: View {
             }
     }
 
-    /// Under the line: how it is read while it is typed, why it has no result, and its slider.
-    @ViewBuilder private func details(_ width: CGFloat) -> some View {
-        if focused, let formula = line.formula, !entry.text.isEmpty {
-            BoxView(
-                box: FormulaLayout.box(formula, size: 15, color: theme.quietCG), maxWidth: width,
-                label: "Read as")
-        }
+    /// Under the line: why it has no result, and its slider.
+    @ViewBuilder private var details: some View {
         // While a line is typed, its message waits for a pause: half a line is not wrong yet.
-        if !line.message.isEmpty && !(focused && typing) {
+        if !line.message.isEmpty && !row.typing {
             Text(line.message)
                 .font(.system(size: 12))
                 .foregroundStyle(line.kind == .wrong ? theme.bad : theme.quiet)
                 .fixedSize(horizontal: false, vertical: true)
             if !line.missing.isEmpty { addButtons }
         }
-        if line.adjustable && line.value.isFinite { slider }
-        if (focused || selected) && line.hasCurve && !(focused && typing) {
-            mathButtons
-        }
+        if let range = row.range, !row.typing || rest.slider { slider(range) }
+        if !row.typing || rest.buttons { mathButtons }
     }
 
     /// Under a curve with the cursor: the buttons that do what ⌘D and ⌘I do.
     @ViewBuilder private var mathButtons: some View {
-        let derivative = model.derivativePlan(for: entry.id)
-        let integral = model.integralPlan(for: entry.id)
+        let derivative = row.derivative
+        let integral = row.integral
         if derivative != nil || integral != nil {
             HStack(spacing: 6) {
                 if let plan = derivative {
@@ -324,8 +364,7 @@ struct RowView: View {
         .help(help)
     }
 
-    private var slider: some View {
-        let range = model.sliderRange(for: entry.id, value: line.value)
+    private func slider(_ range: ClosedRange<Double>) -> some View {
         let id = entry.id
         return HStack(spacing: 8) {
             Text(NumberText.short(range.lowerBound))
@@ -344,8 +383,8 @@ struct RowView: View {
     }
 
     @ViewBuilder private var deleteButton: some View {
-        if !(isLast && entry.text.isEmpty) {
-            let shown = hovering || focused
+        if !(row.isLast && entry.text.isEmpty) {
+            let shown = hovering || row.focused
             Button {
                 model.remove(entry.id)
             } label: {

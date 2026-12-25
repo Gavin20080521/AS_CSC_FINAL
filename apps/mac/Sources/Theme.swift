@@ -2,7 +2,7 @@
 import AppKit
 import SwiftUI
 
-struct Theme {
+struct Theme: Equatable {
     var dark: Bool
 
     /// The curves take these colors in this order. Next to each other, they stay apart for people
@@ -28,6 +28,14 @@ struct Theme {
     var bad: Color { color(0xB3372F, 0xF08A7E) }
 
     var inkCG: CGColor { Theme.cgColor(pick(0x16211B, 0xE9F0EB)) }
+    var badCG: CGColor { Theme.cgColor(pick(0xB3372F, 0xF08A7E)) }
+    // In a line that is typed: a ) that is not typed yet, a place where something is missing, and
+    // the part that the cursor is in, such as a denominator
+    var unfinishedCG: CGColor { Theme.cgColor(pick(0xA9B8AD, 0x5F7267)) }
+    var emptyBoxCG: CGColor { Theme.cgColor(pick(0xD3E0D1, 0x3A4C42)) }
+    var partCG: CGColor { Theme.cgColor(pick(0xE1ECDF, 0x2B3A32)) }
+    var sheetCG: CGColor { Theme.cgColor(pick(0xFFFFFF, 0x18211C)) }
+    var chosenCG: CGColor { Theme.cgColor(pick(0xF1F6F0, 0x202C26)) }
     var quietCG: CGColor { Theme.cgColor(pick(0x64736A, 0x95A49B)) }
     var inkNS: NSColor { NSColor(cgColor: inkCG) ?? .textColor }
     var quietNS: NSColor { NSColor(cgColor: quietCG) ?? .secondaryLabelColor }

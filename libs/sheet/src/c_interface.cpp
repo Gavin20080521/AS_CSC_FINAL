@@ -3,6 +3,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "calc/sheet/editor.hpp"
@@ -349,6 +350,7 @@ struct CalcEditor {
     sheet::Editor editor;
     TypedStorage storage{};  // of the last calc_editor_state()
     std::string selected{};
+    std::pair<std::string, std::string> halves{};  // of the last calc_editor_split()
 };
 
 CalcEditor* calc_editor_create(const char* text) {
@@ -380,7 +382,18 @@ CalcEditorState calc_editor_state(CalcEditor* editor) {
 
 bool calc_editor_type(CalcEditor* editor, const char* key) { return editor->editor.type(key); }
 
-bool calc_editor_paste(CalcEditor* editor, const char* text) { return editor->editor.paste(text); }
+bool calc_editor_paste(CalcEditor* editor, const char* text, bool caret_behind) {
+    return editor->editor.paste(text, caret_behind);
+}
+
+bool calc_editor_split(CalcEditor* editor, const char** before, const char** behind) {
+    std::optional<std::pair<std::string, std::string>> halves = editor->editor.split();
+    if (!halves) return false;
+    editor->halves = std::move(*halves);
+    *before = editor->halves.first.c_str();
+    *behind = editor->halves.second.c_str();
+    return true;
+}
 
 bool calc_editor_do(CalcEditor* editor, CalcEditorCommand command) {
     sheet::Editor& e = editor->editor;

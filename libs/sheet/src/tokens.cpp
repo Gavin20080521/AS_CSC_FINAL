@@ -44,6 +44,7 @@ constexpr std::pair<char32_t, char32_t> kSameMeaning[] = {
     {0x00B7, U'*'},  // · and the other dots
     {0x22C5, U'*'},
     {0x2219, U'*'},
+    {0x2022, U'*'},  // • which ⌥8 types on a Mac
     {0x00F7, U'/'},  // ÷
     {0x2215, U'/'},
     {0x2044, U'/'},

@@ -264,7 +264,8 @@ CalcEditorState calc_editor_state(CalcEditor* editor);
 
 // Types what one key gives, such as "x", "(" or " ". False if the line is full (1000 bytes).
 bool calc_editor_type(CalcEditor* editor, const char* key);
-bool calc_editor_paste(CalcEditor* editor, const char* text);
+// The cursor is behind the text then, or else before it, as when the next line joins this one.
+bool calc_editor_paste(CalcEditor* editor, const char* text, bool caret_behind);
 
 typedef enum CalcEditorCommand {
     CalcEditorErase,      // ⌫
@@ -294,6 +295,10 @@ bool calc_editor_do(CalcEditor* editor, CalcEditorCommand command);
 void calc_editor_put_caret(CalcEditor* editor, size_t place);
 void calc_editor_select(CalcEditor* editor, size_t from, size_t to);
 void calc_editor_select_item(CalcEditor* editor, size_t place);  // the name behind the place
+
+// For Return: the texts before and behind the cursor, valid until the next call with the same
+// editor. False if the cursor is inside of something, such as a fraction, which stays in one piece.
+bool calc_editor_split(CalcEditor* editor, const char** before, const char** behind);
 
 // For ↑ and ↓: the first place of the row above or below the cursor, such as the denominator below
 // a numerator. False if there is none.

@@ -1,6 +1,6 @@
 // Formulas set the way a textbook sets them: fractions stacked, powers raised, roots with a sign.
-// libs/sheet says what the formula is (Formula); this file only places and draws it, in the STIX
-// Two fonts that come with macOS.
+// libs/sheet says what the formula is: a result (Formula), or a line as it is typed (TypedRow).
+// This file only places and draws it, in the STIX Two fonts that come with macOS.
 import AppKit
 import SwiftUI
 
@@ -11,90 +11,343 @@ struct Box {
     var ascent: CGFloat
     var descent: CGFloat
     var draw: (CGContext, CGPoint) -> Void
+    /// Where the cursor can be in it, if it is a line as it is typed.
+    var stops: [Stop] = []
 
     var height: CGFloat { ascent + descent }
+
+    /// The stops, for a box that has this one in it at a point.
+    fileprivate func stops(at p: CGPoint) -> [Stop] {
+        stops.map { stop in
+            var moved = stop
+            moved.x += p.x
+            moved.y += p.y
+            return moved
+        }
+    }
 }
 
-enum FormulaLayout {
+/// A place where the cursor can be in a line.
+struct Stop: Equatable {
+    var place: Int  // its number, as in TypedItem.place
+    var row: Int  // the first place of the row that it is in, so stops of one row have the same
+    var x: CGFloat  // from the start of the baseline of the line; y is down
+    var y: CGFloat  // the baseline of its row
+    var size: CGFloat  // of the letters of its row
+    var ascent: CGFloat  // of its row
+    var descent: CGFloat
+}
+
+/// The colors of a formula.
+struct FormulaStyle: Equatable {
+    var ink: CGColor
+    var quiet: CGColor  // a ) that is not typed yet
+    var wrong: CGColor  // a sign without a meaning
+    var emptyBox: CGColor
+
+    init(ink: CGColor) {
+        self.ink = ink
+        quiet = ink
+        wrong = ink
+        emptyBox = ink
+    }
+
+    init(_ theme: Theme) {
+        ink = theme.inkCG
+        quiet = theme.unfinishedCG
+        wrong = theme.badCG
+        emptyBox = theme.emptyBoxCG
+    }
+}
+
+struct FormulaLayout {
+    /// The size of the letters of the whole formula. Those of its exponents are smaller, but not
+    /// too small to read.
+    let base: CGFloat
+    let style: FormulaStyle
+
+    /// A result, or a label on the graph.
     static func box(_ formula: Formula, size: CGFloat, color: CGColor) -> Box {
+        FormulaLayout(base: size, style: FormulaStyle(ink: color)).box(formula, size)
+    }
+
+    /// A line as it is typed, with its stops.
+    static func box(_ line: TypedRow, size: CGFloat, style: FormulaStyle) -> Box {
+        FormulaLayout(base: size, style: style).row(line, size, isLine: true)
+    }
+
+    // MARK: Results
+
+    private func box(_ formula: Formula, _ size: CGFloat) -> Box {
         let parts = formula.parts
-        // Fraction lines go at the height of the middle of + and −.
-        let axis = size * 0.25
-        let rule = max(1, size * 0.055)
-        func child(_ part: Formula, _ partSize: CGFloat) -> Box {
-            box(part, size: partSize, color: color)
-        }
         switch formula.kind {
         case .number, .function, .text:  // text: words, as in "No solution"
-            return text(formula.text, font: upright(size), color: color)
+            return upright(formula.text, size)
         case .name:
-            return text(formula.text, font: italic(size), color: color, pad: size * 0.03)
+            return padded(italic(formula.text, size), size * 0.03, size * 0.03)
         case .operatorSign:
-            let pad = formula.text == "·" ? size * 0.12 : size * 0.22
-            return text(formula.text, font: upright(size), color: color, pad: pad)
+            let pad = operatorPad(formula.text, size)
+            return padded(upright(formula.text, size), pad, pad)
         case .space:
             return Box(width: size * 0.17, ascent: 0, descent: 0) { _, _ in }
         case .power where parts.count == 2:
-            let base = child(parts[0], size)
-            let exponent = child(parts[1], max(10, size * 0.7))
-            let lift = max(size * 0.36, base.ascent - exponent.ascent * 0.7)
-            let gap = size * 0.04
-            return Box(
-                width: base.width + gap + exponent.width,
-                ascent: max(base.ascent, lift + exponent.ascent),
-                descent: max(base.descent, exponent.descent - lift)
-            ) { cg, p in
-                base.draw(cg, p)
-                exponent.draw(cg, CGPoint(x: p.x + base.width + gap, y: p.y - lift))
-            }
+            let base = box(parts[0], size)
+            let raised = exponent(box(parts[1], smaller(size)), over: base.ascent, size)
+            return join([base, padded(raised, size * 0.03, 0)])
         case .subscripted where parts.count == 2:
-            let name = child(parts[0], size)
-            let lowered = child(parts[1], max(10, size * 0.7))
-            let drop = size * 0.22
-            let gap = size * 0.02
-            return Box(
-                width: name.width + gap + lowered.width,
-                ascent: max(name.ascent, lowered.ascent - drop),
-                descent: max(name.descent, drop + lowered.descent)
-            ) { cg, p in
-                name.draw(cg, p)
-                lowered.draw(cg, CGPoint(x: p.x + name.width + gap, y: p.y + drop))
-            }
+            return join([
+                box(parts[0], size), padded(lowered(box(parts[1], size * 0.7), size), 0, 0),
+            ])
         case .fraction where parts.count == 2:
-            let top = child(parts[0], max(11, size * 0.82))
-            let bottom = child(parts[1], max(11, size * 0.82))
-            let width = max(top.width, bottom.width) + size * 0.3
-            let gap = size * 0.16
-            let side = size * 0.06
-            return Box(
-                width: width + 2 * side,
-                ascent: axis + gap + top.descent + top.ascent,
-                descent: max(0, gap + bottom.ascent + bottom.descent - axis)
-            ) { cg, p in
-                top.draw(
-                    cg,
-                    CGPoint(
-                        x: p.x + side + (width - top.width) / 2, y: p.y - axis - gap - top.descent))
-                bottom.draw(
-                    cg,
-                    CGPoint(
-                        x: p.x + side + (width - bottom.width) / 2,
-                        y: p.y - axis + gap + bottom.ascent))
-                cg.setFillColor(color)
-                cg.fill(CGRect(x: p.x + side, y: p.y - axis - rule / 2, width: width, height: rule))
-            }
+            let inner = fractionSize(size)
+            return fraction(box(parts[0], inner), box(parts[1], inner), size)
         case .root where !parts.isEmpty:
-            let inside = child(parts[0], size)
-            let index = parts.count > 1 ? child(parts[1], max(9, size * 0.5)) : nil
-            let over = inside.ascent + size * 0.16  // the height of the line over the inside
-            let lead = size * 0.52  // the width of the sign before the inside
-            let shift = index.map { max(0, $0.width - lead * 0.5) } ?? 0
-            let indexLift = size * 0.42
-            return Box(
-                width: shift + lead + inside.width + size * 0.1,
-                ascent: max(over + rule, index.map { indexLift + $0.ascent } ?? 0),
-                descent: inside.descent
-            ) { cg, p in
+            return root(
+                box(parts[0], size), index: parts.count > 1 ? box(parts[1], indexSize(size)) : nil,
+                size)
+        case .parentheses where !parts.isEmpty:
+            return parentheses(box(parts[0], size), size, closing: style.ink)
+        case .absolute where !parts.isEmpty:
+            return bars(box(parts[0], size), size, closing: style.ink)
+        case .integral where parts.count == 4:
+            let small = smaller(size)
+            return integral(
+                lower: box(parts[0], small), upper: box(parts[1], small), box(parts[2], size),
+                over: box(parts[3], size), size)
+        default:  // a row, or a part missing (which libs/sheet never sends)
+            return join(parts.map { box($0, size) })
+        }
+    }
+
+    // MARK: A line as it is typed
+
+    private func row(_ row: TypedRow, _ size: CGFloat, isLine: Bool = false) -> Box {
+        let first = row.items.first?.place ?? row.end
+        if row.items.isEmpty && !row.afterResult && !isLine { return emptyBox(first, size) }
+
+        var boxes: [(box: Box, x: CGFloat)] = []
+        var edges: [CGFloat] = []  // where the cursor is before each item, and behind the last
+        var x: CGFloat = 0
+        if row.afterResult {
+            let ans = upright("Ans", size, color: style.quiet)
+            boxes.append((ans, 0))
+            x = ans.width + (row.items.first?.kind == .operatorSign ? 0 : size * 0.16)
+        }
+        for i in row.items.indices {
+            let item = box(row.items[i], over: boxes.last?.box.ascent, size)
+            var (before, after) = gaps(row.items, i, size)
+            if i == 0 && !row.afterResult { before = 0 }
+            if i == row.items.count - 1 && row.items[i].kind == .upright { after = size * 0.03 }
+            edges.append(x + before / 2)
+            x += before
+            boxes.append((item, x))
+            x += item.width + after
+        }
+        edges.append(x + (boxes.isEmpty ? 0 : size * 0.05))  // not on the last letter
+
+        // At least as tall as letters, so that a row stays where it is while it is typed.
+        let ascent = boxes.map(\.box.ascent).reduce(size * 0.74, max)
+        let descent = boxes.map(\.box.descent).reduce(size * 0.22, max)
+        let places = row.items.map(\.place) + [row.end]
+        var stops = zip(places, edges).map { place, x in
+            Stop(
+                place: place, row: first, x: x, y: 0, size: size, ascent: ascent,
+                descent: descent)
+        }
+        for (box, x) in boxes { stops += box.stops(at: CGPoint(x: x, y: 0)) }
+        return Box(
+            width: x, ascent: ascent, descent: descent,
+            draw: { cg, p in
+                for (box, x) in boxes { box.draw(cg, CGPoint(x: p.x + x, y: p.y)) }
+            }, stops: stops)
+    }
+
+    private func box(_ item: TypedItem, over ascent: CGFloat?, _ size: CGFloat) -> Box {
+        let rows = item.rows
+        switch item.kind {
+        case .letter, .word:
+            return italic(item.text, size)
+        case .lowered:
+            let digit = item.text.first?.isNumber ?? false
+            let letter = digit ? upright(item.text, size * 0.7) : italic(item.text, size * 0.7)
+            return lowered(letter, size)
+        case .wrong:
+            return upright(item.text, size, color: style.wrong)
+        case .fraction where rows.count == 2:
+            let inner = fractionSize(size)
+            return fraction(row(rows[0], inner), row(rows[1], inner), size)
+        case .power where rows.count == 1:
+            return exponent(row(rows[0], smaller(size)), over: ascent ?? size * 0.74, size)
+        case .root where !rows.isEmpty:
+            let index =
+                rows.count > 1
+                ? row(rows[1], indexSize(size))
+                : item.text.isEmpty ? nil : upright(item.text, indexSize(size))
+            return root(row(rows[0], size), index: index, size)
+        case .parentheses where !rows.isEmpty:
+            var inside: [Box] = []
+            for (k, part) in rows.enumerated() {
+                if k > 0 { inside.append(padded(upright(",", size), 0, size * 0.22)) }
+                // f() has nothing between its parentheses, so there is a box for it.
+                inside.append(row(part, size))
+            }
+            return parentheses(join(inside), size, closing: item.open ? style.quiet : style.ink)
+        case .bars where !rows.isEmpty:
+            return bars(row(rows[0], size), size, closing: item.open ? style.quiet : style.ink)
+        case .integral where rows.count == 3:
+            let small = smaller(size)
+            return integral(
+                lower: row(rows[0], small), upper: row(rows[1], small), row(rows[2], size),
+                over: item.text.isEmpty ? nil : italic(item.text, size), size)
+        default:
+            return upright(item.text, size)
+        }
+    }
+
+    /// The space before and after an item. Without it, 2 sin x would be 2sinx.
+    private func gaps(_ items: [TypedItem], _ i: Int, _ size: CGFloat) -> (CGFloat, CGFloat) {
+        let item = items[i]
+        let previous = i > 0 ? items[i - 1] : nil
+        let thin = size * 0.16
+        switch item.kind {
+        case .operatorSign:
+            let pad = operatorPad(item.text, size)
+            return (pad, pad)
+        case .relation:
+            return (size * 0.28, size * 0.28)
+        case .comma:
+            return (0, size * 0.35)
+        case .differential:
+            return (thin, 0)
+        case .wrong:
+            return (size * 0.06, size * 0.06)
+        case .digit where item.space && previous?.kind == .digit:
+            return (size * 0.3, 0)
+        case .power:
+            return (size * 0.03, size * 0.03)
+        case .parentheses, .bars:  // an italic f leans over to the (, more so to a tall one
+            guard let previous, previous.kind == .letter || previous.kind == .word else {
+                return (0, 0)
+            }
+            let tall = item.rows.contains { $0.items.contains { $0.kind == .fraction } }
+            return (size * (tall ? 0.12 : 0.05), 0)
+        case .mark, .lowered:
+            return (0, 0)
+        case .letter, .word, .upright, .digit, .sign, .fraction, .root, .integral:
+            var before: CGFloat = item.kind == .integral && previous != nil ? thin : 0
+            if let previous, !item.joined {
+                switch previous.kind {
+                case .word, .upright, .mark:
+                    before = thin
+                case .letter, .digit, .lowered, .parentheses, .bars, .fraction, .root, .integral:
+                    if item.kind == .word || item.kind == .upright { before = thin }
+                case .power:  // sin²x, and x² sin x
+                    let function = i > 1 && items[i - 2].kind == .upright
+                    if function || item.kind == .word || item.kind == .upright { before = thin }
+                default:
+                    break
+                }
+            }
+            return (before, item.kind == .letter || item.kind == .word ? size * 0.03 : 0)
+        }
+    }
+
+    // MARK: Parts
+
+    private func smaller(_ size: CGFloat) -> CGFloat { max(base * 0.65, size * 0.72) }
+    /// Above and below the line of a fraction. Only a fraction in a fraction or in an exponent is
+    /// much smaller.
+    private func fractionSize(_ size: CGFloat) -> CGFloat {
+        size == base ? base * 0.94 : smaller(size)
+    }
+    private func indexSize(_ size: CGFloat) -> CGFloat { max(base * 0.55, size * 0.6) }
+
+    private func operatorPad(_ sign: String, _ size: CGFloat) -> CGFloat {
+        let wide = sign == "·" ? 0.14 : 0.24
+        return size * (size < base * 0.9 ? wide * 0.6 : wide)  // closer in an exponent
+    }
+
+    private func emptyBox(_ place: Int, _ size: CGFloat) -> Box {
+        let width = size * 0.56
+        let side = size * 0.04
+        let frame = CGRect(x: side, y: -size * 0.66, width: width, height: size * 0.78)
+        let color = style.emptyBox
+        return Box(
+            width: width + 2 * side, ascent: size * 0.74, descent: size * 0.22,
+            draw: { cg, p in
+                cg.setFillColor(color)
+                cg.addPath(
+                    CGPath(
+                        roundedRect: frame.offsetBy(dx: p.x, dy: p.y), cornerWidth: size * 0.1,
+                        cornerHeight: size * 0.1, transform: nil))
+                cg.fillPath()
+            },
+            stops: [
+                Stop(
+                    place: place, row: place, x: side + width / 2, y: 0, size: size,
+                    ascent: size * 0.74, descent: size * 0.22)
+            ])
+    }
+
+    /// What is raised by a power, where what it raises reaches `ascent` above the baseline.
+    private func exponent(_ raised: Box, over ascent: CGFloat, _ size: CGFloat) -> Box {
+        let lift = max(size * 0.42, ascent - size * 0.35) + max(0, raised.descent - size * 0.16)
+        return Box(
+            width: raised.width, ascent: lift + raised.ascent,
+            descent: max(0, raised.descent - lift),
+            draw: { cg, p in raised.draw(cg, CGPoint(x: p.x, y: p.y - lift)) },
+            stops: raised.stops(at: CGPoint(x: 0, y: -lift)))
+    }
+
+    private func lowered(_ box: Box, _ size: CGFloat) -> Box {
+        let drop = size * 0.18  // as low as the row of a line reaches: v₀ makes it no higher
+        return Box(
+            width: box.width, ascent: max(0, box.ascent - drop), descent: box.descent + drop
+        ) { cg, p in box.draw(cg, CGPoint(x: p.x, y: p.y + drop)) }
+    }
+
+    /// Fraction lines go at the height of the middle of + and −.
+    private func axis(_ size: CGFloat) -> CGFloat { size * 0.25 }
+    private func rule(_ size: CGFloat) -> CGFloat { max(1, size * 0.055) }
+
+    private func fraction(_ top: Box, _ bottom: Box, _ size: CGFloat) -> Box {
+        let axis = axis(size)
+        let rule = rule(size)
+        let width = max(top.width, bottom.width) + size * 0.3
+        let gap = size * 0.14
+        let side = size * 0.08
+        let above = CGPoint(x: side + (width - top.width) / 2, y: -axis - gap - top.descent)
+        let below = CGPoint(x: side + (width - bottom.width) / 2, y: -axis + gap + bottom.ascent)
+        let color = style.ink
+        return Box(
+            width: width + 2 * side, ascent: axis + gap + top.height,
+            descent: max(0, gap + bottom.height - axis),
+            draw: { cg, p in
+                top.draw(cg, CGPoint(x: p.x + above.x, y: p.y + above.y))
+                bottom.draw(cg, CGPoint(x: p.x + below.x, y: p.y + below.y))
+                cg.setFillColor(color)
+                cg.fill(
+                    CGRect(
+                        x: p.x + side + size * 0.05, y: p.y - axis - rule / 2,
+                        width: width - size * 0.1, height: rule))
+            }, stops: top.stops(at: above) + bottom.stops(at: below))
+    }
+
+    private func root(_ inside: Box, index: Box?, _ size: CGFloat) -> Box {
+        let rule = rule(size)
+        let over = inside.ascent + size * 0.14  // the height of the line over the inside
+        let lead = size * 0.56  // the width of the sign before the inside
+        let left = size * 0.05
+        let shift = left + (index.map { max(0, $0.width - lead * 0.45) } ?? 0)
+        let indexAt = CGPoint(x: shift + lead * 0.45 - (index?.width ?? 0), y: -size * 0.42)
+        let insideAt = CGPoint(x: shift + lead, y: 0)
+        let width = shift + lead + inside.width + size * 0.08
+        let color = style.ink
+        return Box(
+            width: width + size * 0.06,
+            ascent: max(over + rule, index.map { $0.ascent - indexAt.y } ?? 0),
+            descent: inside.descent,
+            draw: { cg, p in
                 let x = p.x + shift
                 cg.setStrokeColor(color)
                 cg.setLineWidth(rule)
@@ -102,115 +355,154 @@ enum FormulaLayout {
                 cg.setLineCap(.butt)
                 cg.move(to: CGPoint(x: x + size * 0.04, y: p.y - size * 0.22))
                 cg.addLine(to: CGPoint(x: x + size * 0.15, y: p.y - size * 0.29))
-                cg.addLine(to: CGPoint(x: x + size * 0.29, y: p.y + inside.descent * 0.8))
+                cg.addLine(to: CGPoint(x: x + size * 0.31, y: p.y + inside.descent * 0.8))
                 cg.addLine(to: CGPoint(x: x + lead - size * 0.06, y: p.y - over))
-                cg.addLine(to: CGPoint(x: x + lead + inside.width + size * 0.08, y: p.y - over))
+                cg.addLine(to: CGPoint(x: p.x + width, y: p.y - over))
                 cg.strokePath()
-                inside.draw(cg, CGPoint(x: x + lead, y: p.y))
-                if let index {
-                    index.draw(cg, CGPoint(x: x + lead * 0.5 - index.width, y: p.y - indexLift))
-                }
-            }
-        case .parentheses where !parts.isEmpty:
-            let inside = child(parts[0], size)
-            // Taller parentheses for a fraction inside: the font is made larger and lowered.
-            let tall = max(inside.ascent - axis, inside.descent + axis) / (size * 0.5)
-            let big = size * max(1, tall * 1.02)
-            let shift = big > size ? (big - size) * 0.25 : 0
-            let open = text("(", font: upright(big), color: color)
-            let close = text(")", font: upright(big), color: color)
-            return Box(
-                width: open.width + inside.width + close.width,
-                ascent: max(inside.ascent, open.ascent - shift),
-                descent: max(inside.descent, open.descent + shift)
-            ) { cg, p in
+                inside.draw(cg, CGPoint(x: p.x + insideAt.x, y: p.y))
+                index?.draw(cg, CGPoint(x: p.x + indexAt.x, y: p.y + indexAt.y))
+            }, stops: (index?.stops(at: indexAt) ?? []) + inside.stops(at: insideAt))
+    }
+
+    private func parentheses(_ inside: Box, _ size: CGFloat, closing: CGColor) -> Box {
+        // Taller parentheses for a fraction inside: the font is made larger and lowered. They may
+        // be a little shorter than what is inside, as in (x²).
+        let axis = axis(size)
+        let tall = max(inside.ascent - axis, inside.descent + axis) / (size * 0.5)
+        let big = size * max(1, tall * 0.92)
+        let shift = big > size ? (big - size) * 0.25 : 0
+        let open = upright("(", big)
+        let close = upright(")", big, color: closing)
+        let end = open.width + inside.width + size * 0.04  // the cursor fits before the )
+        return Box(
+            width: end + close.width, ascent: max(inside.ascent, open.ascent - shift),
+            descent: max(inside.descent, open.descent + shift),
+            draw: { cg, p in
                 open.draw(cg, CGPoint(x: p.x, y: p.y + shift))
                 inside.draw(cg, CGPoint(x: p.x + open.width, y: p.y))
-                close.draw(cg, CGPoint(x: p.x + open.width + inside.width, y: p.y + shift))
-            }
-        case .absolute where !parts.isEmpty:
-            let inside = child(parts[0], size)
-            return Box(
-                width: inside.width + size * 0.4, ascent: inside.ascent + size * 0.08,
-                descent: inside.descent
-            ) { cg, p in
-                cg.setFillColor(color)
-                for dx in [size * 0.08, inside.width + size * 0.28] {
+                close.draw(cg, CGPoint(x: p.x + end, y: p.y + shift))
+            }, stops: inside.stops(at: CGPoint(x: open.width, y: 0)))
+    }
+
+    private func bars(_ inside: Box, _ size: CGFloat, closing: CGColor) -> Box {
+        let rule = rule(size)
+        let color = style.ink
+        let start = size * 0.1 + rule + size * 0.1
+        let end = start + inside.width + size * 0.13
+        return Box(
+            width: end + rule + size * 0.1, ascent: inside.ascent + size * 0.08,
+            descent: inside.descent,
+            draw: { cg, p in
+                for (dx, color) in [(size * 0.1, color), (end, closing)] {
+                    cg.setFillColor(color)
                     cg.fill(
                         CGRect(
                             x: p.x + dx, y: p.y - inside.ascent - size * 0.06, width: rule,
-                            height: inside.ascent + inside.descent + size * 0.06))
+                            height: inside.height + size * 0.06))
                 }
-                inside.draw(cg, CGPoint(x: p.x + size * 0.2, y: p.y))
-            }
-        case .integral where parts.count == 4:
-            // ∫ with its ends at the right of its top and bottom, what it integrates, then dx. The
-            // sign is as tall as what it integrates, and its middle is on the axis, as the line
-            // of a fraction is. The ∫ of STIX Two Math reaches 0.477 of its size above and below
-            // its middle, which is 0.25 of its size above its baseline.
-            let small = max(9, size * 0.62)
-            let lower = child(parts[0], small)
-            let upper = child(parts[1], small)
-            let inside = child(parts[2], size)
-            let d = join([
-                text("d", font: upright(size), color: color, pad: size * 0.03),
-                child(parts[3], size),
-            ])
-            let reach = max(inside.ascent - axis, inside.descent + axis)
-            let big = max(size * 1.8, reach * 2.3)
-            let sign = text("∫", font: math(big), color: color)
-            let half = big * 0.477
-            let lift = big * 0.25 - axis  // how far the sign's baseline is below the line's
-            let top = axis + half  // the top of the sign, above the baseline
-            let bottom = half - axis  // its bottom, below the baseline
-            let upperX = big * 0.64
-            let lowerX = big * 0.34
-            let start = max(sign.width, upperX + upper.width, lowerX + lower.width) + size * 0.12
-            let gap = size * 0.17
-            return Box(
-                width: start + inside.width + gap + d.width,
-                ascent: max(top, inside.ascent, d.ascent) + size * 0.04,
-                descent: max(bottom + lower.descent, inside.descent, d.descent)
-            ) { cg, p in
-                sign.draw(cg, CGPoint(x: p.x, y: p.y + lift))
-                upper.draw(cg, CGPoint(x: p.x + upperX, y: p.y - top + upper.ascent * 0.8))
-                lower.draw(cg, CGPoint(x: p.x + lowerX, y: p.y + bottom - lower.descent * 0.3))
                 inside.draw(cg, CGPoint(x: p.x + start, y: p.y))
-                d.draw(cg, CGPoint(x: p.x + start + inside.width + gap, y: p.y))
-            }
-        default:  // a row, or a part missing (which libs/sheet never sends)
-            return join(parts.map { child($0, size) })
-        }
+            }, stops: inside.stops(at: CGPoint(x: start, y: 0)))
     }
 
-    private static func join(_ boxes: [Box]) -> Box {
-        Box(
-            width: boxes.reduce(0) { $0 + $1.width }, ascent: boxes.map(\.ascent).max() ?? 0,
-            descent: boxes.map(\.descent).max() ?? 0
-        ) { cg, p in
-            var x = p.x
-            for box in boxes {
-                box.draw(cg, CGPoint(x: x, y: p.y))
-                x += box.width
-            }
-        }
-    }
-
-    private static func text(_ string: String, font: NSFont, color: CGColor, pad: CGFloat = 0)
+    /// ∫ with its ends at the right of its top and bottom, what it integrates, then dx (`over` is
+    /// the x). The sign is as tall as what it integrates, and its middle is on the axis, as the
+    /// line of a fraction is. The ∫ of STIX Two Math reaches 0.477 of its size above and below its
+    /// middle, which is 0.25 of its size above its baseline.
+    private func integral(lower: Box, upper: Box, _ inside: Box, over: Box?, _ size: CGFloat)
         -> Box
     {
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: font, NSAttributedString.Key(kCTForegroundColorAttributeName as String): color,
-        ]
-        let line = CTLineCreateWithAttributedString(
-            NSAttributedString(string: string, attributes: attributes))
-        let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+        let axis = axis(size)
+        let reach = max(inside.ascent - axis, inside.descent + axis)
+        let big = max(size * 1.8, reach * 2.3)
+        let sign = text("∫", FormulaLayout.math(big), style.ink)
+        let half = big * 0.477
+        let lift = big * 0.25 - axis  // how far the sign's baseline is below the line's
+        let top = axis + half  // the top of the sign, above the baseline
+        let bottom = half - axis  // its bottom, below the baseline
+        let upperAt = CGPoint(x: big * 0.67, y: -top + upper.ascent * 0.8)
+        let lowerAt = CGPoint(x: big * 0.38, y: bottom - lower.descent * 0.3)
+        let start =
+            max(sign.width, upperAt.x + upper.width, lowerAt.x + lower.width) + size * 0.12
+        let d = over.map { join([padded(upright("d", size), size * 0.17, size * 0.03), $0]) }
+        return Box(
+            width: start + inside.width + (d?.width ?? 0) + size * 0.06,
+            ascent: max(upper.ascent - upperAt.y, top, inside.ascent) + size * 0.04,
+            descent: max(lowerAt.y + lower.descent, inside.descent),
+            draw: { cg, p in
+                sign.draw(cg, CGPoint(x: p.x, y: p.y + lift))
+                upper.draw(cg, CGPoint(x: p.x + upperAt.x, y: p.y + upperAt.y))
+                lower.draw(cg, CGPoint(x: p.x + lowerAt.x, y: p.y + lowerAt.y))
+                inside.draw(cg, CGPoint(x: p.x + start, y: p.y))
+                d?.draw(cg, CGPoint(x: p.x + start + inside.width, y: p.y))
+            },
+            stops: lower.stops(at: lowerAt) + upper.stops(at: upperAt)
+                + inside.stops(at: CGPoint(x: start, y: 0)))
+    }
+
+    private func join(_ boxes: [Box]) -> Box {
+        var x: CGFloat = 0
+        let starts = boxes.map { box in
+            defer { x += box.width }
+            return x
+        }
+        return Box(
+            width: x, ascent: boxes.map(\.ascent).max() ?? 0,
+            descent: boxes.map(\.descent).max() ?? 0,
+            draw: { cg, p in
+                for (box, x) in zip(boxes, starts) { box.draw(cg, CGPoint(x: p.x + x, y: p.y)) }
+            }, stops: zip(boxes, starts).flatMap { $0.stops(at: CGPoint(x: $1, y: 0)) })
+    }
+
+    private func padded(_ box: Box, _ before: CGFloat, _ after: CGFloat) -> Box {
+        Box(
+            width: before + box.width + after, ascent: box.ascent, descent: box.descent,
+            draw: { cg, p in box.draw(cg, CGPoint(x: p.x + before, y: p.y)) },
+            stops: box.stops(at: CGPoint(x: before, y: 0)))
+    }
+
+    // MARK: Text
+
+    private func upright(_ string: String, _ size: CGFloat, color: CGColor? = nil) -> Box {
+        text(string, FormulaLayout.upright(size), color ?? style.ink)
+    }
+
+    private func italic(_ string: String, _ size: CGFloat) -> Box {
+        text(string, FormulaLayout.italic(size), style.ink)
+    }
+
+    private struct Word: Hashable {
+        var string: String
+        var font: String
+        var size: CGFloat
+    }
+    /// Words that are set already: the same few signs come again and again while one types.
+    private static var words: [Word: (line: CTLine, width: CGFloat)] = [:]
+
+    private func text(_ string: String, _ font: NSFont, _ color: CGColor) -> Box {
+        let word = Word(string: string, font: font.fontName, size: font.pointSize)
+        let set: (line: CTLine, width: CGFloat)
+        if let known = FormulaLayout.words[word] {
+            set = known
+        } else {
+            let line = CTLineCreateWithAttributedString(
+                NSAttributedString(
+                    string: string,
+                    attributes: [
+                        .font: font,
+                        NSAttributedString.Key(
+                            kCTForegroundColorFromContextAttributeName as String): true,
+                    ]))
+            set = (line, CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)))
+            if FormulaLayout.words.count > 4000 { FormulaLayout.words = [:] }
+            FormulaLayout.words[word] = set
+        }
         // The same height for every text of a size, so that baselines line up.
         let size = font.pointSize
-        return Box(width: width + 2 * pad, ascent: size * 0.74, descent: size * 0.22) { cg, p in
+        return Box(width: set.width, ascent: size * 0.74, descent: size * 0.22) { cg, p in
+            cg.setFillColor(color)
             cg.textMatrix = CGAffineTransform(scaleX: 1, y: -1)  // views here have y downward
-            cg.textPosition = CGPoint(x: p.x + pad, y: p.y)
-            CTLineDraw(line, cg)
+            cg.textPosition = p
+            CTLineDraw(set.line, cg)
         }
     }
 
@@ -239,8 +531,13 @@ struct BoxView: View {
     var maxWidth: CGFloat = .infinity
     var label = ""
 
+    /// How much smaller a box has to be for a width.
+    static func scale(_ width: CGFloat, in space: CGFloat) -> CGFloat {
+        width > space ? max(0.6, space / max(width, 1)) : 1
+    }
+
     var body: some View {
-        let scale = box.width > maxWidth ? max(0.6, maxWidth / max(box.width, 1)) : 1
+        let scale = BoxView.scale(box.width, in: maxWidth)
         let top = (ascent ?? box.ascent) * scale
         let width = min(ceil(box.width * scale) + 2, maxWidth)
         let height = ceil(top + box.descent * scale) + 2

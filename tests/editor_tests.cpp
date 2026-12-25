@@ -459,6 +459,53 @@ TEST_CASE("Typed: with something selected") {
     CHECK(words.copy() == "125");
 }
 
+TEST_CASE("Typed: a space only stays between two names or numbers") {
+    Editor editor("", names());
+    press(editor, "y = m x + 2 (a - 1)");
+    CHECK(editor.text() == "y=m x+2(a-1)");
+}
+
+TEST_CASE("Typed: one line becomes two, and two become one") {
+    Editor editor("y=x+1/2");
+    press(editor, "←");
+    CHECK_FALSE(editor.split().has_value());  // in the denominator
+    editor.put_caret({.at = 3});
+    REQUIRE(editor.split().has_value());
+    CHECK(editor.split()->first == "y=x");
+    CHECK(editor.split()->second == "+1/2");
+
+    Editor line("y=x");
+    line.paste("+1/2", false);
+    CHECK(shown(line) == "y=x¦+{1/2}");
+}
+
+TEST_CASE("Typed: θ and π stay what they are beside a name that is pasted") {
+    struct Example {
+        std::string_view before;
+        std::string_view pasted;
+        std::string_view behind;
+        std::string_view text;
+    };
+    const Example examples[] = {
+        {"theta", "radius^2", "", "theta radius^2"},
+        {"2pi", "speed", "", "2pi speed"},
+        {"", "theta", "radius", "theta radius"},
+        {"speed", "pi", "radius", "speed pi radius"},
+        {"theta", "x", "", "theta x"},
+        {"theta", "_max", "", "theta_max"},
+        {"rad", "ius", "", "radius"},  // other letters make one name, as if they were typed
+    };
+    for (const Example& example : examples) {
+        INFO(example.before << " | " << example.pasted << " | " << example.behind);
+        Editor editor(example.before);  // none of the names has a value
+        editor.paste(example.behind, false);
+        const std::size_t seam = editor.number_of(editor.caret());
+        editor.paste(example.pasted, false);
+        CHECK(editor.text() == example.text);
+        CHECK(editor.number_of(editor.caret()) == seam);
+    }
+}
+
 TEST_CASE("Typed: the names of the sheet can change") {
     Editor editor("", names());
     press(editor, "2ab");
@@ -471,33 +518,69 @@ TEST_CASE("Typed: the names of the sheet can change") {
     CHECK(shown(apart) == "ab¦");
 }
 
+namespace {
+
+// Types a formula into a line below `definitions`. It must look as its text does, and what is
+// calculated from the text that the editor writes must be the same as from the formula itself.
+Editor typed_below(const std::vector<std::string>& definitions, const Names& names,
+                   std::string_view formula, calc::expr::AngleMode angle_mode) {
+    Editor editor("", names);
+    press(editor, formula);
+    CHECK(look_same(editor.row(), read_typed(formula, names)));
+
+    std::vector<std::string> lines = definitions;
+    lines.emplace_back(formula);
+    lines.push_back(editor.text());
+    const calc::sheet::Sheet sheet(lines, angle_mode);
+    const std::size_t i = definitions.size();
+    INFO(editor.text() << ": " << sheet.lines()[i + 1].message);
+    CHECK(sheet.lines()[i].kind == sheet.lines()[i + 1].kind);
+    CHECK(sheet.lines()[i].message == sheet.lines()[i + 1].message);
+    if (const auto value = sheet.lines()[i].value) {
+        REQUIRE(sheet.lines()[i + 1].value.has_value());
+        CHECK(std::abs(*value - *sheet.lines()[i + 1].value) <= 1e-12 * std::abs(*value));
+    }
+    for (const double x : {0.3, 1.7, 4.2}) {
+        const double one = sheet.value_at(i, x);
+        const double other = sheet.value_at(i + 1, x);
+        CHECK(std::isnan(one) == std::isnan(other));
+        if (!std::isnan(one)) CHECK(std::abs(one - other) <= 1e-12 * std::abs(one));
+    }
+    return editor;
+}
+
+}  // namespace
+
+TEST_CASE("Typed: functions of the sheet in each other, and angles") {
+    const std::vector<std::string> definitions{"f(x) = x^2 + 1", "g(x) = 2x - 3", "u(x) = sin(x)",
+                                               "v(x) = ln(x)",   "a = 2",         "theta = 40"};
+    const Names names{.variables = {"a", "theta"}, .functions = {"f", "g", "u", "v"}};
+    for (const std::string_view formula :
+         {"f(g(x))",     "g(f(x))",        "f(f(x))",          "f(g(f(2)))",
+          "u(v(x))",     "f(x)g(x)",       "f(x)/g(x)",        "1/f(x)",
+          "f(1/x)",      "f(x/2)",         "f(x)^2+g(x)^2",    "2^g(x)",
+          "f(e^x)",      "e^f(x)",         "f(sqrt(x))",       "sqrt(f(x))",
+          "f(|x|)",      "|f(x)|",         "f'(g(x))",         "f'(g(x))*g'(x)",
+          "f(a)f(a)",    "af(x)",          "xf(g(x))",         "f(sin(x))",
+          "sin(f(x)/2)", "∫(f(g(x)),0,a)", "f(∫(x,0,2))",      "root(f(x),3)",
+          "f(k(x))",     "v(f(x)-9)",      "sin(30°)",         "sin30°",
+          "cos 60°",     "sin^2(30°)",     "sin(30°)^2",       "u(30°)",
+          "sin(theta°)", "sin(theta)",     "tan(theta/2)",     "sin(a*30°)",
+          "sin(2x+30°)", "sin(x°)",        "180°/pi",          "asin(1/2)",
+          "arcsin(1/2)", "sin^-1(1/2)",    "sin(asin(1/2))+a", "acos(cos(200°))"}) {
+        INFO(formula);
+        typed_below(definitions, names, formula, calc::expr::AngleMode::Radians);
+        typed_below(definitions, names, formula, calc::expr::AngleMode::Degrees);
+    }
+}
+
 TEST_CASE("Typed: a formula typed key by key is worth what its text is worth") {
     const std::vector<std::string> definitions{"a = 1.5",  "b = -4",     "c = 0.7",       "k = 3",
                                                "r = 0.4",  "g = 9.8",    "h = 2.3",       "n = 5",
                                                "t = 0.25", "radius = 6", "f(t) = t^3 - t"};
     for (const std::string_view formula : kFormulas) {
         INFO(formula);
-        Editor editor("", names());
-        press(editor, formula);
-        CHECK(look_same(editor.row(), read_typed(formula, names())));
-
-        std::vector<std::string> lines = definitions;
-        lines.emplace_back(formula);
-        lines.push_back(editor.text());
-        const calc::sheet::Sheet sheet(lines, calc::expr::AngleMode::Radians);
-        const std::size_t i = definitions.size();
-        INFO(editor.text() << ": " << sheet.lines()[i + 1].message);
-        CHECK(sheet.lines()[i].kind == sheet.lines()[i + 1].kind);
-        if (const auto value = sheet.lines()[i].value) {
-            REQUIRE(sheet.lines()[i + 1].value.has_value());
-            CHECK(std::abs(*value - *sheet.lines()[i + 1].value) <= 1e-12 * std::abs(*value));
-        }
-        for (const double x : {0.3, 1.7, 4.2}) {
-            const double one = sheet.value_at(i, x);
-            const double other = sheet.value_at(i + 1, x);
-            CHECK(std::isnan(one) == std::isnan(other));
-            if (!std::isnan(one)) CHECK(std::abs(one - other) <= 1e-12 * std::abs(one));
-        }
+        Editor editor = typed_below(definitions, names(), formula, calc::expr::AngleMode::Radians);
 
         // ⌫ always gets to an empty line, with about one key for each sign.
         std::size_t count = 0;
@@ -665,7 +748,7 @@ TEST_CASE("Typed: the C interface, as the Mac app uses it") {
     CHECK(std::string_view(calc_editor_state(editor).text) == "(x^2+1)/3");
     calc_editor_select(editor, 1, 2);
     CHECK(std::string_view(calc_editor_state(editor).selected_text) == "x");
-    calc_editor_paste(editor, "radius");
+    calc_editor_paste(editor, "radius", true);
     CHECK(std::string_view(calc_editor_state(editor).text) == "(radius^2+1)/3");
     CHECK(calc_editor_do(editor, CalcEditorSelectAll));
     CHECK(calc_editor_do(editor, CalcEditorErase));

@@ -268,18 +268,24 @@ class Parser {
         }
     }
 
-    // There is nothing where a number or a name has to be. That is not wrong, only not finished:
-    // in 1/() and in root(,3), the app draws an empty box there.
+    // There is nothing where a number or a name has to be. That is not wrong, only not finished.
+    // The app draws an empty box in 1/(), 2^() and root(,3), so nothing has to be said there.
     std::unexpected<Problem> missing_operand() const {
-        const auto starts = [this](TokenKind kind) {
-            return next_ > 0 && symbols_[next_ - 1].token.kind == kind;
-        };
-        const bool ends = peek().kind == TokenKind::Close || peek().kind == TokenKind::Comma;
-        if (ends && (starts(TokenKind::Open) || starts(TokenKind::Comma))) return unfinished();
-        return std::unexpected(Problem{peek().kind == TokenKind::Close
-                                           ? "Something is missing before )"
-                                           : "Something is missing between two signs",
-                                       true});
+        const TokenKind before = next_ > 0 ? symbols_[next_ - 1].token.kind : TokenKind::End;
+        if (peek().kind == TokenKind::Close || peek().kind == TokenKind::Comma) {
+            // Not "before )": the app does not show the ) of 1/(x+).
+            switch (before) {
+                case TokenKind::Plus:
+                    return std::unexpected(Problem{"Something is missing after +", true});
+                case TokenKind::Minus:
+                    return std::unexpected(Problem{"Something is missing after −", true});
+                case TokenKind::Times:
+                    return std::unexpected(Problem{"Something is missing after ·", true});
+                default:
+                    return unfinished();
+            }
+        }
+        return std::unexpected(Problem{"Something is missing between two signs", true});
     }
 
     // (x+1)

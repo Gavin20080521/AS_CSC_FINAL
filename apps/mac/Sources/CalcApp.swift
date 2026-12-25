@@ -10,8 +10,12 @@ enum Main {
     static func main() {
         MainActor.assumeIsolated {
             let arguments = CommandLine.arguments
-            if arguments.contains("--self-test") { exit(SelfTest.run() ? 0 : 1) }
+            if let i = arguments.firstIndex(of: "--self-test") {
+                exit(SelfTest.run(Array(arguments[(i + 1)...])) ? 0 : 1)
+            }
             if arguments.contains("--snapshot") { exit(Snapshot.run(arguments) ? 0 : 1) }
+            // A key that is held down repeats, as in x + xxx, and offers no accents such as é.
+            UserDefaults.standard.register(defaults: ["ApplePressAndHoldEnabled": false])
             CalcApp.main()
         }
     }

@@ -43,4 +43,10 @@ std::string_view greek_word(std::string_view letter) {
     return greek == std::end(kGreek) ? std::string_view() : greek->first;
 }
 
+std::string shown_name(std::string_view name) {
+    const NameParts parts = parts_of_name(name);
+    if (parts.greek.empty()) return std::string(name);
+    return std::string(parts.greek) + std::string(name.substr(parts.main.size()));
+}
+
 }  // namespace calc::sheet

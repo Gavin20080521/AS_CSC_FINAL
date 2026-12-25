@@ -282,7 +282,11 @@ TEST_CASE("Sheet: what cannot be read, and what is only not finished") {
     const Example examples[] = {
         {"()", "unfinished: "},
         {"root(,3)", "unfinished: "},
-        {"(2+)", "unfinished: Something is missing before )"},
+        {"(2+)", "unfinished: Something is missing after +"},
+        {"1/(x-)", "unfinished: Something is missing after −"},
+        {"f(2*)", "unfinished: Something is missing after ·"},
+        {"(1/)", "unfinished: "},
+        {"(2^)", "unfinished: "},
         {"2*/3", "unfinished: Something is missing between two signs"},
         {"(1+2))", "problem: There is no ( for this )"},
         {"2 3", "problem: Something is missing before 3"},
@@ -450,6 +454,9 @@ TEST_CASE("Sheet: names without a value") {
     CHECK(last_line({"a+b+a+c"}).message == "a, b and c are not defined");
     // It does not help to define these as a number.
     CHECK(last_line({"g(2)"}).missing.empty());
+    CHECK(last_line({"2theta"}).missing == Texts{"θ"});  // as it is seen, also in the message
+    CHECK(last_line({"2theta"}).message == "θ is not defined");
+    CHECK(last_line({"theta1 + v0"}).message == "θ1 and v0 are not defined");
     CHECK(last_line({"2y"}).missing.empty());
     CHECK(last_line({"x2"}).missing.empty());
 
@@ -504,6 +511,41 @@ TEST_CASE("Sheet: errors inside a function say where") {
     CHECK(sheet.lines()[3].message == "Division by zero");
 }
 
+TEST_CASE("Sheet: functions inside functions") {
+    const Texts texts{"f(x) = x^2",        // 0
+                      "g(x) = 2x + 1",     // 1
+                      "f(g(x))",           // 2
+                      "f(g(2))",           // 3
+                      "g(f(2))",           // 4: the other way round is another value
+                      "g(g(g(1)))",        // 5
+                      "h(x) = f(g(x))",    // 6
+                      "h'(x)",             // 7: the chain rule
+                      "h'(1)",             // 8
+                      "f(g(x)) = 9",       // 9
+                      "∫(f(g(x)), 0, 1)",  // 10
+                      "f'(g(x))",          // 11
+                      "f(g(1/2)) + f(3)"};
+    const Sheet sheet = sheet_of(texts);
+    CHECK(describe(sheet) == Texts{"function", "function", "curve", "number 25", "number 9",
+                                   "number 15", "function", "curve f'(g(x)) g'(x)", "number 12",
+                                   "equation x = -2; x = 1", "number 13/3 ≈ 4.333333333", "curve",
+                                   "number 13"});
+    CHECK(sheet.value_at(2, 0.5) == 4);
+    CHECK(sheet.value_at(6, 0.5) == 4);
+    CHECK(sheet.value_at(7, 0.5) == 8);
+    CHECK(sheet.slope_at(6, 0.5) == 8);
+    CHECK(sheet.value_at(11, 0.5) == 4);  // f' at g(x), without the factor g'(x)
+
+    // With a slider in them, and with an inner function that is not finished or not there
+    CHECK(describe(sheet_of({"g'(3)", "g(3)", "g(x) = f(x)^a", "f(x) = a x", "a = 2"})) ==
+          Texts{"number 24", "number 36", "function", "function", "variable"});
+    CHECK(describe(sheet_of({"f(x) = x^2", "f(k(x))", "g(x) = f(", "f(g(2))"})) ==
+          Texts{"function", "unfinished: k is not defined", "unfinished",
+                "unfinished: g has no value yet"});
+    CHECK(last_line({"f(x) = ln(x)", "g(x) = f(1 - x)", "g(3)"}).message ==
+          "f(-2): ln(x) needs x greater than 0");
+}
+
 TEST_CASE("Sheet: a power with a fraction is a root") {
     struct Example {
         std::string_view text;
@@ -530,6 +572,46 @@ TEST_CASE("Sheet: degrees") {
           Texts{"number 1/2 = 0.5", "function", "number 0", "number 90"});
     CHECK(describe(sheet_of(texts))[0] == "number -0.9880316241");
     CHECK(sheet_of(texts, expr::AngleMode::Degrees).value_at(1, 180) == -1);
+}
+
+TEST_CASE("Sheet: the same lines in radians and in degrees") {
+    const struct {
+        std::string text, radians, degrees;
+    } lines[] = {
+        // With ° an angle is the same in both.
+        {"sin(30°)", "number 1/2 = 0.5", "number 1/2 = 0.5"},
+        {"sin 30°", "number 1/2 = 0.5", "number 1/2 = 0.5"},
+        {"cos(60°)^2 + sin(60°)^2", "number 1", "number 1"},
+        {"tan(90°)", "wrong: tan(x) is undefined when x is an odd multiple of 90 degrees",
+         "wrong: tan(x) is undefined when x is an odd multiple of 90 degrees"},
+        {"2*30°", "number π/3 ≈ 1.047197551", "number 60"},
+        {"cos(pi)", "number -1", "number 0.9984971499"},
+        {"tan(45)", "number 1.619775191", "number 1"},
+        // What an inverse function gives is an angle.
+        {"asin(1/2)", "number π/6 ≈ 0.5235987756", "number 30"},
+        {"acos(cos(200°))", "number 8π/9 ≈ 2.792526803", "number 160"},
+        {"sin(asin(0.3))", "number 0.3", "number 0.3"},
+        // In a function, in its slope and under an integral
+        {"f(x) = sin(2x)", "function", "function"},
+        {"f(45°)", "number 1", "number 1"},
+        {"f'(0)", "number 2", "number π/90 ≈ 0.03490658504"},
+        {"∫(sin(x), 0, 180°)", "number 2", "number 114.591559"},
+        // Equations: x is an angle, or with x° a number of degrees
+        {"sin(x) = 1/2, 0° ≤ x ≤ 360°", "equation x = π/6 ≈ 0.5235987756; x = 5π/6 ≈ 2.617993878",
+         "equation x = 30; x = 150"},
+        {"sin(x°) = 1/2, 0 ≤ x ≤ 360", "equation x = 30; x = 150", "equation x = 30; x = 150"},
+        {"tan(x) = 1", "equation x = π/4 + kπ; k ∈ ℤ", "equation x = 45 + 180k; k ∈ ℤ"},
+    };
+    Texts texts;
+    Texts radians;
+    Texts degrees;
+    for (const auto& line : lines) {
+        texts.push_back(line.text);
+        radians.push_back(line.radians);
+        degrees.push_back(line.degrees);
+    }
+    CHECK(describe(sheet_of(texts, expr::AngleMode::Radians)) == radians);
+    CHECK(describe(sheet_of(texts, expr::AngleMode::Degrees)) == degrees);
 }
 
 TEST_CASE("Sheet: nothing takes forever, and nothing overflows the stack") {

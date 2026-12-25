@@ -4,6 +4,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "calc/sheet/reader.hpp"
@@ -51,7 +52,8 @@ class Editor {
 
     // One key, such as "x", "(" or " ". False if the line is full: it can have 1000 bytes.
     bool type(std::string_view key);
-    bool paste(std::string_view text);
+    // The cursor is behind the text then, or else before it, as when the next line joins this one.
+    bool paste(std::string_view text, bool caret_behind = true);
     std::string copy() const;  // the text of what is selected
 
     // These return false if there is nothing to do because the cursor is already at the start or
@@ -73,6 +75,9 @@ class Editor {
 
     // The cursor leaves the line: the gray parentheses are there now, as if they were typed.
     void finish();
+    // What is before and behind the cursor, for Return. Nothing if it is inside of something, such
+    // as a fraction, which stays in one piece.
+    std::optional<std::pair<std::string, std::string>> split() const;
 
     // The places where the cursor can be are counted from left to right. A number that is too large
     // is the last one.

@@ -12,6 +12,7 @@ set(app_sources
     Sources/FormulaView.swift
     Sources/Graph.swift
     Sources/GraphView.swift
+    Sources/LineEditor.swift
     Sources/LineField.swift
     Sources/SelfTest.swift
     Sources/Sheet.swift

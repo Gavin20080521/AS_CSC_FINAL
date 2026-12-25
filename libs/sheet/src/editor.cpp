@@ -52,6 +52,16 @@ void insert(TypedRow& row, std::size_t at, TypedItem item) {
     row.items.insert(row.items.begin() + static_cast<std::ptrdiff_t>(at), std::move(item));
 }
 
+// θ and π are typed as words, so they need a space beside the letters of another name: theta and
+// radius would make one word otherwise, in which there is no θ.
+void keep_apart(const TypedItem& left, TypedItem& right) {
+    const auto is_typed_as_word = [](const TypedItem& item) {
+        return item.kind == TypedKind::Letter && item.typed != item.text;
+    };
+    if (!is_in_name(left) || !is_in_name(right) || right.kind == TypedKind::Lowered) return;
+    if (is_typed_as_word(left) || is_typed_as_word(right)) right.space = true;
+}
+
 void drop(TypedRow& row, std::size_t first, std::size_t last) {
     row.items.erase(row.items.begin() + static_cast<std::ptrdiff_t>(first),
                     row.items.begin() + static_cast<std::ptrdiff_t>(last));
@@ -341,7 +351,12 @@ void Editor::type_key(std::string_view key) {
 
 // Types a sign as if the row at home_ was typed from its start up to the cursor.
 void Editor::type_sign(std::string_view key, bool fresh) {
-    const std::string typed = (std::exchange(space_, false) ? " " : "") + std::string(key);
+    // The space that was typed before it says something only if the sign goes on with a name or a
+    // number: Unknown is the . of .5.
+    const TokenKind sign = sign_of(key);
+    const bool apart =
+        sign == TokenKind::Word || sign == TokenKind::Number || sign == TokenKind::Unknown;
+    const std::string typed = (std::exchange(space_, false) && apart ? " " : "") + std::string(key);
     for (std::size_t home = home_;; ++home) {
         const Way way = first_levels(caret_.way, home);
         TypedRow line = row_;
@@ -750,18 +765,31 @@ std::string Editor::copy() const {
         .text;
 }
 
-bool Editor::paste(std::string_view text) {
+bool Editor::paste(std::string_view text, bool caret_behind) {
     full_ = false;
     if (anchor_ && selection()->first < selection()->last) erase_selection();
     anchor_.reset();
     space_ = closed_ = fresh_ = false;
-    const TypedRow pasted = read_typed(text, names_, parameter_, false);
+    TypedRow pasted = read_typed(text, names_, parameter_, false);
+    if (pasted.items.empty()) return true;
     TypedRow line = row_;
     Place caret = caret_;
-    insert(row_at(line, caret.way), caret.at, pasted.items);
-    caret.at += pasted.items.size();
+    TypedRow& row = row_at(line, caret.way);
+    const std::size_t behind = caret.at + pasted.items.size();
+    insert(row, caret.at, std::move(pasted.items));
+    for (const std::size_t seam : {caret.at, behind}) {
+        if (seam > 0 && seam < row.items.size()) keep_apart(row.items[seam - 1], row.items[seam]);
+    }
+    if (caret_behind) caret.at = behind;
     show(std::move(line), caret);
     return !full_;
+}
+
+std::optional<std::pair<std::string, std::string>> Editor::split() const {
+    if (levels() > 0) return std::nullopt;
+    TypedRow left = row_;
+    TypedRow right{.items = take_from(left, caret_.at)};
+    return std::pair(write_typed(left).text, write_typed(right).text);
 }
 
 // ---- Deleting ----

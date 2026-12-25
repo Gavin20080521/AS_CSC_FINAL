@@ -194,8 +194,15 @@ y = m x + b             "m and b are not defined", with buttons that add them as
 ```
 
 Names can be as long as you like, the lines can come in any order, and a change to one line
-changes every line that uses it. The line with the cursor shows what you typed; the others
-are set as in a textbook. At the top, the angles can be switched between radians and degrees.
+changes every line that uses it. At the top, the angles can be switched between radians and
+degrees; `sin(30°)` is 1/2 with both, and Option-Shift-8 types °.
+
+Every line is set as in a textbook, also the one you are typing: what you see is what is
+calculated. `/` opens a fraction, `^` an exponent, `sqrt` a root and `int` an integral, with an
+empty box where something is missing. `+`, `-`, `=` and `,` leave them by themselves, so
+`1/3+1/4` is two fractions; a space, the Right arrow or the closing `)` leaves them earlier.
+Letters go where a textbook has them: `1/2x` is half of x, `(x+1)/2a` has 2a below, and
+`e^2x` is e to the 2x. A `)` that you have not typed yet is gray, and need not be typed.
 
 Results are exact where a textbook writes them exactly: `1/3 + 1/4` gives 7/12 ≈ 0.5833333333,
 `sin(pi/4)` gives √2/2 ≈ 0.7071067812, `1/4 - 5/2` gives −9/4 = −2.25. A line with a decimal
@@ -245,7 +252,11 @@ open /Applications/Calc.app
 | In the sheet | What it does |
 |---|---|
 | Return | a new line below; at the start of a line, a new line above |
-| Up, Down, Tab, Shift-Tab | the line above or below |
+| Left, Right, or a click | one sign to the left or right, also into fractions, exponents and roots |
+| Up, Down | from a denominator to its numerator and back; otherwise the line above or below |
+| Tab, Shift-Tab | the next or the previous empty box; if there is none, the next or the previous line |
+| Shift with the arrows, a drag, a double click, Command-A | selects; then `(`, `/`, `^` or √ takes what is selected into parentheses, above a fraction line, and so on |
+| Backspace | deletes one sign; behind a fraction, the last one in it |
 | Backspace at the start of a line | joins it to the line above; an empty line is deleted |
 | Command-Z, Shift-Command-Z | undo and redo, also of slider drags and deleted lines |
 | Command-D | the derivative of the curve on this line, on a new line below |
@@ -274,8 +285,8 @@ sheet. While a line has the cursor, the app types with Latin letters, even if a 
 method is on, and switches back afterwards.
 
 `Calc.app/Contents/MacOS/Calc --self-test` opens the window without showing it and checks
-typing, the keys, sliders, exact results, equations, derivatives, integrals, the graph's mouse
-and trackpad handling, its points and saving; `ctest` runs it as the test `mac_app`.
+typing in formulas, the keys, sliders, undo, exact results, equations, derivatives, integrals, the
+graph's mouse and trackpad handling, its points and saving; `ctest` runs it as the test `mac_app`.
 `--snapshot picture.png` draws the window into a picture.
 
 The app is signed only on the Mac that built it. Copied to another Mac, it is blocked the

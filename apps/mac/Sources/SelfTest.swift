@@ -1,13 +1,16 @@
-// `Calc --self-test` opens the window without showing it, works it with key, mouse and scroll
-// events, and checks what happens. CTest runs it (tests/CMakeLists.txt). It prints one line for
-// each check, and exits with 0 if all of them passed. It saves into a folder of its own and pastes
-// from a pasteboard of its own, so the user's sheet and clipboard are left alone.
+// `Calc --self-test [part…]` opens the window without showing it, works it with key, mouse and
+// scroll events, and checks what happens. With names of parts, as in `--self-test keys undo`, only
+// those are checked. It prints one line for each check, and exits with 0 if all of them passed.
+// It saves into a folder of its own and pastes from a pasteboard of its own, so the user's sheet and
+// clipboard are left alone.
 import AppKit
+import CalcSheetC
 import SwiftUI
 
 @MainActor
 enum SelfTest {
-    static func run() -> Bool {
+    /// Runs the parts with the given names, or all of them if there are none.
+    static func run(_ names: [String]) -> Bool {
         // One line at a time, also into a pipe: if the app ends in a crash, the log still shows
         // the checks before it.
         setvbuf(stdout, nil, _IOLBF, 0)
@@ -18,20 +21,24 @@ enum SelfTest {
             .appendingPathComponent("calc-self-test-\(getpid())", isDirectory: true)
         try? FileManager.default.removeItem(at: folder)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let pasteboard = NSPasteboard(name: NSPasteboard.Name("io.github.gavin20080521.calc.test"))
-        LineEditor.pasteboard = pasteboard
+        let pasteboard = NSPasteboard(
+            name: NSPasteboard.Name("io.github.gavin20080521.calc.test.\(getpid())"))
+        LineView.pasteboard = pasteboard
         defer { pasteboard.releaseGlobally() }
 
         let test = SelfTestRun(folder: folder, pasteboard: pasteboard)
-        test.keys()
-        test.changes()
-        test.exact()
-        test.equations()
-        test.derivatives()
-        test.integrals()
-        test.graph()
-        test.saving()
-        test.layout()
+        let parts: [(name: String, run: () -> Void)] = [
+            ("keys", test.keys), ("formulas", test.formulas), ("mouse", test.mouseInFormulas),
+            ("rows", test.calmRows), ("functions", test.functions), ("changes", test.changes),
+            ("undo", test.undo), ("exact", test.exact), ("equations", test.equations),
+            ("derivatives", test.derivatives), ("integrals", test.integrals),
+            ("graph", test.graph), ("saving", test.saving), ("layout", test.layout),
+        ]
+        for name in names where !parts.contains(where: { $0.name == name }) {
+            print("There is no part \(name): \(parts.map(\.name).joined(separator: " "))")
+            return false
+        }
+        for part in parts where names.isEmpty || names.contains(part.name) { part.run() }
         print(
             test.failures == 0
                 ? "All \(test.count) checks passed"
@@ -88,12 +95,29 @@ final class SelfTestRun {
         while model.focusRequest != nil && Date() < limit { Offscreen.settle(host, 0.05) }
     }
 
+    /// Waits until the graph is drawn and then left alone for a moment. SwiftUI draws it a little
+    /// after a change, and on a busy Mac later than `settle()` waits: what is counted next would
+    /// include that drawing.
+    private func settleGraph() {
+        let limit = Date().addingTimeInterval(5)
+        var painted = -1
+        while painted != GraphPainter.paintCount && Date() < limit {
+            painted = GraphPainter.paintCount
+            settle(0.3)
+        }
+    }
+
     private var texts: [String] { model.entries.map(\.text) }
     /// The id of line i; 0, which no line has, if there is no line i.
     private func id(_ i: Int) -> Int { model.entries[safe: i]?.id ?? 0 }
-    private var editor: NSTextView? { window.firstResponder as? NSTextView }
-    /// The line whose field has the cursor, as AppKit sees it.
-    private var cursorLine: Int? { (window.firstResponder as? LineEditor)?.field?.lineID }
+    /// The view with the cursor, as AppKit sees it, and its line.
+    private var field: LineView? { window.firstResponder as? LineView }
+    private var cursorLine: Int? { field?.lineID }
+    /// The view of line i.
+    private func field(_ i: Int) -> LineView? {
+        Offscreen.views(LineView.self, in: host).first { $0.lineID == id(i) }
+    }
+    private var editing: LineEditor.State { model.editor?.state ?? LineEditor.State() }
     private var graphView: GraphEventView? {
         Offscreen.views(GraphEventView.self, in: host).first
     }
@@ -120,17 +144,32 @@ final class SelfTestRun {
     private func pressDown() { press(125, "\u{F701}") }
     private func pressBackspace() { press(51, "\u{7F}") }
     private func pressEscape() { press(53, "\u{1B}") }
+    private func pressTab() { press(48, "\t") }
+    private func pressLeft(_ modifiers: NSEvent.ModifierFlags = []) {
+        press(123, "\u{F702}", modifiers: modifiers)
+    }
+    private func pressRight(_ modifiers: NSEvent.ModifierFlags = []) {
+        press(124, "\u{F703}", modifiers: modifiers)
+    }
 
+    /// Types a text key by key.
     private func type(_ text: String) {
-        editor?.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+        for key in text { insert(String(key)) }
         settle()
     }
 
-    private func mouse(_ type: NSEvent.EventType, at point: CGPoint, in view: NSView) -> NSEvent {
+    /// What the input method sends, at once.
+    private func insert(_ text: String) {
+        field?.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+    }
+
+    private func mouse(
+        _ type: NSEvent.EventType, at point: CGPoint, in view: NSView, clicks: Int = 1
+    ) -> NSEvent {
         NSEvent.mouseEvent(
             with: type, location: view.convert(point, to: nil), modifierFlags: [],
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-            context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+            context: nil, eventNumber: 0, clickCount: clicks, pressure: 1)!
     }
 
     // MARK: The keys of the sheet
@@ -147,11 +186,10 @@ final class SelfTestRun {
             "a curve gets the first color", model.entries[safe: 1]?.color == 0,
             "\(model.entries.map(\.color))")
         check(
-            "smart quotes are off, for f'(2)", editor?.isAutomaticQuoteSubstitutionEnabled == false)
-        check(
             "lines are typed with Latin letters, whatever the input method",
-            editor?.allowedInputSourceLocales == [NSAllRomanInputSourcesLocaleIdentifier],
-            String(describing: editor?.allowedInputSourceLocales))
+            field?.inputContext?.allowedInputSourceLocales
+                == [NSAllRomanInputSourcesLocaleIdentifier],
+            String(describing: field?.inputContext?.allowedInputSourceLocales))
 
         type("g(x) = 2sin(x)")
         check(
@@ -196,48 +234,69 @@ final class SelfTestRun {
         pressDown()
         check("↓ goes to the line below", cursorLine == yID, "\(String(describing: cursorLine))")
 
-        editor?.setSelectedRange(NSRange(location: 5, length: 0))  // y = m| x + b
+        for _ in 0..<2 { pressLeft() }  // y = mx| + b, and mx is m times x
         pressReturn()
         check(
             "Return in a line splits it",
-            texts[safe: 5] == "y = m" && texts[safe: 6] == " x + b" && cursorLine == id(6),
-            "\(texts)")
+            texts[safe: 5] == "y=m x" && texts[safe: 6] == "+b" && cursorLine == id(6)
+                && editing.caret == 0, "\(texts)")
         pressBackspace()
         check(
             "Backspace at the start joins it to the line above",
-            texts[safe: 5] == "y = m x + b" && texts.count == 7 && cursorLine == yID, "\(texts)")
+            texts[safe: 5] == "y=m x+b" && texts.count == 7 && cursorLine == yID
+                && editing.caret == 4, "\(texts), cursor at \(editing.caret)")
         model.undo()
         settle()
         check(
-            "Undo splits it again", texts[safe: 5] == "y = m" && texts[safe: 6] == " x + b",
-            "\(texts)")
+            "Undo splits it again",
+            texts[safe: 5] == "y=m x" && texts[safe: 6] == "+b" && cursorLine == id(6)
+                && editing.caret == 0, "\(texts)")
         model.redo()
         settle()
         check(
-            "Redo joins it again", texts[safe: 5] == "y = m x + b" && texts.count == 7, "\(texts)")
+            "Redo joins it again",
+            texts[safe: 5] == "y=m x+b" && texts.count == 7 && cursorLine == yID
+                && editing.caret == 4, "\(texts)")
 
-        model.requestFocus(yID, caret: 0)
+        model.requestFocus(yID, caret: .start)
         settle()
         pressReturn()
         check(
             "Return at the start of a line puts an empty line above",
-            texts[safe: 5] == "" && texts[safe: 6] == "y = m x + b" && cursorLine == yID, "\(texts)"
-        )
+            texts[safe: 5] == "" && texts[safe: 6] == "y=m x+b" && cursorLine == yID, "\(texts)")
         pressUp()
         pressBackspace()
         check(
             "Backspace in an empty line deletes it",
-            texts[safe: 5] == "y = m x + b" && cursorLine == id(4), "\(texts)")
+            texts[safe: 5] == "y=m x+b" && cursorLine == id(4), "\(texts)")
+        press(125, "\u{F701}", modifiers: .command)
+        check("⌘↓ goes to the last line", cursorLine == id(texts.count - 1))
 
-        model.requestFocus(id(model.entries.count - 1), caret: 0)
+        // Keys that come before the window has moved the cursor:
+        let new = texts.count - 1
+        for key in "12" { insert(String(key)) }
+        field?.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        for key in "34" { insert(String(key)) }
+        settle()
+        check(
+            "keys typed fast after Return are in the new line",
+            Array(texts.suffix(3)) == ["12", "34", ""] && cursorLine == id(new + 1)
+                && editing.isAtEnd, "\(texts)")
+        model.undo()
+        model.undo()
+        model.undo()
+        settle()
+
+        model.requestFocus(id(model.entries.count - 1), caret: .end)
         settle()
         pasteboard.clearContents()
         pasteboard.setString("p = 2\nq = 3\np q\n", forType: .string)
-        editor?.paste(nil)
+        field?.paste(nil)
         settle()
         check(
             "pasting three lines makes three lines",
-            Array(texts.suffix(4)) == ["p = 2", "q = 3", "p q", ""], "\(texts)")
+            Array(texts.suffix(4)) == ["p = 2", "q = 3", "p q", ""] && editing.isAtEnd
+                && cursorLine == id(texts.count - 2), "\(texts)")
         check(
             "and calculates them", model.lines[safe: texts.count - 2]?.resultText == "6",
             model.lines[safe: texts.count - 2]?.resultText)
@@ -246,7 +305,446 @@ final class SelfTestRun {
         check("one Undo takes the pasted lines away", !texts.contains("p q"), "\(texts)")
 
         pressEscape()
-        check("Esc leaves the line", model.focusedID == nil && cursorLine == nil)
+        check(
+            "Esc leaves the line",
+            model.focusedID == nil && cursorLine == nil && model.editor == nil)
+    }
+
+    // MARK: Typing in a formula (step 21)
+
+    func formulas() {
+        open(["(x+1)/(x-2)", "2 + 3", ""])
+        let first = field
+        type("1/2x+3")
+        check(
+            "after 1/2, x is beside the fraction, and + is behind it",
+            texts[safe: 2] == "1/2 x+3" && editing.row.items.count == 4
+                && editing.row.items[safe: 0]?.kind == .fraction, "\(texts)")
+        check(
+            "what is seen while it is typed is what is calculated",
+            model.lines[safe: 2].map { withoutSpaces($0.typed) == withoutSpaces(editing.row) }
+                ?? false)
+        for _ in 0..<6 { pressBackspace() }
+        type("4*5")
+        check(
+            "when the result comes, the cursor stays",
+            model.lines[safe: 2]?.resultText == "20" && field === first && field != nil,
+            model.lines[safe: 2]?.resultText)
+        model.perform(CalcEditorSelectAll)
+        pressBackspace()
+
+        type("int0")
+        pressTab()
+        type("1")
+        pressTab()
+        type("x^2")
+        check(
+            "Tab goes through the boxes of ∫",
+            model.lines[safe: 2]?.resultText == "1/3 ≈ 0.3333333333"
+                && editing.row.items.first?.rows.count == 3, "\(texts)")
+        pressReturn()
+        check(
+            "Return in an exponent only goes on to a new line",
+            texts.count == 4 && texts[safe: 3] == "" && cursorLine == id(3), "\(texts)")
+
+        type("sqrt(4")
+        check(
+            "without the ) there is a value already, and the ) is gray",
+            model.lines[safe: 3]?.resultText == "2"
+                && editing.row.items.first?.rows.first?.items.first?.open == true)
+        pressUp()
+        check(
+            "when the cursor leaves, the ) is there",
+            texts[safe: 3] == "sqrt(4)" && cursorLine == id(2), "\(texts)")
+        check(
+            "as wide as before", field(3)?.content.row.items.first?.rows.first?.items.count == 1)
+
+        // ↑ and ↓ in a fraction, and between lines
+        model.requestFocus(id(0), caret: .end)
+        settle()
+        pressLeft()
+        let below = editing.caret
+        pressUp()
+        check(
+            "↑ goes from the denominator to the numerator",
+            cursorLine == id(0) && editing.caret < below && editing.caret > 0,
+            "\(below) → \(editing.caret)")
+        pressDown()
+        check("↓ goes back to the same x", editing.caret == below, "\(editing.caret)")
+        pressDown()
+        check("and from there to the next line", cursorLine == id(1))
+
+        // The ^ of a keyboard on which it waits for the next letter
+        model.requestFocus(id(model.entries.count - 1), caret: .end)
+        settle()
+        let last = model.entries.count - 1
+        type("2")
+        field?.setMarkedText(
+            "^", selectedRange: NSRange(location: 1, length: 0),
+            replacementRange: NSRange(location: NSNotFound, length: 0))
+        settle()
+        check("an accent waits for its letter", texts[safe: last] == "2")
+        insert("â")
+        settle()
+        check("â is a power of a", texts[safe: last] == "2^a", texts[safe: last])
+
+        // Undo puts the cursor where the change was.
+        model.requestFocus(id(0), caret: .place(2))
+        settle()
+        type("5")
+        let changed = texts[safe: 0]
+        model.requestFocus(id(1), caret: .end)
+        settle()
+        model.undo()
+        settle()
+        check(
+            "Undo goes back to the change",
+            changed != "(x+1)/(x-2)" && texts[safe: 0] == "(x+1)/(x-2)" && cursorLine == id(0)
+                && editing.caret == 2, "\(texts), cursor at \(editing.caret)")
+
+        // A line that is wider than the sheet
+        model.requestFocus(id(last), caret: .end)
+        settle()
+        type("+" + Array(repeating: "12345", count: 20).joined(separator: "+"))
+        let seen = field?.bounds.insetBy(dx: -1, dy: 0) ?? .zero
+        field?.display()
+        check(
+            "in a wide line, the cursor stays in sight",
+            field?.caretRect.map { seen.minX <= $0.minX && $0.maxX <= seen.maxX } ?? false,
+            "\(String(describing: field?.caretRect)) in \(seen)")
+        field?.doCommand(by: #selector(NSResponder.moveToLeftEndOfLine(_:)))
+        settle()
+        field?.display()
+        check(
+            "also at its start", field?.caretRect.map { seen.minX <= $0.minX } ?? false,
+            "\(String(describing: field?.caretRect))")
+
+        check(
+            "other programs see a text field with the text of the line",
+            field(0)?.accessibilityRole() == .textField
+                && field(0)?.accessibilityValue() as? String == "(x+1)/(x-2)")
+        pressEscape()
+    }
+
+    /// While one types, the lines below stay where they are.
+    func calmRows() {
+        open(["f(x) = x^2", "a = 3", "y = x", ""])
+        func top(_ i: Int) -> CGFloat { field(i).map { $0.convert($0.bounds, to: nil).maxY } ?? 0 }
+        model.requestFocus(id(0), caret: .end)
+        settle(0.3)
+        let below = top(1)
+        type("+")
+        check("a curve that is not finished", model.lines[safe: 0]?.hasCurve == false)
+        check("does not move the line below", top(1) == below, "\(below) → \(top(1))")
+        type("1")
+        check("nor when it is complete again", top(1) == below, "\(below) → \(top(1))")
+        settle(1)
+        check("nor after a pause", top(1) == below, "\(below) → \(top(1))")
+
+        model.requestFocus(id(1), caret: .end)
+        settle(0.3)
+        let third = top(2)
+        pressBackspace()
+        check("a line without its number", model.lines[safe: 1]?.adjustable == false)
+        check("keeps the place of its slider", top(2) == third, "\(third) → \(top(2))")
+        settle(1)
+        check("until there is a pause", top(2) > third + 10, "\(third) → \(top(2))")
+        type("5")
+        check("and the slider comes back after one, too", top(2) > third + 10)
+        settle(1)
+        check("where it was", top(2) == third, "\(third) → \(top(2))")
+        pressEscape()
+
+        let heights = ["x", "v0", "θ1", "x^2", "x^(-1)", "sqrt(x)", "(x)", "|x|"].map { text in
+            let box = FormulaLayout.box(
+                LineEditor(id: 0, text: text).state.row, size: RowView.mathSize,
+                style: FormulaStyle(Theme(dark: false)))
+            return LineView.height(box, ascent: box.ascent, width: 300)
+        }
+        check(
+            "an index, an exponent, a root or bars make no line higher", Set(heights).count == 1,
+            "\(heights)")
+    }
+
+    /// The text can have a space that nobody typed, as in 1/2 x, which is not seen.
+    private func withoutSpaces(_ row: TypedRow) -> TypedRow {
+        var row = row
+        for i in row.items.indices {
+            row.items[i].space = false
+            row.items[i].rows = row.items[i].rows.map(withoutSpaces)
+        }
+        return row
+    }
+
+    func mouseInFormulas() {
+        open(["(x+1)/(x-2)", "radius = 3", "2 radius^2 + 1/4", ""])
+        guard let line = field(0), let words = field(2) else {
+            check("each line has a view", false)
+            return
+        }
+        /// The middle of the cursor at a place, in the window.
+        func point(_ view: LineView, _ place: Int) -> CGPoint {
+            let rect = view.rect(of: place) ?? .zero
+            return CGPoint(x: rect.midX, y: rect.midY)
+        }
+        func click(_ view: LineView, _ point: CGPoint, clicks: Int = 1) {
+            view.mouseDown(with: mouse(.leftMouseDown, at: point, in: view, clicks: clicks))
+            view.mouseUp(with: mouse(.leftMouseUp, at: point, in: view, clicks: clicks))
+            settle()
+        }
+        let places = line.content.box.stops.map(\.place)
+        let before = places.map { line.convert(point(line, $0), to: nil) }
+        // The denominator is x − 2: places 5, 6, 7 and 8 (behind the 2).
+        click(line, point(line, 7))
+        check(
+            "a click puts the cursor where it is in the formula",
+            cursorLine == id(0) && editing.caret == 7, "\(editing.caret)")
+        check(
+            "and nothing moves",
+            places.map { line.convert(point(line, $0), to: nil) } == before
+                && field(0) === line)
+        type("3")
+        check("what is typed goes there", texts[safe: 0] == "(x+1)/(x-32)", texts[safe: 0])
+        model.undo()
+        settle()
+
+        var corner = point(line, 8)
+        corner.x += 200
+        click(line, corner)
+        check(
+            "a click on the right of the line goes to its end", editing.isAtEnd,
+            "\(editing.caret)")
+
+        line.mouseDown(with: mouse(.leftMouseDown, at: point(line, 1), in: line))
+        line.mouseDragged(with: mouse(.leftMouseDragged, at: point(line, 4), in: line))
+        line.mouseUp(with: mouse(.leftMouseUp, at: point(line, 4), in: line))
+        settle()
+        check(
+            "dragging selects", editing.selectedText == "x+1", editing.selectedText)
+        line.copy(nil)
+        check(
+            "and ⌘C copies what can be typed", pasteboard.string(forType: .string) == "x+1",
+            pasteboard.string(forType: .string))
+
+        // 2 radius: the r is behind place 1.
+        let letter = point(words, 3)
+        click(words, letter, clicks: 2)
+        check(
+            "a double click selects a name", editing.selectedText == "radius",
+            editing.selectedText)
+        words.cut(nil)
+        settle()
+        check(
+            "⌘X cuts it", texts[safe: 2] == "2^2 + 1/4", texts[safe: 2])
+        words.paste(nil)
+        settle()
+        check(
+            "and ⌘V puts it back", texts[safe: 2] == "2radius^2 + 1/4", texts[safe: 2])
+        click(words, letter, clicks: 3)
+        check("three clicks select the line", editing.selectedText == texts[safe: 2])
+
+        // Through the window, as the mouse does it: the row around the line sees the click, too. A
+        // window only takes clicks while it is open, so it is far outside of the screen.
+        window.styleMask = [.borderless]
+        window.setFrameOrigin(NSPoint(x: -20000, y: -20000))
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        settle(0.3)
+        func clickInWindow(_ view: NSView, _ point: CGPoint) {
+            window.sendEvent(mouse(.leftMouseDown, at: point, in: view))
+            window.sendEvent(mouse(.leftMouseUp, at: point, in: view))
+            settle(0.3)
+        }
+        clickInWindow(line, point(line, 7))
+        check(
+            "a click in another line puts the cursor where it is",
+            cursorLine == id(0) && editing.caret == 7,
+            "line \(String(describing: cursorLine)), place \(editing.caret)")
+        clickInWindow(host, CGPoint(x: 16, y: words.convert(point(words, 1), to: host).y))
+        check(
+            "a click beside a line puts it at the end of the line",
+            cursorLine == id(2) && editing.isAtEnd,
+            "line \(String(describing: cursorLine)), place \(editing.caret)")
+        pressEscape()
+    }
+
+    // MARK: Functions in functions, and angles
+
+    func functions() {
+        open(["f(x) = x^2", "g(x) = 2x + 1", ""])
+        type("f(g(x))")
+        check(
+            "f(g(x)) is a curve",
+            model.lines[safe: 2]?.hasCurve == true && model.sheet.value(2, at: 1) == 9,
+            "\(model.sheet.value(2, at: 1))")
+        pressReturn()
+        type("g(f(3))")
+        check(
+            "g(f(3)) is a number", model.lines[safe: 3]?.resultText == "19",
+            model.lines[safe: 3]?.resultText)
+        let before = texts
+        model.addDerivative(of: id(2))
+        settle()
+        check(
+            "⌘D gives f(g(x)) a name, and its derivative by the chain rule",
+            texts[safe: 2] == "h(x) = f(g(x))" && texts[safe: 3] == "h'(x)"
+                && model.lines[safe: 3]?.resultText == "f'(g(x)) g'(x)"
+                && model.sheet.value(3, at: 1) == 12,
+            "\(texts), \(model.lines[safe: 3]?.resultText ?? "")")
+        model.undo()
+        settle()
+        check("one Undo takes both back", texts == before, "\(texts)")
+
+        open(["sin(30°)", "sin(30)", "asin(1/2)", "f(x) = sin(x)", "f(90)", "f'(0)", ""])
+        func results() -> [String] { model.lines.dropLast().map(\.resultText) }
+        let radians = results()
+        type("2cos(60")
+        let caret = editing.caret
+        model.setDegrees(true)
+        settle()
+        check(
+            "in degrees, all lines are calculated again",
+            Array(results().prefix(3)) == ["1/2 = 0.5", "1/2 = 0.5", "30"]
+                && model.lines[safe: 4]?.resultText == "1"
+                && model.lines[safe: 5]?.resultText.hasPrefix("π/180") == true,
+            "\(results())")
+        check(
+            "while the cursor stays where it is", cursorLine == id(6) && editing.caret == caret,
+            "line \(String(describing: cursorLine)), place \(editing.caret)")
+        check(
+            "and the line under it changes, too", model.lines[safe: 6]?.resultText == "1",
+            model.lines[safe: 6]?.resultText)
+        type("°")
+        check(
+            "in degrees, 60° is 60", model.lines[safe: 6]?.resultText == "1",
+            model.lines[safe: 6]?.resultText)
+        model.setDegrees(false)
+        settle()
+        check(
+            "in radians, 60° is π/3", model.lines[safe: 6]?.resultText == "1",
+            model.lines[safe: 6]?.resultText)
+        check(
+            "and the other lines are what they were", Array(results().prefix(6)) == radians,
+            "\(results())")
+        pressEscape()
+    }
+
+    // MARK: Undo
+
+    /// Random work on a sheet. Then Undo must go back through what the sheet was, up to its start,
+    /// and Redo the same way forward. This only needs the model, not the window.
+    func undo() {
+        let sheet = SheetModel(storage: nil, texts: ["a = 1"])
+        sheet.define(["b"], before: sheet.entries[0].id)
+        sheet.undo()
+        let redo = sheet.redoName
+        sheet.define(["c"], before: sheet.entries[0].id)
+        check(
+            "after another change there is nothing to redo",
+            redo == "Add Slider" && sheet.redoName == nil && sheet.undoName == "Add Slider",
+            "\(sheet.undoName ?? "none"), \(sheet.redoName ?? "none")")
+
+        struct Random: RandomNumberGenerator {  // the same numbers each time
+            var state: UInt64
+            mutating func next() -> UInt64 {
+                state &+= 0x9E37_79B9_7F4A_7C15
+                var z = state
+                z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+                z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+                return z ^ (z >> 31)
+            }
+        }
+        var wrong: [String] = []
+        var steps = 0
+        for seed: UInt64 in 1...60 {
+            var random = Random(state: seed)
+            let model = SheetModel(
+                storage: nil,
+                texts: [
+                    ["f(x) = x^2 - 2", "a = 3", "y = a x + 1"], [""],
+                    ["∫(x^2, 0, 1)", "b = 2", "sqrt(x+1)/2"],
+                ].randomElement(using: &random)!)
+            var history = [model.entries]
+            var stops: [[SheetModel.Entry]] = []  // where Undo must stop, whatever is typed around
+            for _ in 0..<Int.random(in: 10...50, using: &random) {
+                let isStep = work(on: model, &random)
+                if model.entries != history.last {
+                    if isStep { stops.append(history.last ?? []) }
+                    history.append(model.entries)
+                }
+                if let editor = model.editor, editor.state.text != model.text(of: editor.id) {
+                    wrong.append("sheet \(seed): the line with the cursor is not what is seen")
+                }
+            }
+            var back = [model.entries]
+            var place = history.count - 1
+            while model.undoName != nil && back.count < 1000 {
+                model.undo()
+                back.append(model.entries)
+                guard let there = history[...place].lastIndex(of: model.entries) else {
+                    wrong.append("sheet \(seed): Undo gives \(model.entries.map(\.text))")
+                    break
+                }
+                place = there
+            }
+            if model.entries != history[0] {
+                wrong.append("sheet \(seed): Undo ends at \(model.entries.map(\.text))")
+            }
+            if let missed = stops.first(where: { !back.contains($0) }) {
+                wrong.append("sheet \(seed): Undo goes past \(missed.map(\.text))")
+            }
+            for expected in back.dropLast().reversed() {
+                model.redo()
+                if model.entries != expected {
+                    wrong.append("sheet \(seed): Redo gives \(model.entries.map(\.text))")
+                    break
+                }
+            }
+            if model.redoName != nil { wrong.append("sheet \(seed): there is more to redo") }
+            steps += back.count - 1
+        }
+        check(
+            "Undo goes back the way the sheet came, and Redo forward again", wrong.isEmpty,
+            wrong.first)
+        check("in several hundred steps", steps > 300, "\(steps)")
+    }
+
+    /// One of the things that people do with a sheet. True if it is a step to undo of its own;
+    /// typing is not, because Undo takes several keys back at once.
+    private func work(on model: SheetModel, _ random: inout some RandomNumberGenerator) -> Bool {
+        guard let line = model.entries.indices.randomElement(using: &random) else { return false }
+        let id = model.entries[line].id
+        switch Int.random(in: 0..<20, using: &random) {
+        case 0...6:
+            model.type([Array("x2/+-(^)a,.3=πs|").map(String.init).randomElement(using: &random)!])
+        case 7...9:
+            model.perform(
+                [
+                    CalcEditorErase, CalcEditorEraseNext, CalcEditorLeft, CalcEditorRight,
+                    CalcEditorStart, CalcEditorSelectLeft, CalcEditorSelectAll, CalcEditorNextBox,
+                ].randomElement(using: &random)!)
+        case 10: model.newLine()
+        case 11: if model.editor?.state.isAtStart == true { _ = model.backspaceAtStart() }
+        case 12: if model.editor?.state.isAtEnd == true { _ = model.deleteAtEnd() }
+        case 13: model.paste(["1/2", "x^2\n3x\n", "a=5\n\nb"].randomElement(using: &random)!)
+        case 14:
+            model.remove(id)
+            return true
+        case 15:
+            model.define(["q"], before: id)
+            return true
+        case 16: if model.curveSource != nil { model.addDerivative() }
+        case 17: if model.curveSource != nil { model.addIntegral() }
+        case 18:
+            guard model.lines[line].adjustable else { return false }
+            _ = model.sliderRange(for: id, value: model.lines[line].value)
+            model.slideStarted(id)
+            for _ in 0..<3 { model.slide(id, to: Double.random(in: -9...9, using: &random)) }
+            model.slideEnded(id)
+            return true
+        default: model.requestFocus(id, caret: .end)
+        }
+        return false
     }
 
     // MARK: Changes that are not typing
@@ -323,7 +821,7 @@ final class SelfTestRun {
         check(
             "Copy puts it on the pasteboard", pasteboard.string(forType: .string) == "3√2",
             pasteboard.string(forType: .string))
-        model.requestFocus(id(7), caret: 0)
+        model.requestFocus(id(7), caret: .end)
         settle()
         type(pasteboard.string(forType: .string) ?? "")
         let pasted = model.lines[safe: 7]?.value ?? .nan
@@ -470,7 +968,7 @@ final class SelfTestRun {
             model.lines[safe: 5]?.rows.map(\.text) == ["x = -1.58113883", "x = 1.58113883"]
                 && decimal?.label == "x ≈ 1.581139", decimal?.label ?? "no line")
 
-        model.requestFocus(id(7), caret: 0)
+        model.requestFocus(id(7), caret: .end)
         settle()
         type("x^3 = x")
         check(
@@ -485,7 +983,7 @@ final class SelfTestRun {
 
     func derivatives() {
         open(["f(x) = x^3 - 3x", "x^2", "2 + 3"])
-        model.requestFocus(id(0), caret: 0)
+        model.requestFocus(id(0), caret: .end)
         settle()
         check("⌘D works on the line with the cursor", model.curveSource == id(0))
         check(
@@ -541,7 +1039,7 @@ final class SelfTestRun {
             "when f'(x) is there already, ⌘D goes to it",
             texts == before && cursorLine == id(2), "\(texts)")
 
-        model.requestFocus(id(model.entries.count - 1), caret: 0)
+        model.requestFocus(id(model.entries.count - 1), caret: .end)
         settle()
         type("h(x) = sin(x)")
         pressReturn()
@@ -669,7 +1167,7 @@ final class SelfTestRun {
 
         // ⌘I
         open(["f(x) = x^2 - 2", "x^2 - 1", "x^2 + 1", "2 + 3"])
-        model.requestFocus(id(0), caret: 0)
+        model.requestFocus(id(0), caret: .end)
         settle()
         check("⌘I works on the line with the cursor", model.curveSource == id(0))
         check(
@@ -713,13 +1211,13 @@ final class SelfTestRun {
         check("a line without a curve has no integral", texts == before, "\(texts)")
 
         let last = model.entries.count - 1
-        model.requestFocus(id(last), caret: 0)
+        model.requestFocus(id(last), caret: .end)
         settle()
         press(11, "∫", modifiers: .option, ignoring: "b")  // ⌥B, as the keyboard sends it
         type("(x^2, 0, 1)")
         check(
             "⌥B types ∫, and a typed integral is worked out at once",
-            texts[safe: last] == "∫(x^2, 0, 1)"
+            texts[safe: last] == "∫(x^2,0,1)"
                 && model.lines[safe: last]?.resultText == "1/3 ≈ 0.3333333333",
             "\(texts[safe: last] ?? "")")
         pressEscape()
@@ -962,12 +1460,12 @@ final class SelfTestRun {
             maximum.map { $0.title == "Maximum" && $0.coordinates == "(−1, 2)" } ?? false)
         if let maximum {
             let top = model.viewport.plane.point(maximum.x, maximum.y, in: size)
-            settle()
+            settleGraph()
             var painted = GraphPainter.paintCount
             graph.mouseMoved(with: mouse(.mouseMoved, at: CGPoint(x: 200, y: 200), in: graph))
             settle()
             graph.mouseMoved(with: mouse(.mouseMoved, at: CGPoint(x: 210, y: 200), in: graph))
-            settle()
+            settleGraph()
             check(
                 "a move of the pointer does not draw the curves again",
                 GraphPainter.paintCount == painted,
@@ -975,7 +1473,7 @@ final class SelfTestRun {
             painted = GraphPainter.paintCount
             graph.mouseDown(with: mouse(.leftMouseDown, at: top, in: graph))
             graph.mouseUp(with: mouse(.leftMouseUp, at: top, in: graph))
-            settle()
+            settleGraph()
             check(
                 "a click on a point fixes its label, and chooses its curve",
                 model.points.isPinned(maximum) && model.selectedID == id(0))
@@ -1139,12 +1637,40 @@ final class SelfTestRun {
         check(
             "a long line does not push the graph aside",
             abs((graphView?.bounds.width ?? 0) - expected) < 1.5, "\(graphView?.bounds.width ?? 0)")
-        model.requestFocus(id(0), caret: Int.max)
+        model.requestFocus(id(0), caret: .end)
         settle(0.3)
         check(
             "nor while it has the cursor", abs((graphView?.bounds.width ?? 0) - expected) < 1.5,
             "\(graphView?.bounds.width ?? 0)")
 
+        // A sheet that is longer than the window
+        open((0..<40).map { "a\($0) = \($0)/7" } + [""], height: 500)
+        settle(0.3)
+        func inSight() -> Bool {
+            guard let field, let caret = field.caretRect else { return false }
+            return field.visibleRect.contains(caret.insetBy(dx: 1, dy: 1))
+        }
+        check("a long sheet opens at its end, with the cursor", cursorLine == id(40) && inSight())
+        model.requestFocus(id(8), caret: .end)  // at the lower edge of the window
+        settle(0.3)
+        type("/2/3")
+        settle(0.3)
+        check("a line that grows at the edge of the window stays in sight", inSight())
+        for _ in 0..<3 {
+            pressReturn()
+            type("1/3")
+        }
+        settle(0.3)
+        check("and so do new lines", inSight(), "\(field?.caretRect ?? .zero)")
+        let sheet = field?.enclosingScrollView
+        sheet?.contentView.scroll(to: .zero)
+        settle(0.3)
+        let away = !inSight()
+        type("4")
+        settle(0.3)
+        check("typing scrolls back to the cursor", away && inSight())
+
+        open([long, "y = x"])
         window.setContentSize(NSSize(width: 600, height: 700))
         settle(0.3)
         let frame = graphView.map { $0.convert($0.bounds, to: nil) } ?? .zero

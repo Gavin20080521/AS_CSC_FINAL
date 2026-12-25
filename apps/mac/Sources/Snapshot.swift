@@ -1,9 +1,11 @@
 // `Calc --snapshot picture.png [--size 1180x760] [--dark] [--degrees] [--lines lines.txt]
-// [--focus N] [--hover X,Y] [--pin X,Y]` draws the window into a PNG file without showing it: for
-// the pictures in the docs, and to look at the window without a screen. --focus gives line N (from
-// 0) the cursor; --hover puts the pointer over the point (X, Y) of the graph; --pin fixes the label
-// of the marked point nearest to (X, Y), as a click does.
+// [--focus N [--type KEYS]] [--hover X,Y] [--pin X,Y]` draws the window into a PNG file without
+// showing it: for the pictures in the docs, and to look at the window without a screen. --focus
+// gives line N (from 0) the cursor; --type then types KEYS one by one, where ← → ⇧← ⇧→ ⇥ ⌫ ⏎ are
+// those keys; --hover puts the pointer over the point (X, Y) of the graph; --pin fixes the label of
+// the marked point nearest to (X, Y), as a click does.
 import AppKit
+import CalcSheetC
 import SwiftUI
 
 @MainActor
@@ -42,7 +44,7 @@ enum Snapshot {
         model.dropFocusRequest()
         if arguments.contains("--degrees") { model.setDegrees(true) }
         if let n = value("--focus").flatMap({ Int($0) }), model.entries.indices.contains(n) {
-            model.requestFocus(model.entries[n].id, caret: Int.max)
+            model.requestFocus(model.entries[n].id, caret: .end)
         }
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
@@ -56,6 +58,20 @@ enum Snapshot {
         window.contentView = host
         window.setContentSize(size)
         Offscreen.settle(host, 0.8)
+        var shift = false
+        for key in value("--type") ?? "" {
+            defer { shift = key == "⇧" }
+            switch key {
+            case "⇧": break
+            case "←": model.perform(shift ? CalcEditorSelectLeft : CalcEditorLeft)
+            case "→": model.perform(shift ? CalcEditorSelectRight : CalcEditorRight)
+            case "⇥": model.perform(CalcEditorNextBox)
+            case "⌫": model.perform(CalcEditorErase)
+            case "⏎": model.newLine()
+            default: model.type([String(key)])
+            }
+        }
+        if value("--type") != nil { Offscreen.settle(host, 1) }
         if let point = value("--pin")?.split(separator: ",").compactMap({ Double($0) }),
             point.count == 2, let graph = Offscreen.views(GraphEventView.self, in: host).first
         {

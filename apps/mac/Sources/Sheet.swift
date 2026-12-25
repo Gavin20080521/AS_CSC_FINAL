@@ -15,6 +15,33 @@ struct Formula: Equatable {
     var parts: [Formula] = []
 }
 
+/// Signs from left to right, as they are typed and seen (CalcTypedRow): a line, or a part of one
+/// such as a denominator. An empty part is shown as an empty box.
+struct TypedRow: Equatable {
+    var items: [TypedItem] = []
+    /// The place behind the last item. The places where the cursor can be are counted from left to
+    /// right through the whole line; `TypedItem.place` is the one before an item.
+    var end = 0
+    var afterResult = false  // the line goes on from the result above: a gray Ans is first
+}
+
+/// One sign, or a fraction, a root and so on with rows inside (CalcTypedItem).
+struct TypedItem: Equatable {
+    enum Kind: Equatable {
+        case digit, letter, word, upright, lowered, differential, operatorSign, sign, relation,
+            comma, mark, wrong, fraction, power, root, parentheses, bars, integral
+    }
+
+    var kind: Kind
+    var text = ""
+    var space = false  // the user typed a space before it
+    var joined = false  // it goes on with the name or the number of the item before it
+    var open = false  // parentheses and bars: the ) is not typed yet, so it is gray
+    var added = false  // a · that nobody typed
+    var rows: [TypedRow] = []
+    var place = 0
+}
+
 enum LineKind: Equatable {
     case empty, unfinished, wrong, number, variable, function, curve, equation
 }
@@ -71,7 +98,8 @@ struct LineInfo: Equatable {
     var name = ""
     var message = ""
     var missing: [String] = []
-    var formula: Formula?
+    var typed = TypedRow()  // the line as it is typed and seen, also if it cannot be read
+    var formula: Formula?  // the line, as the labels on the graph write it
     var result: Formula?
     var resultText = ""
     var copies: [String] = []  // what a copy of the result gives: "3√2", then "4.242640687"
@@ -97,7 +125,8 @@ struct LineInfo: Equatable {
     // NaN is not equal to itself, but two lines without a value are the same.
     static func == (a: LineInfo, b: LineInfo) -> Bool {
         a.kind == b.kind && a.name == b.name && a.message == b.message && a.missing == b.missing
-            && a.formula == b.formula && a.result == b.result && a.resultText == b.resultText
+            && a.typed == b.typed && a.formula == b.formula && a.result == b.result
+            && a.resultText == b.resultText
             && a.copies == b.copies && (a.value == b.value || (a.value.isNaN && b.value.isNaN))
             && a.hasCurve == b.hasCurve && a.adjustable == b.adjustable && a.decimal == b.decimal
             && a.rows == b.rows && a.solutions == b.solutions && a.unknown == b.unknown
@@ -183,6 +212,7 @@ final class Sheet {
         info.name = String(cString: line.name)
         info.message = String(cString: line.message)
         info.missing = (0..<line.missing_count).map { String(cString: line.missing[$0]!) }
+        info.typed = typed(line.typed)
         info.formula = line.formula.map { formula($0) }
         info.result = line.result.map { formula($0) }
         info.resultText = String(cString: line.result_text)
@@ -243,6 +273,46 @@ final class Sheet {
         case CalcLineCurve: return .curve
         case CalcLineEquation: return .equation
         default: return .empty
+        }
+    }
+
+    /// Tells the editor of line `line` which names the sheet defines, so that it shows ab as one
+    /// name, or as a times b (calc_editor_set_names).
+    func giveNames(to editor: OpaquePointer, line: Int) {
+        calc_editor_set_names(editor, pointer, line)
+    }
+
+    static func typed(_ row: CalcTypedRow) -> TypedRow {
+        TypedRow(
+            items: (0..<row.count).map { i in
+                let item = row.items[i]
+                return TypedItem(
+                    kind: kind(item.kind), text: String(cString: item.text), space: item.space,
+                    joined: item.joined, open: item.open, added: item.added,
+                    rows: (0..<item.row_count).map { typed(item.rows[$0]) }, place: item.place)
+            }, end: row.end, afterResult: row.after_result)
+    }
+
+    private static func kind(_ kind: CalcTypedKind) -> TypedItem.Kind {
+        switch kind {
+        case CalcTypedDigit: return .digit
+        case CalcTypedLetter: return .letter
+        case CalcTypedWord: return .word
+        case CalcTypedUpright: return .upright
+        case CalcTypedLowered: return .lowered
+        case CalcTypedDifferential: return .differential
+        case CalcTypedOperator: return .operatorSign
+        case CalcTypedSign: return .sign
+        case CalcTypedRelation: return .relation
+        case CalcTypedComma: return .comma
+        case CalcTypedMark: return .mark
+        case CalcTypedFraction: return .fraction
+        case CalcTypedPower: return .power
+        case CalcTypedRoot: return .root
+        case CalcTypedParentheses: return .parentheses
+        case CalcTypedBars: return .bars
+        case CalcTypedIntegral: return .integral
+        default: return .wrong
         }
     }
 
