@@ -143,7 +143,7 @@ final class CurveCache {
         let top = -10 * size.height
         let bottom = 11 * size.height
         var curves: [Curve] = []
-        for (i, line) in model.lines.enumerated() where line.hasCurve {
+        for (i, line) in model.lines.enumerated() where line.hasCurve && !model.entries[i].hidden {
             var pieces: [[CGPoint]] = []
             var piece: [CGPoint] = []
             let points = model.sheet.curve(
@@ -295,7 +295,8 @@ final class ShadeCache {
     private static func shade(of i: Int, _ model: SheetModel, plane: Plane, size: CGSize)
         -> Shade?
     {
-        guard let integral = model.lines[i].integral, let color = model.entries[i].color else {
+        let entry = model.entries[i]
+        guard let integral = model.lines[i].integral, !entry.hidden, let color = entry.color else {
             return nil
         }
         let left = min(integral.from, integral.to)
@@ -381,7 +382,7 @@ final class ShadeCache {
         }
         let between = integral.first != nil
         return Shade(
-            id: model.entries[i].id, line: i, color: color, outlines: outlines,
+            id: entry.id, line: i, color: color, outlines: outlines,
             tops: between ? [] : tops, edges: edges)
     }
 
@@ -485,11 +486,7 @@ final class PointCache: ObservableObject {
     /// The marks on the graph.
     func marks(of model: SheetModel, plane: Plane, size: CGSize) -> [Mark] {
         let xs = plane.xRange(in: size)
-        let chosen = model.selectedID.flatMap { id in
-            model.entries.firstIndex { $0.id == id }.flatMap { i in
-                i < model.lines.count && model.lines[i].hasCurve ? id : nil
-            }
-        }
+        let chosen = model.chosenCurve
         if key == nil || key?.version != model.version || key?.chosen != chosen
             || key?.size != size || !covered.contains(xs.lowerBound)
             || !covered.contains(xs.upperBound)
@@ -509,7 +506,7 @@ final class PointCache: ObservableObject {
         key = (model.version, chosen, plane.scaleX, plane.scaleY, size)
 
         let count = min(model.entries.count, model.lines.count)
-        let all = (0..<count).filter { model.lines[$0].hasCurve }
+        let all = (0..<count).filter { model.lines[$0].hasCurve && !model.entries[$0].hidden }
         // A crossing is found with either of its curves; a pin keeps the first of them.
         let wanted = chosen.map { Set([$0] + pins.map(\.id)) }
         let points = model.sheet.points(
@@ -630,7 +627,7 @@ struct SolutionLine: Equatable {
         let xs = plane.xRange(in: size)
         var found: [SolutionLine] = []
         let count = min(model.entries.count, model.lines.count)
-        for i in 0..<count where model.lines[i].hasSolutionLines {
+        for i in 0..<count where model.lines[i].hasSolutionLines && !model.entries[i].hidden {
             let line = model.lines[i]
             let entry = model.entries[i]
             for solution in line.solutions {

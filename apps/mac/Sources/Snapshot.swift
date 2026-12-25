@@ -1,9 +1,10 @@
 // `Calc --snapshot picture.png [--size 1180x760] [--dark] [--degrees] [--lines lines.txt]
-// [--focus N [--type KEYS]] [--hover X,Y] [--pin X,Y]` draws the window into a PNG file without
-// showing it: for the pictures in the docs, and to look at the window without a screen. --focus
-// gives line N (from 0) the cursor; --type then types KEYS one by one, where ← → ↑ ↓ ⇧← ⇧→ ⇥ ⌫ ⏎
-// are those keys; --hover puts the pointer over the point (X, Y) of the graph; --pin fixes the
-// label of the marked point nearest to (X, Y), as a click does.
+// [--hide N,N…] [--focus N [--type KEYS]] [--hover X,Y] [--pin X,Y]` draws the window into a PNG
+// file without showing it: for the pictures in the docs, and to look at the window without a
+// screen. --hide hides lines on the graph, as a click on their dots does; --focus gives line N
+// (from 0) the cursor; --type then types KEYS one by one, where ← → ↑ ↓ ⇧← ⇧→ ⇥ ⌫ ⏎ are those keys;
+// --hover puts the pointer over the point (X, Y) of the graph; --pin fixes the label of the marked
+// point nearest to (X, Y), as a click does.
 import AppKit
 import SwiftUI
 
@@ -44,6 +45,10 @@ enum Snapshot {
         let model = SheetModel(storage: nil, texts: texts)
         model.dropFocusRequest()
         if arguments.contains("--degrees") { model.setDegrees(true) }
+        for i in value("--hide")?.split(separator: ",").compactMap({ Int($0) }) ?? []
+        where model.entries.indices.contains(i) {
+            model.toggleHidden(model.entries[i].id)
+        }
         if let n = value("--focus").flatMap({ Int($0) }), model.entries.indices.contains(n) {
             model.requestFocus(model.entries[n].id, caret: .end)
         }

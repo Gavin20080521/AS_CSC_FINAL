@@ -19,6 +19,7 @@ final class SheetModel: ObservableObject {
         let id: Int
         var text: String
         var color: Int?  // of its curve; a line keeps its color while it exists
+        var hidden = false  // the graph does not draw it, until a click on its dot shows it again
     }
 
     /// The line that should get the text cursor, and where in it.
@@ -68,6 +69,7 @@ final class SheetModel: ObservableObject {
 
     let viewport = Viewport()
     let curves = CurveCache()
+    let namePlaces = NamePlaces()
     let points = PointCache()
     let shades = ShadeCache()
     private(set) var sheet = Sheet(texts: [], degrees: false)
@@ -112,7 +114,8 @@ final class SheetModel: ObservableObject {
         if texts == nil, let saved = storage?.load() {
             entries = saved.lines.map { line in
                 let color = line.color.flatMap { (0..<Theme.curveCount).contains($0) ? $0 : nil }
-                return Entry(id: takeID(), text: line.text, color: color)
+                return Entry(
+                    id: takeID(), text: line.text, color: color, hidden: line.hidden ?? false)
             }
             closedHints = Set(
                 zip(entries, saved.lines).filter { $1.hintClosed == true }.map(\.0.id))
@@ -456,16 +459,18 @@ final class SheetModel: ObservableObject {
     /// The line that ⌘D and ⌘I work on: the line with the cursor if it has a curve; from an empty
     /// line, the nearest curve above it, which was most likely just typed; otherwise the chosen
     /// line.
-    var curveSource: Int? {
+    var curveSource: Int? { source(where: \.hasCurve) }
+
+    private func source(where suits: (LineInfo) -> Bool) -> Int? {
         let count = min(entries.count, lines.count)
         if let id = editor?.id, let i = index(of: id), i < count {
-            if lines[i].hasCurve { return id }
+            if suits(lines[i]) { return id }
             if entries[i].text.allSatisfy(\.isWhitespace) {
-                return (0..<i).last { lines[$0].hasCurve }.map { entries[$0].id }
+                return (0..<i).last { suits(lines[$0]) }.map { entries[$0].id }
             }
             return nil
         }
-        if let id = selectedID, let i = index(of: id), i < count, lines[i].hasCurve { return id }
+        if let id = selectedID, let i = index(of: id), i < count, suits(lines[i]) { return id }
         return nil
     }
 
@@ -488,14 +493,15 @@ final class SheetModel: ObservableObject {
     }
 
     /// Adds a line that uses the curve of line `i` below it, and gives it the cursor; one step to
-    /// undo. If the same line is on the sheet already, the cursor goes there; the y' of another
-    /// y = … is not the same.
+    /// undo. If the same line is on the sheet already, the cursor goes there, and the graph shows
+    /// it if it was hidden; the y' of another y = … is not the same.
     private func add(_ text: String, below i: Int, step: String) {
         let y = lines[safe: i]?.yLine ?? i
         if let there = entries.indices.first(where: {
             SheetModel.compact(entries[$0].text) == SheetModel.compact(text)
                 && (lines[safe: $0]?.yLine ?? y) == y
         }) {
+            if entries[there].hidden { toggleHidden(entries[there].id) }
             requestFocus(entries[there].id, caret: .end)
             return
         }
@@ -771,7 +777,7 @@ final class SheetModel: ObservableObject {
         let xs = viewport.plane.xRange(in: graphSize)
         var low = Double.infinity
         var high = -Double.infinity
-        for (i, line) in lines.enumerated() where line.hasCurve {
+        for (i, line) in lines.enumerated() where line.hasCurve && !entries[i].hidden {
             guard let range = sheet.goodRange(i, from: xs.lowerBound, to: xs.upperBound) else {
                 continue
             }
@@ -788,6 +794,45 @@ final class SheetModel: ObservableObject {
         }
         let margin = (high - low) * 0.08
         viewport.plane.fitY((low - margin)...(high + margin), in: graphSize)
+    }
+
+    /// The line whose curve is chosen, if the graph draws it: it marks its points then.
+    var chosenCurve: Int? {
+        guard let id = selectedID, let i = index(of: id), i < lines.count, lines[i].hasCurve,
+            !entries[i].hidden
+        else { return nil }
+        return id
+    }
+
+    // MARK: Hiding
+
+    /// The line that Hide on Graph in the menu works on: like `curveSource`, but also an equation
+    /// or an integral.
+    var drawnSource: Int? { source(where: \.isDrawn) }
+
+    func isHidden(_ id: Int?) -> Bool { id.flatMap(index).map { entries[$0].hidden } ?? false }
+
+    /// A click on the dot of a line: the graph draws it no more, or again.
+    func toggleHidden(_ id: Int) {
+        guard let i = index(of: id) else { return }
+        remember(entries[i].hidden ? "Show on Graph" : "Hide on Graph")
+        entries[i].hidden.toggle()
+        changed()
+    }
+
+    /// The graph draws nothing but this line.
+    func hideOthers(than id: Int) {
+        guard let i = index(of: id) else { return }
+        remember("Hide All Others")
+        for k in entries.indices { entries[k].hidden = k != i && lines[safe: k]?.isDrawn == true }
+        changed()
+    }
+
+    func showAll() {
+        guard entries.contains(where: \.hidden) else { return }
+        remember("Show All on Graph")
+        for k in entries.indices { entries[k].hidden = false }
+        changed()
     }
 
     // MARK: Undo
@@ -892,7 +937,7 @@ final class SheetModel: ObservableObject {
         return SavedSheet(
             lines: kept.map {
                 SavedLine(
-                    text: $0.text, color: $0.color,
+                    text: $0.text, color: $0.color, hidden: $0.hidden ? true : nil,
                     hintClosed: closedHints.contains($0.id) ? true : nil)
             }, degrees: degrees, view: viewport.moved ? viewport.plane : nil)
     }
@@ -913,6 +958,10 @@ final class SheetModel: ObservableObject {
         let sheet = Sheet(texts: entries.map(\.text), degrees: degrees)
         var colored = entries
         SheetModel.assignColors(&colored, sheet.lines)
+        // What is written on an emptied line is new, so the graph shows it.
+        for i in colored.indices where colored[i].hidden && colored[i].text.isEmpty {
+            colored[i].hidden = false
+        }
         if colored != entries { entries = colored }
         self.sheet = sheet
         lines = sheet.lines

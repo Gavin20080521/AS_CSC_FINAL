@@ -26,8 +26,9 @@ shows things and handles the keyboard, mouse and trackpad:
 | `LineField.swift` | `LineView`, the view of a line, whether it has the cursor or not: draws the formula, the cursor and what is selected; takes the keyboard, the mouse, the clipboard and the input method |
 | `FormulaView.swift` | `FormulaLayout` sets a line as it is typed (`TypedRow`) or a result (`Formula`) as in a textbook, with the STIX Two fonts of macOS (the ∫ from STIX Two Math); `Stop` is a place where the cursor can be |
 | `Graph.swift` | `Plane` (the view of the graph; `Viewport.moved` says whether the user moved it), curves for the screen (`CurveCache`), the marked points and their fixed labels (`PointCache`; `Mark.coordinates` writes them exactly, as (√3, 0)), the dashed lines at solutions (`SolutionLine`), the shaded areas of integrals with their edges and handles (`ShadeCache`, `Shade`), grid steps, numbers as text |
+| `CurveNames.swift` | Where the names of the curves go: beside their curves, on nothing else (`NamePlaces`) |
 | `GraphView.swift` | The right side: painting curves, points, solution lines and shaded areas, mouse and trackpad (dragging along a curve or an end of an integral, clicking a point or a solution line), the card under the pointer with value, slope and tangent, the solution or the integral, zoom buttons |
-| `Theme.swift` | Colors for light and dark mode, and the 8 colors of curves |
+| `Theme.swift` | Colors for light and dark mode, and the 8 colors of curves and of their names |
 | `SelfTest.swift` | `--self-test`, the checks that CTest runs as `mac_app.1` to `mac_app.5` |
 | `Snapshot.swift` | `--snapshot`, a picture of the window without showing it |
 
@@ -57,13 +58,13 @@ open build/debug/apps/mac/Calc.app --args --data-folder /tmp/calc-try
 ```
 
 - `--snapshot` draws the window into a PNG without showing it and without any permission.
-  `--lines` takes a file with one line of the sheet on each line (without it, the first sheet
-  of a new user), `--focus N` puts the cursor in line N (counted from 0), `--type KEYS` then
-  types there as the keyboard does (← → ↑ ↓ ⇧← ⇧→ ⇥ ⌫ ⏎ are these keys), so that a list of names
-  is in the picture too, `--hover X,Y` puts the pointer on the point (X, Y) of the graph,
-  `--pin X,Y` fixes the label of the marked point nearest to (X, Y) as a click does,
-  `--size 1180x760`, `--dark` and `--degrees` are what they say. Look at the picture after every
-  change to the window.
+  `--lines` takes a file with one line of the sheet on each line (without it, the first sheet of
+  a new user), `--hide 1,3` hides lines on the graph, `--focus N` puts the cursor in line N
+  (both counted from 0), `--type KEYS` then types there as the keyboard does (← → ↑ ↓ ⇧← ⇧→ ⇥ ⌫
+  ⏎ are these keys), so that a list of names is in the picture too, `--hover X,Y` puts the
+  pointer on the point (X, Y) of the graph, `--pin X,Y` fixes the label of the marked point
+  nearest to (X, Y) as a click does, `--size 1180x760`, `--dark` and `--degrees` are what they
+  say. Look at the picture after every change to the window.
 - `--data-folder` keeps `Sheet.json` in another folder, so trying the app does not touch the
   user's sheet in `~/Library/Application Support/io.github.gavin20080521.calc`.
 

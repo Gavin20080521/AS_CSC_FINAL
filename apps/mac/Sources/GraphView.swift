@@ -84,10 +84,11 @@ struct GraphPainter {
         let marks = model.points.marks(of: model, plane: plane, size: size).filter {
             visible(plane.point($0.x, $0.y, in: size))
         }
-        for mark in marks {
-            GraphPainter.bead(mark, at: plane.point(mark.x, mark.y, in: size), big: false, g, theme)
+        for (mark, small) in beads(marks, curves: curves.count) {
+            GraphPainter.bead(
+                mark, at: plane.point(mark.x, mark.y, in: size), small ? .small : .normal, g, theme)
         }
-        names(curves, g)
+        names(curves, marks, g)
         for mark in marks where model.points.isPinned(mark) {
             Card.draw(
                 GraphPainter.label(of: mark), near: plane.point(mark.x, mark.y, in: size), g,
@@ -99,13 +100,44 @@ struct GraphPainter {
         q.x > -8 && q.x < size.width + 8 && q.y > -8 && q.y < size.height + 8
     }
 
+    /// The dots to draw. Where no curve is chosen, the points of all curves are marked: with more
+    /// than three curves, by small dots, and by one where several would lie on each other. The
+    /// pointer still finds each point, and a chosen curve has large dots.
+    func beads(_ marks: [PointCache.Mark], curves: Int)
+        -> [(mark: PointCache.Mark, small: Bool)]
+    {
+        guard model.chosenCurve == nil && curves > 3 else { return marks.map { ($0, false) } }
+        var drawn: [CGPoint] = []
+        var beads: [(mark: PointCache.Mark, small: Bool)] = []
+        // The zeros, maxima and minima come first, then the crossings.
+        for mark in marks.filter({ $0.otherID == nil }) + marks.filter({ $0.otherID != nil }) {
+            let q = plane.point(mark.x, mark.y, in: size)
+            let pinned = model.points.isPinned(mark)
+            guard pinned || !drawn.contains(where: { hypot($0.x - q.x, $0.y - q.y) < 6 }) else {
+                continue
+            }
+            drawn.append(q)
+            beads.append((mark, !pinned))
+        }
+        return beads
+    }
+
+    enum BeadSize { case small, normal, big }
+
     /// A point that the graph marks: a dot in the color of its curve (in ink where two cross),
     /// with a ring of paper around it so that it stands out from the curve.
     static func bead(
-        _ mark: PointCache.Mark, at q: CGPoint, big: Bool, _ g: GraphicsContext, _ theme: Theme
+        _ mark: PointCache.Mark, at q: CGPoint, _ bead: BeadSize, _ g: GraphicsContext,
+        _ theme: Theme
     ) {
-        let radius: CGFloat = big ? 6 : 4.5
-        let ring = radius + (big ? 2.5 : 2)
+        let radius: CGFloat
+        let ring: CGFloat
+        switch bead {
+        case .small: (radius, ring) = (2.75, 4)
+        case .normal: (radius, ring) = (4.5, 6.5)
+        case .big: (radius, ring) = (6, 8.5)
+        }
+        let crossing = bead == .small ? theme.quiet : theme.ink
         g.fill(
             Path(
                 ellipseIn: CGRect(x: q.x - ring, y: q.y - ring, width: 2 * ring, height: 2 * ring)),
@@ -114,7 +146,7 @@ struct GraphPainter {
             Path(
                 ellipseIn: CGRect(
                     x: q.x - radius, y: q.y - radius, width: 2 * radius, height: 2 * radius)),
-            with: .color(mark.color.map { theme.curve($0) } ?? theme.ink))
+            with: .color(mark.color.map { theme.curve($0) } ?? crossing))
     }
 
     /// The area of an integral, in the color of its line: lighter than the curves, so that the
@@ -265,34 +297,53 @@ struct GraphPainter {
         g.draw(resolved, at: p, anchor: anchor)
     }
 
-    /// Each curve's name next to it, near the right edge where there is room: f for f(x) = …, the
-    /// whole formula for a short line such as y = x^2.
-    private func names(_ curves: [CurveCache.Curve], _ g: GraphicsContext) {
-        var taken = [
+    /// Each curve's name beside it, in its color, near the right edge where there is room: f for
+    /// f(x) = …, the whole formula for a short line such as y = x^2.
+    private func names(
+        _ curves: [CurveCache.Curve], _ marks: [PointCache.Mark], _ g: GraphicsContext
+    ) {
+        // The chosen curve has the first choice.
+        let sorted =
+            curves.filter { $0.id == model.selectedID }
+            + curves.filter { $0.id != model.selectedID }
+        let named = sorted.compactMap { curve -> (curve: CurveCache.Curve, box: Box)? in
+            guard let formula = GraphPainter.name(of: model.lines[curve.line]) else { return nil }
+            let box = FormulaLayout.box(formula, size: 17, color: theme.nameCG(curve.color))
+            return box.width < 160 ? (curve, box) : nil
+        }
+        // Not on the points, the numbers along the axes, the solutions or the zoom buttons.
+        let origin = plane.point(0, 0, in: size)
+        let across = min(max(origin.y, 0), size.height - 20)
+        let down = min(max(origin.x - 36, 0), size.width - 38)
+        var others = [
+            CGRect(x: 0, y: across, width: size.width, height: 20),
+            CGRect(x: down, y: 0, width: 38, height: size.height),
             CGRect(
                 x: size.width - buttonsCorner.width, y: size.height - buttonsCorner.height,
-                width: buttonsCorner.width, height: buttonsCorner.height)
+                width: buttonsCorner.width, height: buttonsCorner.height),
         ]
-        for curve in curves {
-            guard let formula = GraphPainter.name(of: model.lines[curve.line]) else { continue }
-            let box = FormulaLayout.box(formula, size: 17, color: theme.inkCG)
-            guard box.width < 160 else { continue }
-            let points = curve.pieces.flatMap { $0 }.sorted { $0.x > $1.x }
-            for p in points.enumerated().filter({ $0.offset % 8 == 0 }).map(\.element) {
-                let frame = CGRect(
-                    x: p.x + 8, y: p.y - 10 - box.height, width: box.width + 4,
-                    height: box.height + 2)
-                guard frame.minX > 10, frame.maxX < size.width - 10, frame.minY > 10,
-                    frame.maxY < size.height - 10, !taken.contains(where: { $0.intersects(frame) })
-                else { continue }
-                taken.append(frame.insetBy(dx: -6, dy: -4))
-                g.fill(
-                    Path(roundedRect: frame.insetBy(dx: -3, dy: -1), cornerRadius: 4),
-                    with: .color(theme.paper.opacity(0.8)))
-                g.withCGContext { cg in
-                    box.draw(cg, CGPoint(x: frame.minX + 2, y: frame.minY + 1 + box.ascent))
-                }
-                break
+        for mark in marks {
+            let q = plane.point(mark.x, mark.y, in: size)
+            others.append(CGRect(x: q.x - 6, y: q.y - 6, width: 12, height: 12))
+        }
+        for line in SolutionLine.lines(of: model, plane: plane, size: size) {
+            let h = plane.point(line.x, 0, in: size).x
+            others.append(CGRect(x: h - 1, y: 0, width: 2, height: size.height))
+        }
+        model.namePlaces.place(
+            named.map {
+                .init(
+                    curve: $0.curve,
+                    size: CGSize(width: $0.box.width + 4, height: $0.box.height + 2)
+                )
+            }, curves: curves, others: others, plane: plane, size: size)
+        for (curve, box) in named {
+            guard let frame = model.namePlaces.frames[curve.id] else { continue }
+            g.fill(
+                Path(roundedRect: frame, cornerRadius: 4),
+                with: .color(theme.paper.opacity(0.8)))
+            g.withCGContext { cg in
+                box.draw(cg, CGPoint(x: frame.minX + 2, y: frame.minY + 1 + box.ascent))
             }
         }
     }
@@ -427,7 +478,7 @@ struct HoverLayer: View {
                     near: location, of: model, plane: plane, size: size, within: 9)
             {
                 let q = plane.point(mark.x, mark.y, in: size)
-                GraphPainter.bead(mark, at: q, big: true, g, theme)
+                GraphPainter.bead(mark, at: q, .big, g, theme)
                 if !model.points.isPinned(mark) {
                     Card.draw(GraphPainter.label(of: mark), near: q, g, size: size, theme: theme)
                 }

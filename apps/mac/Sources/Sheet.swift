@@ -134,6 +134,8 @@ struct LineInfo: Equatable {
     /// its color while a slider takes its solutions away for a moment, or an integral, whose area
     /// the graph shades.
     var hasColor: Bool { hasCurve || (kind == .equation && unknown == "x") || integral != nil }
+    /// The graph has something of this line, unless it is hidden.
+    var isDrawn: Bool { hasCurve || hasSolutionLines || integral != nil }
 
     // NaN is not equal to itself, but two lines without a value are the same.
     static func == (a: LineInfo, b: LineInfo) -> Bool {

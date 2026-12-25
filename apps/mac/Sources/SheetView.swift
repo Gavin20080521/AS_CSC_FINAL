@@ -156,6 +156,57 @@ struct Chip: View {
     }
 }
 
+/// The dot beside a line, in the color of its curve: a click hides the curve on the graph, and the
+/// next one shows it again. While it is hidden, the dot is a ring. Under the pointer, an eye says
+/// what the dot is for.
+struct ColorDot: View {
+    let color: Color
+    let hidden: Bool
+    let action: () -> Void
+    @LocalState private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Group {
+                if hovering {
+                    Image(systemName: hidden ? "eye.slash" : "eye")
+                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(color)
+                } else if hidden {
+                    Circle().strokeBorder(color, lineWidth: 1.75).frame(width: 12, height: 12)
+                } else {
+                    Circle().fill(color).frame(width: 11, height: 11)
+                }
+            }
+            .frame(width: 28, height: 28)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(hidden ? "Show on the graph" : "Hide on the graph")
+        .accessibilityLabel(hidden ? "Show on the graph" : "Hide on the graph")
+    }
+}
+
+/// The commands that hide what a line draws, in the View menu and in the menu of a dot. The model
+/// is not watched here: each line has these commands, and they would all be made again at each key.
+struct HidingCommands: View {
+    let model: SheetModel
+    let id: Int?
+    let hidden: Bool
+    var shortcut: KeyboardShortcut?
+
+    var body: some View {
+        Button(hidden ? "Show on Graph" : "Hide on Graph") {
+            if let id { model.toggleHidden(id) }
+        }
+        .keyboardShortcut(shortcut)
+        .disabled(id == nil)
+        Button("Hide All Others") { if let id { model.hideOthers(than: id) } }
+            .disabled(id == nil)
+        Button("Show All on Graph") { model.showAll() }
+    }
+}
+
 /// One line: a dot in the color of its curve, the line as a formula, which can be typed in, the
 /// result on the right, and under it a message, buttons or a slider.
 struct RowView: View, Equatable {
@@ -297,11 +348,11 @@ struct RowView: View, Equatable {
     }
 
     @ViewBuilder private var dot: some View {
-        if line.hasCurve || line.hasSolutionLines || line.integral != nil,
-            let color = entry.color
-        {
-            Circle().fill(theme.curve(color)).frame(width: 11, height: 11)
-                .accessibilityLabel("Curve color")
+        if line.isDrawn, let color = entry.color {
+            ColorDot(color: theme.curve(color), hidden: entry.hidden) {
+                model.toggleHidden(entry.id)
+            }
+            .contextMenu { HidingCommands(model: model, id: entry.id, hidden: entry.hidden) }
         } else {
             Color.clear
         }

@@ -35,7 +35,8 @@ enum SelfTest {
             ("undo", test.undo), ("names", test.offeredNames), ("angles", test.angles),
             ("exact", test.exact), ("equations", test.equations),
             ("derivatives", test.derivatives), ("integrals", test.integrals),
-            ("graph", test.graph), ("saving", test.saving), ("layout", test.layout),
+            ("graph", test.graph), ("hiding", test.hiding), ("saving", test.saving),
+            ("layout", test.layout),
         ]
         let known = Set(parts.map(\.name))
         var wanted = names.isEmpty ? known : Set(names)
@@ -2186,6 +2187,164 @@ final class SelfTestRun {
                 } == true,
             followed.map { "\($0.title) \($0.coordinates)" } ?? "no fixed label")
         print(String(format: "      %.1f ms for each step of a slider, with 5 curves", slid))
+    }
+
+    // MARK: Many curves
+
+    func hiding() {
+        open(["f(x) = x^2 - 2", "g(x) = x/2", "x^2 = 3", "int(f(x), 0, 1)", "y = 100x^2", ""])
+        guard let size = graphView?.bounds.size, let first = field(0) else {
+            check("the window has a graph and lines", false)
+            return
+        }
+        model.select(nil)
+        func drawn() -> [Int] {
+            model.curves.curves(of: model, plane: model.viewport.plane, size: size).map(\.id)
+        }
+        func marks() -> [PointCache.Mark] {
+            model.points.marks(of: model, plane: model.viewport.plane, size: size)
+        }
+        func isMarked(_ id: Int) -> Bool { marks().contains { $0.id == id || $0.otherID == id } }
+        showFarAway()
+        let dot = CGPoint(x: 17, y: first.convert(first.bounds, to: host).midY)
+        func clickDot() {
+            window.sendEvent(mouse(.leftMouseDown, at: dot, in: host))
+            window.sendEvent(mouse(.leftMouseUp, at: dot, in: host))
+            settle(0.3)
+        }
+        let before = drawn()
+        let areas = model.lines[safe: 3]?.resultText
+        clickDot()
+        check(
+            "a click on the dot of a line hides its curve",
+            before.contains(id(0)) && drawn() == before.filter { $0 != id(0) }, "\(drawn())")
+        check("and its points and crossings", !isMarked(id(0)) && isMarked(id(1)))
+        check(
+            "the other lines still use it",
+            areas?.isEmpty == false && model.lines[safe: 3]?.resultText == areas
+                && model.shades.drawn(of: model, plane: model.viewport.plane, size: size).count == 1
+        )
+        check("this is a step to undo", model.undoName == "Hide on Graph", model.undoName)
+        clickDot()
+        check("the next click shows it again", drawn() == before && isMarked(id(0)))
+        window.orderOut(nil)
+        model.undo()
+        model.undo()
+        check("two steps are undone", drawn() == before && model.undoName == nil, model.undoName)
+        model.redo()
+        check("and one is done again", !drawn().contains(id(0)))
+
+        model.toggleHidden(id(2))
+        model.toggleHidden(id(3))
+        check(
+            "the lines of an equation and the area of an integral can be hidden, too",
+            SolutionLine.lines(of: model, plane: model.viewport.plane, size: size).isEmpty
+                && model.shades.drawn(of: model, plane: model.viewport.plane, size: size).isEmpty)
+        model.toggleHidden(id(4))
+        model.fitCurves()
+        let shown = model.viewport.plane.yRange(in: size)
+        check("Fit the Curves leaves out what is hidden", shown.upperBound < 10, "\(shown)")
+        model.standardView()
+        model.saveNow()
+        let again = SheetModel(storage: Storage(folder: folder))
+        check(
+            "what is hidden is saved",
+            again.entries.map(\.hidden) == model.entries.map(\.hidden)
+                && again.entries.filter(\.hidden).count == 4,
+            "\(again.entries.map(\.hidden))")
+
+        model.showAll()
+        check(
+            "Show All shows everything",
+            drawn() == before && model.entries.allSatisfy { !$0.hidden })
+        model.hideOthers(than: id(1))
+        check("Hide All Others shows one curve", drawn() == [id(1)], "\(drawn())")
+        model.undo()
+        check("in one step", drawn() == before)
+
+        model.requestFocus(id(1), caret: .end)
+        settle()
+        model.addDerivative()
+        settle()
+        model.toggleHidden(id(2))
+        model.requestFocus(id(1), caret: .end)
+        settle()
+        model.addDerivative()
+        settle()
+        check(
+            "⌘D shows a derivative that is there, but hidden",
+            texts[safe: 2] == "g'(x)" && texts[safe: 3] == "x^2 = 3" && cursorLine == id(2)
+                && drawn().contains(id(2)),
+            "\(texts)")
+        model.toggleHidden(id(2))
+        for _ in 0..<5 { pressBackspace() }
+        type("x")
+        check(
+            "what is written on an emptied line is shown",
+            texts[safe: 2] == "x" && drawn().contains(id(2)), texts[safe: 2])
+        pressEscape()
+
+        manyCurves()
+    }
+
+    /// The names and the points of seven curves.
+    private func manyCurves() {
+        open([
+            "f(x) = x^2 - 2", "g(x) = sin(2x)", "h(x) = x^3/4 - x", "p(x) = 2 - x/2",
+            "q(x) = cos(x)", "r(x) = e^(-x^2)", "u(x) = ln(x)", "",
+        ])
+        guard let size = graphView?.bounds.size else { return }
+        model.select(nil)
+        settleGraph()
+        let plane = model.viewport.plane
+        let curves = model.curves.curves(of: model, plane: plane, size: size)
+        let marks = model.points.marks(of: model, plane: plane, size: size)
+        let points = marks.map { plane.point($0.x, $0.y, in: size) }
+        let names = model.namePlaces.frames
+        check("each of seven curves has its name", names.count == 7, "\(names.count)")
+        check(
+            "no name lies on a curve",
+            !names.values.contains { frame in
+                curves.contains { $0.pieces.joined().contains { frame.contains($0) } }
+            })
+        check(
+            "on a marked point, or on another name",
+            !names.values.contains { frame in points.contains { frame.contains($0) } }
+                && !names.contains { a in
+                    names.contains { a.key != $0.key && a.value.intersects($0.value) }
+                })
+        let painter = GraphPainter(
+            model: model, plane: plane, theme: Theme(dark: false), size: size)
+        let beads = painter.beads(marks, curves: curves.count)
+        let places = beads.map { plane.point($0.mark.x, $0.mark.y, in: size) }
+        check(
+            "many points are small dots, and none lies on another",
+            beads.count > 20 && beads.allSatisfy(\.small)
+                && !places.indices.contains { i in
+                    places[..<i].contains { hypot($0.x - places[i].x, $0.y - places[i].y) < 6 }
+                },
+            "\(beads.count) of \(marks.count)")
+        model.select(id(0))
+        let chosen = model.points.marks(of: model, plane: plane, size: size)
+        check(
+            "the points of a chosen curve are large, and all of them",
+            painter.beads(chosen, curves: curves.count).filter { !$0.small }.count == chosen.count
+                && !chosen.isEmpty)
+
+        open(["f(x) = x^2 - 2", "g(x) = x/2", ""])
+        settleGraph()
+        let old = model.namePlaces.frames
+        model.viewport.plane.move(dx: -20, dy: 10)
+        settleGraph()
+        let new = model.namePlaces.frames
+        check(
+            "the names move with their curves",
+            old.count == 2
+                && old.allSatisfy { key, frame in
+                    new[key].map {
+                        abs($0.minX - frame.minX + 20) < 1.5 && abs($0.minY - frame.minY - 10) < 4
+                    } ?? false
+                }, "\(old) → \(new)")
     }
 
     // MARK: Saving

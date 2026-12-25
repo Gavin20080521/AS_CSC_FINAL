@@ -14,6 +14,11 @@ struct Theme: Equatable {
     private static let darkCurves: [UInt32] = [
         0x338CED, 0xE76624, 0x00A888, 0xD28E05, 0xE24D8B, 0x0AAC23, 0x9887EF, 0xEB6263,
     ]
+    /// The same for their names: dark enough to read on paper (contrast 4.6:1 or more, which the
+    /// dark colors above have as they are).
+    private static let lightNames: [UInt32] = [
+        0x1370D2, 0xC04D01, 0x018066, 0x996803, 0xB64D7A, 0x028417, 0x6A4CE2, 0xD62F35,
+    ]
 
     var paper: Color { color(0xF7FAF6, 0x121A16) }  // behind the graph
     var minorGrid: Color { color(0xE7F0E5, 0x1A251F) }
@@ -40,9 +45,14 @@ struct Theme: Equatable {
     var inkNS: NSColor { NSColor(cgColor: inkCG) ?? .textColor }
 
     func curve(_ index: Int) -> Color {
-        let colors = dark ? Theme.darkCurves : Theme.lightCurves
-        return Theme.color(
-            colors[((index % Theme.curveCount) + Theme.curveCount) % Theme.curveCount])
+        Theme.color(Theme.pick(index, from: dark ? Theme.darkCurves : Theme.lightCurves))
+    }
+    /// For the name of a curve on the graph.
+    func nameCG(_ index: Int) -> CGColor {
+        Theme.cgColor(Theme.pick(index, from: dark ? Theme.darkCurves : Theme.lightNames))
+    }
+    private static func pick(_ index: Int, from colors: [UInt32]) -> UInt32 {
+        colors[((index % curveCount) + curveCount) % curveCount]
     }
 
     private func pick(_ light: UInt32, _ night: UInt32) -> UInt32 { dark ? night : light }

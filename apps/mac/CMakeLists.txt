@@ -9,6 +9,7 @@ set(app_bundle ${CMAKE_CURRENT_BINARY_DIR}/Calc.app)
 set(app_executable ${app_bundle}/Contents/MacOS/Calc)
 set(app_sources
     Sources/CalcApp.swift
+    Sources/CurveNames.swift
     Sources/FormulaView.swift
     Sources/Graph.swift
     Sources/GraphView.swift

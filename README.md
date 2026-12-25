@@ -275,6 +275,7 @@ open /Applications/Calc.app
 | Command-Z, Shift-Command-Z | undo and redo: a number, a name or a sign at a time, and also slider drags, deleted lines and the switch between radians and degrees |
 | Command-D | the derivative of the curve on this line, on a new line below |
 | Command-I | the integral of the curve on this line, between the first two zeros that the graph shows, on a new line below |
+| a click on the colored dot, or Shift-Command-H | hides what the line draws on the graph, or shows it again; the line still counts for the others. The View menu, and a right click on the dot, also have Hide All Others and Show All on Graph |
 | Esc | closes the list of names; without one, leaves the line |
 
 | On the graph | What it does |
@@ -286,7 +287,7 @@ open /Applications/Calc.app
 | Option-Command-0 | fits the curves from top to bottom |
 | the pointer on a curve | shows its value and its slope there, with the tangent; a click chooses its line |
 | drag on a curve | moves the point along the curve |
-| the dots on the graph | zeros, maxima, minima and crossings of the chosen curve, or of all curves when no line is chosen; the pointer on a dot says what it is and where, a click keeps that label on the graph |
+| the dots on the graph | zeros, maxima, minima and crossings of the chosen curve, or of all curves when no line is chosen (small dots when there are many curves); the pointer on a dot says what it is and where, a click keeps that label on the graph |
 | a dashed line | a solution of an equation; the pointer on it says which, as x = √2 ≈ 1.414214, and a click chooses its line |
 | a shaded area | an integral; the pointer in it shows the value, and the area too when a part is below the x axis, or says why there is no value |
 | drag an edge of a shaded area | moves that end of the integral to a round number, or onto a zero, maximum, minimum or crossing nearby, written exactly, as `sqrt(3)`; an end written with a name, such as `b`, is moved by its slider |

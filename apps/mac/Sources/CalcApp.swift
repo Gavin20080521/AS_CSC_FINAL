@@ -177,6 +177,10 @@ struct CalcCommands: Commands {
             Button("Fit the Curves") { model.fitCurves() }
                 .keyboardShortcut("0", modifiers: [.command, .option])
             Divider()
+            HidingCommands(
+                model: model, id: model.drawnSource, hidden: model.isHidden(model.drawnSource),
+                shortcut: KeyboardShortcut("h", modifiers: [.command, .shift]))
+            Divider()
             Picker(
                 "Angles", selection: Binding(get: { model.degrees }, set: { model.setDegrees($0) })
             ) {
