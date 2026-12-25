@@ -376,40 +376,6 @@ final class SheetModel: ObservableObject {
         LineView.pasteboard.setString(text, forType: .string)
     }
 
-    /// Text of several lines pasted into a line: the first piece goes where the selection was, the
-    /// others become lines below it.
-    func paste(_ text: String, into id: Int, replacing selection: NSRange) {
-        guard let i = index(of: id) else { return }
-        var pieces = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
-            .map(String.init)
-        if pieces.count > 1 && pieces.last == "" { pieces.removeLast() }
-        let room = max(1, SheetModel.maxLines - entries.count + 1)
-        if pieces.count > room {
-            pieces = Array(pieces.prefix(room))
-            NSSound.beep()
-        }
-        let current = entries[i].text as NSString
-        let start = min(selection.location, current.length)
-        let end = min(max(NSMaxRange(selection), start), current.length)
-        let before = current.substring(to: start)
-        let after = current.substring(from: end)
-        remember("Paste")
-        var added = pieces.dropFirst().map { Entry(id: takeID(), text: $0) }
-        var target = id
-        var caret = ((before + pieces[0]) as NSString).length
-        entries[i].text = before + pieces[0]
-        if added.isEmpty {
-            entries[i].text += after
-        } else {
-            caret = (added[added.count - 1].text as NSString).length
-            added[added.count - 1].text += after
-            target = added[added.count - 1].id
-            entries.insert(contentsOf: added, at: i + 1)
-        }
-        changed()
-        requestFocus(target, caret: .place(caret))
-    }
-
     // MARK: Lines
 
     /// The buttons under a line such as y = m x + b: lines m = 1 and b = 1 above it.
