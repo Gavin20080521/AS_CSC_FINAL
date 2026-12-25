@@ -1105,7 +1105,10 @@ TEST_CASE("Derivative: the text of the formula is read back as the same function
                 INFO("x = " << x);
                 const double derivative = sheet.value_at(1, x);
                 const double read_back = sheet.value_at(2, x);
-                if (std::isnan(derivative)) {
+                if (std::isnan(sheet.value_at(0, x))) {
+                    // 1/(x ln(10)) alone does not know that it comes from log(x).
+                    CHECK(std::isnan(derivative));
+                } else if (std::isnan(derivative)) {
                     CHECK(std::isnan(read_back));
                 } else {
                     CHECK_THAT(read_back, WithinRel(derivative, 1e-12));
@@ -1113,6 +1116,61 @@ TEST_CASE("Derivative: the text of the formula is read back as the same function
             }
         }
     }
+}
+
+TEST_CASE("Derivative: no value where the function has none") {
+    // 1/x, the derivative of ln(x), has values for x < 0, and that of x/x is 0, even at 0.
+    struct Case {
+        std::string function;
+        std::vector<double> without;
+        double with;
+        double slope;  // there
+    };
+    const Case cases[] = {
+        {"ln(x)", {-2, -1, 0}, 2, 0.5},
+        {"log(x)", {-2, -1, 0}, 2, 0.5 / std::log(10.0)},
+        {"x/x", {0}, 2, 0},
+        {"ln(x + 1) + x", {-3, -1}, 1, 1.5},
+        {"ln(sin(x))", {-1, 0, 4}, 1, 1 / std::tan(1.0)},
+        {"sqrt(x) sqrt(x)", {-4, -1}, 4, 1},
+        {"(x^2 - x)/x", {0}, 3, 1},
+        {"x + 0 asin(x)", {-1.5, 2}, 0.5, 1},
+        {"x + ln(-1)", {-1, 0, 1}, 5, std::numeric_limits<double>::quiet_NaN()},
+        {"g(2x) + x", {-1, 0}, 2, 1.5},  // with g(t) = ln(t)
+        {"x + 1^x", {}, 3, 1},
+    };
+    for (const Case& c : cases) {
+        INFO(c.function);
+        const Sheet sheet = sheet_of({"g(t) = ln(t)", "f(x) = " + c.function, "f'(x)", "f''(x)"});
+        REQUIRE(sheet.lines()[3].has_curve());
+        for (const double x : c.without) {
+            INFO("x = " << x);
+            REQUIRE(std::isnan(sheet.value_at(1, x)));
+            CHECK(std::isnan(sheet.value_at(2, x)));
+            CHECK(std::isnan(sheet.value_at(3, x)));
+            CHECK(std::isnan(sheet.slope_at(1, x)));
+        }
+        if (std::isnan(c.slope)) {
+            CHECK(std::isnan(sheet.value_at(2, c.with)));
+        } else {
+            CHECK_THAT(sheet.value_at(2, c.with), WithinAbs(c.slope, 1e-15));
+            CHECK_THAT(sheet.slope_at(1, c.with), WithinAbs(c.slope, 1e-15));
+        }
+    }
+    // The formula stays as it is, and so does what a copy gives.
+    const Sheet log = sheet_of(
+        {"f(x) = ln(x)", "f'(x)", "f'(-1)", "∫(f'(x), -2, -1)", "f'(x) = -2", "f'(x) = 2"});
+    CHECK(log.lines()[1].result_text == "1/x");
+    CHECK(log.lines()[1].copies == Texts{"1/x"});
+    CHECK(log.lines()[2].message == "f'(-1): ln(x) needs x greater than 0");
+    CHECK_FALSE(log.lines()[3].value.has_value());
+    CHECK(log.lines()[4].result_text == "No solution");
+    CHECK(log.lines()[5].result_text == "x = 1/2 = 0.5");
+    // What has a value everywhere is not added: with the x of x + cos(x), this has no period.
+    CHECK(last_line({"f(x) = x + cos(x)", "f'(x) = 0"}).result_text == "x = π/2 + 2kπ; k ∈ ℤ");
+    CHECK(last_line({"g(t) = t + tan(t)", "f(x) = g(2x) - x", "f'(x) = 3"}).result_text ==
+          "x = kπ/2; k ∈ ℤ");
+    CHECK(last_line({"f(x) = ln(sin(x))", "f'(x) = 0"}).result_text == "x = π/2 + 2kπ; k ∈ ℤ");
 }
 
 TEST_CASE("Derivative: degrees") {
@@ -1191,6 +1249,17 @@ TEST_CASE("Derivative: nothing takes forever") {
     INFO(describe(line));
     CHECK((line.kind == LineKind::Curve ||
            line.message == "The derivative of f takes too long to calculate"));
+    // With the places where its 300 logarithms have no value, this one would be too long.
+    std::string g = "g(x) = ln(x + 1)";
+    std::string f = "f(x) = g(x)";
+    for (int k = 2; k <= 10; ++k) g += std::format(" + ln(x + {})", k);
+    for (int k = 2; k <= 30; ++k) f += std::format(" + g({}x)", k);
+    const Sheet long_one = sheet_of({g, f, "f'(x)"});
+    double slope = 0;
+    for (int i = 1; i <= 30; ++i) {
+        for (int k = 1; k <= 10; ++k) slope += i / (i * 2.0 + k);
+    }
+    CHECK_THAT(long_one.value_at(2, 2), WithinRel(slope, 1e-12));
 }
 
 TEST_CASE("Derivative: names") {

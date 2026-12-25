@@ -1,6 +1,7 @@
 #include "calc/sheet/derivative.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <map>
 #include <numeric>
@@ -9,6 +10,7 @@
 
 #include "calc/expr/builtins.hpp"
 #include "calc/expr/display.hpp"
+#include "calc/sheet/evaluator.hpp"
 #include "rational.hpp"
 
 namespace calc::sheet {
@@ -550,6 +552,100 @@ class Deriver {
     std::map<const Expression*, ExpressionPtr> functions_;
 };
 
+// ---- Where a function has no value ----
+
+// Finds the parts of a prepared function that have no value for some x, such as ln(x), √x and
+// 1/(x - 1): the function has none there either. A sum or a product has one where its parts do.
+class Gaps {
+  public:
+    explicit Gaps(expr::AngleMode angle_mode) : angle_mode_(angle_mode) {}
+
+    std::vector<ExpressionPtr> parts_of(const ExpressionPtr& function) {
+        look(function);
+        return std::move(parts_);
+    }
+
+  private:
+    void look(const ExpressionPtr& pointer) {
+        const Expression& e = *pointer;
+        switch (e.kind) {
+            case Kind::Number:
+            case Kind::Constant:
+            case Kind::Ans:
+            case Kind::Variable:
+            case Kind::Parameter:
+            case Kind::Integral:
+                return;
+            case Kind::Divide: {
+                look(e.parts[0]);
+                const auto one =
+                    std::make_shared<const Expression>(Expression{.value = 1, .name = "1"});
+                return add(std::make_shared<const Expression>(
+                    Expression{.kind = Kind::Divide, .parts = {one, e.parts[1]}}));
+            }
+            case Kind::Power: {
+                const auto exponent = number(e.parts[1]);
+                if (exponent && *exponent >= 1 && std::trunc(*exponent) == *exponent) {
+                    return look(e.parts[0]);  // x^3
+                }
+                const auto base = number(e.parts[0]);
+                if (base && *base > 0) return look(e.parts[1]);  // 2^x
+                return add(pointer);
+            }
+            case Kind::Builtin:
+                switch (e.builtin->id) {
+                    case Builtin::Sqrt:
+                    case Builtin::Root:
+                    case Builtin::Ln:
+                    case Builtin::Log:
+                    case Builtin::Tan:
+                    case Builtin::Asin:
+                    case Builtin::Acos:
+                        return add(pointer);
+                    default:
+                        return look(e.parts[0]);
+                }
+            case Kind::Call: {
+                const std::vector<ExpressionPtr> inside = Gaps(angle_mode_).parts_of(e.parts[1]);
+                if (inside.empty()) return look(e.parts[0]);
+                for (const ExpressionPtr& part : inside) {  // the same call, of that part alone
+                    Expression call = e;
+                    call.parts[1] = part;
+                    add(std::make_shared<const Expression>(std::move(call)));
+                }
+                return;
+            }
+            default:
+                for (const ExpressionPtr& part : e.parts) look(part);
+        }
+    }
+
+    void add(const ExpressionPtr& part) {
+        const bool known = std::ranges::any_of(
+            parts_, [&part](const ExpressionPtr& other) { return equal(*other, *part); });
+        if (!known && !number(part)) parts_.push_back(part);
+    }
+
+    // The value of a part that does not change with x, if it has one.
+    std::optional<double> number(const ExpressionPtr& part) const {
+        if (depends(*part)) return std::nullopt;
+        const auto value = evaluate(measure(part), angle_mode_);
+        if (!value) return std::nullopt;
+        return *value;
+    }
+
+    expr::AngleMode angle_mode_;
+    std::vector<ExpressionPtr> parts_;
+};
+
+// Whether `part` has to be calculated for `e`.
+bool uses(const Expression& e, const Expression& part) {
+    if (equal(e, part)) return true;
+    if (e.kind == Kind::Call) return uses(*e.parts[0], part);  // the x of its function is its own
+    return std::ranges::any_of(e.parts,
+                               [&part](const ExpressionPtr& inner) { return uses(*inner, part); });
+}
+
 // ---- Text ----
 
 int precedence(const Expression& e) {
@@ -593,6 +689,26 @@ std::optional<ExpressionPtr> derivative(const ExpressionPtr& expression, expr::A
     ExpressionPtr result = deriver.d(expression);
     if (deriver.too_large()) return std::nullopt;
     return result;
+}
+
+std::optional<ExpressionPtr> derivative_in_domain(const ExpressionPtr& expression,
+                                                  expr::AngleMode angle_mode) {
+    const std::optional<ExpressionPtr> slope = derivative(expression, angle_mode);
+    // One that takes too long to calculate, as the caller will say, also takes long to look
+    // through.
+    if (!slope || measure(*slope).steps > kMaxSteps) return slope;
+    const auto zero = std::make_shared<const Expression>(Expression{.name = "0"});
+    ExpressionPtr result = *slope;
+    for (const ExpressionPtr& part : Gaps(angle_mode).parts_of(expression)) {
+        if (uses(**slope, *part)) continue;
+        const auto nothing = std::make_shared<const Expression>(
+            Expression{.kind = Kind::Multiply, .parts = {zero, part}});
+        result = std::make_shared<const Expression>(
+            Expression{.kind = Kind::Add, .parts = {nothing, result}});
+    }
+    // A formula of thousands of numbers and signs keeps the derivative that it can have.
+    const Prepared whole = measure(result);
+    return whole.steps <= kMaxSteps && whole.depth <= kMaxDepth ? result : slope;
 }
 
 ExpressionPtr with_parameter(const ExpressionPtr& expression, std::string_view parameter) {

@@ -392,7 +392,7 @@ class Calculation {
         const std::string previous = name.substr(0, name.size() - 1);
         if (split.order > 1 && !derive(i, previous)) return false;
         const std::optional<ExpressionPtr> found =
-            derivative(values_.functions.find(previous)->second.expression, angle_mode_);
+            derivative_in_domain(values_.functions.find(previous)->second.expression, angle_mode_);
         Prepared prepared = found ? measure(*found) : Prepared{};
         if (!found || prepared.steps > kMaxSteps || prepared.depth > kMaxDepth) {
             wrong(i, std::format("The derivative of {} takes too long to calculate", function));
@@ -1124,7 +1124,8 @@ const Prepared* Sheet::slope_of(std::size_t i) const {
     if (slopes_.size() != lines_.size()) slopes_.resize(lines_.size());
     std::optional<Prepared>& slope = slopes_[i];
     if (!slope) {
-        const std::optional<ExpressionPtr> found = derivative(drawn(i).expression, angle_mode_);
+        const std::optional<ExpressionPtr> found =
+            derivative_in_domain(drawn(i).expression, angle_mode_);
         const Prepared prepared = found ? measure(*found) : Prepared{};
         const bool usable = found && prepared.steps <= kMaxSteps && prepared.depth <= kMaxDepth;
         slope = usable ? prepared : Prepared{};

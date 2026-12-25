@@ -31,6 +31,12 @@ inline constexpr std::size_t kMaxDerivativeOrder = 9;
 std::optional<ExpressionPtr> derivative(const ExpressionPtr& expression, expr::AngleMode angle_mode,
                                         std::size_t max_parts = 100000);
 
+// The derivative of a prepared expression, to calculate with: it has no value where the function
+// has none. The rules alone give 1/x for ln(x), which has values for x < 0 too, and 0 for x/x, even
+// at 0. So 0·ln(x) is added for each such part of the function that is not in the result anyway.
+std::optional<ExpressionPtr> derivative_in_domain(const ExpressionPtr& expression,
+                                                  expr::AngleMode angle_mode);
+
 // The expression with each parameter called `parameter`: f'(x) shows the derivative of
 // s(t) = 4.9t^2 as 9.8x.
 ExpressionPtr with_parameter(const ExpressionPtr& expression, std::string_view parameter);
