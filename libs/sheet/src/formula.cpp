@@ -60,6 +60,9 @@ const Expression& last_factor(const Expression& e) {
     return e;
 }
 
+// Set as 2 × 10^5
+bool is_scientific(const Expression& e) { return is_number(e) && e.name.contains('e'); }
+
 bool is_whole_number(const Expression& e) {
     return is_number(e) && std::ranges::all_of(e.name, [](char c) { return c >= '0' && c <= '9'; });
 }
@@ -168,9 +171,9 @@ class Typesetter {
         if (is_number(after) || after.kind == Kind::Divide || after.kind == Kind::Negate ||
             (is_word(before) && is_word(after)) || like_call) {
             parts.push_back(sign("·"));
-        } else if (!is_sum(right) &&
-                   (after.kind == Kind::Builtin || after.kind == Kind::Ans ||
-                    before.kind == Kind::Builtin || is_word(before) || is_word(after))) {
+        } else if (!is_sum(right) && (after.kind == Kind::Builtin || after.kind == Kind::Ans ||
+                                      before.kind == Kind::Builtin || is_word(before) ||
+                                      is_word(after) || is_scientific(before))) {
             parts.push_back(text(FormulaKind::Space, ""));
         }
         parts.push_back(in_parentheses(right, is_sum(right) || negative(e, 1)));
@@ -201,11 +204,10 @@ class Typesetter {
                                                    std::move(exponent)}),
                         arguments(base)});
         }
-        const bool scientific =
-            is_number(base) && base.name.find('e') != std::string::npos;  // (2 × 10^5)^2
-        const bool alone = (is_number(base) && !scientific) || base.kind == Kind::Constant ||
-                           base.kind == Kind::Variable || base.kind == Kind::Parameter ||
-                           base.kind == Kind::Ans || base.kind == Kind::Call ||
+        const bool alone = (is_number(base) && !is_scientific(base)) ||  // (2 × 10^5)^2
+                           base.kind == Kind::Constant || base.kind == Kind::Variable ||
+                           base.kind == Kind::Parameter || base.kind == Kind::Ans ||
+                           base.kind == Kind::Call ||
                            (base.kind == Kind::Builtin &&
                             (has_plain_name(base) || base.builtin->id == expr::Builtin::Abs));
         return group(FormulaKind::Power, {in_parentheses(base, !alone), std::move(exponent)});

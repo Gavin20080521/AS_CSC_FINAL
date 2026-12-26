@@ -28,6 +28,11 @@ inline constexpr std::string_view kCurveOfY = "y@";
 std::string curve_of_y(std::size_t line);
 bool is_curve_of_y(std::string_view name);
 
+// The name inside for a column of a table that has only a formula such as t^2 at its top: "@2" for
+// column 2. Nobody can type it either.
+std::string nameless_column(std::size_t column);
+bool is_nameless_column(std::string_view name);
+
 // The name of a function, maybe with ' after it, for the user: "y'" for "y@3'", and "f'" for f'.
 std::string shown_function(std::string_view name);
 

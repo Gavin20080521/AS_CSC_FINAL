@@ -229,7 +229,7 @@ TEST_CASE("Points of a line: an angle that was meant in degrees") {
 
 TEST_CASE("Points of a line: in the C interface") {
     const char* const texts[] = {"(1, 2), (3, 2^2)", "x + 1"};
-    CalcSheet* const made = calc_sheet_create(texts, 2, false, nullptr, 0);
+    CalcSheet* const made = calc_sheet_create(texts, 2, false, nullptr, 0, nullptr);
     const CalcLine line = calc_sheet_line(made, 0);
     CHECK(line.kind == CalcLinePoints);
     REQUIRE(line.point_count == 2);

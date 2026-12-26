@@ -383,7 +383,7 @@ TEST_CASE("Table: the C interface") {
     const char* const lines[] = {"f(x) = sin(x)/2", "", ""};
     const CalcPlacedTable tables[] = {{1, first}, {2, second}};
     CalcSheet* const sheet =
-        calc_sheet_create(lines, std::size(lines), false, tables, std::size(tables));
+        calc_sheet_create(lines, std::size(lines), false, tables, std::size(tables), nullptr);
     calc_table_destroy(first);  // the sheet keeps what it needs of them
     calc_table_destroy(second);
 

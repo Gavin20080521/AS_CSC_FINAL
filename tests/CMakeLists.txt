@@ -30,6 +30,7 @@ add_executable(calc_tests
     repl_tests.cpp
     session_path_tests.cpp
     session_tests.cpp
+    sheet_fit_tests.cpp
     sheet_point_tests.cpp
     sheet_table_tests.cpp
     sheet_tests.cpp

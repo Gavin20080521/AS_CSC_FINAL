@@ -62,9 +62,9 @@ class NameFinder {
             } else {
                 // Only a function can come before a (, so there f is f even if f is also the name
                 // of the parameter. A ' belongs to a function too.
-                const bool called = tokens[i + 1].kind == TokenKind::Open ||  // End is the last
-                                    tokens[i + 1].kind == TokenKind::Prime;
-                add_word(token, called, symbols);
+                const TokenKind behind = tokens[i + 1].kind;  // End is the last
+                const bool called = behind == TokenKind::Open || behind == TokenKind::Prime;
+                add_word(token, called, symbols, behind == TokenKind::Caret);
                 if (add_decimals(symbols, first, tokens[i + 1])) ++i;
             }
             for (std::size_t k = first; k < symbols.size(); ++k) symbols[k].source = i;
@@ -72,8 +72,10 @@ class NameFinder {
         return symbols;
     }
 
-    // Adds the symbols of one word. `called` says whether a ( or a ' follows it.
-    void add_word(const Token& word, bool called, std::vector<Symbol>& symbols) const {
+    // Adds the symbols of one word. `called` says whether a ( or a ' follows it, and `raised`
+    // whether a ^ does.
+    void add_word(const Token& word, bool called, std::vector<Symbol>& symbols,
+                  bool raised = false) const {
         const Symbol whole = symbol(word, called);
         if (whole.meaning != Meaning::Unknown) {
             symbols.push_back(whole);
@@ -85,7 +87,7 @@ class NameFinder {
             symbols.push_back(symbol(token, called));
             return;
         }
-        const std::vector<std::size_t> lengths = cut(word.text, called);
+        const std::vector<std::size_t> lengths = cut(word.text, called, raised);
         if (lengths.empty()) {
             symbols.push_back(whole);
             return;
@@ -137,9 +139,9 @@ class NameFinder {
     // Cuts a word into as few names as possible: xsinx into x, sin and x. One letter that is no
     // name yet can be left over: mx is m and x, also when nothing defines m. Greek letters and
     // letters with digits are names too: rtheta is r and θ, and v0t is v0 and t. Digits right after
-    // a function or pi are a number: sin2x is sin, 2 and x. Returns how long each symbol is, or
-    // nothing if the word is not made of names.
-    std::vector<std::size_t> cut(std::string_view word, bool called) const {
+    // a function or pi are a number: sin2x is sin, 2 and x. ae^x is a times e^x. Returns how long
+    // each symbol is, or nothing if the word is not made of names.
+    std::vector<std::size_t> cut(std::string_view word, bool called, bool raised) const {
         constexpr std::size_t kLongest = 64;      // bytes of one name
         constexpr std::size_t kLeftOver = 10000;  // the cost of a letter that is no name
         constexpr std::size_t kNever = std::numeric_limits<std::size_t>::max();
@@ -179,8 +181,11 @@ class NameFinder {
         for (std::size_t i = 0; i < size; i += first[i] + digits[i]) {
             last = meaning(i, first[i]);
             const std::string_view part = word.substr(i, first[i]);
+            const bool power_of_e =
+                raised && part == "e" && last == Meaning::Constant && i + 1 == size;
             next_to_value |= last == Meaning::Variable || last == Meaning::Parameter ||
-                             part == "pi" || looks_like_name(part, letter_with_digits(word, i));
+                             part == "pi" || power_of_e ||
+                             looks_like_name(part, letter_with_digits(word, i));
             lengths.push_back(first[i]);
             if (digits[i] > 0) {
                 next_to_value = true;

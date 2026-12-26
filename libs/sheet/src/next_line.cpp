@@ -3,6 +3,7 @@
 // stays as it is.
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -12,6 +13,7 @@
 #include "calc/expr/limits.hpp"
 #include "calc/sheet/derivative.hpp"
 #include "calc/sheet/editor.hpp"
+#include "calc/sheet/heading.hpp"
 #include "calc/sheet/sheet.hpp"
 
 namespace calc::sheet {
@@ -44,7 +46,9 @@ std::string Sheet::body_text(std::size_t i) const {
     const std::vector<Token> tokens = tokenize(line.text).tokens;
     std::size_t first = 0;
     std::size_t last = tokens.size() - 1;  // the End
-    const auto equals = std::ranges::find(tokens, TokenKind::Equals, &Token::kind);
+    const auto equals = std::ranges::find_if(tokens, [](const Token& token) {
+        return token.kind == TokenKind::Equals || token.kind == TokenKind::Tilde;
+    });
     if (equals != tokens.end()) {
         const auto at = static_cast<std::size_t>(equals - tokens.begin());
         const bool y = tokens[0].kind == TokenKind::Word && tokens[0].text == "y";
@@ -77,7 +81,7 @@ std::string Sheet::derivative_text(std::size_t i) const {
         return line.curve_name + (name.function == "y" ? "'" : "'(x)");
     }
     if (std::ranges::contains(y_lines_, i)) return "y'";
-    if (line.parameter != "x") return "";  // y(t) = t + y'(2)
+    if (line.parameter != "x" || line.fit) return "";  // y(t) = t + y'(2)
     std::string body = body_text(i);
     const std::optional<std::size_t> primes = primes_behind(body);
     if (primes == kMaxDerivativeOrder) return "";
@@ -93,7 +97,7 @@ std::string Sheet::integrand_text(std::size_t i) const {
         return line.curve_name + (y ? "" : "(x)");
     }
     if (std::ranges::contains(y_lines_, i)) return "y";
-    return line.parameter == "x" ? body_text(i) : "";
+    return line.parameter == "x" && !line.fit ? body_text(i) : "";
 }
 
 Sheet::TableHeadings Sheet::table_headings(std::size_t i) const {
@@ -101,8 +105,68 @@ Sheet::TableHeadings Sheet::table_headings(std::size_t i) const {
     if (!line.has_curve()) return {};
     std::string curve = line.curve_name;
     if (curve.empty() && std::ranges::contains(y_lines_, i)) curve = "y";
+    if (curve.empty() && line.fit) return {};
     return {.x = line.parameter,
             .curve = curve.empty() ? body_text(i) : curve + "(" + line.parameter + ")"};
+}
+
+std::vector<std::string> Sheet::fit_texts(std::size_t table, std::size_t column) const {
+    // With x for the first column of the table
+    constexpr std::array<std::string_view, 11> kFormulas{"m x + b",
+                                                         "k x",
+                                                         "a x^2 + b x + c",
+                                                         "a x^3 + b x^2 + c x + d",
+                                                         "a b^x",
+                                                         "a e^(k x)",
+                                                         "a e^(k x) + c",
+                                                         "a x^n",
+                                                         "a + b ln(x)",
+                                                         "a sin(b x + c) + d",
+                                                         "c/(1 + a e^(-k x))"};
+    if (column == 0) return {};
+    const std::vector<Column>& columns = tables_[table].columns();
+    const auto name_of = [&](std::size_t c) -> std::string {
+        if (!columns[c].name.empty()) return columns[c].name;
+        const bool typed = columns[c].kind != ColumnKind::Calculated;
+        return read_heading(columns[c].heading, typed, {}, names_).formula;
+    };
+    const std::string y = name_of(column);
+    // f(x) = … says what f is.
+    if (y.empty() || (tokenize(y).tokens.size() == 5 && y.ends_with(')'))) return {};
+    const std::string x = columns[0].name.empty() ? "(" + name_of(0) + ")" : name_of(0);
+
+    const auto is_free = [&](const std::string& name) {
+        return !names_.variables.contains(name) && !names_.functions.contains(name) &&
+               !std::ranges::contains(columns, name, &Column::name);
+    };
+    std::vector<std::string> texts;
+    for (const std::string_view formula : kFormulas) {
+        std::string text;
+        bool all_free = false;
+        for (int number = 0; !all_free; ++number) {
+            all_free = true;
+            text = y + " = ";
+            for (std::size_t i = 0; i < formula.size(); ++i) {
+                const std::size_t end =
+                    std::min(formula.find_first_of(" ^/()+-", i), formula.size());
+                const std::string word(formula.substr(i, end - i));
+                if (word == "x") {
+                    const bool wrapped = text.ends_with('(') && x.starts_with('(');  // ln(1/u)
+                    text += wrapped ? x.substr(1, x.size() - 2) : x;
+                } else if (word.size() == 1 && word[0] >= 'a' && word != "e") {
+                    const std::string letter = word + (number > 0 ? std::to_string(number) : "");
+                    all_free = all_free && is_free(letter);
+                    text += letter;
+                } else {
+                    text += word;
+                }
+                if (end < formula.size()) text += formula[end];
+                i = end;
+            }
+        }
+        texts.push_back(std::move(text));
+    }
+    return texts;
 }
 
 }  // namespace calc::sheet

@@ -2,7 +2,10 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 #include "calc/expr/builtins.hpp"
@@ -73,6 +76,23 @@ struct Uses {
     bool integral = false;
 };
 Uses uses_of(const Expression& expression);
+
+// The first place in the expression where the variable is, or null.
+const Expression* find_variable(const Expression& expression, std::string_view name);
+
+// The expression, with `change(part)` in the place of each of its first `count` parts. If that
+// changes nothing, it is the same one.
+template <class Change>
+ExpressionPtr with_parts(const ExpressionPtr& e, std::size_t count, Change change) {
+    std::optional<Expression> copy;
+    for (std::size_t k = 0; k < count; ++k) {
+        ExpressionPtr part = change(e->parts[k]);
+        if (part == e->parts[k]) continue;
+        if (!copy) copy = *e;
+        copy->parts[k] = std::move(part);
+    }
+    return copy ? std::make_shared<const Expression>(std::move(*copy)) : e;
+}
 
 // Fully parenthesized text such as "((x ^ 3) - (a * x))". Tests use it to check how a line was
 // read.

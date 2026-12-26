@@ -56,10 +56,11 @@ add_custom_command(
         -target ${CMAKE_SYSTEM_PROCESSOR}-apple-macosx${CMAKE_OSX_DEPLOYMENT_TARGET}
         -I ${PROJECT_SOURCE_DIR}/libs/sheet/c_interface
         ${app_sources} $<TARGET_FILE:calc_sheet> $<TARGET_FILE:calc_graph>
-        $<TARGET_FILE:calc_expr> -lc++
+        $<TARGET_FILE:calc_stats> $<TARGET_FILE:calc_expr> -lc++
         -o ${app_executable}
     COMMAND codesign --force --sign - ${app_bundle}
-    DEPENDS ${app_sources} ${CMAKE_CURRENT_BINARY_DIR}/Info.plist calc_sheet calc_graph calc_expr
+    DEPENDS ${app_sources} ${CMAKE_CURRENT_BINARY_DIR}/Info.plist calc_sheet calc_graph calc_stats
+        calc_expr
     COMMENT "Building Calc.app"
     VERBATIM
 )

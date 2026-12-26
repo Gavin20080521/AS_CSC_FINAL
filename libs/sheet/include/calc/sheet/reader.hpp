@@ -35,6 +35,7 @@ enum class TokenKind {
     Bar,    // | of |x|
     Prime,  // ' of f'(x)
     Equals,
+    Tilde,         // ~, which fits a formula to a table, as in y ~ m x + b (step 22)
     Less,          // <, in a range such as 0 < x < 1 (step 20)
     LessEqual,     // <= ≤
     Greater,       // >

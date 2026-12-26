@@ -198,6 +198,7 @@ class RowReader {
                     break;
                 }
                 case TokenKind::Equals:
+                case TokenKind::Tilde:
                 case TokenKind::Less:
                 case TokenKind::LessEqual:
                 case TokenKind::Greater:
@@ -231,6 +232,8 @@ class RowReader {
 
     static std::pair<std::string_view, std::string_view> relation(TokenKind kind) {
         switch (kind) {
+            case TokenKind::Tilde:
+                return {"∼", "~"};
             case TokenKind::Less:
                 return {"<", "<"};
             case TokenKind::LessEqual:
@@ -627,7 +630,8 @@ TypedRow read_typed(std::string_view text, const Names& names, std::string_view 
     const bool after_result = line &&
                               (first == TokenKind::Plus || first == TokenKind::Times ||
                                first == TokenKind::Divide || first == TokenKind::Caret) &&
-                              !std::ranges::contains(tokens, TokenKind::Equals, &Token::kind);
+                              !std::ranges::contains(tokens, TokenKind::Equals, &Token::kind) &&
+                              !std::ranges::contains(tokens, TokenKind::Tilde, &Token::kind);
     return RowReader(symbols, parameter, names.y, added).read(after_result);
 }
 

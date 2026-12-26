@@ -119,7 +119,16 @@ bool can_have_degrees(TokenKind before) {
 
 class Finder {
   public:
-    Finder(const Sheet& sheet, std::size_t line) : sheet_(&sheet), line_(line) {}
+    Finder(const Sheet& sheet, std::size_t line)
+        : sheet_(&sheet), line_(line), names_(sheet.names(line)) {
+        // While a name is typed into v = m ti, the ti is a letter to look for.
+        for (const std::string& letter : sheet.lines()[line].letters) {
+            names_.variables.erase(letter);
+        }
+        for (const std::string& name : names_.variables) {
+            if (!sheet.names().variables.contains(name)) columns_.push_back(name);
+        }
+    }
 
     Completions find(const Editor& editor) {
         if (editor.after_space() || editor.selection()) return {};
@@ -147,6 +156,15 @@ class Finder {
         if (defines && tokens.size() == 2) return {};
         after_operand_ = tokens.size() > 2 && can_have_degrees(tokens[tokens.size() - 3].kind);
         after_space_ = word.space;
+        // 1/v can become 1/v = 1/f - 1/u, which looks for the f.
+        const bool is_left = std::ranges::none_of(tokens, [](const Token& token) {
+            return token.kind == TokenKind::Equals || token.kind == TokenKind::Tilde;
+        });
+        if (is_left) {
+            for (const Table& table : sheet_->tables()) {
+                for (const Column& column : table.columns()) columns_.push_back(column.name);
+            }
+        }
 
         const std::string_view all = word.text;
         if (add_all(all)) return {std::move(found_), start_of(all, editor)};
@@ -166,28 +184,35 @@ class Finder {
     const std::string& parameter() const { return sheet_->lines()[line_].parameter; }
 
     bool is_pi_or_parameter(std::string_view word) const {
-        return std::ranges::all_of(meanings(word, sheet_->names(), parameter()),
-                                   [](const Symbol& symbol) {
-                                       return symbol.meaning == Meaning::Parameter ||
-                                              (symbol.meaning == Meaning::Constant &&
-                                               symbol.builtin->id == expr::Builtin::Pi);
-                                   });
+        return std::ranges::all_of(meanings(word, names_, parameter()), [](const Symbol& symbol) {
+            return symbol.meaning == Meaning::Parameter ||
+                   (symbol.meaning == Meaning::Constant && symbol.builtin->id == expr::Builtin::Pi);
+        });
     }
 
     // Returns whether there are any.
     bool add_all(std::string_view word) {
         if (!has_two_letters(word)) return false;
-        const bool unknown = std::ranges::any_of(
-            meanings(word, sheet_->names(), parameter()), [](const Symbol& symbol) {
+        const bool unknown =
+            std::ranges::any_of(meanings(word, names_, parameter()), [](const Symbol& symbol) {
                 return symbol.token.kind == TokenKind::Word && symbol.meaning == Meaning::Unknown;
             });
         if (!unknown) return false;
         for (const bool any_case : {false, true}) {
-            add(word, parameter(), any_case, {}, false);
+            add(word, parameter(), any_case, {.detail = ""}, false);
+            for (const std::string& name : columns_) {
+                add(word, name, any_case, {.detail = "Column"}, false);
+            }
             for (std::size_t i = 0; i < sheet_->lines().size(); ++i) {
-                const std::string& name = sheet_->lines()[i].name;
-                const bool point = sheet_->lines()[i].kind == LineKind::Points;
-                if (i != line_ && !point) add(word, name, any_case, i, defines_function(name));
+                const Line& line = sheet_->lines()[i];
+                const bool point = line.kind == LineKind::Points;
+                if (i == line_ || point) continue;
+                add(word, line.name, any_case, {.detail = detail(i), .line = i},
+                    defines_function(line.name));
+                for (std::size_t k = 0; k < std::min(line.letters.size(), line.rows.size()); ++k) {
+                    add(word, line.letters[k], any_case,
+                        {.detail = line.rows[k].copies.at(0), .line = i}, false);
+                }
             }
         }
         for (const KnownName& known : kKnownNames) {
@@ -206,15 +231,14 @@ class Finder {
         return sheet_->names().functions.contains(name);
     }
 
-    // A name of the sheet.
-    void add(std::string_view word, const std::string& name, bool any_case,
-             std::optional<std::size_t> line, bool is_function) {
+    // A name of the sheet, or of a column.
+    void add(std::string_view word, const std::string& name, bool any_case, Completion found,
+             bool is_function) {
         if (any_case ? !starts_with_any_case(name, word) : !name.starts_with(word)) return;
         if (name == word) return;  // its line is not finished
-        std::string shown = shown_name(name);
-        if (std::ranges::contains(found_, shown, &Completion::name)) return;
-        add(word, name, is_function,
-            {.name = std::move(shown), .detail = line ? detail(*line) : "", .line = line});
+        found.name = shown_name(name);
+        if (std::ranges::contains(found_, found.name, &Completion::name)) return;
+        add(word, name, is_function, std::move(found));
     }
 
     void add(std::string_view word, std::string_view typed, bool is_function, Completion found) {
@@ -252,10 +276,12 @@ class Finder {
 
     const Sheet* sheet_;
     std::size_t line_;
-    bool called_ = false;         // a ( follows the cursor
-    bool at_end_ = true;          // nothing follows it
-    bool after_operand_ = false;  // a 30 is before the word
-    bool after_space_ = false;    // a space is before the word
+    Names names_;                       // that the line can use
+    std::vector<std::string> columns_;  // some of those are the names of columns
+    bool called_ = false;               // a ( follows the cursor
+    bool at_end_ = true;                // nothing follows it
+    bool after_operand_ = false;        // a 30 is before the word
+    bool after_space_ = false;          // a space is before the word
     std::vector<Completion> found_;
 };
 

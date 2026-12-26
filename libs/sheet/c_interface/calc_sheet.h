@@ -38,9 +38,11 @@ typedef struct CalcPlacedTable {
 } CalcPlacedTable;
 
 // Reads and calculates the lines, and the tables between them. Angles are in degrees or else in
-// radians.
+// radians. `fitted_itself` says for each line whether y itself is fitted where that would be ln y
+// (CalcFit.has_choice), or it is NULL if no line has that.
 CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degrees,
-                             const CalcPlacedTable* tables, size_t table_count);
+                             const CalcPlacedTable* tables, size_t table_count,
+                             const bool* fitted_itself);
 void calc_sheet_destroy(CalcSheet* sheet);
 
 typedef enum CalcFormulaKind {
@@ -131,7 +133,8 @@ typedef enum CalcLineKind {
     CalcLineFunction,  // f(x) = x^2
     CalcLineCurve,     // y = x^2 or x^2
     CalcLineEquation,  // x^2 = 2 or 2^10 = 1024
-    CalcLinePoints     // (2, 3), P = (2, 3) or (1, 2), (3, 4)
+    CalcLinePoints,    // (2, 3), P = (2, 3) or (1, 2), (3, 4)
+    CalcLineFit        // v = u + a t, where v and t are columns of a table, without a curve
 } CalcLineKind;
 
 typedef struct CalcPoint {
@@ -179,6 +182,34 @@ typedef struct CalcIntegral {
     bool from_draggable;
     bool to_draggable;
 } CalcIntegral;
+
+// A line that fits a formula to a table: v = u + a t, where v and t are columns and u or a has no
+// value. `rows` of the line has the numbers that were found. Or a formula with all of its values,
+// v = 2 t + 1, and how well it fits.
+typedef struct CalcFit {
+    size_t table;  // its index among those that the sheet was made with
+    // The column whose points the curve goes through: v, or T for T^2 = k L. Not if there is no
+    // curve because the line uses more columns.
+    bool has_column;
+    size_t column;
+    size_t points;               // how many of them it goes by
+    double r_squared;            // NaN if there is none
+    const char* r_squared_text;  // "0.9995", or ""
+    const char* r_text;          // the same for the r of a straight line, or ""
+    // y = a b^x, a e^(k x) and a x^n are fitted to ln y, as on a TI-84, or if the user wants, to y
+    // itself. `has_choice` is false where only one of the two is possible.
+    bool of_ln;
+    bool has_choice;
+    const CalcFormula* y;      // what is fitted: the left side of the line
+    const CalcFormula* ln_y;   // "ln(y)"; NULL if there is no choice
+    const char* copied;        // "v = 0.3070909091 + 1.936848485t", or "" if there are no numbers
+    const CalcFormula* label;  // the same with 4 digits, for the graph; NULL if there are none
+    const char* residuals;     // the heading of a column with what is left over: "v - v(t)", or ""
+    const char* const* notes;  // "a stays 2", "Row 1 is left out, because ln(t) has no value there"
+    size_t note_count;
+    // For a list of formulas: why this is none for these points, "needs t > 0", or "".
+    const char* unsuitable;
+} CalcFit;
 
 // sin(30) where angles are in radians, or sin(pi/6) where they are in degrees: most likely not what
 // was meant. The message is "" if there is nothing to say.
@@ -235,6 +266,7 @@ typedef struct CalcLine {
     const CalcPoint* points;
     size_t point_count;
     const CalcIntegral* integral;  // NULL if the line is not just an integral
+    const CalcFit* fit;            // NULL if the line fits nothing
     // The line of the y in y', y(2) or ∫(y, 0, 1), such as y = x^2: `uses_y` is true, and `y_line`
     // is that line.
     bool uses_y;
@@ -262,6 +294,12 @@ typedef struct CalcTableHeadings {
     const char* curve;
 } CalcTableHeadings;
 CalcTableHeadings calc_sheet_table_headings(CalcSheet* sheet, size_t line);
+
+// Lines that fit a formula to a column of a table, for a list to choose from: first the straight
+// line "v = m t + b", then others. Their letters are those that no line uses. None for the first
+// column, and for one such as f(x). Valid until the next call of this with the same sheet.
+const char* const* calc_sheet_fit_texts(CalcSheet* sheet, size_t table, size_t column,
+                                        size_t* count);
 
 // Whether a line has sin, asin or another function of angles, or a °: then the user should see
 // whether angles are in radians or in degrees.

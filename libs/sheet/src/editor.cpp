@@ -201,6 +201,7 @@ Place place_at(const TypedRow& line, std::size_t offset, const Surroundings& wan
 bool is_relation(TokenKind kind) {
     switch (kind) {
         case TokenKind::Equals:
+        case TokenKind::Tilde:
         case TokenKind::Less:
         case TokenKind::LessEqual:
         case TokenKind::Greater:
@@ -676,11 +677,12 @@ void Editor::leave_for_relation() {
 // the key behind them.
 bool Editor::make_name_of_integral(std::string_view key, TokenKind sign) {
     if (levels() == 0) return false;
+    const bool defines = sign == TokenKind::Equals || sign == TokenKind::Tilde;
     const TypedItem& integral = item_around(levels());
     if (integral.kind != TypedKind::Integral || integral.typed != "int") return false;
     std::string name = integral.typed;
     for (const TypedItem& letter : integral.rows[0].items) name += letter.typed;
-    if (sign == TokenKind::Equals) {
+    if (defines) {
         if (levels() > 1 || caret_.way[0] > 0 || name == "int") return false;
     } else {
         name += key;
@@ -694,7 +696,7 @@ bool Editor::make_name_of_integral(std::string_view key, TokenKind sign) {
     Place caret{.way = first_levels(caret_.way, levels() - 1),
                 .at = caret_.way[caret_.way.size() - 2]};
     TypedRow& row = row_at(line, caret.way);
-    if (sign == TokenKind::Equals) name += key;
+    if (defines) name += key;
     Items letters = read_typed(name, names_, parameter_).items;
     drop(row, caret.at, caret.at + 1);
     const std::size_t count = letters.size();

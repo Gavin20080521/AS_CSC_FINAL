@@ -84,6 +84,14 @@ Uses uses_of(const Expression& expression) {
     return uses;
 }
 
+const Expression* find_variable(const Expression& expression, std::string_view name) {
+    if (expression.kind == Kind::Variable && expression.name == name) return &expression;
+    for (const ExpressionPtr& part : expression.parts) {
+        if (const Expression* const found = find_variable(*part, name)) return found;
+    }
+    return nullptr;
+}
+
 std::string to_text(const Expression& expression) {
     if (const Expression* const angle = degrees_of(expression)) return "(" + to_text(*angle) + "°)";
     if (const char sign = sign_of(expression.kind)) {

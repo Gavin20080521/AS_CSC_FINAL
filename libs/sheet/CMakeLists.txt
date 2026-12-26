@@ -13,10 +13,12 @@
 # key does (editor.cpp), and the names that the letters before the cursor can become
 # (completion.cpp). Lines that are points, such as (2, 3) (pairs.cpp). Tables between the lines:
 # their columns and cells (table.cpp), what is written at the top of a column (heading.cpp), and
-# what is pasted from a spreadsheet (pasted.cpp).
+# what is pasted from a spreadsheet (pasted.cpp). Lines that fit a formula to a table, such as
+# v = u + a t: which lines those are (fit_line.cpp) and what they can call its columns
+# (table_names.cpp), what their letters are (fit_letters.cpp), and the curve (fit_curve.cpp).
 # c_interface/ is the same for Swift, which can call C but not this C++.
 # Depends on calc_expr for the arithmetic, and on calc_graph for the numbers from 0 in steps of 0.1,
-# so the app and the terminal program give the same results.
+# so the app and the terminal program give the same results; and on calc_stats for fits.
 add_library(calc_sheet STATIC
     src/angles.cpp
     src/bounds.cpp
@@ -29,6 +31,9 @@ add_library(calc_sheet STATIC
     src/evaluator.cpp
     src/exact.cpp
     src/expression.cpp
+    src/fit_curve.cpp
+    src/fit_letters.cpp
+    src/fit_line.cpp
     src/formula.cpp
     src/heading.cpp
     src/identity.cpp
@@ -44,6 +49,7 @@ add_library(calc_sheet STATIC
     src/sheet.cpp
     src/symbols.cpp
     src/table.cpp
+    src/table_names.cpp
     src/tokens.cpp
     src/typed.cpp
     src/typed_text.cpp
@@ -51,5 +57,5 @@ add_library(calc_sheet STATIC
 )
 target_include_directories(calc_sheet PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/c_interface)
-target_link_libraries(calc_sheet PUBLIC calc_expr PRIVATE calc_graph)
+target_link_libraries(calc_sheet PUBLIC calc_expr PRIVATE calc_graph calc_stats)
 calc_enable_warnings(calc_sheet)

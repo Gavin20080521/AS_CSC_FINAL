@@ -43,6 +43,7 @@ struct CalcSheet {
     std::deque<std::vector<CalcSolution>> solutions{};
     std::deque<std::vector<CalcPoint>> line_points{};
     std::deque<CalcIntegral> integrals{};
+    std::deque<CalcFit> fits{};
     std::vector<CalcPoint> points{};                 // of the last curve
     std::vector<CalcSpecialPoint> special_points{};  // of the last calc_sheet_points()
     std::string text{};  // of the last calc_sheet_derivative_text() or calc_sheet_integrand_text()
@@ -52,6 +53,8 @@ struct CalcSheet {
     std::string cell_text{};
     std::string copied_text{};
     sheet::Sheet::TableHeadings table_headings{};
+    std::vector<std::string> fit_lines{};  // of the last calc_sheet_fit_texts()
+    std::vector<const char*> fit_texts{};
     sheet::CellDetail detail{};
     std::vector<const char*> detail_copies{};
     std::deque<std::vector<CalcFormula>> detail_formulas{};
@@ -287,6 +290,8 @@ CalcLineKind c_kind(sheet::LineKind kind) {
             return CalcLineEquation;
         case sheet::LineKind::Points:
             return CalcLinePoints;
+        case sheet::LineKind::Fit:
+            return CalcLineFit;
     }
     return CalcLineEmpty;  // not reached
 }
@@ -312,6 +317,29 @@ const CalcFormula* c_formula(const std::optional<sheet::Formula>& formula,
     return formula ? c_formula_kept(*formula, storage) : nullptr;
 }
 
+CalcFit c_fit(const sheet::LineFit& fit, CalcSheet& made) {
+    std::vector<const char*>& notes = made.names.emplace_back();
+    for (const std::string& note : fit.notes) notes.push_back(note.c_str());
+    const bool found = !fit.copied.empty();
+    return {.table = fit.table,
+            .has_column = fit.column.has_value(),
+            .column = fit.column.value_or(0),
+            .points = fit.points,
+            .r_squared = fit.r_squared,
+            .r_squared_text = fit.r_squared_text.c_str(),
+            .r_text = fit.r_text.c_str(),
+            .of_ln = fit.of_ln,
+            .has_choice = fit.has_choice,
+            .y = c_formula_kept(fit.y, made.formulas),
+            .ln_y = fit.has_choice ? c_formula_kept(fit.ln_y, made.formulas) : nullptr,
+            .copied = fit.copied.c_str(),
+            .label = found ? c_formula_kept(fit.label, made.formulas) : nullptr,
+            .residuals = fit.residuals.c_str(),
+            .notes = notes.data(),
+            .note_count = notes.size(),
+            .unsuitable = fit.unsuitable.c_str()};
+}
+
 }  // namespace
 
 CalcTable* calc_table_create(const CalcTypedColumn* columns, size_t count,
@@ -330,14 +358,20 @@ CalcTable* calc_table_create(const CalcTypedColumn* columns, size_t count,
 void calc_table_destroy(CalcTable* table) { delete table; }
 
 CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degrees,
-                             const CalcPlacedTable* tables, size_t table_count) {
+                             const CalcPlacedTable* tables, size_t table_count,
+                             const bool* fitted_itself) {
     const std::vector<std::string> lines(texts, texts + count);
+    std::vector<std::size_t> itself;
+    for (std::size_t i = 0; fitted_itself != nullptr && i < count; ++i) {
+        if (fitted_itself[i]) itself.push_back(i);
+    }
     std::vector<sheet::PlacedTable> placed;
     for (std::size_t t = 0; t < table_count; ++t) {
         placed.push_back({.line = tables[t].line, .typed = tables[t].table->typed});
     }
     auto* made = new CalcSheet{sheet::Sheet(
-        lines, degrees ? calc::expr::AngleMode::Degrees : calc::expr::AngleMode::Radians, placed)};
+        lines, degrees ? calc::expr::AngleMode::Degrees : calc::expr::AngleMode::Radians, placed,
+        std::move(itself))};
     for (const sheet::Table& table : made->sheet.tables()) {
         std::vector<CalcColumn> columns;
         for (const sheet::Column& column : table.columns()) {
@@ -406,7 +440,7 @@ CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degree
                     .use_button = found->use_button.c_str()};
         }
         const sheet::TypedRow& typed = made->typed.emplace_back(
-            sheet::read_typed(line.text, made->sheet.names(), line.parameter));
+            sheet::read_typed(line.text, made->sheet.names(made->typed.size()), line.parameter));
         made->lines.push_back(
             {.kind = c_kind(line.kind),
              .name = line.name.c_str(),
@@ -436,6 +470,7 @@ CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degree
              .points = points.data(),
              .point_count = points.size(),
              .integral = integral,
+             .fit = line.fit ? &made->fits.emplace_back(c_fit(*line.fit, *made)) : nullptr,
              .uses_y = line.y_line.has_value(),
              .y_line = line.y_line.value_or(0),
              .curve_name = line.curve_name.c_str(),
@@ -462,6 +497,15 @@ const char* calc_sheet_integrand_text(CalcSheet* sheet, size_t line) {
 CalcTableHeadings calc_sheet_table_headings(CalcSheet* sheet, size_t line) {
     sheet->table_headings = sheet->sheet.table_headings(line);
     return {.x = sheet->table_headings.x.c_str(), .curve = sheet->table_headings.curve.c_str()};
+}
+
+const char* const* calc_sheet_fit_texts(CalcSheet* sheet, size_t table, size_t column,
+                                        size_t* count) {
+    sheet->fit_lines = sheet->sheet.fit_texts(table, column);
+    sheet->fit_texts.clear();
+    for (const std::string& line : sheet->fit_lines) sheet->fit_texts.push_back(line.c_str());
+    *count = sheet->fit_texts.size();
+    return sheet->fit_texts.data();
 }
 
 bool calc_sheet_uses_angles(const CalcSheet* sheet) { return sheet->sheet.uses_angles(); }
@@ -637,7 +681,7 @@ CalcEditor* calc_editor_copy(const CalcEditor* editor) {
 void calc_editor_destroy(CalcEditor* editor) { delete editor; }
 
 void calc_editor_set_names(CalcEditor* editor, const CalcSheet* sheet, size_t line) {
-    editor->editor.set_names(sheet->sheet.names(), sheet->sheet.lines()[line].parameter);
+    editor->editor.set_names(sheet->sheet.names(line), sheet->sheet.lines()[line].parameter);
 }
 
 CalcEditorState calc_editor_state(CalcEditor* editor) {

@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <limits>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -30,7 +31,10 @@ enum class LineKind {
     Function,    // f(x) = x^2
     Curve,       // y = x^2, or only x^2
     Equation,    // x^2 = 2, or 2^10 = 1024: `rows` says what solves it, or whether it is true
-    Points       // (2, 3), P = (2, 3), or (1, 2), (3, 4), which the graph shows (step 22)
+    Points,      // (2, 3), P = (2, 3), or (1, 2), (3, 4), which the graph shows (step 22)
+    // v = u + a t, where v and t are columns of a table: `fit` and `rows` say what u and a are
+    // (step 22). If the graph has a curve of it, the kind is Function or Curve instead.
+    Fit
 };
 
 // A line that is just an integral, as ∫(x^2, 0, 1) or A = ∫(x^2, 0, 1) are: what the graph needs
@@ -71,6 +75,34 @@ struct AngleHint {
     // What the button that changes the unit of the whole sheet says, "Use Degrees". Empty if that
     // would not help.
     std::string use_button{};
+};
+
+// A line that fits a formula to a table: it has letters without a value, or shows how well a
+// formula with all of its values fits. `rows` has the numbers that were found (step 22).
+struct LineFit {
+    std::size_t table = 0;  // its index in tables()
+    // The column whose points the curve goes through: v, or T for T^2 = k L. Nothing if there is
+    // no curve because the line uses more columns.
+    std::optional<std::size_t> column{};
+    std::size_t points = 0;  // how many of them it goes by
+    // 1 − Σ(y − fit)²/Σ(y − mean)², as "0.9995", or with more digits if that is almost 1:
+    // "0.999996". "1" only if the curve goes through all the points. Empty if all y are the same.
+    double r_squared = std::numeric_limits<double>::quiet_NaN();
+    std::string r_squared_text{};
+    std::string r_text{};  // the same for the r of a straight line, or ""
+    // y = a b^x, a e^(k x) and a x^n are fitted to ln y, as on a TI-84, or if the user wants, to y
+    // itself. Not if that is the only way, as for others or if a y is not above 0.
+    bool of_ln = false;
+    bool has_choice = false;
+    Formula y{};              // what the formula is fitted to: the left side of the line
+    Formula ln_y{};           // "ln(y)", if there is a choice
+    std::string copied{};     // "v = 0.3070909091 + 1.936848485t"
+    Formula label{};          // the same with 4 digits, for the graph
+    std::string residuals{};  // the heading of a column with what is left over: "v - v(t)"
+    // What else to know: "a stays 2", "Row 1 is left out, because ln(t) has no value there".
+    std::vector<std::string> notes{};
+    // For a list of formulas: why this is none for these points, in a word or two, "needs t > 0".
+    std::string unsuitable{};
 };
 
 // One line of a sheet, and everything that the app shows for it.
@@ -121,6 +153,10 @@ struct Line {
     // A curve: what the graph calls it, "f" for f(x) = x^2, "f'" for f'(x) and "y'" for y'. Empty
     // if it has no name, as y = x^2 and x^2.
     std::string curve_name{};
+    // v = u + a t with two columns of a table: what was found, and the letters that the line looks
+    // for, u and a. While it is typed, it can have the letters and no `fit` yet.
+    std::optional<LineFit> fit{};
+    std::vector<std::string> letters{};
     std::optional<AngleHint> hint{};
     // The curve, a side of the equation or what the integral integrates has sin, cos or tan of
     // something that changes with x: in degrees, that can only be seen from −360 to 360.
@@ -137,15 +173,19 @@ struct Line {
 class Sheet {
   public:
     // Reads and calculates all the lines, and the tables between them. The line of a table has no
-    // text; it is only the place of the table.
+    // text; it is only the place of the table. `fitted_itself` are the lines that should fit y and
+    // not ln y (LineFit::of_ln).
     Sheet(const std::vector<std::string>& texts, expr::AngleMode angle_mode,
-          const std::vector<PlacedTable>& tables = {});
+          const std::vector<PlacedTable>& tables = {},
+          const std::vector<std::size_t>& fitted_itself = {});
 
     const std::vector<Line>& lines() const { return lines_; }
     const std::vector<Table>& tables() const { return tables_; }  // in the order they were given
     // What the lines define. read_typed() and the editor need it to show a line as it is
-    // calculated: whether ab is one name, or a times b.
+    // calculated: whether ab is one name, or a times b. In a line that fits a formula to a table,
+    // the names of the columns are known too.
     const Names& names() const { return names_; }
+    const Names& names(std::size_t i) const;
 
     // What to type on a line below line `i`, which has a curve, for the derivative of that curve:
     // "f'(x)" below f(x) = x^2 and "f''(x)" below f'(x), "y'" below y = x^2, and "(x^2)'" below
@@ -160,6 +200,10 @@ class Sheet {
         std::string curve{};
     };
     TableHeadings table_headings(std::size_t i) const;
+    // Lines that fit a formula to a column of a table, for a list to choose from: first
+    // "v = m t + b", then others. Their letters are those that no line uses, so m1 and b1 if m has
+    // a value. None for the first column, and for one such as f(x).
+    std::vector<std::string> fit_texts(std::size_t table, std::size_t column) const;
 
     // Whether a line has sin, asin or another function of angles, or a °: then the user should see
     // whether angles are in radians or in degrees.
@@ -198,6 +242,7 @@ class Sheet {
     expr::AngleMode angle_mode_;
     bool uses_angles_ = false;
     Names names_;
+    std::map<std::size_t, Names> fit_names_;  // for the lines with a fit
     std::vector<Line> lines_;
     std::vector<Table> tables_;
     std::vector<Prepared> curves_;      // for each line, what its curve shows

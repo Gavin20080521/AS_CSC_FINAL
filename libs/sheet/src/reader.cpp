@@ -356,6 +356,8 @@ class Parser {
                                                    .instead = "="});
                 }
                 return next_is_wrong(std::string(kOnlyOneEquals));
+            case TokenKind::Tilde:
+                return next_is_wrong(std::string(kOnlyForFits));
             case TokenKind::Degree:
                 return next_is_wrong("A ° goes after a number, as in sin(30°)");
             case TokenKind::Prime:
@@ -908,6 +910,8 @@ class Parser {
                 return misplaced_prime();
             case TokenKind::Equals:
                 return next_is_wrong(std::string(kOnlyOneEquals));
+            case TokenKind::Tilde:
+                return next_is_wrong(std::string(kOnlyForFits));
             default:
                 if (is_comparison(peek().kind)) return inequality();
                 return wrong("Something is missing here");
@@ -951,6 +955,8 @@ class Parser {
     }
 
     static constexpr std::string_view kOnlyOneEquals = "A line can have only one =";
+    static constexpr std::string_view kOnlyForFits =
+        "~ goes between a column of a table and a formula for it, as in y ~ m x + b";
     static constexpr std::string_view kDerivative = "A derivative is written with a '";
     static constexpr std::string_view kAsDerivative = ", as in (x^2)'";
     static constexpr std::string_view kBaseOfLog = "log always has the base 10";

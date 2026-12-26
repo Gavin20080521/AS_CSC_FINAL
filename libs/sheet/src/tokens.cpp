@@ -56,6 +56,8 @@ constexpr std::pair<char32_t, char32_t> kSameMeaning[] = {
     {0x2033, U'"'},
     {0x201C, U'"'},
     {0x201D, U'"'},
+    {0x223C, U'~'},  // ∼, and the 〜 of Japanese
+    {0x301C, U'~'},
     {0x2A7D, 0x2264},  // ⩽ and ⩾, slanted ≤ and ≥
     {0x2A7E, 0x2265},
     {0x00BA, 0x00B0},  // º and ˚, which look like ° and are next to it on a Mac's keyboard
@@ -130,6 +132,8 @@ std::optional<TokenKind> sign_kind(char32_t c) {
             return TokenKind::Prime;
         case U'=':
             return TokenKind::Equals;
+        case U'~':
+            return TokenKind::Tilde;
         default:
             return std::nullopt;
     }

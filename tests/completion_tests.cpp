@@ -261,7 +261,7 @@ TEST_CASE("Completion: a full line takes no name, and stays as it is") {
 
 TEST_CASE("Completion: through the C interface") {
     const char* const lines[] = {"radius = 3.7", "2x + ra"};
-    CalcSheet* sheet = calc_sheet_create(lines, 2, false, nullptr, 0);
+    CalcSheet* sheet = calc_sheet_create(lines, 2, false, nullptr, 0, nullptr);
     CalcEditor* editor = calc_editor_create(lines[1]);
     calc_editor_set_names(editor, sheet, 1);
 

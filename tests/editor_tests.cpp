@@ -260,6 +260,7 @@ TEST_CASE("Typed: a text is seen as in a textbook") {
         {"e^2x+1", "e^{2x}+1"},
         {"x^2y", "x^{2}y"},
         {"2pi*r<=5", "2π·r≤5"},
+        {"y ~ m x + b", "y∼mx+b"},
         {"int(x^2,0,1)", "∫{0,1}{x^{2} dx}"},
         {"int(t^2 dt, 0, 2)", "∫{0,2}{t^{2}dt}"},
         // Letters: names of the sheet, functions, and one letter for each name
@@ -369,6 +370,8 @@ TEST_CASE("Typed: key by key") {
         {"f(x=x^2", "f(x)=x^{2¦}", "f(x)=x^2"},
         {"y=x^2,0<=x<=1", "y=x^{2},0≤x≤1¦", "y=x^2,0<=x<=1"},
         {"a<=b", "a≤b¦", "a<=b"},
+        {"1/r~a x+b", "{1/r}∼ax+b¦", "1/r~a x+b"},
+        {"inter~2", "\"inter∼2¦", "inter~2"},
         // Upper and lower part of a fraction when nothing is before the /
         {"y=/1⇥2", "y={1/2¦}", "y=1/2"},
         // Leaving the line closes what is open
@@ -851,9 +854,9 @@ TEST_CASE("Typed: in the middle of a line, nothing else moves") {
 
 TEST_CASE("Typed: any keys in any order") {
     const std::vector<std::string_view> keys{
-        "x", "a", "b", "2", "3", ".", "e", "p", "i", "n", "t", "s", "q", "r", "f", "+", "-",
-        "*", "/", "/", "^", "^", "(", "(", ")", ")", "|", ",", "=", "<", "'", "°", "√", "∫",
-        " ", " ", "⌫", "⌫", "⌦", "←", "←", "→", "⇐", "⇒", "⇥", "⇤", "⏎", "_", "0", "$", "y"};
+        "x", "a", "b", "2", "3", ".", "e", "p", "i", "n", "t", "s", "q", "r", "f", "+", "-", "*",
+        "/", "/", "^", "^", "(", "(", ")", ")", "|", ",", "=", "<", "'", "°", "√", "∫", " ", " ",
+        "⌫", "⌫", "⌦", "←", "←", "→", "⇐", "⇒", "⇥", "⇤", "⏎", "_", "0", "$", "y", "~"};
     const std::vector<std::string_view> starts{"",       "(x+1)/(2x)", "int(x^2,0,1)", "e^2x",
                                                "|x|/2",  "root(8,3)",  "y=x^2,0<x<1",  "(1/2)^2",
                                                "f(x,a)", "2radius"};
@@ -923,7 +926,7 @@ TEST_CASE("Typed: lines that are too long or too deep") {
 
 TEST_CASE("Typed: the C interface, as the Mac app uses it") {
     const char* lines[] = {"radius = 3.7", "x^2/3"};
-    CalcSheet* sheet = calc_sheet_create(lines, std::size(lines), false, nullptr, 0);
+    CalcSheet* sheet = calc_sheet_create(lines, std::size(lines), false, nullptr, 0, nullptr);
     const CalcTypedRow typed = calc_sheet_line(sheet, 1).typed;
     REQUIRE(typed.count == 1);
     CHECK(typed.items[0].kind == CalcTypedFraction);
