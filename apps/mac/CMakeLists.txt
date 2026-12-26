@@ -18,6 +18,7 @@ set(app_sources
     Sources/NameList.swift
     Sources/NumberField.swift
     Sources/SelfTest.swift
+    Sources/SelfTestTables.swift
     Sources/Sheet.swift
     Sources/SheetModel.swift
     Sources/SheetView.swift
@@ -25,6 +26,10 @@ set(app_sources
     Sources/SliderSpan.swift
     Sources/Snapshot.swift
     Sources/Storage.swift
+    Sources/TableData.swift
+    Sources/TableGrid.swift
+    Sources/TableModel.swift
+    Sources/TableView.swift
     Sources/Theme.swift
 )
 list(TRANSFORM app_sources PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/)

@@ -111,6 +111,13 @@ struct Cell {
     std::size_t behind = 0;
 };
 
+// How much room the numbers of a column need: the most characters before the place where their
+// decimal points are one below the other, and behind it. 2 and 8 for −2 and 0.8660254.
+struct Extent {
+    std::size_t before = 0;
+    std::size_t behind = 0;
+};
+
 // What is shown below a table for the cell that is chosen: "f(π/3) = √3/2 ≈ 0.8660254038", or why
 // it has no value. Nothing for a number that is typed, which says all of it already.
 struct CellDetail {
@@ -131,9 +138,11 @@ class Table {
     // One value for each row; NaN where there is none.
     std::span<const double> values(std::size_t column) const;
     Cell cell(std::size_t column, std::size_t row) const;
-    // The most characters that a cell of the column has behind its point; see Cell.
-    std::size_t behind(std::size_t column) const;
+    Extent extent(std::size_t column) const;
     CellDetail detail(std::size_t column, std::size_t row) const;
+    // What to edit in a cell: what was typed, "pi/6", or what gives the x of a step again. "" for
+    // a calculated column.
+    std::string input(std::size_t column, std::size_t row) const;
     // A cell as a copy gives it to a spreadsheet: "0.8660254038", or a word. "" if it is empty.
     std::string copied(std::size_t column, std::size_t row) const;
     // What to type into the first column of the next row if it goes on as the last rows do: "4"
@@ -160,7 +169,7 @@ class Table {
         std::optional<std::vector<double>> values{};
         // How the numbers of a calculated one are written: the most digits behind the point.
         std::optional<int> places{};
-        std::optional<std::size_t> behind{};
+        std::optional<Extent> extent{};
     };
 
     CellKind kind_of(std::size_t column, std::size_t row) const;

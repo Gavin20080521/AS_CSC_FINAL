@@ -44,7 +44,7 @@ struct SliderRow: View {
         _ part: SheetModel.SliderPart, _ number: TypedNumber?, _ label: String, help: String
     ) -> some View {
         NumberField(
-            number: number, name: label, help: help, group: id, order: part.rawValue,
+            shown: .number(number), name: label, help: help, group: id, order: part.rawValue,
             framed: active, theme: theme,
             began: { model.select(id) },
             accept: { model.setSlider(part, of: id, to: $0) },

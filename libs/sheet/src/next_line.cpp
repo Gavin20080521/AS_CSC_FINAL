@@ -1,5 +1,6 @@
-// What the app types on a new line for the derivative and the integral of a curve
-// (docs/07-mac-app.md, section 3, steps 19 and 20). The line of the curve stays as it is.
+// What the app types on a new line for the derivative and the integral of a curve, and into a new
+// table of its values (docs/07-mac-app.md, section 3, steps 19, 20 and 22). The line of the curve
+// stays as it is.
 
 #include <algorithm>
 #include <cstddef>
@@ -93,6 +94,15 @@ std::string Sheet::integrand_text(std::size_t i) const {
     }
     if (std::ranges::contains(y_lines_, i)) return "y";
     return line.parameter == "x" ? body_text(i) : "";
+}
+
+Sheet::TableHeadings Sheet::table_headings(std::size_t i) const {
+    const Line& line = lines_[i];
+    if (!line.has_curve()) return {};
+    std::string curve = line.curve_name;
+    if (curve.empty() && std::ranges::contains(y_lines_, i)) curve = "y";
+    return {.x = line.parameter,
+            .curve = curve.empty() ? body_text(i) : curve + "(" + line.parameter + ")"};
 }
 
 }  // namespace calc::sheet

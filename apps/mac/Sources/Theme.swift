@@ -41,6 +41,14 @@ struct Theme: Equatable {
     var partCG: CGColor { Theme.cgColor(pick(0xE1ECDF, 0x2B3A32)) }
     var sheetCG: CGColor { Theme.cgColor(pick(0xFFFFFF, 0x18211C)) }
     var chosenCG: CGColor { Theme.cgColor(pick(0xF1F6F0, 0x202C26)) }
+    // In a table: the lines between cells, the cells that are chosen together, and the ring around
+    // the one that is typed in
+    var ruleCG: CGColor { Theme.cgColor(pick(0xE6ECE5, 0x26322B)) }
+    var majorGridCG: CGColor { Theme.cgColor(pick(0xD0E0CE, 0x283830)) }
+    var selectionCG: CGColor { Theme.cgColor(pick(0xDCE9F8, 0x243A52)) }
+    var ringCG: CGColor {
+        Theme.cgColor(Theme.pick(0, from: dark ? Theme.darkCurves : Theme.lightCurves))
+    }
     var quietCG: CGColor { Theme.cgColor(pick(0x64736A, 0x95A49B)) }
     var inkNS: NSColor { NSColor(cgColor: inkCG) ?? .textColor }
 

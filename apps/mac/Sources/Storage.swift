@@ -3,15 +3,24 @@
 import Foundation
 
 /// What is saved. `view` is nil until the graph is moved. A file without `degrees`, `view`,
-/// `hidden` or `hintClosed` still opens; a file with another `version` is kept aside, because this
+/// `hidden` or `hintClosed` still opens; a file with a newer `version` is kept aside, because this
 /// app cannot know what is in it.
 struct SavedSheet: Codable {
-    static let currentVersion = 1
+    static let currentVersion = 2
 
-    var version = SavedSheet.currentVersion
+    /// A sheet without tables is as before, so that a Calc from before step 22 opens it. It does
+    /// not know version 2, and keeps such a file aside instead of losing the tables.
+    var version: Int
     var lines: [SavedLine]
     var degrees: Bool?
     var view: Plane?
+
+    init(lines: [SavedLine], degrees: Bool? = nil, view: Plane? = nil) {
+        version = lines.contains { $0.table != nil } ? SavedSheet.currentVersion : 1
+        self.lines = lines
+        self.degrees = degrees
+        self.view = view
+    }
 }
 
 struct SavedLine: Codable, Equatable {
@@ -20,6 +29,45 @@ struct SavedLine: Codable, Equatable {
     var hidden: Bool?  // the graph does not draw it
     var hintClosed: Bool?  // the user closed the line's hint about angles
     var slider: SavedSlider?
+    var table: SavedTable?  // then the text is empty
+}
+
+/// A table as it is typed.
+struct SavedTable: Codable, Equatable {
+    struct Column: Codable, Equatable {
+        var heading: String
+        var cells: [String]?  // nil for a column that its heading says how to calculate
+    }
+    var columns: [Column]
+    var from: String?  // x from … to … step …: all three or none
+    var to: String?
+    var step: String?
+    var showsAll: Bool?
+
+    init(_ table: TypedTable) {
+        columns = table.columns.map {
+            Column(heading: $0.heading, cells: $0.cells.isEmpty ? nil : $0.cells)
+        }
+        from = table.steps?.from
+        to = table.steps?.to
+        step = table.steps?.step
+        showsAll = table.showsAll ? true : nil
+    }
+
+    /// Nil if there is no column.
+    var table: TypedTable? {
+        guard !columns.isEmpty else { return nil }
+        var table = TypedTable(
+            columns: columns.prefix(TypedTable.maxColumns).map {
+                TypedTable.Column(
+                    heading: $0.heading, cells: Array(($0.cells ?? []).prefix(TypedTable.maxRows)))
+            }, showsAll: showsAll ?? false)
+        if let from, let to, let step {
+            table.steps = TypedTable.Steps(from: from, to: to, step: step)
+            table.columns[0].cells = []
+        }
+        return table
+    }
 }
 
 /// The ends and the step of a slider, as they were typed: "0", "2pi", "pi/6". A Calc before step 22
@@ -80,7 +128,7 @@ final class Storage {
         do {
             let data = try Data(contentsOf: file)
             if let sheet = try? JSONDecoder().decode(SavedSheet.self, from: data),
-                sheet.version == SavedSheet.currentVersion
+                (1...SavedSheet.currentVersion).contains(sheet.version)
             {
                 return sheet
             }

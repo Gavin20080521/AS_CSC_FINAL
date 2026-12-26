@@ -34,7 +34,7 @@ sheet, the names that are offered while typing, functions in functions, both ang
 and the hints about them, sliders with their ends, steps and ▶, undo, the graph's
 dragging, zooming and pointer, hiding curves, messages with the part of a line that is
 wrong, saving and reopening, a sheet that cannot be saved, and the layout of long lines
-and narrow windows, 419 checks in all on 2026-12-25.
+and narrow windows, 501 checks in all on 2026-12-26.
 `Calc --self-test undo` runs one part of them.
 The app's system log is printed too, and SwiftUI's warnings about the window, such as "Cycle
 detected", fail the test. How the app feels to use (the trackpad, the look, a Chinese input

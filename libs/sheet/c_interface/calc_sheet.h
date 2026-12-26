@@ -242,6 +242,15 @@ CalcLine calc_sheet_line(const CalcSheet* sheet, size_t line);
 const char* calc_sheet_derivative_text(CalcSheet* sheet, size_t line);
 const char* calc_sheet_integrand_text(CalcSheet* sheet, size_t line);
 
+// The headings of a table with the values of the curve of line `line`: "x" and "f(x)", "t" and
+// "f(t)" for f(t) = t^2, "x" and "y(x)" for y = x^2. Both "" if the line has no curve. Valid until
+// the next call of this with the same sheet.
+typedef struct CalcTableHeadings {
+    const char* x;
+    const char* curve;
+} CalcTableHeadings;
+CalcTableHeadings calc_sheet_table_headings(CalcSheet* sheet, size_t line);
+
 // Whether a line has sin, asin or another function of angles, or a °: then the user should see
 // whether angles are in radians or in degrees.
 bool calc_sheet_uses_angles(const CalcSheet* sheet);
@@ -336,8 +345,13 @@ CalcTableResult calc_sheet_table(const CalcSheet* sheet, size_t table);
 // The numbers of a column, one for each row: NaN where there is none.
 const double* calc_sheet_column_values(const CalcSheet* sheet, size_t table, size_t column);
 
-// The most characters that a cell of the column has behind its decimal point; see CalcCell.
-size_t calc_sheet_column_behind(const CalcSheet* sheet, size_t table, size_t column);
+// How much room the numbers of a column need: the most characters that a cell has before the place
+// where the decimal points are one below the other, and behind it; see CalcCell.
+typedef struct CalcExtent {
+    size_t before;
+    size_t behind;
+} CalcExtent;
+CalcExtent calc_sheet_column_extent(const CalcSheet* sheet, size_t table, size_t column);
 
 typedef enum CalcCellKind {
     CalcCellEmpty,
@@ -369,10 +383,11 @@ typedef struct CalcCellDetail {
 // Valid until the next call of this with the same sheet.
 CalcCellDetail calc_sheet_cell_detail(CalcSheet* sheet, size_t table, size_t column, size_t row);
 
-// A cell as a copy gives it to a spreadsheet: "0.8660254038", or "". And what to type into the
-// first column of the next row if it goes on as the last rows do, or "". Valid until the next call
-// of one of the two with the same sheet.
+// A cell as a copy gives it to a spreadsheet: "0.8660254038", or "". What to edit in it: "pi/6",
+// or "" in a calculated column. And what to type into the first column of the next row if it goes
+// on as the last rows do, or "". Valid until the next call of one of the three with the same sheet.
 const char* calc_sheet_copied_cell(CalcSheet* sheet, size_t table, size_t column, size_t row);
+const char* calc_sheet_cell_input(CalcSheet* sheet, size_t table, size_t column, size_t row);
 const char* calc_sheet_next_row(CalcSheet* sheet, size_t table);
 
 typedef struct CalcNewHeading {

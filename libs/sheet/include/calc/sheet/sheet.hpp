@@ -147,6 +147,13 @@ class Sheet {
     // there is no such text, as for a derivative after the ninth.
     std::string derivative_text(std::size_t i) const;
     std::string integrand_text(std::size_t i) const;
+    // The headings of a table with the values of that curve: "x" and "f(x)", "t" and "f(t)" for
+    // f(t) = t^2, "x" and "y(x)" for y = x^2. Empty if line `i` has no curve.
+    struct TableHeadings {
+        std::string x{};
+        std::string curve{};
+    };
+    TableHeadings table_headings(std::size_t i) const;
 
     // Whether a line has sin, asin or another function of angles, or a °: then the user should see
     // whether angles are in radians or in degrees.

@@ -167,6 +167,8 @@ struct CalcCommands: Commands {
             Button("Add Integral") { model.addIntegral() }
                 .keyboardShortcut("i", modifiers: .command)
                 .disabled(model.curveSource == nil)
+            Button("Add Table") { model.addTable() }
+                .keyboardShortcut("t", modifiers: .command)
         }
         CommandGroup(before: .toolbar) {
             Button("Zoom In") { model.zoom(by: 1.5) }.keyboardShortcut("+", modifiers: .command)

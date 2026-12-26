@@ -1,4 +1,5 @@
-// The sheet: the lines on the left of the window, each with its result, message or slider.
+// The sheet: the lines on the left of the window, each with its result, message or slider, and the
+// tables between them.
 import AppKit
 import SwiftUI
 
@@ -19,10 +20,15 @@ struct SheetView: View {
                     // Not a LazyVStack: it takes the lines out of sight away, and the cursor with
                     // them, so that nothing would happen to the keys typed after scrolling.
                     VStack(spacing: 0) {
-                        ForEach(rows) { row in
-                            RowView(model: model, row: row, grown: { reader.scrollTo(row.id) })
-                                .equatable()
-                                .zIndex(row.names == nil ? 0 : 1)  // its list is over the others
+                        ForEach(blocks) { block in
+                            switch block {
+                            case .line(let row):
+                                RowView(model: model, row: row, grown: { reader.scrollTo(row.id) })
+                                    .equatable()
+                                    // Its list of names is over the others.
+                                    .zIndex(row.names == nil ? 0 : 1)
+                            case .table(let row): TableView(model: model, row: row).equatable()
+                            }
                         }
                     }
                     // A click under the lines goes to the last line.
@@ -34,7 +40,10 @@ struct SheetView: View {
                         }
                 }
                 .onChange(of: model.focusRequest) { _, request in
-                    if let request { reader.scrollTo(request.id) }
+                    // A table can be higher than the window: it scrolls to its chosen cell itself.
+                    if let request, model.chosenCells?.table != request.id {
+                        reader.scrollTo(request.id)
+                    }
                 }
                 .onAppear {  // a long sheet opens at its end, where the cursor is
                     if let request = model.focusRequest { reader.scrollTo(request.id) }
@@ -45,12 +54,26 @@ struct SheetView: View {
         .background(theme.sheet)
     }
 
-    private var rows: [RowView.Row] {
+    /// A line of the sheet, or a table in the place of one.
+    private enum Block: Identifiable {
+        case line(RowView.Row)
+        case table(TableView.Row)
+
+        var id: Int {
+            switch self {
+            case .line(let row): return row.id
+            case .table(let row): return row.id
+            }
+        }
+    }
+
+    private var blocks: [Block] {
         let count = min(model.entries.count, model.lines.count)
         return (0..<count).map { i in
             let entry = model.entries[i]
             let line = model.lines[i]
             let id = entry.id
+            if let table = table(entry) { return .table(table) }
             var row = RowView.Row(
                 entry: entry, line: line, isLast: i == count - 1, theme: theme, width: width)
             row.request = model.focusRequest?.id == id ? model.focusRequest : nil
@@ -67,19 +90,50 @@ struct SheetView: View {
             }
             row.slider = model.slider(of: i)
             row.playing = model.playingID == id
-            return row
+            return .line(row)
         }
+    }
+
+    private func table(_ entry: SheetModel.Entry) -> TableView.Row? {
+        guard let table = entry.table, let place = model.tablePlaces[entry.id],
+            let info = model.sheet.tables[safe: place]
+        else { return nil }
+        let id = entry.id
+        var row = TableView.Row(
+            id: id, table: table, info: info, place: place, version: model.version, theme: theme,
+            width: width)
+        row.cells = model.chosenCells?.table == id ? model.chosenCells : nil
+        row.note = model.tableNote?.table == id ? model.tableNote?.text : nil
+        row.typedHeading = model.typedHeading?.table == id ? model.typedHeading?.column : nil
+        row.dragging = model.dragging
+        row.request = model.focusRequest?.id == id ? model.focusRequest : nil
+        return row
     }
 }
 
-/// Above the lines: how angles are read.
+/// Above the lines: a new table, and how angles are read.
 struct TopBar: View {
     @ObservedObject var model: SheetModel
     let theme: Theme
+    @LocalState private var hovering = false
 
     var body: some View {
-        HStack {
+        HStack(spacing: 14) {
             Spacer()
+            Button {
+                model.addEmptyTable()
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "tablecells").font(.system(size: 12))
+                    Text("Table").font(.system(size: 12))
+                }
+                .foregroundStyle(hovering ? theme.ink : theme.quiet)
+                .frame(height: 24)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering = $0 }
+            .help("A table for numbers. Copied columns can also be pasted into a line")
             Menu {
                 Picker(
                     "Angles",
@@ -186,8 +240,8 @@ struct ColorDot: View {
     }
 }
 
-/// At the right end of every line with a curve: d/dx adds its derivative below, ∫ its integral, as
-/// ⌘D and ⌘I do.
+/// At the right end of every line with a curve: d/dx adds its derivative below, ∫ its integral, and
+/// the table its values, as ⌘D, ⌘I and ⌘T do.
 struct CurveButtons: View {
     let model: SheetModel  // only for what a click does
     let id: Int
@@ -195,21 +249,37 @@ struct CurveButtons: View {
     let theme: Theme
 
     static let button = CGSize(width: 34, height: 28)
-    static let width = 2 * button.width + 1
+    static let width = 3 * button.width + 2
 
     var body: some View {
         HStack(spacing: 0) {
             SignButton(
-                name: "Add Derivative", help: "Add the derivative below (⌘D)",
-                sign: { FormulaLayout.derivativeSign(size: 12.5, color: $0) },
-                chosen: chosen, theme: theme
-            ) { model.addDerivative(of: id) }
+                name: "Add Derivative", help: "Add the derivative below (⌘D)", chosen: chosen,
+                theme: theme
+            ) {
+                model.addDerivative(of: id)
+            } sign: {
+                BoxView(box: FormulaLayout.derivativeSign(size: 12.5, color: $0))
+            }
             theme.majorGrid.frame(width: 1)
             SignButton(
-                name: "Add Integral", help: "Add an integral below (⌘I)",
-                sign: { FormulaLayout.integralSign(size: 23, color: $0) },
-                chosen: chosen, theme: theme
-            ) { model.addIntegral(of: id) }
+                name: "Add Integral", help: "Add an integral below (⌘I)", chosen: chosen,
+                theme: theme
+            ) {
+                model.addIntegral(of: id)
+            } sign: {
+                BoxView(box: FormulaLayout.integralSign(size: 23, color: $0))
+            }
+            theme.majorGrid.frame(width: 1)
+            SignButton(
+                name: "Add Table", help: "Add a table of its values below (⌘T)", chosen: chosen,
+                theme: theme
+            ) {
+                model.addValues(of: id)
+            } sign: {
+                Image(systemName: "tablecells").font(.system(size: 13)).foregroundStyle(
+                    Color(cgColor: $0))
+            }
         }
         .frame(height: CurveButtons.button.height)
         .background(theme.sheet)
@@ -217,18 +287,18 @@ struct CurveButtons: View {
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(theme.majorGrid))
     }
 
-    private struct SignButton: View {
+    private struct SignButton<Sign: View>: View {
         let name: String
         let help: String
-        let sign: (CGColor) -> Box
         let chosen: Bool
         let theme: Theme
         let action: () -> Void
+        @ViewBuilder let sign: (CGColor) -> Sign
         @LocalState private var hovering = false
 
         var body: some View {
             Button(action: action) {
-                BoxView(box: sign(chosen || hovering ? theme.inkCG : theme.quietCG))
+                sign(chosen || hovering ? theme.inkCG : theme.quietCG)
                     .frame(width: CurveButtons.button.width, height: CurveButtons.button.height)
                     .background(hovering ? theme.minorGrid : .clear)
                     .contentShape(Rectangle())

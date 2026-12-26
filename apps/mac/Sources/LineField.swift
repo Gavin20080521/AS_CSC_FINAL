@@ -6,13 +6,15 @@ import AppKit
 import CalcSheetC
 import SwiftUI
 
-/// Where the cursor goes in a line that gets it.
+/// Where the cursor goes in a line or a table that gets it.
 enum CaretTarget: Equatable {
     case start, end
     case place(Int)  // as in TypedItem.place
     case nearTop(CGFloat)  // from the line above: the nearest to an x
     case nearBottom(CGFloat)
     case lowerEnd  // of an integral: all of it is selected
+    case cells(ChosenCells)  // of a table
+    case heading(Int)  // of a column of a table, to type it
 }
 
 final class LineView: NSView, NSTextInputClient, NSMenuItemValidation {

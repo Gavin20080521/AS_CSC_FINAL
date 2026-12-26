@@ -166,19 +166,24 @@ struct LineInfo: Equatable {
 /// app makes a new Sheet.
 final class Sheet {
     let lines: [LineInfo]
+    /// The tables between the lines, in the order they were given (TableData.swift).
+    let tables: [TableInfo]
     /// A line has sin, asin or such, or a °: whether angles are in radians or degrees matters.
     let usesAngles: Bool
-    private let pointer: OpaquePointer
+    let pointer: OpaquePointer  // only for the functions about tables, in TableData.swift
 
-    init(texts: [String], degrees: Bool) {
+    /// The text of a line that has the place of a table is empty.
+    init(texts: [String], degrees: Bool, tables: [(line: Int, source: TableSource)] = []) {
         let copies = texts.map { strdup($0) }
         defer { copies.forEach { free($0) } }
         let pointers = copies.map { UnsafePointer($0) }
+        let placed = Sheet.placed(tables)
         let sheet: OpaquePointer = pointers.withUnsafeBufferPointer {
-            calc_sheet_create($0.baseAddress, $0.count, degrees, nil, 0)
+            calc_sheet_create($0.baseAddress, $0.count, degrees, placed, placed.count)
         }
         pointer = sheet
         lines = texts.indices.map { Sheet.info(calc_sheet_line(sheet, $0)) }
+        self.tables = Sheet.tables(of: sheet, count: tables.count)
         usesAngles = calc_sheet_uses_angles(sheet)
     }
 
@@ -387,7 +392,7 @@ final class Sheet {
         }
     }
 
-    private static func formula(_ pointer: UnsafePointer<CalcFormula>) -> Formula {
+    static func formula(_ pointer: UnsafePointer<CalcFormula>) -> Formula {
         let formula = pointer.pointee
         let parts = (0..<formula.part_count).map { Sheet.formula(formula.parts + $0) }
         return Formula(kind: kind(formula.kind), text: String(cString: formula.text), parts: parts)

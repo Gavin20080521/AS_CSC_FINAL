@@ -67,6 +67,11 @@ std::string with_power_of_ten(std::string_view digits) {
     return with_real_minus(before) + "×10" + raised(digits.substr(e + 1));
 }
 
+std::size_t characters(std::string_view text) {
+    return static_cast<std::size_t>(
+        std::ranges::count_if(text, [](char c) { return (c & 0xC0) != 0x80; }));
+}
+
 // How many characters are from the decimal point on.
 std::size_t from_point_on(std::string_view text) {
     if (text.find("×") != std::string_view::npos) return 0;
@@ -303,16 +308,21 @@ int Table::places(std::size_t column) const {
     return *source.places;
 }
 
-std::size_t Table::behind(std::size_t column) const {
+Extent Table::extent(std::size_t column) const {
+    constexpr std::size_t kLongestWord = 12;  // it can be cut off in a column of numbers
     Source& source = sources_[column];
-    if (!source.behind) {
-        std::size_t most = 0;
+    if (!source.extent) {
+        Extent most;
         for (std::size_t row = 0; row < rows_; ++row) {
-            most = std::max(most, cell(column, row).behind);
+            const Cell found = cell(column, row);
+            std::size_t before = characters(found.text) - found.behind;
+            if (found.kind != CellKind::Number) before = std::min(before, kLongestWord);
+            most.before = std::max(most.before, before);
+            most.behind = std::max(most.behind, found.behind);
         }
-        source.behind = most;
+        source.extent = most;
     }
-    return *source.behind;
+    return *source.extent;
 }
 
 bool Table::is_decimal(std::size_t column, std::size_t row) const {
@@ -421,6 +431,25 @@ CellDetail Table::detail(std::size_t column, std::size_t row) const {
     detail.formula = sheet::row(std::move(parts));
     detail.text = text_on_one_row(*detail.formula);
     return detail;
+}
+
+std::string Table::input(std::size_t column, std::size_t row) const {
+    if (row >= rows_) return "";
+    switch (columns_[column].kind) {
+        case ColumnKind::Typed:
+        case ColumnKind::Words:
+            return std::string(typed_->cell(column, row));
+        case ColumnKind::Steps: {
+            const double value = values(column)[row];
+            if (!sources_[column].decimal) {
+                if (const auto exact = find_exact(value)) return exact_input(*exact);
+            }
+            return std::isnan(value) ? "" : expr::format_for_display(value);
+        }
+        case ColumnKind::Calculated:
+            break;
+    }
+    return "";
 }
 
 std::string Table::copied(std::size_t column, std::size_t row) const {

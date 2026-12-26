@@ -50,6 +50,7 @@ struct CalcSheet {
     std::vector<std::vector<CalcColumn>> columns{};
     std::string cell_text{};
     std::string copied_text{};
+    sheet::Sheet::TableHeadings table_headings{};
     sheet::CellDetail detail{};
     std::vector<const char*> detail_copies{};
     std::deque<std::vector<CalcFormula>> detail_formulas{};
@@ -448,6 +449,11 @@ const char* calc_sheet_integrand_text(CalcSheet* sheet, size_t line) {
     return sheet->text.c_str();
 }
 
+CalcTableHeadings calc_sheet_table_headings(CalcSheet* sheet, size_t line) {
+    sheet->table_headings = sheet->sheet.table_headings(line);
+    return {.x = sheet->table_headings.x.c_str(), .curve = sheet->table_headings.curve.c_str()};
+}
+
 bool calc_sheet_uses_angles(const CalcSheet* sheet) { return sheet->sheet.uses_angles(); }
 
 double calc_sheet_value(const CalcSheet* sheet, size_t line, double x) {
@@ -524,8 +530,9 @@ const double* calc_sheet_column_values(const CalcSheet* sheet, size_t table, siz
     return sheet->sheet.tables()[table].values(column).data();
 }
 
-size_t calc_sheet_column_behind(const CalcSheet* sheet, size_t table, size_t column) {
-    return sheet->sheet.tables()[table].behind(column);
+CalcExtent calc_sheet_column_extent(const CalcSheet* sheet, size_t table, size_t column) {
+    const sheet::Extent extent = sheet->sheet.tables()[table].extent(column);
+    return {.before = extent.before, .behind = extent.behind};
 }
 
 CalcCell calc_sheet_cell(CalcSheet* sheet, size_t table, size_t column, size_t row) {
@@ -553,6 +560,11 @@ CalcCellDetail calc_sheet_cell_detail(CalcSheet* sheet, size_t table, size_t col
 
 const char* calc_sheet_copied_cell(CalcSheet* sheet, size_t table, size_t column, size_t row) {
     sheet->copied_text = sheet->sheet.tables()[table].copied(column, row);
+    return sheet->copied_text.c_str();
+}
+
+const char* calc_sheet_cell_input(CalcSheet* sheet, size_t table, size_t column, size_t row) {
+    sheet->copied_text = sheet->sheet.tables()[table].input(column, row);
     return sheet->copied_text.c_str();
 }
 

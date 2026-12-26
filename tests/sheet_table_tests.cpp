@@ -64,7 +64,8 @@ TEST_CASE("Table: the values of a curve") {
     CHECK(texts_of(table, 3) == Texts{"−0.5", "−1", "—", "1", "0.5"});
     CHECK(table.cell(3, 0).behind == 2);
     CHECK(table.cell(3, 1).behind == 0);
-    CHECK(table.behind(3) == 2);
+    CHECK(table.extent(3).before == 2);
+    CHECK(table.extent(3).behind == 2);
     CHECK(table.cell(3, 2).kind == CellKind::NoValue);
     CHECK(table.detail(3, 2).problem.message == "Division by zero, because x is 0");
     CHECK(table.detail(1, 0).text == "f(−2) = 0");
@@ -291,6 +292,46 @@ TEST_CASE("Table: headings get names, and long tables end") {
     CHECK(sheet_with({}, {}).tables()[0].rows() == 0);
 }
 
+TEST_CASE("Table: the headings for the values of a curve") {
+    // Each line, and the columns that the button beside it makes. They give the same as the curve.
+    const std::vector<Texts> examples = {
+        {"f(x) = x^2 - 4", "x", "f(x)"}, {"g(t) = t^3", "t", "g(t)"},
+        {"y = x^3 + 1", "x", "y(x)"},    {"y'", "x", "y'(x)"},
+        {"f''(x)", "x", "f''(x)"},       {"x^2 + 1", "x", "x^2 + 1"},
+        {"(x^3)'", "x", "(x^3)'"},       {"2x =", "x", "2x"},
+        {"sin(x", "x", "sin(x)"},        {"a x", "x", "a x"},
+    };
+    Texts lines{"a = 3"};
+    for (const Texts& example : examples) lines.push_back(example[0]);
+    const Sheet curves(lines, AngleMode::Radians);
+    CHECK(curves.table_headings(0).curve.empty());
+    for (std::size_t i = 1; i < lines.size(); ++i) {
+        INFO(lines[i]);
+        const Sheet::TableHeadings headings = curves.table_headings(i);
+        CHECK(headings.x == examples[i - 1][1]);
+        CHECK(headings.curve == examples[i - 1][2]);
+        const Sheet sheet =
+            sheet_with(lines, {{headings.x}, {headings.curve}}, TypedSteps{"2", "3", "1/2"});
+        CHECK(problem_of(sheet.tables()[0], 1).empty());
+        CHECK(sheet.tables()[0].values(1)[1] == Catch::Approx(curves.value_at(i, 2.5)));
+    }
+}
+
+TEST_CASE("Table: what to edit in a cell") {
+    const Sheet sheet = sheet_with({"a = 2"}, {{"x"}, {"y", {" pi/6 ", "", "a+1"}}, {"x^2"}},
+                                   TypedSteps{"0", "pi", "pi/3"});
+    const Table& table = sheet.tables()[0];
+    CHECK(table.input(0, 0) == "0");
+    CHECK(table.input(0, 1) == "pi/3");
+    CHECK(table.input(1, 0) == "pi/6");
+    CHECK(table.input(1, 1).empty());
+    CHECK(table.input(1, 2) == "a+1");
+    CHECK(table.input(2, 1).empty());
+    CHECK(table.input(0, 99).empty());
+    const Sheet tenths = sheet_with({}, {{"x"}}, TypedSteps{"-0.5", "0", "0.25"});
+    CHECK(tenths.tables()[0].input(0, 1) == "-0.25");
+}
+
 TEST_CASE("Table: the x of the next row") {
     const auto next = [](std::vector<std::string> x) {
         return sheet_with({"a = 2.5"}, {{"x", std::move(x)}}).tables()[0].next_text();
@@ -338,7 +379,12 @@ TEST_CASE("Table: the C interface") {
     CHECK(half_pi.kind == CalcCellNumber);
     CHECK(std::string(half_pi.text) == "π/2");
     CHECK(calc_sheet_cell(sheet, 0, 2, 0).kind == CalcCellNoValue);
-    CHECK(calc_sheet_column_behind(sheet, 0, 1) == 2);
+    CHECK(calc_sheet_column_extent(sheet, 0, 1).before == 1);
+    CHECK(calc_sheet_column_extent(sheet, 0, 1).behind == 2);
+    CHECK(std::string(calc_sheet_cell_input(sheet, 0, 0, 1)) == "pi/2");
+    CHECK(std::string(calc_sheet_table_headings(sheet, 0).x) == "x");
+    CHECK(std::string(calc_sheet_table_headings(sheet, 0).curve) == "f(x)");
+    CHECK(std::string(calc_sheet_table_headings(sheet, 1).curve).empty());
     const CalcCellDetail half = calc_sheet_cell_detail(sheet, 0, 1, 1);
     CHECK(half.formula != nullptr);
     CHECK(std::string(half.text) == "f(π/2) = 1/2 = 0.5");

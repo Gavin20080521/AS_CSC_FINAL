@@ -3,9 +3,10 @@
 // file without showing it: for the pictures in the docs, and to look at the window without a
 // screen. If the file of --lines ends with .json, it is a saved sheet, with its sliders and so on.
 // --hide hides lines on the graph, as a click on their dots does; --focus gives line N
-// (from 0) the cursor; --type then types KEYS one by one, where ← → ↑ ↓ ⇧← ⇧→ ⇥ ⌫ ⏎ are those keys
-// and ⌘D ⌘I ⌘Z those commands; --hover puts the pointer over the point (X, Y) of the graph; --pin
-// fixes the label of the marked point nearest to (X, Y), as a click does.
+// (from 0) the cursor; --type then types KEYS one by one, where ← → ↑ ↓ ⇥ ⌫ ⏎ are those keys, ⇧ is
+// for the arrow behind it, and ⌘D ⌘I ⌘T ⌘Z are those commands; --hover puts the pointer over the
+// point (X, Y) of the graph; --pin fixes the label of the marked point nearest to (X, Y), as a click
+// does.
 import AppKit
 import SwiftUI
 
@@ -61,7 +62,8 @@ enum Snapshot {
             model.toggleHidden(model.entries[i].id)
         }
         if let n = value("--focus").flatMap({ Int($0) }), model.entries.indices.contains(n) {
-            model.requestFocus(model.entries[n].id, caret: .end)
+            let entry = model.entries[n]
+            model.requestFocus(entry.id, caret: entry.table == nil ? .end : .start)
         }
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
@@ -85,24 +87,28 @@ enum Snapshot {
         let withShift: [Character: Selector] = [
             "←": #selector(NSResponder.moveLeftAndModifySelection(_:)),
             "→": #selector(NSResponder.moveRightAndModifySelection(_:)),
+            "↑": #selector(NSResponder.moveUpAndModifySelection(_:)),
+            "↓": #selector(NSResponder.moveDownAndModifySelection(_:)),
         ]
         let withCommand: [Character: () -> Void] = [
             "D": { model.addDerivative() }, "I": { model.addIntegral() }, "Z": { model.undo() },
+            "T": { model.addTable() },
         ]
         var before: Character = " "
         for key in value("--type") ?? "" {
             defer { before = key }
-            guard !"⇧⌘".contains(key), let field = window.firstResponder as? LineView else {
-                continue
-            }
+            // A line, a table, or the field over a cell of it
+            guard !"⇧⌘".contains(key), let view = window.firstResponder else { continue }
             if before == "⌘" {
                 withCommand[key]?()
                 Offscreen.settle(host, 0.3)
             } else if let command = (before == "⇧" ? withShift : commands)[key] {
-                field.doCommand(by: command)
-            } else {
-                field.insertText(
+                view.doCommand(by: command)
+            } else if let input = view as? NSTextInputClient {
+                input.insertText(
                     String(key), replacementRange: NSRange(location: NSNotFound, length: 0))
+            } else {
+                view.insertText(String(key))
             }
             Offscreen.settle(host, 0.05)
         }

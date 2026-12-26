@@ -38,6 +38,8 @@ enum SelfTest {
             ("derivatives", test.derivatives), ("integrals", test.integrals),
             ("graph", test.graph), ("hiding", test.hiding), ("saving", test.saving),
             ("layout", test.layout), ("buttons", test.curveButtons), ("sliders", test.sliders),
+            ("tables", test.tables), ("columns", test.columns), ("data", test.tableData),
+            ("anything", test.anything),
         ]
         let known = Set(parts.map(\.name))
         var wanted = names.isEmpty ? known : Set(names)
@@ -70,16 +72,16 @@ final class SelfTestRun {
     let pasteboard: NSPasteboard
     private(set) var count = 0
     private(set) var failures = 0
-    private var model: SheetModel!
-    private var window: NSWindow!
-    private var host: NSView!
+    private(set) var model: SheetModel!
+    private(set) var window: NSWindow!
+    private(set) var host: NSView!
 
     init(folder: URL, pasteboard: NSPasteboard) {
         self.folder = folder
         self.pasteboard = pasteboard
     }
 
-    private func check(_ what: String, _ ok: Bool, _ detail: @autoclosure () -> String? = "") {
+    func check(_ what: String, _ ok: Bool, _ detail: @autoclosure () -> String? = "") {
         count += 1
         if ok {
             print("ok    \(what)")
@@ -89,7 +91,7 @@ final class SelfTestRun {
         }
     }
 
-    private func open(_ texts: [String]?, width: CGFloat = 1180, height: CGFloat = 760) {
+    func open(_ texts: [String]?, width: CGFloat = 1180, height: CGFloat = 760) {
         window?.close()
         model = SheetModel(storage: Storage(folder: folder), texts: texts)
         window = NSWindow(
@@ -106,7 +108,7 @@ final class SelfTestRun {
     /// Lets the window work for `seconds`, and longer while a line still waits for the cursor: on a
     /// slow Mac, as on GitHub's, the first drawing of a row can take more than a tenth of a second,
     /// and the cursor moves only after it.
-    private func settle(_ seconds: Double = 0.1) {
+    func settle(_ seconds: Double = 0.1) {
         Offscreen.settle(host, seconds)
         let limit = Date().addingTimeInterval(5)
         while model.focusRequest != nil && Date() < limit { Offscreen.settle(host, 0.05) }
@@ -124,12 +126,12 @@ final class SelfTestRun {
         }
     }
 
-    private var texts: [String] { model.entries.map(\.text) }
+    var texts: [String] { model.entries.map(\.text) }
     /// The id of line i; 0, which no line has, if there is no line i.
-    private func id(_ i: Int) -> Int { model.entries[safe: i]?.id ?? 0 }
+    func id(_ i: Int) -> Int { model.entries[safe: i]?.id ?? 0 }
     /// The view with the cursor, as AppKit sees it, and its line.
     private var field: LineView? { window.firstResponder as? LineView }
-    private var cursorLine: Int? { field?.lineID }
+    var cursorLine: Int? { field?.lineID }
     /// The view of line i.
     private func field(_ i: Int) -> LineView? {
         Offscreen.views(LineView.self, in: host).first { $0.lineID == id(i) }
@@ -170,7 +172,7 @@ final class SelfTestRun {
     }
 
     /// Types a text key by key.
-    private func type(_ text: String) {
+    func type(_ text: String) {
         for key in text { insert(String(key)) }
         settle()
     }
@@ -180,7 +182,7 @@ final class SelfTestRun {
         field?.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
     }
 
-    private func mouse(
+    func mouse(
         _ type: NSEvent.EventType, at point: CGPoint, in view: NSView, clicks: Int = 1
     ) -> NSEvent {
         NSEvent.mouseEvent(
@@ -190,7 +192,7 @@ final class SelfTestRun {
     }
 
     /// Puts the window where nobody sees it: SwiftUI takes clicks only in one that is shown.
-    private func showFarAway() {
+    func showFarAway() {
         window.styleMask = [.borderless]
         window.setFrameOrigin(NSPoint(x: -20000, y: -20000))
         window.orderFrontRegardless()
@@ -2043,12 +2045,13 @@ final class SelfTestRun {
         model.select(nil)
         showFarAway()
         let right = ContentView.sheetWidth(for: 1180) - RowView.deleteColumn
-        /// Clicks d/dx (0) or ∫ (1) beside line i, or under it if the line is too long for that.
+        /// Clicks d/dx (0), ∫ (1) or the table (2) beside line i, or under it if the line is too long
+        /// for that.
         func click(_ button: Int, of i: Int, isUnder: Bool = false) {
             guard let line = field(i) else { return }
             let frame = line.convert(line.bounds, to: host)
             let point = CGPoint(
-                x: right - CurveButtons.width * (button == 0 ? 0.75 : 0.25),
+                x: right - CurveButtons.width * CGFloat(5 - 2 * button) / 6,
                 y: isUnder ? frame.maxY + 18 : frame.midY)
             window.sendEvent(mouse(.leftMouseDown, at: point, in: host))
             window.sendEvent(mouse(.leftMouseUp, at: point, in: host))
@@ -2821,7 +2824,7 @@ final class SelfTestRun {
 
     // MARK: Saving
 
-    private var file: URL { folder.appendingPathComponent("Sheet.json") }
+    var file: URL { folder.appendingPathComponent("Sheet.json") }
 
     func saving() {
         open(["r = 2", "y = r x", "sin(π +"])
@@ -2855,13 +2858,13 @@ final class SelfTestRun {
         return (all ?? []).filter { $0.lastPathComponent.hasPrefix("Sheet (could not be read") }
     }
 
-    private func text(_ url: URL?) -> String? {
+    func text(_ url: URL?) -> String? {
         url.flatMap { try? String(contentsOf: $0, encoding: .utf8) }
     }
 
     private func unreadable() {
         let files = FileManager.default
-        let newer = #"{"version": 2, "lines": [{"text": "r = 7"}]}"#
+        let newer = #"{"version": 3, "lines": [{"text": "r = 7"}]}"#
         for (what, content) in [
             ("a file that cannot be read", "not a sheet"), ("one of a newer Calc", newer),
         ] {

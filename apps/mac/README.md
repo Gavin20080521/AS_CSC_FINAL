@@ -20,10 +20,14 @@ shows things and handles the keyboard, mouse and trackpad:
 | `Sheet.swift` | Swift types around the C interface: `Sheet`, `LineInfo`, `Formula`, the rows and solutions of an equation (`ResultRow`, `Solution`), what the graph needs to shade an integral (`IntegralInfo`); exact coordinates (`Sheet.exactLabel`) and exact numbers to type (`Sheet.exactInput`) |
 | `SheetModel.swift` | The state of the window: lines, colors (of curves, equations for x and integrals), the line with the cursor (`editor`) and what each key does to the sheet, the names that are offered (`names`), what the button beside a message changes (`correct`), undo and redo, sliders, ⌘D and ⌘I (which curve, and where the new line goes; the C++ writes its text), which ends a new integral has and why (`ends`, `endsHint`), dragging the ends of integrals, radians and degrees (`writeDegrees`, `closeHint`), what the graph shows until it is moved (`standardPlane`), saving, and why it did not work (`saveFailure`) |
 | `Storage.swift` | `Sheet.json`: where it is, its format, what happens to a file that cannot be read, or to one that cannot even be moved aside |
-| `SheetView.swift` | The left side: rows, results and the solutions of equations one under the other (`Shown`; a right click copies one), messages (`problem` says when) with a button that puts the line right (`correction`), hints about angles, sliders, "Add a slider", the buttons d/dx and ∫ beside each curve (`CurveButtons`) |
+| `SheetView.swift` | The left side: rows, results and the solutions of equations one under the other (`Shown`; a right click copies one), messages (`problem` says when) with a button that puts the line right (`correction`), hints about angles, sliders, "Add a slider", the buttons d/dx, ∫ and table beside each curve (`CurveButtons`), the button Table above the lines (`TopBar`) |
 | `SliderSpan.swift` | The ends and the step of a slider: which it has, where it stops, what it writes into the line, what of it is kept (`SliderSettings`) |
 | `SliderRow.swift` | How a slider looks: ▶, the ends, the slider, its step |
 | `NumberField.swift` | A number that becomes a text field when it is clicked |
+| `TableData.swift` | Tables as Swift sees them: as typed (`TypedTable`), what the sheet found out about them (`TableInfo`, `CellInfo`, `CellDetail`), and what was pasted (`PastedColumns`) |
+| `TableModel.swift` | What one can do with a table, as an extension of `SheetModel`: add one, choose cells (`ChosenCells`), type, copy and paste, change rows, columns and headings, x from … to … step … |
+| `TableGrid.swift` | The cells and headings of a table: one `NSView` that draws those that can be seen, takes the keyboard and the mouse, and puts a text field over the cell in which one types; `TableLayout` says how wide the columns are |
+| `TableView.swift` | What is around the cells: + and ×, "Show All 120 Rows", x from … to … step …, what there is to say about the chosen cell or a column |
 | `LineEditor.swift` | The line with the cursor: the C++ editor (`CalcEditor`), which decides what a key does in a formula, and what is seen after it (`State`) |
 | `NameList.swift` | The names offered for the letters before the cursor: what the keys do with the list (`NameList`), and how it looks (`NameListView`). Which names there are is decided in C++ (`completion.cpp`) |
 | `LineField.swift` | `LineView`, the view of a line, whether it has the cursor or not: draws the formula, the cursor and what is selected; takes the keyboard, the mouse, the clipboard and the input method |
@@ -33,6 +37,7 @@ shows things and handles the keyboard, mouse and trackpad:
 | `GraphView.swift` | The right side: painting curves, points, solution lines and shaded areas, mouse and trackpad (dragging along a curve or an end of an integral, clicking a point or a solution line), the card under the pointer with value, slope and tangent, the solution or the integral, zoom buttons |
 | `Theme.swift` | Colors for light and dark mode, and the 8 colors of curves and of their names |
 | `SelfTest.swift` | `--self-test`, the checks that CTest runs as `mac_app.1` to `mac_app.9` |
+| `SelfTestTables.swift` | The checks of tables, and random keys, clicks and commands (`anything`) |
 | `Snapshot.swift` | `--snapshot`, a picture of the window without showing it |
 
 ## Build, look, test
@@ -63,8 +68,9 @@ open build/debug/apps/mac/Calc.app --args --data-folder /tmp/calc-try
 - `--snapshot` draws the window into a PNG without showing it and without any permission.
   `--lines` takes a file with one line of the sheet on each line, or a saved sheet if its name
   ends with `.json` (without it, the first sheet of a new user), `--hide 1,3` hides lines on the graph, `--focus N` puts the cursor in line N
-  (both counted from 0), `--type KEYS` then types there as the keyboard does (← → ↑ ↓ ⇧← ⇧→ ⇥ ⌫
-  ⏎ are these keys, and ⌘D ⌘I ⌘Z these commands), so that a list of names is in the picture too,
+  (both counted from 0), `--type KEYS` then types there as the keyboard does (← → ↑ ↓ ⇥ ⌫ ⏎ are
+  these keys, ⇧ is for the arrow behind it, and ⌘D ⌘I ⌘T ⌘Z are these commands), so that a list of
+  names is in the picture too,
   `--hover X,Y` puts the pointer on the point (X, Y) of the graph, `--pin X,Y` fixes the label
   of the marked point nearest to (X, Y) as a click does, `--size 1180x760`, `--dark` and
   `--degrees` are what they say. Look at the picture after every change to the window.
@@ -123,8 +129,24 @@ ditto build/release/apps/mac/Calc.app /Applications/Calc.app
   code uses `@LocalState` (a typealias in `CalcApp.swift`); no `#Preview`, `@Entry` or
   `@Observable` either.
 
+- The cells of a table are worked out in C++ when they are drawn. A column or a row that is not there
+  ends the app, so all ways to them in `Sheet` look first (`has`). A key can change a table before
+  the window shows it: a click can come for a column that was just deleted.
+
 ## Traps found so far
 
+- A view can be drawn while it is still higher than what is in it: after rows of a table are
+  deleted, SwiftUI makes the view smaller a moment later. What it draws must not go by its height
+  (`TableGrid.rows(in:)`).
+- An `NSView` 250000 points high in SwiftUI's `ScrollView` is no problem: `draw(_:)` gets only the
+  part that can be seen.
+- `NSTextField.mouseDown` with the cursor in the field follows the mouse until the button is up. A
+  test that calls it without a mouse-up hangs.
+- `NSWindow` makes a view the first responder before it hands the click on to its `mouseDown`.
+- SwiftUI's `Slider` is no `NSSlider` on macOS 27. The self-test drags it with mouse events through
+  the window.
+- macOS offers codes out of messages in a text field where one types digits. A content type of its
+  own stops that (`offerNothing`).
 - The `LineField` of a row must be at the same place of the view tree in every case
   (`RowView.main`). With an `if` around it, SwiftUI makes a new view when the result appears or
   goes under the line, and the cursor is gone while one types.

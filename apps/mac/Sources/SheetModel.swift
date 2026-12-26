@@ -1,5 +1,5 @@
 // The lines of the sheet and the state of the window. Every change of the lines goes through here,
-// so that each one can be undone and is saved.
+// so that each one can be undone and is saved. What is only about tables is in TableModel.swift.
 import AppKit
 import CalcSheetC
 import Foundation
@@ -21,6 +21,11 @@ final class SheetModel: ObservableObject {
         var color: Int?  // of its curve; a line keeps its color while it exists
         var hidden = false  // the graph does not draw it, until a click on its dot shows it again
         var slider: SliderSettings?  // nil until its slider is used
+        var table: TypedTable?  // then there is a table in its place, and it has no text
+
+        var isEmpty: Bool { text.isEmpty && table == nil }
+        /// Nothing can be seen there.
+        var isBlank: Bool { text.allSatisfy(\.isWhitespace) && table == nil }
     }
 
     /// The line that should get the text cursor, and where in it.
@@ -36,6 +41,7 @@ final class SheetModel: ObservableObject {
         var entries: [Entry]
         var degrees: Bool
         var editor: LineEditor?  // a copy: the line that had the cursor, and where it was
+        var cells: ChosenCells?  // or the table, and what was chosen in it
         var together = 0  // how many steps before it are undone with it: 2 for the n of sin
     }
 
@@ -48,7 +54,7 @@ final class SheetModel: ObservableObject {
     /// and 8 MB in one of 20.
     static let undoLimit = 2000
 
-    @Published private(set) var entries: [Entry] = []
+    @Published var entries: [Entry] = []  // changed only here and in TableModel.swift
     @Published private(set) var lines: [LineInfo] = []  // lines[i] is what entries[i] means
     @Published private(set) var degrees = false
     @Published private(set) var focusedID: Int?  // the line with the text cursor
@@ -76,6 +82,14 @@ final class SheetModel: ObservableObject {
     /// the view of the line has the keyboard: keys that are typed fast, right after Return, are for
     /// the new line. `entries` gets its text after each key.
     private(set) var editor: LineEditor?
+    /// What is chosen in the table that has the keyboard. No line has the cursor then.
+    @Published var chosenCells: ChosenCells?
+    /// Where the row began that Tab goes through: Return goes below it, as in a spreadsheet.
+    var tabColumn: Int?
+    /// Something to say under a table, until another cell is chosen.
+    @Published var tableNote: TableNote?
+    /// The heading that is being typed.
+    @Published var typedHeading: TypedHeading?
     /// The names offered for the letters before the cursor. Every change of the sheet and of the
     /// cursor closes the list; after a letter there is a new one.
     @Published private(set) var names: NameList?
@@ -91,6 +105,10 @@ final class SheetModel: ObservableObject {
     let shades = ShadeCache()
     private(set) var sheet = Sheet(texts: [], degrees: false)
     private(set) var version = 0  // counts the calculations, for CurveCache
+    /// The tables as the C++ has them, by the id of their entry, and where each is in
+    /// `sheet.tables`.
+    private var sources: [Int: TableSource] = [:]
+    private(set) var tablePlaces: [Int: Int] = [:]
     /// x on the graph is an angle in degrees: angles are in degrees, and a curve such as sin(x) is
     /// drawn. It stays so while that line is typed and has no curve for a moment.
     private(set) var xInDegrees = false
@@ -135,9 +153,11 @@ final class SheetModel: ObservableObject {
         if texts == nil, let saved = saved ?? storage?.load() {
             entries = saved.lines.map { line in
                 let color = line.color.flatMap { (0..<Theme.curveCount).contains($0) ? $0 : nil }
+                let table = line.table?.table
                 return Entry(
-                    id: takeID(), text: line.text, color: color, hidden: line.hidden ?? false,
-                    slider: line.slider?.settings(degrees: saved.degrees ?? false))
+                    id: takeID(), text: table == nil ? line.text : "", color: color,
+                    hidden: line.hidden ?? false,
+                    slider: line.slider?.settings(degrees: saved.degrees ?? false), table: table)
             }
             closedHints = Set(
                 zip(entries, saved.lines).filter { $1.hintClosed == true }.map(\.0.id))
@@ -278,7 +298,7 @@ final class SheetModel: ObservableObject {
         let halves = editor.state.selection.isEmpty ? editor.split() : nil
         let splits = halves.map { !$0.behind.isEmpty } ?? false
         if !splits {
-            if i + 1 < entries.count && entries[i + 1].text.isEmpty {
+            if i + 1 < entries.count && entries[i + 1].isEmpty {
                 requestFocus(entries[i + 1].id, caret: .end)  // the empty line below is used
                 return
             }
@@ -307,7 +327,9 @@ final class SheetModel: ObservableObject {
     func moveFocus(by step: Int, caret: CaretTarget) -> Bool {
         guard let i = editor.flatMap({ index(of: $0.id) }), entries.indices.contains(i + step)
         else { return false }
-        requestFocus(entries[i + step].id, caret: caret)
+        let line = entries[i + step]
+        // Into a table from above to its first row, and from below to its last one.
+        requestFocus(line.id, caret: line.table == nil ? caret : step > 0 ? .start : .end)
         return true
     }
 
@@ -331,6 +353,10 @@ final class SheetModel: ObservableObject {
             requestFocus(above.id, caret: .end)
             return true
         }
+        if above.table != nil {  // a line cannot join a table
+            requestFocus(above.id, caret: .end)
+            return true
+        }
         if above.text.isEmpty {
             remember("Delete Line")
             entries.remove(at: i - 1)
@@ -343,9 +369,9 @@ final class SheetModel: ObservableObject {
 
     /// Delete (fn-Backspace) at the end of a line: the line below joins it. False if there is none.
     func deleteAtEnd() -> Bool {
-        guard let id = editor?.id, let i = index(of: id), i + 1 < entries.count else {
-            return false
-        }
+        guard let id = editor?.id, let i = index(of: id), i + 1 < entries.count,
+            entries[i + 1].table == nil
+        else { return false }
         guard entries[i + 1].text.isEmpty else { return join(i + 1) }
         if i + 1 == entries.count - 1 { return false }
         remember("Delete Line")
@@ -373,7 +399,9 @@ final class SheetModel: ObservableObject {
 
     /// Text from the pasteboard goes where the cursor is. Of several lines, the first one does, the
     /// others become lines below it, and what was behind the cursor goes behind the last one.
+    /// Columns of numbers become a table.
     func paste(_ text: String) {
+        if editor != nil, let pasted = PastedColumns.table(text) { return addTable(pasted) }
         var pieces = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
             .map(String.init)
         while pieces.count > 1 && pieces.last?.allSatisfy(\.isWhitespace) == true {
@@ -439,7 +467,7 @@ final class SheetModel: ObservableObject {
     }
 
     func clear() {
-        guard entries.contains(where: { !$0.text.isEmpty }) else { return }
+        guard entries.contains(where: { !$0.isEmpty }) else { return }
         remember("Clear Sheet")
         entries = []
         changed()
@@ -718,7 +746,7 @@ final class SheetModel: ObservableObject {
     }
 
     /// The text without spaces, with ' for each kind of prime: f′(x) and f'( x ) are the same.
-    private static func compact(_ text: String) -> String {
+    static func compact(_ text: String) -> String {
         String(text.filter { !$0.isWhitespace }.map { "′’‘".contains($0) ? "'" : $0 })
     }
 
@@ -867,14 +895,19 @@ final class SheetModel: ObservableObject {
     // MARK: Focus and selection
 
     func requestFocus(_ id: Int, caret: CaretTarget) {
-        guard index(of: id) != nil else { return }
-        edit(id)
-        switch caret {
-        case .start: editor?.putCaret(at: 0)
-        case .place(let place): editor?.putCaret(at: place)
-        case .lowerEnd: _ = editor?.perform(CalcEditorSelectLowerEnd)
-        // Only the view knows which place is the nearest to an x.
-        case .end, .nearTop, .nearBottom: editor?.putCaret(at: editor?.state.row.end ?? 0)
+        guard let i = index(of: id) else { return }
+        if entries[i].table != nil {
+            stopEditing()
+            chooseCell(for: caret, of: id)
+        } else {
+            edit(id)
+            switch caret {
+            case .start: editor?.putCaret(at: 0)
+            case .place(let place): editor?.putCaret(at: place)
+            case .lowerEnd: _ = editor?.perform(CalcEditorSelectLowerEnd)
+            // Only the view knows which place is the nearest to an x.
+            default: editor?.putCaret(at: editor?.state.row.end ?? 0)
+            }
         }
         serial += 1
         focusRequest = FocusRequest(id: id, caret: caret, serial: serial)
@@ -885,12 +918,16 @@ final class SheetModel: ObservableObject {
 
     /// The cursor goes nowhere.
     func dropFocusRequest() {
-        if editor?.id == focusRequest?.id && focusedID != focusRequest?.id { stopEditing() }
+        if let id = focusRequest?.id, focusedID != id {
+            if editor?.id == id { stopEditing() }
+            if chosenCells?.table == id { chosenCells = nil }
+        }
         focusRequest = nil
     }
 
     /// The line `id` is the one that is edited from now on.
     private func edit(_ id: Int) {
+        if chosenCells != nil { chosenCells = nil }
         guard editor?.id != id else { return }
         stopEditing()
         guard let i = index(of: id) else { return }
@@ -898,15 +935,21 @@ final class SheetModel: ObservableObject {
         editor?.takeNames(from: sheet, line: i)
     }
 
-    /// The view of a line got the keyboard, by a click or by a request.
+    /// The view of a line or a table got the keyboard, by a click or by a request.
     func fieldBegan(_ id: Int) {
-        edit(id)
+        if index(of: id).map({ entries[$0].table != nil }) == true {
+            stopEditing()
+            if chosenCells?.table != id { chooseCell(for: .start, of: id) }
+        } else {
+            edit(id)
+        }
         if focusedID != id { focusedID = id }
         if selectedID != id { selectedID = id }
     }
 
     func fieldEnded(_ id: Int) {
         if editor?.id == id && focusRequest?.id != id { stopEditing() }
+        if chosenCells?.table == id && focusRequest?.id != id { chosenCells = nil }
         if focusedID == id { focusedID = nil }
         if typingID == id { typingID = nil }
     }
@@ -1030,10 +1073,11 @@ final class SheetModel: ObservableObject {
     private func now(_ name: String, editor before: LineEditor? = nil, together: Int = 0) -> Step {
         let editor = before ?? self.editor.map(LineEditor.init(copyOf:))
         return Step(
-            name: name, entries: entries, degrees: degrees, editor: editor, together: together)
+            name: name, entries: entries, degrees: degrees, editor: editor, cells: chosenCells,
+            together: together)
     }
 
-    private func remember(_ name: String, editor before: LineEditor? = nil, together: Int = 0) {
+    func remember(_ name: String, editor before: LineEditor? = nil, together: Int = 0) {
         undoStack.append(now(name, editor: before, together: together))
         if undoStack.count > SheetModel.undoLimit {
             undoStack.removeFirst(undoStack.count - SheetModel.undoLimit)
@@ -1044,8 +1088,20 @@ final class SheetModel: ObservableObject {
         showUndoNames()
     }
 
+    /// The last step is taken back as if it had not been, if it has this name: a column that was
+    /// only begun.
+    func takeBackStep(_ name: String) {
+        guard undoStack.last?.name == name else { return }
+        restore(undoStack.removeLast())
+    }
+
     private func restore(_ step: Step) {
+        // Whether a long table shows all its rows is nothing to undo.
+        let open = entries.reduce(into: [:]) { $0[$1.id] = $1.table?.showsAll }
         entries = step.entries
+        for i in entries.indices {
+            if let all = open[entries[i].id] { entries[i].table?.showsAll = all }
+        }
         if degrees != step.degrees { degrees = step.degrees }
         lastTyping = nil
         nudged = nil
@@ -1060,6 +1116,8 @@ final class SheetModel: ObservableObject {
             // cursor was put there with an arrow or a click. The editor knows that.
             old.takeNames(from: sheet, line: i)
             editor = old
+        } else if let cells = step.cells {
+            requestFocus(cells.table, caret: .cells(cells))
         }
     }
 
@@ -1105,24 +1163,28 @@ final class SheetModel: ObservableObject {
     }
 
     /// For another app, or for the next start of Calc: pasted into a line, they become lines again.
-    func copyAllLines() { copy(saved.lines.map(\.text).joined(separator: "\n")) }
+    func copyAllLines() {
+        let count = saved.lines.count
+        copy(
+            entries.prefix(count).map { tableText($0.id) ?? $0.text }.joined(separator: "\n"))
+    }
 
     /// The sheet as it is saved; empty lines at the end are left out.
     var saved: SavedSheet {
         var kept = entries
-        while let last = kept.last, last.text.allSatisfy(\.isWhitespace) { kept.removeLast() }
+        while let last = kept.last, last.isBlank { kept.removeLast() }
         return SavedSheet(
             lines: kept.map {
                 SavedLine(
                     text: $0.text, color: $0.color, hidden: $0.hidden ? true : nil,
                     hintClosed: closedHints.contains($0.id) ? true : nil,
-                    slider: $0.slider.map(SavedSlider.init))
+                    slider: $0.slider.map(SavedSlider.init), table: $0.table.map(SavedTable.init))
             }, degrees: degrees, view: viewport.moved ? viewport.plane : nil)
     }
 
     // MARK: Calculating
 
-    private func changed() {
+    func changed() {
         closeNames()
         recalculate()
         scheduleSave()
@@ -1130,14 +1192,17 @@ final class SheetModel: ObservableObject {
 
     /// Calculates all lines again. There is always an empty line at the end to write in.
     private func recalculate() {
-        if entries.last.map({ !$0.text.allSatisfy(\.isWhitespace) }) ?? true {
+        if entries.last.map({ !$0.isBlank }) ?? true {
             entries.append(Entry(id: takeID(), text: ""))
         }
-        let sheet = Sheet(texts: entries.map(\.text), degrees: degrees)
+        let tables = placedTables()
+        let sheet = Sheet(texts: entries.map(\.text), degrees: degrees, tables: tables)
+        tablePlaces = Dictionary(
+            uniqueKeysWithValues: tables.indices.map { (entries[tables[$0].line].id, $0) })
         var colored = entries
         SheetModel.assignColors(&colored, sheet.lines)
         // What is written on an emptied line is new, so the graph shows it.
-        for i in colored.indices where colored[i].hidden && colored[i].text.isEmpty {
+        for i in colored.indices where colored[i].hidden && colored[i].isEmpty {
             colored[i].hidden = false
         }
         if colored != entries { entries = colored }
@@ -1147,11 +1212,14 @@ final class SheetModel: ObservableObject {
         let waves = lines.contains { $0.wave && $0.hasColor }
         xInDegrees = degrees && (waves || (xInDegrees && sheet.usesAngles))
         if !viewport.moved { standardView() }
+        // The cursor was to come to a line that is gone: ⌘Z twice, faster than the window follows.
+        if let id = focusRequest?.id, index(of: id) == nil { focusRequest = nil }
         // A slider that is gone cannot say that its drag has ended.
         if let id = sliding?.id, slider(ofLine: id) == nil {
             stopPlaying()
             sliding = nil
         }
+        keepChosenCells()
         guard let editor else { return }
         if let i = index(of: editor.id) {
             if editor.state.text != entries[i].text { editor.replace(with: entries[i].text) }
@@ -1159,6 +1227,29 @@ final class SheetModel: ObservableObject {
         } else {
             self.editor = nil  // its line was deleted
         }
+    }
+
+    /// The tables between the lines. Those that nobody typed in are the same as before.
+    private func placedTables() -> [(line: Int, source: TableSource)] {
+        var kept: [Int: TableSource] = [:]
+        var placed: [(line: Int, source: TableSource)] = []
+        for (i, entry) in entries.enumerated() {
+            guard let table = entry.table else { continue }
+            let old = sources[entry.id].flatMap { $0.isFor(table) ? $0 : nil }
+            let source = old ?? TableSource(table)
+            kept[entry.id] = source
+            placed.append((i, source))
+        }
+        sources = kept
+        return placed
+    }
+
+    /// What the sheet would say about table `id` if it were `table`.
+    func tried(_ table: TypedTable, for id: Int) -> TableInfo? {
+        guard let place = tablePlaces[id] else { return nil }
+        var tables = placedTables()
+        tables[place].source = TableSource(table)
+        return Sheet(texts: entries.map(\.text), degrees: degrees, tables: tables).tables[place]
     }
 
     /// Each curve, each equation for x and each integral gets a color of its own while there are
@@ -1182,9 +1273,9 @@ final class SheetModel: ObservableObject {
         }
     }
 
-    private func index(of id: Int) -> Int? { entries.firstIndex { $0.id == id } }
+    func index(of id: Int) -> Int? { entries.firstIndex { $0.id == id } }
 
-    private func takeID() -> Int {
+    func takeID() -> Int {
         defer { nextID += 1 }
         return nextID
     }

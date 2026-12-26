@@ -5,7 +5,26 @@ import AppKit
 import SwiftUI
 
 struct NumberField: View {
-    let number: TypedNumber?  // nil: empty
+    /// What is seen, "2π", and what the cursor finds, "2pi".
+    struct Shown: Equatable {
+        var label = ""
+        var input = ""
+
+        /// Nil: an empty field.
+        static func number(_ number: TypedNumber?) -> Shown {
+            guard let number else { return Shown() }
+            let label = number.label
+            // What is seen can be typed too, if it can be read back.
+            let isSame = TypedNumber(label, degrees: false)?.value == number.value
+            return Shown(label: label, input: isSame ? label : number.text)
+        }
+
+        /// A text that can also have names of the sheet: a + 1.
+        static func typed(_ text: String) -> Shown {
+            Shown(label: TypedNumber(text, degrees: false)?.label ?? text, input: text)
+        }
+    }
+    let shown: Shown
     let name: String  // for VoiceOver
     let help: String
     /// Tab goes from one field to the next in the same group, and from the last one back to its line.
@@ -27,11 +46,11 @@ struct NumberField: View {
     private static let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
 
     var body: some View {
-        let shown = typed ?? number?.label ?? ""
-        let width = NSAttributedString(string: shown, attributes: [.font: NumberField.font])
-            .size().width
+        let width = NSAttributedString(
+            string: typed ?? shown.label, attributes: [.font: NumberField.font]
+        ).size().width
         Field(
-            number: number, name: name, help: help, group: group, order: order,
+            shown: shown, name: name, help: help, group: group, order: order,
             font: NumberField.font,
             color: isWrong ? theme.bad : framed || typed != nil ? theme.ink : theme.quiet,
             changed: {
@@ -63,7 +82,7 @@ struct NumberField: View {
     }
 
     fileprivate struct Field: NSViewRepresentable {
-        let number: TypedNumber?
+        let shown: Shown
         let name: String
         let help: String
         let group: Int
@@ -76,16 +95,6 @@ struct NumberField: View {
         let ended: () -> Void
         let done: () -> Void
 
-        var text: String { number?.label ?? "" }
-
-        /// What the cursor finds: what is seen, if that can be read back.
-        var input: String {
-            guard let number, TypedNumber(text, degrees: false)?.value != number.value else {
-                return text
-            }
-            return number.text
-        }
-
         func makeCoordinator() -> Coordinator { Coordinator(self) }
 
         func makeNSView(context: Context) -> NumberTextField {
@@ -95,6 +104,7 @@ struct NumberField: View {
             view.focusRingType = .none
             view.alignment = .center
             view.usesSingleLineMode = true
+            view.offerNothing()
             view.lineBreakMode = .byClipping
             view.cell?.isScrollable = true
             view.delegate = context.coordinator
@@ -111,7 +121,9 @@ struct NumberField: View {
             view.textColor = NSColor(color)
             view.toolTip = help
             view.setAccessibilityLabel(name)
-            if view.currentEditor() == nil && view.stringValue != text { view.stringValue = text }
+            if view.currentEditor() == nil && view.stringValue != shown.label {
+                view.stringValue = shown.label
+            }
         }
     }
 
@@ -123,9 +135,9 @@ struct NumberField: View {
         fileprivate init(_ field: Field) { self.field = field }
 
         func began(_ view: NumberTextField) {
-            atStart = field.input
-            view.stringValue = field.input
-            field.changed(field.input)
+            atStart = field.shown.input
+            view.stringValue = field.shown.input
+            field.changed(field.shown.input)
             field.began()
         }
 
@@ -193,9 +205,33 @@ struct NumberField: View {
                 guard let self else { return }
                 if let start, text != start { _ = self.field.accept(text) }
                 self.field.ended()
-                if let view, view.currentEditor() == nil { view.stringValue = self.field.text }
+                if let view, view.currentEditor() == nil {
+                    view.stringValue = self.field.shown.label
+                }
             }
         }
+    }
+}
+
+extension NSTextField {
+    /// No words to complete what is typed; and no codes out of messages, which macOS offers in a
+    /// field where one types digits, unless it holds a kind of content of its own.
+    func offerNothing() {
+        isAutomaticTextCompletionEnabled = false
+        contentType = NSTextContentType(rawValue: "mathematics")
+    }
+}
+
+extension NSTextView {
+    /// What is typed stays as it is typed: no ’ for the ' of f'(x), and no spelling. And as in the
+    /// lines, a Latin input method is used.
+    func takeMathematics() {
+        allowedInputSourceLocales = [NSAllRomanInputSourcesLocaleIdentifier]
+        isAutomaticQuoteSubstitutionEnabled = false
+        isAutomaticDashSubstitutionEnabled = false
+        isAutomaticTextReplacementEnabled = false
+        isAutomaticSpellingCorrectionEnabled = false
+        isContinuousSpellCheckingEnabled = false
     }
 }
 
@@ -210,10 +246,7 @@ final class NumberTextField: NSTextField {
         isNew = true
         onMain { [weak self] in self?.isNew = false }
         coordinator?.began(self)
-        // As in the lines: digits and letters are typed with a Latin input method.
-        (currentEditor() as? NSTextView)?.allowedInputSourceLocales = [
-            NSAllRomanInputSourcesLocaleIdentifier
-        ]
+        (currentEditor() as? NSTextView)?.takeMathematics()
         currentEditor()?.selectAll(nil)
         return true
     }
