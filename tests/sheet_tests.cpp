@@ -3032,7 +3032,7 @@ TEST_CASE("Sheet: the value under the pointer") {
 
 TEST_CASE("C interface: the same sheet, for Swift") {
     const char* const texts[] = {"f(x) = a/x", "a = 3", "f(2)", "m x + b", "1/0", "", "√x"};
-    CalcSheet* const made = calc_sheet_create(texts, std::size(texts), false);
+    CalcSheet* const made = calc_sheet_create(texts, std::size(texts), false, nullptr, 0);
 
     const CalcLine function = calc_sheet_line(made, 0);
     CHECK(function.kind == CalcLineFunction);
@@ -3119,7 +3119,8 @@ TEST_CASE("C interface: the same sheet, for Swift") {
     calc_sheet_destroy(made);
 
     const char* const curves_of_y[] = {"x", "y = x^2", "y'", "∫(y, 0, 1)"};
-    CalcSheet* const with_y = calc_sheet_create(curves_of_y, std::size(curves_of_y), false);
+    CalcSheet* const with_y =
+        calc_sheet_create(curves_of_y, std::size(curves_of_y), false, nullptr, 0);
     CHECK_FALSE(calc_sheet_line(with_y, 1).uses_y);
     CHECK(calc_sheet_line(with_y, 2).uses_y);
     CHECK(calc_sheet_line(with_y, 2).y_line == 1);
@@ -3133,11 +3134,11 @@ TEST_CASE("C interface: the same sheet, for Swift") {
     CHECK(typed.items[0].text == std::string("x"));
     calc_sheet_destroy(with_y);
 
-    CalcSheet* const empty = calc_sheet_create(nullptr, 0, true);
+    CalcSheet* const empty = calc_sheet_create(nullptr, 0, true, nullptr, 0);
     calc_sheet_destroy(empty);
 
     const char* const equations[] = {"x^2 = 2", "sin(x) = 0", "2r = 1", "2^10 = 1024"};
-    CalcSheet* const solved = calc_sheet_create(equations, std::size(equations), false);
+    CalcSheet* const solved = calc_sheet_create(equations, std::size(equations), false, nullptr, 0);
     const CalcLine square = calc_sheet_line(solved, 0);
     CHECK(square.kind == CalcLineEquation);
     CHECK(square.result == nullptr);
@@ -3165,7 +3166,7 @@ TEST_CASE("C interface: the same sheet, for Swift") {
     calc_sheet_destroy(solved);
 
     const char* const angles[] = {"sin(30)", "y = sin(x)", "1 + 1"};
-    CalcSheet* const in_radians = calc_sheet_create(angles, std::size(angles), false);
+    CalcSheet* const in_radians = calc_sheet_create(angles, std::size(angles), false, nullptr, 0);
     const CalcAngleHint hint = calc_sheet_line(in_radians, 0).hint;
     CHECK(hint.message == std::string("30 radians, not 30°"));
     CHECK(hint.written == std::string("sin(30°)"));
@@ -3178,7 +3179,7 @@ TEST_CASE("C interface: the same sheet, for Swift") {
     calc_sheet_destroy(in_radians);
 
     const char* const decimals[] = {"2.5 * 3", "sqrt(18)"};
-    CalcSheet* const decimal = calc_sheet_create(decimals, std::size(decimals), false);
+    CalcSheet* const decimal = calc_sheet_create(decimals, std::size(decimals), false, nullptr, 0);
     CHECK_FALSE(calc_sheet_uses_angles(decimal));
     CHECK(calc_sheet_line(decimal, 0).decimal);
     CHECK(calc_sheet_line(decimal, 0).result_text == std::string("7.5"));
@@ -3203,7 +3204,7 @@ TEST_CASE("C interface: the same sheet, for Swift") {
 
     const char* const integrals[] = {"f(x) = x^2",    "g(x) = x", "∫(g(x) - f(x), 0, 1)",
                                      "∫(x^3, -1, b)", "b = 1",    "2"};
-    CalcSheet* const shaded = calc_sheet_create(integrals, std::size(integrals), false);
+    CalcSheet* const shaded = calc_sheet_create(integrals, std::size(integrals), false, nullptr, 0);
     const CalcLine between = calc_sheet_line(shaded, 2);
     REQUIRE(between.integral != nullptr);
     CHECK(between.integral->between);

@@ -17,8 +17,30 @@ extern "C" {
 
 typedef struct CalcSheet CalcSheet;
 
-// Reads and calculates the lines. Angles are in degrees or else in radians.
-CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degrees);
+// A table as it is typed (step 22). It never changes either: a cell that is typed makes a new one.
+// Sheets can share it, and keep what they need of it.
+typedef struct CalcTable CalcTable;
+
+typedef struct CalcTypedColumn {
+    const char* heading;
+    const char* cells;  // from the top, with \n between them; "" for a column without any
+} CalcTypedColumn;
+
+// `steps` has three texts, "0", "2pi" and "pi/6" for x from 0 to 2π in steps of π/6, which are the
+// first column then; or it is NULL.
+CalcTable* calc_table_create(const CalcTypedColumn* columns, size_t count,
+                             const char* const* steps);
+void calc_table_destroy(CalcTable* table);
+
+typedef struct CalcPlacedTable {
+    size_t line;  // the table is in the place of this line, whose text is empty
+    const CalcTable* table;
+} CalcPlacedTable;
+
+// Reads and calculates the lines, and the tables between them. Angles are in degrees or else in
+// radians.
+CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degrees,
+                             const CalcPlacedTable* tables, size_t table_count);
 void calc_sheet_destroy(CalcSheet* sheet);
 
 typedef enum CalcFormulaKind {
@@ -279,6 +301,103 @@ double calc_sheet_integrand_value(const CalcSheet* sheet, size_t line, double x)
 const CalcPoint* calc_sheet_integrand_curve(CalcSheet* sheet, size_t line, double from, double to,
                                             size_t count, double smallest_jump,
                                             size_t* point_count);
+
+// ---- Tables ----
+
+typedef enum CalcColumnKind {
+    CalcColumnTyped,
+    CalcColumnSteps,       // from … to … step …
+    CalcColumnCalculated,  // f(x), or p = 1/u
+    CalcColumnWords        // typed, but nothing in it is a number
+} CalcColumnKind;
+
+typedef struct CalcColumn {
+    CalcColumnKind kind;
+    const char* heading;         // as it should be kept: with a name, if it had none
+    const char* name;            // what formulas call it, or "" for f(x)
+    const CalcFormula* formula;  // what is at its top: the name, f(x) or p = 1/u
+    const char* note;            // beside it in gray: "(m/s)", or ""
+    const char* problem;         // why it has no values, or ""
+    const char* const* missing;  // names in it that only need a line such as a = 1
+    size_t missing_count;
+    bool plotted;  // whether the graph shows it as points if nobody says something else
+} CalcColumn;
+
+typedef struct CalcTableResult {
+    size_t line;
+    size_t rows;
+    const CalcColumn* columns;
+    size_t column_count;
+} CalcTableResult;
+
+// Table `table` of those that the sheet was made with. The column and the row must be there.
+CalcTableResult calc_sheet_table(const CalcSheet* sheet, size_t table);
+
+// The numbers of a column, one for each row: NaN where there is none.
+const double* calc_sheet_column_values(const CalcSheet* sheet, size_t table, size_t column);
+
+// The most characters that a cell of the column has behind its decimal point; see CalcCell.
+size_t calc_sheet_column_behind(const CalcSheet* sheet, size_t table, size_t column);
+
+typedef enum CalcCellKind {
+    CalcCellEmpty,
+    CalcCellNumber,
+    CalcCellNoValue,  // the formula of the column has no value there: "—"
+    CalcCellWrong,    // what is typed is no number
+    CalcCellWord      // a word that says itself that it is no number: Mars, n/a
+} CalcCellKind;
+
+typedef struct CalcCell {
+    CalcCellKind kind;
+    double value;      // NaN if there is none
+    const char* text;  // "0.8660254", "−2", "π/6"
+    size_t behind;     // the characters of it from its decimal point on: 8, 0 and 0
+} CalcCell;
+// The text is valid until the next call of this with the same sheet.
+CalcCell calc_sheet_cell(CalcSheet* sheet, size_t table, size_t column, size_t row);
+
+// What is shown below a table for the cell that is chosen: "f(π/3) = √3/2 ≈ 0.8660254038", or why
+// it has no value. All of it is empty for a number that is typed.
+typedef struct CalcCellDetail {
+    const CalcFormula* formula;  // or NULL
+    const char* text;            // the same as plain text
+    const char* const* copies;   // the result as a copy gives it: "√3/2", then "0.8660254038"
+    size_t copy_count;
+    const char* problem;  // why there is no value
+    const char* instead;  // what can be written into the cell to put it right, or ""
+} CalcCellDetail;
+// Valid until the next call of this with the same sheet.
+CalcCellDetail calc_sheet_cell_detail(CalcSheet* sheet, size_t table, size_t column, size_t row);
+
+// A cell as a copy gives it to a spreadsheet: "0.8660254038", or "". And what to type into the
+// first column of the next row if it goes on as the last rows do, or "". Valid until the next call
+// of one of the two with the same sheet.
+const char* calc_sheet_copied_cell(CalcSheet* sheet, size_t table, size_t column, size_t row);
+const char* calc_sheet_next_row(CalcSheet* sheet, size_t table);
+
+typedef struct CalcNewHeading {
+    const char* text;
+    bool typed;   // the column has cells, or steps
+    bool is_new;  // this heading was just typed, so it is the one that gets another name if two
+                  // columns have the same
+} CalcNewHeading;
+// The headings of a table as they should be kept: x and y for columns without one, T1 and T2 for
+// two columns T. As many texts as headings, valid until the next call with the same sheet.
+const char* const* calc_sheet_proper_headings(CalcSheet* sheet, const CalcNewHeading* headings,
+                                              size_t count);
+
+// What was copied from a spreadsheet, a web page or a file, as columns for calc_table_create().
+typedef struct CalcPasted {
+    const CalcTypedColumn* columns;
+    size_t column_count;
+    size_t rows_left_out;  // after the most rows that a table can have
+} CalcPasted;
+// A new table, or NULL if the text is none: it needs two rows and two columns, most of them
+// numbers.
+const CalcPasted* calc_pasted_table(const char* text);
+// The cells to paste into a table that is there, from the chosen one on: at least one.
+const CalcPasted* calc_pasted_cells(const char* text);
+void calc_pasted_destroy(const CalcPasted* pasted);
 
 // ---- The line with the cursor ----
 

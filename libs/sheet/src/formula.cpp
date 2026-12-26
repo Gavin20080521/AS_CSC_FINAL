@@ -81,6 +81,7 @@ class Typesetter {
                 return text(FormulaKind::Function, "Ans");
             case Kind::Variable:
             case Kind::Parameter:
+            case Kind::Column:
                 return name_formula(e.name);
             case Kind::Negate:
                 return row({text(FormulaKind::Number, "−"),
@@ -275,6 +276,9 @@ Formula parentheses(Formula inside) {
 }
 
 Formula formula_of(const Expression& expression) { return Typesetter(false).formula(expression); }
+Formula low_formula_of(const Expression& expression) {
+    return Typesetter(true).formula(expression);
+}
 
 Formula name_formula(std::string_view name) {
     const NameParts parts = parts_of_name(name);

@@ -923,7 +923,7 @@ TEST_CASE("Typed: lines that are too long or too deep") {
 
 TEST_CASE("Typed: the C interface, as the Mac app uses it") {
     const char* lines[] = {"radius = 3.7", "x^2/3"};
-    CalcSheet* sheet = calc_sheet_create(lines, std::size(lines), false);
+    CalcSheet* sheet = calc_sheet_create(lines, std::size(lines), false, nullptr, 0);
     const CalcTypedRow typed = calc_sheet_line(sheet, 1).typed;
     REQUIRE(typed.count == 1);
     CHECK(typed.items[0].kind == CalcTypedFraction);

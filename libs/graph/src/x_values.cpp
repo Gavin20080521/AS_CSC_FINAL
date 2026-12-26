@@ -84,12 +84,13 @@ std::optional<Grid> find_grid(double from, double step, double steps = kMaxRows)
 
 }  // namespace
 
-std::expected<std::vector<double>, std::string> x_values(const Range& range) {
+std::expected<std::vector<double>, std::string> x_values(const Range& range, std::size_t max_rows) {
     if (range.step == 0) return std::unexpected("The step cannot be 0");
     const double from = range.from;
     double step = range.step;
     if (range.to) step = *range.to < from ? -std::fabs(step) : std::fabs(step);
-    const std::optional<Grid> grid = find_grid(from, step);
+    const auto most = static_cast<double>(max_rows);
+    const std::optional<Grid> grid = find_grid(from, step, most);
 
     double last = kDefaultRows - 1;  // how many steps the last row is away from the first one
     bool ends_at_to = false;         // whether `to` is the x of the last row
@@ -100,10 +101,10 @@ std::expected<std::vector<double>, std::string> x_values(const Range& range) {
         // 2.9999999999999996 steps are 3 steps with a rounding error.
         ends_at_to = std::fabs(steps - std::round(steps)) <= 1e-9 * std::max(1.0, steps);
         last = ends_at_to ? std::round(steps) : std::floor(steps);
-        if (!(last < kMaxRows)) {
+        if (!(last < most)) {
             return std::unexpected(std::format(
                 "Too many rows: a table has at most {} (use a larger step or a shorter range)",
-                kMaxRows));
+                max_rows));
         }
     }
 

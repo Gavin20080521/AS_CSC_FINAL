@@ -11,7 +11,8 @@
 # or in radians, angles.cpp finds them in a line. A line that is typed is seen as in a textbook too,
 # with the cursor in it: how a text is seen (typed.cpp), its text again (typed_text.cpp), what each
 # key does (editor.cpp), and the names that the letters before the cursor can become
-# (completion.cpp).
+# (completion.cpp). Tables between the lines: their columns and cells (table.cpp), what is written
+# at the top of a column (heading.cpp), and what is pasted from a spreadsheet (pasted.cpp).
 # c_interface/ is the same for Swift, which can call C but not this C++.
 # Depends on calc_expr for the arithmetic, and on calc_graph for the numbers from 0 in steps of 0.1,
 # so the app and the terminal program give the same results.
@@ -28,16 +29,19 @@ add_library(calc_sheet STATIC
     src/exact.cpp
     src/expression.cpp
     src/formula.cpp
+    src/heading.cpp
     src/identity.cpp
     src/integral.cpp
     src/names.cpp
     src/near.cpp
     src/next_line.cpp
+    src/pasted.cpp
     src/places.cpp
     src/points.cpp
     src/reader.cpp
     src/sheet.cpp
     src/symbols.cpp
+    src/table.cpp
     src/tokens.cpp
     src/typed.cpp
     src/typed_text.cpp

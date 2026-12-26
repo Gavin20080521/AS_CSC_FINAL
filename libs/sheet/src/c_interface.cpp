@@ -1,8 +1,10 @@
 #include <cstddef>
 #include <deque>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -10,7 +12,10 @@
 #include "calc/sheet/editor.hpp"
 #include "calc/sheet/exact.hpp"
 #include "calc/sheet/formula.hpp"
+#include "calc/sheet/heading.hpp"
+#include "calc/sheet/pasted.hpp"
 #include "calc/sheet/sheet.hpp"
+#include "calc/sheet/table.hpp"
 #include "calc/sheet/typed.hpp"
 #include "calc_sheet.h"
 
@@ -40,9 +45,29 @@ struct CalcSheet {
     std::vector<CalcPoint> points{};                 // of the last curve
     std::vector<CalcSpecialPoint> special_points{};  // of the last calc_sheet_points()
     std::string text{};  // of the last calc_sheet_derivative_text() or calc_sheet_integrand_text()
+
+    // Tables: the columns of each, and what the functions about cells returned last.
+    std::vector<std::vector<CalcColumn>> columns{};
+    std::string cell_text{};
+    std::string copied_text{};
+    sheet::CellDetail detail{};
+    std::vector<const char*> detail_copies{};
+    std::deque<std::vector<CalcFormula>> detail_formulas{};
+    std::vector<std::string> headings{};
+    std::vector<const char*> heading_texts{};
+};
+
+struct CalcTable {
+    std::shared_ptr<const sheet::TypedTable> typed{};
 };
 
 namespace {
+
+// What calc_pasted_table() returns, and what its pointers point to.
+struct Pasted : CalcPasted {
+    std::vector<std::string> texts{};
+    std::vector<CalcTypedColumn> all_columns{};
+};
 
 // Writes `from` to `text`, which has room for `size` bytes, with a 0 at the end. False if that is
 // not enough.
@@ -179,6 +204,67 @@ CalcPointKind c_kind(sheet::PointKind kind) {
     return CalcPointZero;  // not reached
 }
 
+CalcColumnKind c_kind(sheet::ColumnKind kind) {
+    switch (kind) {
+        case sheet::ColumnKind::Typed:
+            return CalcColumnTyped;
+        case sheet::ColumnKind::Steps:
+            return CalcColumnSteps;
+        case sheet::ColumnKind::Calculated:
+            return CalcColumnCalculated;
+        case sheet::ColumnKind::Words:
+            return CalcColumnWords;
+    }
+    return CalcColumnTyped;  // not reached
+}
+
+CalcCellKind c_kind(sheet::CellKind kind) {
+    switch (kind) {
+        case sheet::CellKind::Empty:
+            return CalcCellEmpty;
+        case sheet::CellKind::Number:
+            return CalcCellNumber;
+        case sheet::CellKind::NoValue:
+            return CalcCellNoValue;
+        case sheet::CellKind::Wrong:
+            return CalcCellWrong;
+        case sheet::CellKind::Word:
+            return CalcCellWord;
+    }
+    return CalcCellEmpty;  // not reached
+}
+
+std::vector<std::string> lines_of(std::string_view text) {
+    std::vector<std::string> lines;
+    while (!text.empty()) {
+        const std::size_t end = text.find('\n');
+        lines.emplace_back(text.substr(0, end));
+        if (end == std::string_view::npos) break;
+        text.remove_prefix(end + 1);
+        if (text.empty()) lines.emplace_back();
+    }
+    return lines;
+}
+
+const CalcPasted* c_pasted(std::vector<sheet::TypedColumn> columns, std::size_t rows_left_out) {
+    auto* pasted = new Pasted{};
+    pasted->texts.reserve(2 * columns.size());  // so that they do not move
+    for (sheet::TypedColumn& column : columns) {
+        const std::string& heading = pasted->texts.emplace_back(std::move(column.heading));
+        std::string all;
+        for (std::size_t row = 0; row < column.cells.size(); ++row) {
+            if (row > 0) all += '\n';
+            all += column.cells[row];
+        }
+        const std::string& cells = pasted->texts.emplace_back(std::move(all));
+        pasted->all_columns.push_back({.heading = heading.c_str(), .cells = cells.c_str()});
+    }
+    pasted->columns = pasted->all_columns.data();
+    pasted->column_count = pasted->all_columns.size();
+    pasted->rows_left_out = rows_left_out;
+    return pasted;
+}
+
 CalcLineKind c_kind(sheet::LineKind kind) {
     switch (kind) {
         case sheet::LineKind::Empty:
@@ -224,10 +310,47 @@ const CalcFormula* c_formula(const std::optional<sheet::Formula>& formula,
 
 }  // namespace
 
-CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degrees) {
+CalcTable* calc_table_create(const CalcTypedColumn* columns, size_t count,
+                             const char* const* steps) {
+    std::vector<sheet::TypedColumn> all;
+    for (std::size_t c = 0; c < count; ++c) {
+        all.push_back({.heading = columns[c].heading, .cells = lines_of(columns[c].cells)});
+    }
+    std::optional<sheet::TypedSteps> typed_steps;
+    if (steps != nullptr) {
+        typed_steps = sheet::TypedSteps{.from = steps[0], .to = steps[1], .step = steps[2]};
+    }
+    return new CalcTable{std::make_shared<const sheet::TypedTable>(std::move(all), typed_steps)};
+}
+
+void calc_table_destroy(CalcTable* table) { delete table; }
+
+CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degrees,
+                             const CalcPlacedTable* tables, size_t table_count) {
     const std::vector<std::string> lines(texts, texts + count);
+    std::vector<sheet::PlacedTable> placed;
+    for (std::size_t t = 0; t < table_count; ++t) {
+        placed.push_back({.line = tables[t].line, .typed = tables[t].table->typed});
+    }
     auto* made = new CalcSheet{sheet::Sheet(
-        lines, degrees ? calc::expr::AngleMode::Degrees : calc::expr::AngleMode::Radians)};
+        lines, degrees ? calc::expr::AngleMode::Degrees : calc::expr::AngleMode::Radians, placed)};
+    for (const sheet::Table& table : made->sheet.tables()) {
+        std::vector<CalcColumn> columns;
+        for (const sheet::Column& column : table.columns()) {
+            std::vector<const char*>& missing = made->names.emplace_back();
+            for (const std::string& name : column.missing) missing.push_back(name.c_str());
+            columns.push_back({.kind = c_kind(column.kind),
+                               .heading = column.heading.c_str(),
+                               .name = column.name.c_str(),
+                               .formula = c_formula_kept(column.formula, made->formulas),
+                               .note = column.note.c_str(),
+                               .problem = column.problem.message.c_str(),
+                               .missing = missing.data(),
+                               .missing_count = missing.size(),
+                               .plotted = column.plotted});
+        }
+        made->columns.push_back(std::move(columns));
+    }
     made->typed.reserve(count);  // so that they do not move
     for (const sheet::Line& line : made->sheet.lines()) {
         std::vector<const char*>& missing = made->names.emplace_back();
@@ -387,6 +510,88 @@ const CalcPoint* calc_sheet_integrand_curve(CalcSheet* sheet, size_t line, doubl
     *point_count = sheet->points.size();
     return sheet->points.data();
 }
+
+CalcTableResult calc_sheet_table(const CalcSheet* sheet, size_t table) {
+    const sheet::Table& found = sheet->sheet.tables()[table];
+    const std::vector<CalcColumn>& columns = sheet->columns[table];
+    return {.line = found.line(),
+            .rows = found.rows(),
+            .columns = columns.data(),
+            .column_count = columns.size()};
+}
+
+const double* calc_sheet_column_values(const CalcSheet* sheet, size_t table, size_t column) {
+    return sheet->sheet.tables()[table].values(column).data();
+}
+
+size_t calc_sheet_column_behind(const CalcSheet* sheet, size_t table, size_t column) {
+    return sheet->sheet.tables()[table].behind(column);
+}
+
+CalcCell calc_sheet_cell(CalcSheet* sheet, size_t table, size_t column, size_t row) {
+    sheet::Cell cell = sheet->sheet.tables()[table].cell(column, row);
+    sheet->cell_text = std::move(cell.text);
+    return {.kind = c_kind(cell.kind),
+            .value = cell.value,
+            .text = sheet->cell_text.c_str(),
+            .behind = cell.behind};
+}
+
+CalcCellDetail calc_sheet_cell_detail(CalcSheet* sheet, size_t table, size_t column, size_t row) {
+    sheet->detail = sheet->sheet.tables()[table].detail(column, row);
+    const sheet::CellDetail& detail = sheet->detail;
+    sheet->detail_formulas.clear();
+    sheet->detail_copies.clear();
+    for (const std::string& copy : detail.copies) sheet->detail_copies.push_back(copy.c_str());
+    return {.formula = c_formula(detail.formula, sheet->detail_formulas),
+            .text = detail.text.c_str(),
+            .copies = sheet->detail_copies.data(),
+            .copy_count = sheet->detail_copies.size(),
+            .problem = detail.problem.message.c_str(),
+            .instead = detail.problem.instead.c_str()};
+}
+
+const char* calc_sheet_copied_cell(CalcSheet* sheet, size_t table, size_t column, size_t row) {
+    sheet->copied_text = sheet->sheet.tables()[table].copied(column, row);
+    return sheet->copied_text.c_str();
+}
+
+const char* calc_sheet_next_row(CalcSheet* sheet, size_t table) {
+    sheet->copied_text = sheet->sheet.tables()[table].next_text();
+    return sheet->copied_text.c_str();
+}
+
+const char* const* calc_sheet_proper_headings(CalcSheet* sheet, const CalcNewHeading* headings,
+                                              size_t count) {
+    std::vector<sheet::NewHeading> all;
+    for (std::size_t c = 0; c < count; ++c) {
+        all.push_back(
+            {.text = headings[c].text, .typed = headings[c].typed, .is_new = headings[c].is_new});
+    }
+    sheet->headings.clear();
+    sheet->heading_texts.clear();
+    for (sheet::ProperHeading& proper : sheet::proper_headings(all, sheet->sheet.names())) {
+        sheet->headings.push_back(std::move(proper.text));
+    }
+    for (const std::string& text : sheet->headings) sheet->heading_texts.push_back(text.c_str());
+    return sheet->heading_texts.data();
+}
+
+const CalcPasted* calc_pasted_table(const char* text) {
+    std::optional<sheet::PastedTable> table = sheet::read_pasted_table(text);
+    return table ? c_pasted(std::move(table->columns), table->rows_left_out) : nullptr;
+}
+
+const CalcPasted* calc_pasted_cells(const char* text) {
+    const std::vector<std::vector<std::string>> rows = sheet::read_pasted_cells(text);
+    std::vector<sheet::TypedColumn> columns(rows.front().size());
+    for (const std::vector<std::string>& row : rows) {
+        for (std::size_t c = 0; c < row.size(); ++c) columns[c].cells.push_back(row[c]);
+    }
+    return c_pasted(std::move(columns), 0);
+}
+
+void calc_pasted_destroy(const CalcPasted* pasted) { delete static_cast<const Pasted*>(pasted); }
 
 struct CalcEditor {
     sheet::Editor editor;

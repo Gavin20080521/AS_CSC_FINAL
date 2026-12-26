@@ -574,6 +574,7 @@ class NearEvaluator {
                 return part(*e.parts[1], operand(0));
             case Kind::Derivative:  // the sheet calculates them first
             case Kind::Integral:
+            case Kind::Column:  // only in tables
                 break;
         }
         return {};

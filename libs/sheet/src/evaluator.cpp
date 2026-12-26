@@ -42,7 +42,8 @@ expr::NodeKind operator_kind(Kind kind) {
 
 class Evaluator {
   public:
-    explicit Evaluator(expr::AngleMode angle_mode) : angle_mode_(angle_mode) {}
+    explicit Evaluator(expr::AngleMode angle_mode, std::span<const double> row = {})
+        : angle_mode_(angle_mode), row_(row) {}
 
     Result<double> value_of(const Expression& e, double parameter) {
         switch (e.kind) {
@@ -53,6 +54,8 @@ class Evaluator {
                 return e.value;
             case Kind::Parameter:
                 return parameter == 0 ? 0.0 : parameter;  // never -0
+            case Kind::Column:
+                return row_[static_cast<std::size_t>(e.value)];
             case Kind::Negate: {
                 const Result<double> value = value_of(*e.parts[0], parameter);
                 if (!value) return value;
@@ -191,6 +194,7 @@ class Evaluator {
     }
 
     expr::AngleMode angle_mode_;
+    std::span<const double> row_;
     Failure failure_;
 };
 
@@ -312,8 +316,9 @@ struct Part {
 };
 
 // Why the part has no value. Empty if it has one.
-Problem problem_of(const Part& part, expr::AngleMode angle_mode, double parameter) {
-    Evaluator evaluator(angle_mode);
+Problem problem_of(const Part& part, expr::AngleMode angle_mode, double parameter,
+                   std::span<const double> row = {}) {
+    Evaluator evaluator(angle_mode, row);
     const Result<double> value = evaluator.value_of(*part.expression, parameter);
     if (value) return {};
     const Evaluator::Failure& failure = evaluator.failure();
@@ -336,7 +341,7 @@ Problem problem_of(const Part& part, expr::AngleMode angle_mode, double paramete
 // each as large as it can be.
 bool changes_with_x(const Part& part, std::vector<Part>& constants) {
     const Expression& e = *part.expression;
-    if (e.kind == Kind::Parameter) return true;
+    if (e.kind == Kind::Parameter || e.kind == Kind::Column) return true;
     if (e.kind == Kind::Call) {  // f(x), and the expression of f, with an x of its own
         if (!changes_with_x({e.parts[0].get(), part.function, part.call}, constants)) return false;
         const Part inside{e.parts[1].get(), &e, part.call == nullptr ? &e : part.call};
@@ -368,19 +373,25 @@ bool changes_with_x(const Part& part, std::vector<Part>& constants) {
 
 }  // namespace
 
-Prepared prepare(const Expression& expression, const Values& values) {
+Prepared prepare(const Expression& expression, const Values& values, const ColumnPlaces& columns) {
     Expression filled_in = expression;
     Prepared prepared{.steps = 1};
     if (expression.kind == Kind::Ans) filled_in.value = values.ans;
     if (expression.kind == Kind::Variable) {
-        filled_in.value = values.variables.find(expression.name)->second;
+        const auto column = columns.find(expression.name);
+        if (column != columns.end()) {
+            filled_in.kind = Kind::Column;
+            filled_in.value = static_cast<double>(column->second);
+        } else {
+            filled_in.value = values.variables.find(expression.name)->second;
+        }
     }
     const auto count = [&prepared](const Prepared& part) {
         prepared.steps += part.steps;
         prepared.depth = std::max(prepared.depth, part.depth);
     };
     for (ExpressionPtr& part : filled_in.parts) {
-        const Prepared prepared_part = prepare(*part, values);
+        const Prepared prepared_part = prepare(*part, values, columns);
         count(prepared_part);
         part = prepared_part.expression;
     }
@@ -421,14 +432,16 @@ Prepared measure(const ExpressionPtr& expression) {
 }
 
 std::optional<double> evaluate(const Prepared& prepared, expr::AngleMode angle_mode,
-                               double parameter) {
-    const Result<double> value = Evaluator(angle_mode).value_of(*prepared.expression, parameter);
+                               double parameter, std::span<const double> row) {
+    const Result<double> value =
+        Evaluator(angle_mode, row).value_of(*prepared.expression, parameter);
     if (!value) return std::nullopt;
     return *value;
 }
 
-Problem why_no_value(const Prepared& prepared, expr::AngleMode angle_mode, double parameter) {
-    return problem_of({prepared.expression.get()}, angle_mode, parameter);
+Problem why_no_value(const Prepared& prepared, expr::AngleMode angle_mode, double parameter,
+                     std::span<const double> row) {
+    return problem_of({prepared.expression.get()}, angle_mode, parameter, row);
 }
 
 std::optional<Problem> why_never_a_value(const Prepared& prepared, expr::AngleMode angle_mode) {

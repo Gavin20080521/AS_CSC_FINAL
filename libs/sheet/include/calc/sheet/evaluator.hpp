@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 
 #include "calc/expr/trig.hpp"
@@ -34,21 +35,28 @@ struct Values {
     double ans = 0;
 };
 
-// Fills in `values`, which must have all the names that the expression uses. The result can be
-// calculated only if it is not above the two limits.
-Prepared prepare(const Expression& expression, const Values& values);
+// The columns of a table (table.hpp) by their names: the index of each.
+using ColumnPlaces = std::map<std::string, std::size_t, std::less<>>;
+
+// Fills in `values`, which must have all the names that the expression uses, except those of
+// `columns`: these get a value for each row of a table only when it is calculated. The result can
+// be calculated only if it is not above the two limits.
+Prepared prepare(const Expression& expression, const Values& values,
+                 const ColumnPlaces& columns = {});
 
 // The steps and depth of an expression that is prepared already, such as a derivative made from a
 // prepared expression (derivative.hpp).
 Prepared measure(const ExpressionPtr& expression);
 
 // The value with `parameter` for x, always a finite number and never -0. Nothing if there is none.
+// `row` has a number for each column of the table that the expression belongs to.
 std::optional<double> evaluate(const Prepared& prepared, expr::AngleMode angle_mode,
-                               double parameter = 0);
+                               double parameter = 0, std::span<const double> row = {});
 
 // Why evaluate() gives nothing: "Division by zero, because x − 3 is 0", and the part of the line
 // that is 0. For an expression that has a value, the problem is empty.
-Problem why_no_value(const Prepared& prepared, expr::AngleMode angle_mode, double parameter = 0);
+Problem why_no_value(const Prepared& prepared, expr::AngleMode angle_mode, double parameter = 0,
+                     std::span<const double> row = {});
 
 // The same for an expression that has no value for any x, because a part without x has none, as
 // the 1/0 of x + 1/0. Nothing if there is no such part.

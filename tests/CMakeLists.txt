@@ -20,14 +20,17 @@ add_executable(calc_tests
     fraction_tests.cpp
     functions_tests.cpp
     graph_tests.cpp
+    heading_tests.cpp
     integral_tests.cpp
     line_editor_tests.cpp
     linear_fit_tests.cpp
     near_tests.cpp
+    pasted_tests.cpp
     problem_tests.cpp
     repl_tests.cpp
     session_path_tests.cpp
     session_tests.cpp
+    sheet_table_tests.cpp
     sheet_tests.cpp
     table_tests.cpp
     trig_tests.cpp

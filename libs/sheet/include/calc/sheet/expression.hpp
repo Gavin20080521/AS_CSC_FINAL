@@ -28,7 +28,10 @@ enum class Kind {
     Derivative,
     // ∫(x^2, 0, 1): the parts are what is integrated, and its two ends. A Parameter in the first
     // part is the x that the integral is over, whose name is `name` ("t" in ∫(4.9t^2, 0, 2)).
-    Integral
+    Integral,
+    // A column of a table, in the formula of another column: only after prepare() (evaluator.hpp),
+    // with the index of the column as `value`.
+    Column
 };
 
 struct Expression;

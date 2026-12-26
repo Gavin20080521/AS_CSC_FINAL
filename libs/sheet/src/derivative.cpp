@@ -152,6 +152,7 @@ class Deriver {
             case Kind::Constant:
             case Kind::Ans:
             case Kind::Variable:
+            case Kind::Column:
                 return integer(0);
             case Kind::Parameter:
                 return integer(1);
@@ -744,6 +745,7 @@ std::string input_text(const Expression& e) {
             return "Ans";
         case Kind::Variable:
         case Kind::Parameter:
+        case Kind::Column:
             return e.name;
         case Kind::Call:
             return (is_curve_of_y(e.name) ? shown_function(e.name) : e.name) + "(" +

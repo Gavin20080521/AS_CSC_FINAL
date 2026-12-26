@@ -21,7 +21,7 @@ struct Range {
     double step = 1;
 };
 
-// The x values of `range`, at most kMaxRows, or why there are none: a step of 0, too many rows.
+// The x values of `range`, at most `max_rows`, or why there are none: a step of 0, too many rows.
 // With `to`, the rows go from `from` towards `to`, up or down, whatever the sign of `step`.
 //
 // They are the numbers that a person expects (rule T2 in docs/01-requirements.md, section 3.9).
@@ -31,7 +31,8 @@ struct Range {
 // fractions such as 1/3, the double nearest to the exact fraction; and if they are fractions of
 // pi such as pi/6, the exact fraction times pi, so that sin(x) is 0 where it should be. Only for
 // other numbers, such as a step of sqrt(2), is x from + i * step.
-std::expected<std::vector<double>, std::string> x_values(const Range& range);
+std::expected<std::vector<double>, std::string> x_values(const Range& range,
+                                                         std::size_t max_rows = kMaxRows);
 
 // The number that is `i` steps of `step` after `from`, calculated in the same way: 0.3 for 3 steps
 // of 0.1 after 0. A slider of the Mac app stops at such numbers.

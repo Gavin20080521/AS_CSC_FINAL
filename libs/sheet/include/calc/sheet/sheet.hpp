@@ -16,6 +16,7 @@
 #include "calc/sheet/points.hpp"
 #include "calc/sheet/problem.hpp"
 #include "calc/sheet/reader.hpp"
+#include "calc/sheet/table.hpp"
 
 namespace calc::sheet {
 
@@ -129,10 +130,13 @@ struct Line {
 // A sheet never changes: when a line changes, the app makes a new one.
 class Sheet {
   public:
-    // Reads and calculates all the lines.
-    Sheet(const std::vector<std::string>& texts, expr::AngleMode angle_mode);
+    // Reads and calculates all the lines, and the tables between them. The line of a table has no
+    // text; it is only the place of the table.
+    Sheet(const std::vector<std::string>& texts, expr::AngleMode angle_mode,
+          const std::vector<PlacedTable>& tables = {});
 
     const std::vector<Line>& lines() const { return lines_; }
+    const std::vector<Table>& tables() const { return tables_; }  // in the order they were given
     // What the lines define. read_typed() and the editor need it to show a line as it is
     // calculated: whether ab is one name, or a times b.
     const Names& names() const { return names_; }
@@ -182,6 +186,7 @@ class Sheet {
     bool uses_angles_ = false;
     Names names_;
     std::vector<Line> lines_;
+    std::vector<Table> tables_;
     std::vector<Prepared> curves_;      // for each line, what its curve shows
     std::vector<Prepared> integrands_;  // for each line, what its integral integrates
     std::vector<std::size_t> y_lines_;  // those that say what y is in other lines, as y = x^2 does

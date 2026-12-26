@@ -175,7 +175,7 @@ final class Sheet {
         defer { copies.forEach { free($0) } }
         let pointers = copies.map { UnsafePointer($0) }
         let sheet: OpaquePointer = pointers.withUnsafeBufferPointer {
-            calc_sheet_create($0.baseAddress, $0.count, degrees)
+            calc_sheet_create($0.baseAddress, $0.count, degrees, nil, 0)
         }
         pointer = sheet
         lines = texts.indices.map { Sheet.info(calc_sheet_line(sheet, $0)) }

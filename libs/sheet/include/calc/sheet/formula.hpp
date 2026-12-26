@@ -37,6 +37,9 @@ struct Formula {
 };
 
 Formula formula_of(const Expression& expression);
+// The same with fractions such as 1/u on one row, for the top of a column of a table, which is not
+// high enough for more.
+Formula low_formula_of(const Expression& expression);
 
 // A name: radius, v₀ for v0 and v_0, θ for theta.
 Formula name_formula(std::string_view name);
