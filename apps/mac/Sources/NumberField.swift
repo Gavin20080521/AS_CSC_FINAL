@@ -1,0 +1,247 @@
+// A number that becomes a text field when it is clicked: the ends and the step of a slider, and of
+// the x of a table (docs/07-mac-app.md, section 3, step 22). What is typed counts after Return, Tab
+// or a click elsewhere; Esc takes it back. It can be mathematics, such as 2pi.
+import AppKit
+import SwiftUI
+
+struct NumberField: View {
+    let number: TypedNumber?  // nil: empty
+    let name: String  // for VoiceOver
+    let help: String
+    /// Tab goes from one field to the next in the same group, and from the last one back to its line.
+    let group: Int
+    let order: Int
+    let framed: Bool
+    let theme: Theme
+    /// The cursor is here now.
+    let began: () -> Void
+    /// Takes what was typed; false if it cannot be that.
+    let accept: (String) -> Bool
+    /// The cursor goes back to where it came from.
+    let done: () -> Void
+
+    @LocalState private var typed: String?  // while the cursor is here
+    @LocalState private var isWrong = false
+
+    static let height: CGFloat = 20
+    private static let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+
+    var body: some View {
+        let shown = typed ?? number?.label ?? ""
+        let width = NSAttributedString(string: shown, attributes: [.font: NumberField.font])
+            .size().width
+        Field(
+            number: number, name: name, help: help, group: group, order: order,
+            font: NumberField.font,
+            color: isWrong ? theme.bad : framed || typed != nil ? theme.ink : theme.quiet,
+            changed: {
+                typed = $0
+                isWrong = false
+            }, began: began,
+            accept: { text in
+                let isRight = accept(text)
+                isWrong = !isRight
+                return isRight
+            },
+            ended: {
+                typed = nil
+                isWrong = false
+            }, done: done
+        )
+        .frame(width: max(26, min(96, ceil(width) + 16)), height: 16)
+        .padding(.vertical, (NumberField.height - 16) / 2)
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 5)
+            if typed != nil {
+                shape.fill(theme.sheet)
+                shape.stroke(isWrong ? theme.bad : theme.curve(0), lineWidth: 1.75)
+            } else if framed {
+                shape.fill(theme.sheet)
+                shape.stroke(theme.majorGrid)
+            }
+        }
+    }
+
+    fileprivate struct Field: NSViewRepresentable {
+        let number: TypedNumber?
+        let name: String
+        let help: String
+        let group: Int
+        let order: Int
+        let font: NSFont
+        let color: Color
+        let changed: (String) -> Void
+        let began: () -> Void
+        let accept: (String) -> Bool
+        let ended: () -> Void
+        let done: () -> Void
+
+        var text: String { number?.label ?? "" }
+
+        /// What the cursor finds: what is seen, if that can be read back.
+        var input: String {
+            guard let number, TypedNumber(text, degrees: false)?.value != number.value else {
+                return text
+            }
+            return number.text
+        }
+
+        func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+        func makeNSView(context: Context) -> NumberTextField {
+            let view = NumberTextField()
+            view.isBordered = false
+            view.drawsBackground = false
+            view.focusRingType = .none
+            view.alignment = .center
+            view.usesSingleLineMode = true
+            view.lineBreakMode = .byClipping
+            view.cell?.isScrollable = true
+            view.delegate = context.coordinator
+            view.coordinator = context.coordinator
+            updateNSView(view, context: context)
+            return view
+        }
+
+        func updateNSView(_ view: NumberTextField, context: Context) {
+            context.coordinator.field = self
+            view.group = group
+            view.order = order
+            view.font = font
+            view.textColor = NSColor(color)
+            view.toolTip = help
+            view.setAccessibilityLabel(name)
+            if view.currentEditor() == nil && view.stringValue != text { view.stringValue = text }
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        fileprivate var field: Field
+        private var atStart: String?  // the text when the cursor came; nil if it is not here
+
+        fileprivate init(_ field: Field) { self.field = field }
+
+        func began(_ view: NumberTextField) {
+            atStart = field.input
+            view.stringValue = field.input
+            field.changed(field.input)
+            field.began()
+        }
+
+        /// ⌘Z in a field where something was typed takes that back, not the last step of the sheet.
+        func undoTyping(in view: NumberTextField) -> Bool {
+            guard let atStart, let editor = view.currentEditor(), editor.string != atStart else {
+                return false
+            }
+            editor.string = atStart
+            editor.selectAll(nil)
+            field.changed(atStart)
+            return true
+        }
+
+        func controlTextDidChange(_ note: Notification) {
+            if let view = note.object as? NumberTextField { field.changed(view.stringValue) }
+        }
+
+        func control(
+            _ control: NSControl, textView: NSTextView, doCommandBy selector: Selector
+        ) -> Bool {
+            guard let view = control as? NumberTextField else { return false }
+            switch selector {
+            case #selector(NSResponder.insertNewline(_:)):
+                if take(textView.string) { leave(view) }
+            case #selector(NSResponder.insertTab(_:)):
+                if take(textView.string) { leave(view, to: view.neighbor(1)) }
+            case #selector(NSResponder.insertBacktab(_:)):
+                if take(textView.string) { leave(view, to: view.neighbor(-1)) }
+            case #selector(NSResponder.cancelOperation(_:)):
+                atStart = nil
+                leave(view)
+            default: return false
+            }
+            return true
+        }
+
+        /// False if the text stays in the field, because it cannot be read.
+        private func take(_ text: String) -> Bool {
+            guard text != atStart else {
+                atStart = nil
+                return true
+            }
+            guard field.accept(text) else {
+                NSSound.beep()
+                return false
+            }
+            atStart = nil
+            return true
+        }
+
+        private func leave(_ view: NumberTextField, to other: NumberTextField? = nil) {
+            view.window?.makeFirstResponder(other)
+            if other == nil { field.done() }
+        }
+
+        /// The cursor goes elsewhere. This can come while SwiftUI takes the view out of the window,
+        /// so what is typed counts a moment later.
+        func controlTextDidEndEditing(_ note: Notification) {
+            guard let view = note.object as? NumberTextField else { return }
+            let text = view.stringValue
+            let start = atStart
+            atStart = nil
+            onMain { [weak self, weak view] in
+                guard let self else { return }
+                if let start, text != start { _ = self.field.accept(text) }
+                self.field.ended()
+                if let view, view.currentEditor() == nil { view.stringValue = self.field.text }
+            }
+        }
+    }
+}
+
+final class NumberTextField: NSTextField {
+    var group = 0
+    var order = 0
+    weak var coordinator: NumberField.Coordinator?
+    private var isNew = false  // the cursor came with this event
+
+    override func becomeFirstResponder() -> Bool {
+        guard super.becomeFirstResponder() else { return false }
+        isNew = true
+        onMain { [weak self] in self?.isNew = false }
+        coordinator?.began(self)
+        // As in the lines: digits and letters are typed with a Latin input method.
+        (currentEditor() as? NSTextView)?.allowedInputSourceLocales = [
+            NSAllRomanInputSourcesLocaleIdentifier
+        ]
+        currentEditor()?.selectAll(nil)
+        return true
+    }
+
+    /// The first click selects all of it, so that typing replaces it; the next one puts the cursor.
+    override func mouseDown(with event: NSEvent) {
+        // The window has brought the cursor here already, before it hands over the click.
+        if currentEditor() == nil { window?.makeFirstResponder(self) }
+        if !isNew { super.mouseDown(with: event) }
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .iBeam) }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let keys = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        if currentEditor() != nil, keys == .command, event.charactersIgnoringModifiers == "z",
+            coordinator?.undoTyping(in: self) == true
+        {
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    /// The field of the same group that is `step` places after this one.
+    func neighbor(_ step: Int) -> NumberTextField? {
+        guard let content = window?.contentView else { return nil }
+        return Offscreen.views(NumberTextField.self, in: content)
+            .first { $0.group == group && $0.order == order + step }
+    }
+}

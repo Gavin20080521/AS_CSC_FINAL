@@ -372,6 +372,13 @@ final class LineView: NSView, NSTextInputClient, NSMenuItemValidation {
 
     override func keyDown(with event: NSEvent) {
         NSCursor.setHiddenUntilMouseMoves(true)
+        // ⌥↑ and ⌥↓ move the slider of the line. Without one, they are what macOS makes of them.
+        let keys = event.modifierFlags.intersection([.option, .command, .control, .shift])
+        if keys == .option, event.keyCode == 126 || event.keyCode == 125,
+            model?.nudge(up: event.keyCode == 126) == true
+        {
+            return showCaret()
+        }
         interpretKeyEvents([event])
     }
 

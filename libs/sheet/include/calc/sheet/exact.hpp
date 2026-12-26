@@ -49,6 +49,11 @@ std::string exact_text(const ExactNumber& number, bool real_minus = false);
 // The number as it could be typed into a line: "3sqrt(2)", "-9/4", "pi/6", "(1+sqrt(5))/2".
 std::string exact_input(const ExactNumber& number);
 
+// The number that is `k` steps of `step` after `from`, as it can be typed into a line: "0.3" for 3
+// steps of 0.1 after 0, "pi/2" for 3 of pi/6, "2/3" for 2 of 1/3. A slider that goes in steps
+// writes such numbers (step 22). Always a decimal if `decimal`: "0.5" and not "1/2".
+std::string step_text(double from, double step, double k, bool decimal);
+
 // Whether the decimal that a result shows (at most 10 digits) is exactly the number: 2.25 for
 // 9/4, but not 0.3333333333 for 1/3, nor any decimal for a root or π.
 bool shows_exactly(const ExactNumber& number);

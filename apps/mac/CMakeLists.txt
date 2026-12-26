@@ -16,10 +16,13 @@ set(app_sources
     Sources/LineEditor.swift
     Sources/LineField.swift
     Sources/NameList.swift
+    Sources/NumberField.swift
     Sources/SelfTest.swift
     Sources/Sheet.swift
     Sources/SheetModel.swift
     Sources/SheetView.swift
+    Sources/SliderRow.swift
+    Sources/SliderSpan.swift
     Sources/Snapshot.swift
     Sources/Storage.swift
     Sources/Theme.swift
@@ -44,10 +47,11 @@ add_custom_command(
     COMMAND xcrun swiftc -parse-as-library -swift-version 5 -module-name Calc ${swift_flags}
         -target ${CMAKE_SYSTEM_PROCESSOR}-apple-macosx${CMAKE_OSX_DEPLOYMENT_TARGET}
         -I ${PROJECT_SOURCE_DIR}/libs/sheet/c_interface
-        ${app_sources} $<TARGET_FILE:calc_sheet> $<TARGET_FILE:calc_expr> -lc++
+        ${app_sources} $<TARGET_FILE:calc_sheet> $<TARGET_FILE:calc_graph>
+        $<TARGET_FILE:calc_expr> -lc++
         -o ${app_executable}
     COMMAND codesign --force --sign - ${app_bundle}
-    DEPENDS ${app_sources} ${CMAKE_CURRENT_BINARY_DIR}/Info.plist calc_sheet calc_expr
+    DEPENDS ${app_sources} ${CMAKE_CURRENT_BINARY_DIR}/Info.plist calc_sheet calc_graph calc_expr
     COMMENT "Building Calc.app"
     VERBATIM
 )

@@ -19,6 +19,35 @@ struct SavedLine: Codable, Equatable {
     var color: Int?
     var hidden: Bool?  // the graph does not draw it
     var hintClosed: Bool?  // the user closed the line's hint about angles
+    var slider: SavedSlider?
+}
+
+/// The ends and the step of a slider, as they were typed: "0", "2pi", "pi/6". A Calc before step 22
+/// leaves them out.
+struct SavedSlider: Codable, Equatable {
+    var low: String?
+    var high: String?
+    var typed: Bool?  // the user typed an end
+    var step: String?
+
+    init(_ settings: SliderSettings) {
+        low = settings.low?.text
+        high = settings.high?.text
+        typed = settings.isTyped ? true : nil
+        step = settings.step?.text
+    }
+
+    func settings(degrees: Bool) -> SliderSettings {
+        func number(_ text: String?) -> TypedNumber? {
+            text.flatMap { TypedNumber($0, degrees: degrees) }
+        }
+        var settings = SliderSettings(step: number(step))
+        if let low = number(low), let high = number(high), low.value < high.value {
+            (settings.low, settings.high, settings.isTyped) = (low, high, typed == true)
+        }
+        if let step = settings.step, step.value <= 0 { settings.step = nil }
+        return settings
+    }
 }
 
 final class Storage {

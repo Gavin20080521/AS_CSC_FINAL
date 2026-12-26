@@ -124,7 +124,8 @@ struct LineInfo: Equatable {
     var copies: [String] = []  // what a copy of the result gives: "3√2", then "4.242640687"
     var value = Double.nan
     var hasCurve = false
-    var adjustable = false
+    var adjustable = false  // a = 3: a slider can change it
+    var constant = false  // so can one that goes in steps of pi/6 change a = pi/6
     var decimal = false  // the line uses a number such as 2.5, so its values are only decimals
     // An equation: the rows it shows instead of `result`, its solutions from small to large, and
     // what it solves for: "x", another name, or "" for 2^10 = 1024, whose row says whether it is
@@ -153,7 +154,8 @@ struct LineInfo: Equatable {
             && a.typed == b.typed && a.formula == b.formula && a.result == b.result
             && a.resultText == b.resultText
             && a.copies == b.copies && (a.value == b.value || (a.value.isNaN && b.value.isNaN))
-            && a.hasCurve == b.hasCurve && a.adjustable == b.adjustable && a.decimal == b.decimal
+            && a.hasCurve == b.hasCurve && a.adjustable == b.adjustable
+            && a.constant == b.constant && a.decimal == b.decimal
             && a.rows == b.rows && a.solutions == b.solutions && a.unknown == b.unknown
             && a.integral == b.integral && a.yLine == b.yLine && a.curveName == b.curveName
             && a.angleHint == b.angleHint && a.wave == b.wave
@@ -265,6 +267,7 @@ final class Sheet {
         info.value = line.value
         info.hasCurve = line.has_curve
         info.adjustable = line.adjustable
+        info.constant = line.constant
         info.decimal = line.decimal
         info.rows = (0..<line.row_count).map { i in
             let row = line.rows[i]
@@ -314,6 +317,14 @@ final class Sheet {
     static func exactInput(_ value: Double) -> String? {
         var text = [CChar](repeating: 0, count: 64)
         guard calc_exact_input(value, &text, text.count) else { return nil }
+        return String(cString: text)
+    }
+
+    /// The number that is `count` steps after `from`, as it can be typed: "0.3", "pi/2"
+    /// (calc_step_text).
+    static func stepText(from: Double, step: Double, count: Double, decimal: Bool) -> String {
+        var text = [CChar](repeating: 0, count: 64)
+        _ = calc_step_text(from, step, count, decimal, &text, text.count)
         return String(cString: text)
     }
 

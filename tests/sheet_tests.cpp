@@ -516,6 +516,16 @@ TEST_CASE("Sheet: the kinds of lines") {
     CHECK(last_line({"a = 3"}).value == 3);
     CHECK(last_line({"a = -2.5"}).adjustable);
     CHECK_FALSE(last_line({"a = 2*3"}).adjustable);
+    // A slider that goes in steps of pi/6 can also change these, but not what other lines change.
+    for (const std::string text : {"a = 3", "a = -2.5", "a = pi/6", "a = 2sqrt(3)", "a = 30°"}) {
+        INFO("line: " << text);
+        CHECK(last_line({text}).constant);
+    }
+    for (const std::string text : {"a = 2b", "a = f(2)", "a = f'(2)", "a = Ans + 1",
+                                   "a = ∫(x, 0, 1)", "2 + 3", "a = 1/0", "f(x) = 3", "y = 3", ""}) {
+        INFO("line: " << text);
+        CHECK_FALSE(last_line({"b = 5", "f(x) = x^2", "7", text}).constant);
+    }
     CHECK(last_line({"a = 3"}).name == "a");
     CHECK(last_line({"f(x) = x"}).name == "f");
 }
@@ -1950,6 +1960,30 @@ TEST_CASE("Exact: a result shows the exact number, then the decimal") {
 
 TEST_CASE("Exact: the coordinates of points on the graph") {
     using std::numbers::pi;
+    // What a slider writes that goes in steps (step 22).
+    CHECK(sheet::step_text(0, 0.1, 3, true) == "0.3");
+    CHECK(sheet::step_text(-10, 0.5, 21, true) == "0.5");
+    CHECK(sheet::step_text(-10, 0.5, 20, true) == "0");
+    CHECK(sheet::step_text(0, 1, 7, false) == "7");
+    CHECK(sheet::step_text(0, pi / 6, 3, false) == "pi/2");
+    CHECK(sheet::step_text(-pi, pi / 6, 1, false) == "-5pi/6");
+    CHECK(sheet::step_text(0, 1.0 / 3, 2, false) == "2/3");
+    CHECK(sheet::step_text(0, 0.25, 1, false) == "1/4");  // of a step typed as 1/4
+    CHECK(sheet::step_text(0, 0.25, 1, true) == "0.25");
+    CHECK(sheet::step_text(0.5, pi / 6, 1, true) == "1.023598776");
+    CHECK(sheet::step_text(0, 1e-7, 3, true) == "3e-07");
+    CHECK(sheet::step_text(0, 1e20, 3, true) == "3e+20");
+    // Each of them can be read, and is the number again.
+    for (const double step : {0.1, 0.25, 1e-7, 1e20, 1.0 / 3, pi / 12}) {
+        for (int k = -40; k <= 40; ++k) {
+            const std::string text = sheet::step_text(0, step, k, step == 0.1);
+            INFO(k << " steps of " << step << ": " << text);
+            const std::optional<double> value = last_line({"a = " + text}).value;
+            REQUIRE(value.has_value());
+            CHECK(std::fabs(*value - k * step) <= 1e-9 * step);
+        }
+    }
+
     CHECK(sheet::exact_label(std::sqrt(3.0)) == "√3");
     CHECK(sheet::exact_label(1.0 / 3) == "1/3");
     CHECK(sheet::exact_label(4.0 / 27) == "4/27");

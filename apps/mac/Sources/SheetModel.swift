@@ -20,6 +20,7 @@ final class SheetModel: ObservableObject {
         var text: String
         var color: Int?  // of its curve; a line keeps its color while it exists
         var hidden = false  // the graph does not draw it, until a click on its dot shows it again
+        var slider: SliderSettings?  // nil until its slider is used
     }
 
     /// The line that should get the text cursor, and where in it.
@@ -67,7 +68,10 @@ final class SheetModel: ObservableObject {
     /// The line with the cursor, once something was typed in it: what it lacks may come next.
     @Published private(set) var editedID: Int?
     @Published private(set) var focusRequest: FocusRequest?
-    @Published private(set) var dragging = false  // a slider or an end of an integral
+    /// A slider moves, dragged or by itself, or an end of an integral does.
+    @Published private(set) var dragging = false
+    /// The line whose slider goes back and forth by itself.
+    @Published private(set) var playingID: Int?
     /// The line with the cursor. It is this one as soon as the cursor is asked to go there, before
     /// the view of the line has the keyboard: keys that are typed fast, right after Return, are for
     /// the new line. `entries` gets its text after each key.
@@ -107,28 +111,33 @@ final class SheetModel: ObservableObject {
     private var redoStack: [Step] = []
     /// If the last steps are changes by typing in one line: which line, and how many steps.
     private var lastTyping: (id: Int, count: Int)?
+    /// The slider that moves, and whether that is a step to undo yet.
     private var sliding: (id: Int, remembered: Bool)? { didSet { showDragging() } }
+    /// The slider that ⌥↑ or ⌥↓ moved last, and when: pressed again soon, it is the same step.
+    private var nudged: (id: Int, at: TimeInterval)?
+    private var playTimer: DispatchWorkItem?
     /// An end of a shaded integral being dragged on the graph: its line, the text before and after
     /// the end, the x where it stops (the points of the graph near it), and whether the drag is a
     /// step to undo yet.
     private var edgeDrag:
         (id: Int, before: String, after: String, stops: [Double], remembered: Bool)?
     { didSet { showDragging() } }
-    private var sliderRanges: [Int: ClosedRange<Double>] = [:]
     private var typingTimer: DispatchWorkItem?
     private var saveTimer: DispatchWorkItem?
     /// The sheet as it was saved last, or as the window opened with it.
     private var kept: SavedSheet?
     private var observers: [NSObjectProtocol] = []
 
-    /// The saved sheet from `storage`, or `texts` if given (they are not saved until they change).
-    init(storage: Storage?, texts: [String]? = nil) {
+    /// The saved sheet from `storage`, or `texts` or `saved` if given (they are not saved until they
+    /// change).
+    init(storage: Storage?, texts: [String]? = nil, saved: SavedSheet? = nil) {
         self.storage = storage
-        if texts == nil, let saved = storage?.load() {
+        if texts == nil, let saved = saved ?? storage?.load() {
             entries = saved.lines.map { line in
                 let color = line.color.flatMap { (0..<Theme.curveCount).contains($0) ? $0 : nil }
                 return Entry(
-                    id: takeID(), text: line.text, color: color, hidden: line.hidden ?? false)
+                    id: takeID(), text: line.text, color: color, hidden: line.hidden ?? false,
+                    slider: line.slider?.settings(degrees: saved.degrees ?? false))
             }
             closedHints = Set(
                 zip(entries, saved.lines).filter { $1.hintClosed == true }.map(\.0.id))
@@ -140,7 +149,7 @@ final class SheetModel: ObservableObject {
         recalculate()
         if let last = entries.last { requestFocus(last.id, caret: .end) }
         viewport.changed = { [weak self] in self?.scheduleSave() }
-        kept = saved
+        kept = self.saved
         guard let storage else { return }
         saveFailure = storage.blocked?.localizedDescription
         observe(NSApplication.willTerminateNotification) { $0.saveNow() }
@@ -251,7 +260,8 @@ final class SheetModel: ObservableObject {
         remember(name, editor: before, together: min(editor.state.sameStep, count))
         lastTyping = continuing ? (id, count + 1) : nil
         entries[i].text = editor.state.text
-        sliderRanges[id] = nil
+        entries[i].slider = entries[i].slider?.afterTyping
+        stopPlaying()
         if typingID != id { typingID = id }
         if editedID != id { editedID = id }
         typingTimer?.cancel()
@@ -688,12 +698,7 @@ final class SheetModel: ObservableObject {
         let power = pow(10, floor(log10(wanted)))
         let step = [1.0, 2, 5, 10].map { $0 * power }.first { $0 >= wanted * 0.999 } ?? 10 * power
         let decimals = max(0, Int(-floor(log10(step) + 1e-9)))
-        var text = String(format: "%.*f", decimals, (x / step).rounded() * step)
-        if text.contains(".") {
-            while text.hasSuffix("0") { text.removeLast() }
-            if text.hasSuffix(".") { text.removeLast() }
-        }
-        return text == "-0" ? "0" : text
+        return NumberText.trimmed(String(format: "%.*f", decimals, (x / step).rounded() * step))
     }
 
     /// The part of `text` from UTF-8 byte `bytes.lowerBound` up to `bytes.upperBound`, if those
@@ -719,20 +724,24 @@ final class SheetModel: ObservableObject {
 
     // MARK: Sliders
 
-    /// The range of the slider of a line such as a = 3: −10 to 10, or wider for a larger value.
-    /// It changes only when typing takes the value out of it, so that it stays put under the
-    /// pointer while the slider is dragged. None for 10^300 and more: the width of its range would
-    /// be infinite.
-    func sliderRange(for id: Int, value: Double) -> ClosedRange<Double>? {
-        if let range = sliderRanges[id], range.contains(value) { return range }
-        guard abs(value) < 1e300 else { return nil }
-        let size = max(10, pow(10, floor(log10(abs(value))) + 1))
-        let range = -size...size
-        sliderRanges[id] = range
-        return range
+    /// The slider of line `i`: a line such as a = 3 has one. If its step is pi/6, the line can
+    /// become a = pi/6 and still has it.
+    func slider(of i: Int) -> SliderSpan? {
+        guard i < lines.count, lines[i].value.isFinite else { return nil }
+        let kept = entries[i].slider
+        guard lines[i].adjustable || (lines[i].constant && kept != nil) else { return nil }
+        return SliderSpan(value: lines[i].value, decimal: lines[i].decimal, kept: kept)
     }
 
-    func slideStarted(_ id: Int) { sliding = (id, false) }
+    private func slider(ofLine id: Int) -> (i: Int, span: SliderSpan)? {
+        guard let i = index(of: id), let span = slider(of: i) else { return nil }
+        return (i, span)
+    }
+
+    func slideStarted(_ id: Int) {
+        stopPlaying()
+        sliding = (id, false)
+    }
     func slideEnded(_ id: Int) { sliding = nil }
 
     private func showDragging() {
@@ -742,30 +751,117 @@ final class SheetModel: ObservableObject {
 
     /// The slider of a line moved: the number after = changes. One drag is one step to undo.
     func slide(_ id: Int, to value: Double) {
-        guard let i = index(of: id), let range = sliderRanges[id] else { return }
-        let text = entries[i].text
-        guard let equals = text.firstIndex(where: { $0 == "=" || $0 == "＝" }) else { return }
-        let spaces = text[text.index(after: equals)...].prefix(while: { $0 == " " })
-        let new = String(text[...equals]) + spaces + SheetModel.sliderText(value, range: range)
-        guard new != text else { return }
+        guard let (i, span) = slider(ofLine: id) else { return }
+        let new = SheetModel.text(entries[i].text, withValue: span.text(at: value))
+        guard new != entries[i].text else { return }
         if sliding?.id != id || sliding?.remembered != true {
             remember("Slider")
             sliding = (id, true)
         }
-        entries[i].text = new
+        move(i, to: new, span)
+    }
+
+    /// The slider keeps its ends from now on: they stay put under the pointer while it is dragged,
+    /// also when the value gets small.
+    private func move(_ i: Int, to text: String, _ span: SliderSpan) {
+        entries[i].text = text
+        var kept = entries[i].slider ?? SliderSettings()
+        (kept.low, kept.high) = (span.low, span.high)
+        entries[i].slider = kept
         changed()
     }
 
-    /// A value of a slider, rounded to a thousandth of its range: 3.71, -2.5, 0.
-    static func sliderText(_ value: Double, range: ClosedRange<Double>) -> String {
-        let step = pow(10, floor(log10((range.upperBound - range.lowerBound) / 1000)))
-        let decimals = max(0, Int((-log10(step)).rounded()))
-        var text = String(format: "%.*f", decimals, (value / step).rounded() * step)
-        if text.contains(".") {
-            while text.hasSuffix("0") { text.removeLast() }
-            if text.hasSuffix(".") { text.removeLast() }
+    /// The line with another number after the =, which it must have.
+    private static func text(_ line: String, withValue value: String) -> String {
+        guard let equals = line.firstIndex(where: { $0 == "=" || $0 == "＝" }) else { return line }
+        let spaces = line[line.index(after: equals)...].prefix(while: { $0 == " " })
+        return line[...equals] + spaces + value
+    }
+
+    /// ⌥↑ and ⌥↓ in a line with a slider: one step up or down. Pressed again within a second, it is
+    /// the same step to undo. False if the line has no slider.
+    func nudge(up: Bool) -> Bool {
+        guard let id = editor?.id, let (i, span) = slider(ofLine: id) else { return false }
+        stopPlaying()
+        guard let value = span.text(after: lines[i].value, up: up) else { return true }  // the end
+        let now = ProcessInfo.processInfo.systemUptime
+        let goesOn = nudged.map { $0.id == id && now - $0.at < 1 } ?? false
+        if !goesOn { remember("Slider") }
+        nudged = (id, now)
+        move(i, to: SheetModel.text(entries[i].text, withValue: value), span)
+        return true
+    }
+
+    enum SliderPart: Int { case low, high, step }
+
+    /// Another end or step was typed for the slider of a line. A value that is outside then goes to
+    /// the end nearest to it. False if the text is no such number.
+    func setSlider(_ part: SliderPart, of id: Int, to text: String) -> Bool {
+        guard let (i, span) = slider(ofLine: id) else { return true }
+        let isEmpty = text.allSatisfy(\.isWhitespace)
+        var kept = entries[i].slider ?? SliderSettings()
+        var value = lines[i].value
+        if part == .step {
+            let step = TypedNumber(text, degrees: degrees)
+            guard isEmpty || step.map({ $0.value > 0 && $0.value <= span.width }) == true else {
+                return false
+            }
+            kept.step = step
+        } else {
+            if isEmpty { return true }  // the end stays as it was
+            guard let end = TypedNumber(text, degrees: degrees) else { return false }
+            var (low, high) = part == .low ? (end, span.high) : (span.low, end)
+            // Beyond the other end, it takes that one along: from −10…10 to 20…30, one end is
+            // typed after the other.
+            if low.value >= high.value {
+                if part == .low { high = TypedNumber(end.value + span.width) }
+                if part == .high { low = TypedNumber(end.value - span.width) }
+            }
+            (kept.low, kept.high, kept.isTyped) = (low, high, true)
+            value = min(max(value, low.value), high.value)
         }
-        return text == "-0" ? "0" : text
+        guard kept != entries[i].slider else { return true }
+        stopPlaying()
+        remember(part == .step ? "Slider Step" : "Slider Range")
+        entries[i].slider = kept
+        if value != lines[i].value {
+            let end = value == kept.low?.value ? kept.low : kept.high
+            entries[i].text = SheetModel.text(entries[i].text, withValue: end?.text ?? "")
+        }
+        changed()
+        return true
+    }
+
+    /// ▶ and ⏸: the slider of a line goes back and forth by itself, until it is clicked again, or
+    /// until something is typed, dragged or undone. All of that is one step to undo.
+    func play(_ id: Int) {
+        let wasPlaying = playingID == id
+        stopPlaying()
+        guard !wasPlaying, let (i, span) = slider(ofLine: id) else { return }
+        sliding = (id, false)
+        playingID = id
+        // From where it is, up first; at the right end, down.
+        let place = (lines[i].value - span.low.value) / span.width
+        playOn(from: place, since: ProcessInfo.processInfo.systemUptime)
+    }
+
+    private func playOn(from start: Double, since begin: TimeInterval) {
+        guard let id = playingID, let (_, span) = slider(ofLine: id) else { return stopPlaying() }
+        let now = ProcessInfo.processInfo.systemUptime
+        slide(id, to: span.place(after: now - begin, from: start))
+        // 60 times a second, or as often as the sheet can be calculated and still takes clicks.
+        let took = ProcessInfo.processInfo.systemUptime - now
+        playTimer = onMain(after: max(1.0 / 60, took)) { [weak self] in
+            self?.playOn(from: start, since: begin)
+        }
+    }
+
+    func stopPlaying() {
+        guard playingID != nil else { return }
+        playTimer?.cancel()
+        playTimer = nil
+        playingID = nil
+        sliding = nil
     }
 
     // MARK: Focus and selection
@@ -944,6 +1040,7 @@ final class SheetModel: ObservableObject {
         }
         redoStack = []
         lastTyping = nil
+        nudged = nil
         showUndoNames()
     }
 
@@ -951,9 +1048,10 @@ final class SheetModel: ObservableObject {
         entries = step.entries
         if degrees != step.degrees { degrees = step.degrees }
         lastTyping = nil
+        nudged = nil
+        stopPlaying()
         sliding = nil
         edgeDrag = nil
-        sliderRanges = [:]
         changed()
         showUndoNames()
         if let old = step.editor, let i = index(of: old.id) {
@@ -1017,7 +1115,8 @@ final class SheetModel: ObservableObject {
             lines: kept.map {
                 SavedLine(
                     text: $0.text, color: $0.color, hidden: $0.hidden ? true : nil,
-                    hintClosed: closedHints.contains($0.id) ? true : nil)
+                    hintClosed: closedHints.contains($0.id) ? true : nil,
+                    slider: $0.slider.map(SavedSlider.init))
             }, degrees: degrees, view: viewport.moved ? viewport.plane : nil)
     }
 
@@ -1049,7 +1148,8 @@ final class SheetModel: ObservableObject {
         xInDegrees = degrees && (waves || (xInDegrees && sheet.usesAngles))
         if !viewport.moved { standardView() }
         // A slider that is gone cannot say that its drag has ended.
-        if let id = sliding?.id, index(of: id).map({ lines[$0].adjustable }) != true {
+        if let id = sliding?.id, slider(ofLine: id) == nil {
+            stopPlaying()
             sliding = nil
         }
         guard let editor else { return }

@@ -21,6 +21,9 @@ shows things and handles the keyboard, mouse and trackpad:
 | `SheetModel.swift` | The state of the window: lines, colors (of curves, equations for x and integrals), the line with the cursor (`editor`) and what each key does to the sheet, the names that are offered (`names`), what the button beside a message changes (`correct`), undo and redo, sliders, ⌘D and ⌘I (which curve, and where the new line goes; the C++ writes its text), which ends a new integral has and why (`ends`, `endsHint`), dragging the ends of integrals, radians and degrees (`writeDegrees`, `closeHint`), what the graph shows until it is moved (`standardPlane`), saving, and why it did not work (`saveFailure`) |
 | `Storage.swift` | `Sheet.json`: where it is, its format, what happens to a file that cannot be read, or to one that cannot even be moved aside |
 | `SheetView.swift` | The left side: rows, results and the solutions of equations one under the other (`Shown`; a right click copies one), messages (`problem` says when) with a button that puts the line right (`correction`), hints about angles, sliders, "Add a slider", the buttons d/dx and ∫ beside each curve (`CurveButtons`) |
+| `SliderSpan.swift` | The ends and the step of a slider: which it has, where it stops, what it writes into the line, what of it is kept (`SliderSettings`) |
+| `SliderRow.swift` | How a slider looks: ▶, the ends, the slider, its step |
+| `NumberField.swift` | A number that becomes a text field when it is clicked |
 | `LineEditor.swift` | The line with the cursor: the C++ editor (`CalcEditor`), which decides what a key does in a formula, and what is seen after it (`State`) |
 | `NameList.swift` | The names offered for the letters before the cursor: what the keys do with the list (`NameList`), and how it looks (`NameListView`). Which names there are is decided in C++ (`completion.cpp`) |
 | `LineField.swift` | `LineView`, the view of a line, whether it has the cursor or not: draws the formula, the cursor and what is selected; takes the keyboard, the mouse, the clipboard and the input method |
@@ -58,8 +61,8 @@ open build/debug/apps/mac/Calc.app --args --data-folder /tmp/calc-try
 ```
 
 - `--snapshot` draws the window into a PNG without showing it and without any permission.
-  `--lines` takes a file with one line of the sheet on each line (without it, the first sheet of
-  a new user), `--hide 1,3` hides lines on the graph, `--focus N` puts the cursor in line N
+  `--lines` takes a file with one line of the sheet on each line, or a saved sheet if its name
+  ends with `.json` (without it, the first sheet of a new user), `--hide 1,3` hides lines on the graph, `--focus N` puts the cursor in line N
   (both counted from 0), `--type KEYS` then types there as the keyboard does (← → ↑ ↓ ⇧← ⇧→ ⇥ ⌫
   ⏎ are these keys, and ⌘D ⌘I ⌘Z these commands), so that a list of names is in the picture too,
   `--hover X,Y` puts the pointer on the point (X, Y) of the graph, `--pin X,Y` fixes the label

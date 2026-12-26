@@ -65,9 +65,8 @@ struct SheetView: View {
             if let hint = model.endsHint, hint.id == id, hint.text == entry.text {
                 row.endsHint = hint.message
             }
-            if line.adjustable && line.value.isFinite {
-                row.range = model.sliderRange(for: id, value: line.value)
-            }
+            row.slider = model.slider(of: i)
+            row.playing = model.playingID == id
             return row
         }
     }
@@ -279,7 +278,8 @@ struct RowView: View, Equatable {
         var edited = false  // since the cursor came into the line
         var dragging = false  // a slider or an end of an integral
         var request: SheetModel.FocusRequest?
-        var range: ClosedRange<Double>?  // of the slider, if the line has one
+        var slider: SliderSpan?  // if the line has one
+        var playing = false  // the slider goes back and forth by itself
         var angleHint: AngleHint?  // unless the user closed it
         var endsHint: String?  // of a new integral: where its ends come from
         var names: NameList?  // offered for the letters before the cursor
@@ -347,7 +347,7 @@ struct RowView: View, Equatable {
             of: still
                 ? nil
                 : Rest(
-                    slider: row.range != nil, buttons: line.hasCurve,
+                    slider: row.slider != nil, buttons: line.hasCurve,
                     words: problem != nil || row.angleHint != nil || row.endsHint != nil),
             initial: true
         ) {
@@ -559,7 +559,11 @@ struct RowView: View, Equatable {
                 .font(.system(size: 12)).foregroundStyle(theme.quiet)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        if let range = row.range, !row.typing || rest.slider { slider(range) }
+        if let span = row.slider, !row.typing || rest.slider {
+            SliderRow(
+                model: model, id: entry.id, name: line.name, value: line.value, span: span,
+                playing: row.playing, active: row.selected || hovering, theme: theme)
+        }
     }
 
     /// "30 radians, not 30°", with buttons that put it right, and a × for good.
@@ -635,24 +639,6 @@ struct RowView: View, Equatable {
 
     private func chip(_ title: String, help: String, action: @escaping () -> Void) -> some View {
         Chip(title: title, help: help, theme: theme, action: action)
-    }
-
-    private func slider(_ range: ClosedRange<Double>) -> some View {
-        let id = entry.id
-        return HStack(spacing: 8) {
-            Text(NumberText.short(range.lowerBound))
-            Slider(
-                value: Binding(get: { line.value }, set: { model.slide(id, to: $0) }), in: range,
-                onEditingChanged: { editing in
-                    if editing { model.slideStarted(id) } else { model.slideEnded(id) }
-                }
-            )
-            .controlSize(.small)
-            .accessibilityLabel(line.name)
-            Text(NumberText.short(range.upperBound))
-        }
-        .font(.system(size: 11).monospacedDigit())
-        .foregroundStyle(theme.quiet)
     }
 
     @ViewBuilder private var deleteButton: some View {

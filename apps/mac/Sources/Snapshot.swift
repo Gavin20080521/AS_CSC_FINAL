@@ -1,7 +1,8 @@
 // `Calc --snapshot picture.png [--size 1180x760] [--dark] [--degrees] [--lines lines.txt]
 // [--hide N,N…] [--focus N [--type KEYS]] [--hover X,Y] [--pin X,Y]` draws the window into a PNG
 // file without showing it: for the pictures in the docs, and to look at the window without a
-// screen. --hide hides lines on the graph, as a click on their dots does; --focus gives line N
+// screen. If the file of --lines ends with .json, it is a saved sheet, with its sliders and so on.
+// --hide hides lines on the graph, as a click on their dots does; --focus gives line N
 // (from 0) the cursor; --type then types KEYS one by one, where ← → ↑ ↓ ⇧← ⇧→ ⇥ ⌫ ⏎ are those keys
 // and ⌘D ⌘I ⌘Z those commands; --hover puts the pointer over the point (X, Y) of the graph; --pin
 // fixes the label of the marked point nearest to (X, Y), as a click does.
@@ -29,12 +30,22 @@ enum Snapshot {
             ? CGSize(width: numbers[0], height: numbers[1]) : CGSize(width: 1180, height: 760)
         let dark = arguments.contains("--dark")
         var texts: [String]?
+        var saved: SavedSheet?
         if let file = value("--lines") {
             guard let text = try? String(contentsOfFile: file, encoding: .utf8) else {
                 print("Cannot read \(file)")
                 return false
             }
-            texts = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            if file.hasSuffix(".json") {
+                saved = try? JSONDecoder().decode(SavedSheet.self, from: Data(text.utf8))
+                guard saved != nil else {
+                    print("\(file) is no saved sheet")
+                    return false
+                }
+            } else {
+                texts = text.split(separator: "\n", omittingEmptySubsequences: false)
+                    .map(String.init)
+            }
         }
 
         setvbuf(stdout, nil, _IOLBF, 0)
@@ -42,7 +53,7 @@ enum Snapshot {
         let activity = Offscreen.stayAwake("Calc draws a picture of its window")
         defer { ProcessInfo.processInfo.endActivity(activity) }
         NSApplication.shared.setActivationPolicy(.prohibited)
-        let model = SheetModel(storage: nil, texts: texts)
+        let model = SheetModel(storage: nil, texts: texts, saved: saved)
         model.dropFocusRequest()
         if arguments.contains("--degrees") { model.setDegrees(true) }
         for i in value("--hide")?.split(separator: ",").compactMap({ Int($0) }) ?? []

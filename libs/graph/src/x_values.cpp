@@ -29,8 +29,8 @@ struct Grid {
     double x(double i) const { return (from + i * step) / divisor * unit; }
     // How many steps it takes to `to`: the i for which x(i) is `to`.
     double steps_to(double to) const { return (to / unit * divisor - from) / step; }
-    // Whether the integers stay below 2^53 (about 9.007e15) in all rows that a table can have.
-    bool is_exact() const { return std::fabs(from) + kMaxRows * std::fabs(step) <= 9e15; }
+    // Whether the integers stay below 2^53 (about 9.007e15) for so many steps.
+    bool is_exact(double steps) const { return std::fabs(from) + steps * std::fabs(step) <= 9e15; }
 };
 
 // A decimal with at most 15 digits: units / 10^places. -0.35 is -35 and 2.
@@ -73,10 +73,11 @@ std::optional<Grid> fraction_grid(double from, double step, double unit) {
                 .unit = unit};
 }
 
-std::optional<Grid> find_grid(double from, double step) {
+// The grid of a table, or one for more steps than a table has rows.
+std::optional<Grid> find_grid(double from, double step, double steps = kMaxRows) {
     for (const std::optional<Grid>& grid : {decimal_grid(from, step), fraction_grid(from, step, 1),
                                             fraction_grid(from, step, std::numbers::pi)}) {
-        if (grid && grid->is_exact()) return grid;
+        if (grid && grid->is_exact(steps)) return grid;
     }
     return std::nullopt;
 }
@@ -117,6 +118,12 @@ std::expected<std::vector<double>, std::string> x_values(const Range& range) {
     return values;
 }
 
+double x_value(double from, double step, double i) {
+    if (i == 0) return from;
+    const std::optional<Grid> grid = find_grid(from, step, i);
+    return grid ? grid->x(i) : from + i * step;
+}
+
 std::vector<double> x_values_between(double from, double to, int parts) {
     // First `from` and `to` as integers over one divisor (that is a grid with `to` as its step),
     // then the parts between them: from -1.5 to 2 is -15 and 20 over 10, and in 600 parts it is
@@ -127,7 +134,7 @@ std::vector<double> x_values_between(double from, double to, int parts) {
                     .step = grid->step - grid->from,
                     .divisor = grid->divisor * parts,
                     .unit = grid->unit};
-        if (!grid->is_exact()) grid.reset();
+        if (!grid->is_exact(kMaxRows)) grid.reset();
     }
     std::vector<double> values;
     for (int i = 0; i <= parts; ++i) {

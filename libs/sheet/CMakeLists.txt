@@ -13,7 +13,8 @@
 # key does (editor.cpp), and the names that the letters before the cursor can become
 # (completion.cpp).
 # c_interface/ is the same for Swift, which can call C but not this C++.
-# Depends on calc_expr for the arithmetic, so the app and the terminal program give the same results.
+# Depends on calc_expr for the arithmetic, and on calc_graph for the numbers from 0 in steps of 0.1,
+# so the app and the terminal program give the same results.
 add_library(calc_sheet STATIC
     src/angles.cpp
     src/bounds.cpp
@@ -44,5 +45,5 @@ add_library(calc_sheet STATIC
 )
 target_include_directories(calc_sheet PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/c_interface)
-target_link_libraries(calc_sheet PUBLIC calc_expr)
+target_link_libraries(calc_sheet PUBLIC calc_expr PRIVATE calc_graph)
 calc_enable_warnings(calc_sheet)

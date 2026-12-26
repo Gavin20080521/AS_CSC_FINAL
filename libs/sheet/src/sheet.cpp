@@ -704,6 +704,9 @@ class Calculation {
             line.adjustable =
                 is_plain_number(expression) &&
                 !std::ranges::contains(work_[i].tokens, TokenKind::Degree, &Token::kind);
+            const Uses uses = uses_of(expression);
+            line.constant =
+                uses.variables.empty() && uses.functions.empty() && !uses.ans && !uses.integral;
         }
         if (line.adjustable) return;
         const Formula typed = formula_of(expression);

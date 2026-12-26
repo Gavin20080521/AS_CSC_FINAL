@@ -24,6 +24,7 @@
 using namespace calc;
 using graph::Range;
 using graph::Table;
+using graph::x_value;
 using graph::x_values;
 
 namespace {
@@ -97,6 +98,22 @@ TEST_CASE("The x values of a table are the decimals that a person expects (T2)")
         REQUIRE(x.size() == static_cast<std::size_t>(steps) + 1);
         for (int i = 0; i <= steps; ++i) {
             REQUIRE(x[static_cast<std::size_t>(i)] == (a + i * b) / power);
+        }
+    }
+}
+
+TEST_CASE("One x value far from the first one is as exact (T2)") {
+    CHECK(x_value(0, 0.1, 3) == 0.3);
+    CHECK(x_value(-0.3, 0.1, 3) == 0);
+    CHECK(x_value(0, 0.001, 123456789) == 123456.789);  // more steps than a table has rows
+    CHECK(x_value(5, 1.0 / 3, 2) == 17.0 / 3);
+    CHECK(x_value(0, kPi / 6, 12) == 2 * kPi);
+    CHECK(x_value(0.7, 0.1, 0) == 0.7);
+    CHECK(x_value(1, std::numbers::sqrt2, 2) == 1 + 2 * std::numbers::sqrt2);
+    for (const double step : {0.1, 1.0 / 7, kPi / 12}) {
+        const std::vector<double> x = x_of({.from = -step * 50, .to = {}, .step = step});
+        for (std::size_t i = 0; i < x.size(); ++i) {
+            CHECK(x_value(-step * 50, step, static_cast<double>(i)) == x[i]);
         }
     }
 }

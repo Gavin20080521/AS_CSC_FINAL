@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <format>
 #include <numbers>
 #include <numeric>
 #include <string_view>
@@ -11,6 +12,7 @@
 
 #include "calc/expr/display.hpp"
 #include "calc/expr/fraction.hpp"
+#include "calc/graph/x_values.hpp"
 
 namespace calc::sheet {
 namespace {
@@ -266,6 +268,18 @@ std::string exact_text(const ExactNumber& number, bool real_minus) {
 std::string exact_input(const ExactNumber& number) {
     return spelled(number,
                    {.minus = "-", .plus = "+", .minus_between = "-", .pi = "pi", .typed = true});
+}
+
+std::string step_text(double from, double step, double k, bool decimal) {
+    const double value = graph::x_value(from, step, k);
+    if (!decimal) {
+        if (const std::optional<ExactNumber> exact = find_exact(value)) return exact_input(*exact);
+    }
+    // Steps of a decimal give the double nearest to a decimal: all its digits. Others are cut off
+    // where a result is.
+    std::string text = std::format("{:.15g}", value);
+    if (std::stod(text) != value) text = std::format("{:.10g}", value);
+    return text == "-0" ? "0" : text;
 }
 
 bool shows_exactly(const ExactNumber& number) {

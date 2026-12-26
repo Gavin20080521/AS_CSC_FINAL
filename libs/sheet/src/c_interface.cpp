@@ -44,6 +44,15 @@ struct CalcSheet {
 
 namespace {
 
+// Writes `from` to `text`, which has room for `size` bytes, with a 0 at the end. False if that is
+// not enough.
+bool copy_text(const std::string& from, char* text, size_t size) {
+    if (size == 0 || from.size() >= size) return false;
+    from.copy(text, from.size());
+    text[from.size()] = 0;
+    return true;
+}
+
 CalcFormulaKind c_kind(sheet::FormulaKind kind) {
     switch (kind) {
         case sheet::FormulaKind::Row:
@@ -285,6 +294,7 @@ CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degree
              .value = line.value.value_or(std::numeric_limits<double>::quiet_NaN()),
              .has_curve = line.has_curve(),
              .adjustable = line.adjustable,
+             .constant = line.constant,
              .decimal = line.decimal,
              .rows = rows.data(),
              .row_count = rows.size(),
@@ -518,18 +528,14 @@ bool calc_editor_row_beside(const CalcEditor* editor, bool above, size_t* place)
 
 bool calc_exact_input(double value, char* text, size_t size) {
     const std::optional<sheet::ExactNumber> exact = sheet::find_exact(value);
-    if (!exact) return false;
-    const std::string input = sheet::exact_input(*exact);
-    if (size == 0 || input.size() >= size) return false;
-    input.copy(text, input.size());
-    text[input.size()] = 0;
-    return true;
+    return exact && copy_text(sheet::exact_input(*exact), text, size);
 }
 
 bool calc_exact_label(double value, char* text, size_t size) {
     const std::optional<std::string> label = sheet::exact_label(value);
-    if (!label || size == 0 || label->size() >= size) return false;
-    label->copy(text, label->size());
-    text[label->size()] = 0;
-    return true;
+    return label && copy_text(*label, text, size);
+}
+
+bool calc_step_text(double from, double step, double k, bool decimal, char* text, size_t size) {
+    return copy_text(sheet::step_text(from, step, k, decimal), text, size);
 }

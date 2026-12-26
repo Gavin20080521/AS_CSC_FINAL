@@ -190,6 +190,7 @@ typedef struct CalcLine {
     double value;                // of a number or a variable, or else NaN
     bool has_curve;
     bool adjustable;  // a = 3: a slider can change it
+    bool constant;    // a = 3 and a = pi/6: so can a slider that goes in steps of pi/6
     bool decimal;     // the line uses a number such as 2.5: its values are only decimals
     // An equation: the rows that it shows instead of `result`, its solutions, sorted, and what it
     // solves for: "x", another name, or "" if it has no unknown and the row says whether it is
@@ -389,6 +390,11 @@ bool calc_exact_label(double value, char* text, size_t size);
 // end of an integral that is dragged onto a zero such as √3 becomes this. False if there is none;
 // `text` gets at most `size` bytes, with a 0 at the end.
 bool calc_exact_input(double value, char* text, size_t size);
+
+// The number that is `k` steps of `step` after `from`, as it can be typed into a line: "0.3" for 3
+// steps of 0.1 after 0, "pi/2" for 3 of pi/6. Always a decimal if `decimal`: "0.5" and not "1/2".
+// `text` gets at most `size` bytes, with a 0 at the end; false if that is not enough.
+bool calc_step_text(double from, double step, double k, bool decimal, char* text, size_t size);
 
 #ifdef __cplusplus
 }

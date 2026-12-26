@@ -740,13 +740,18 @@ enum NumberText {
     static func coordinate(_ value: Double, scale: Double) -> String {
         let decimals = Int(ceil(log10(max(scale, 1))))
         if abs(value) >= 1e6 || decimals > 8 { return short(value, digits: 6) }
-        var text = String(format: "%.*f", decimals, value)
-        if text.contains(".") {
-            while text.hasSuffix("0") { text.removeLast() }
-            if text.hasSuffix(".") { text.removeLast() }
+        return pretty(trimmed(String(format: "%.*f", decimals, value)))
+    }
+
+    /// Without zeros that say nothing: "3.70" → "3.7", "-0.00" → "0", "1.50e-07" → "1.5e-07".
+    static func trimmed(_ text: String) -> String {
+        let end = text.firstIndex(of: "e") ?? text.endIndex
+        var digits = text[..<end]
+        if digits.contains(".") {
+            while digits.hasSuffix("0") { digits.removeLast() }
+            if digits.hasSuffix(".") { digits.removeLast() }
         }
-        if text == "-0" { text = "0" }
-        return pretty(text)
+        return digits == "-0" ? "0" : String(digits + text[end...])
     }
 
     /// "-1.5e-07" → "−1.5 × 10⁻⁷", "1e+06" → "10⁶".

@@ -37,7 +37,7 @@ enum SelfTest {
             ("exact", test.exact), ("equations", test.equations),
             ("derivatives", test.derivatives), ("integrals", test.integrals),
             ("graph", test.graph), ("hiding", test.hiding), ("saving", test.saving),
-            ("layout", test.layout), ("buttons", test.curveButtons),
+            ("layout", test.layout), ("buttons", test.curveButtons), ("sliders", test.sliders),
         ]
         let known = Set(parts.map(\.name))
         var wanted = names.isEmpty ? known : Set(names)
@@ -1069,7 +1069,6 @@ final class SelfTestRun {
 
         type("1")
         model.slideStarted(id(1))
-        _ = model.sliderRange(for: id(1), value: 3)
         model.slide(id(1), to: 5)
         model.slideEnded(id(1))
         type("2")
@@ -1204,7 +1203,6 @@ final class SelfTestRun {
         case 17: if model.curveSource != nil { model.addIntegral() }
         case 18:
             guard model.lines[line].adjustable else { return false }
-            _ = model.sliderRange(for: id, value: model.lines[line].value)
             model.slideStarted(id)
             for _ in 0..<3 { model.slide(id, to: Double.random(in: -9...9, using: &random)) }
             model.slideEnded(id)
@@ -1219,13 +1217,6 @@ final class SelfTestRun {
     func changes() {
         open(["a = 3", "f(x) = x^3 - a x", "sin(30)"])
         let aID = id(0)
-        check(
-            "the slider of a = 3 goes from −10 to 10",
-            model.sliderRange(for: aID, value: 3) == -10...10)
-        check(
-            "no slider for a number near the largest one",
-            model.sliderRange(for: aID, value: 2e307) == nil
-                && model.sliderRange(for: aID, value: 3) == -10...10)
         model.slideStarted(aID)
         model.slide(aID, to: 5.2)
         model.slide(aID, to: 4.996)
@@ -1273,6 +1264,308 @@ final class SelfTestRun {
         check(
             "with the colors it had", model.entries[safe: 1]?.color == 0,
             "\(model.entries.map(\.color))")
+    }
+
+    // MARK: Sliders (step 22)
+
+    /// The ends of the slider of line i, and its step.
+    private func ends(_ i: Int) -> [String] {
+        guard let span = model.slider(of: i) else { return [] }
+        return [span.low.text, span.high.text, span.step?.text ?? ""]
+    }
+
+    /// The field of an end or of the step of the slider of line i.
+    private func numberField(_ i: Int, _ part: SheetModel.SliderPart) -> NumberTextField? {
+        Offscreen.views(NumberTextField.self, in: host)
+            .first { $0.group == id(i) && $0.order == part.rawValue }
+    }
+
+    /// Clicks that field, unless the cursor is there, types a text, and ends it with a key.
+    private func typeInField(
+        _ i: Int, _ part: SheetModel.SliderPart, _ text: String, then key: () -> Void
+    ) {
+        guard let view = numberField(i, part) else { return }
+        // With the cursor in it, AppKit follows the mouse and waits until the button is up.
+        if view.currentEditor() == nil {
+            view.mouseDown(with: mouse(.leftMouseDown, at: CGPoint(x: 5, y: 5), in: view))
+        }
+        view.currentEditor()?.selectAll(nil)
+        settle()
+        for letter in text {
+            (window.firstResponder as? NSTextView)?.insertText(
+                String(letter), replacementRange: NSRange(location: NSNotFound, length: 0))
+        }
+        settle()
+        key()
+        settle(0.2)
+    }
+
+    func sliders() {
+        open(["a = 3", "f(x) = a x", "k = 0.05", "m = 0.5", "n = -35", "g = 2e307", "b = 2pi", ""])
+        check(
+            "the slider of a = 3 goes from −10 to 10", ends(0) == ["-10", "10", ""], "\(ends(0))")
+        check("that of 0.05 from −0.1 to 0.1", ends(2) == ["-0.1", "0.1", ""], "\(ends(2))")
+        check("that of 0.5 from −10 to 10", ends(3) == ["-10", "10", ""], "\(ends(3))")
+        check("that of −35 from −100 to 100", ends(4) == ["-100", "100", ""], "\(ends(4))")
+        check(
+            "a number near the largest one has none, and neither has 2pi",
+            ends(5) == [] && ends(6) == [])
+
+        typeInField(0, .high, "2pi", then: pressReturn)
+        check(
+            "a click on an end lets one type another one, such as 2pi",
+            ends(0) == ["-10", "2pi", ""] && texts[safe: 0] == "a = 3", "\(ends(0)), \(texts)")
+        check(
+            "Return goes back to the line", cursorLine == id(0) && editing.isAtEnd,
+            "\(String(describing: cursorLine))")
+        check(
+            "the end is shown as 2π", numberField(0, .high)?.stringValue == "2π",
+            numberField(0, .high)?.stringValue)
+        typeInField(0, .low, "4", then: pressReturn)
+        check(
+            "a value that is outside then goes to the nearer end",
+            ends(0) == ["4", "2pi", ""] && texts[safe: 0] == "a = 4", "\(ends(0)), \(texts)")
+        model.undo()
+        settle()
+        check(
+            "one Undo takes both back", ends(0) == ["-10", "2pi", ""] && texts[safe: 0] == "a = 3",
+            "\(ends(0)), \(texts)")
+        check("and Redo is there", model.redoName == "Slider Range", model.redoName)
+        typeInField(0, .low, "20", then: pressTab)
+        check(
+            "an end beyond the other one takes that one along",
+            ends(0).first == "20" && (model.slider(of: 0)?.high.value ?? 0) > 36, "\(ends(0))")
+        check(
+            "Tab goes to the next field",
+            window.firstResponder
+                === numberField(0, .high)?
+                .currentEditor() && numberField(0, .high)?.currentEditor() != nil)
+        typeInField(0, .high, "a+", then: pressReturn)
+        check(
+            "what is no number stays in its field",
+            numberField(0, .high)?.currentEditor()?.string == "a+" && ends(0).first == "20",
+            "\(ends(0)), \(numberField(0, .high)?.stringValue ?? "no field")")
+        pressEscape()
+        settle(0.2)
+        check(
+            "until Esc takes it back",
+            cursorLine == id(0)
+                && (model.slider(of: 0)?.high.value ?? 0) > 36, "\(ends(0))")
+        steps()
+        wider()
+        play()
+        slideWithTheMouse()
+        keptSliders()
+    }
+
+    private func steps() {
+        open(["a = 3", "sin(a)", ""])
+        func slide(to value: Double) -> String? {
+            model.slideStarted(id(0))
+            model.slide(id(0), to: value)
+            model.slideEnded(id(0))
+            settle()
+            return texts[safe: 0]
+        }
+        check("without a step", slide(to: 3.14159) == "a = 3.14", texts[safe: 0])
+        check("or at an end", slide(to: 10) == "a = 10", texts[safe: 0])
+        typeInField(0, .low, "0", then: pressReturn)
+        typeInField(0, .step, "0.4", then: pressReturn)
+        check(
+            "a step keeps the value until the slider moves",
+            ends(0) == ["0", "10", "0.4"] && texts[safe: 0] == "a = 10", "\(ends(0)), \(texts)")
+        check("then it stops every 0.4", slide(to: 4.7) == "a = 4.8", texts[safe: 0])
+        check("exactly", slide(to: 1.21) == "a = 1.2", texts[safe: 0])
+        check("and at the end", slide(to: 9.99) == "a = 10", texts[safe: 0])
+        let up = { self.press(126, "\u{F700}", modifiers: .option) }
+        let down = { self.press(125, "\u{F701}", modifiers: .option) }
+        model.requestFocus(id(0), caret: .end)
+        settle()
+        down()
+        down()
+        check("⌥↓ goes one step down", texts[safe: 0] == "a = 9.2", texts[safe: 0])
+        up()
+        check("⌥↑ one up", texts[safe: 0] == "a = 9.6", texts[safe: 0])
+        up()
+        up()
+        up()
+        check("but not over the end", texts[safe: 0] == "a = 10", texts[safe: 0])
+        model.undo()
+        settle()
+        check(
+            "keys pressed one after the other are one step to undo",
+            texts[safe: 0] == "a = 10" && model.undoName == "Slider"
+                && model.redoName == "Slider", "\(texts), \(model.undoName ?? "")")
+
+        typeInField(0, .step, "", then: pressReturn)
+        check("an empty field is no step", ends(0) == ["0", "10", "0.4"], "\(ends(0))")
+        typeInField(0, .high, "2pi", then: pressTab)
+        typeInField(0, .step, "pi/6", then: pressTab)
+        check(
+            "Tab in the last field goes back to the line",
+            cursorLine == id(0) && ends(0) == ["0", "2pi", "pi/6"], "\(ends(0))")
+        check(
+            "steps of π/6 write exact numbers",
+            slide(to: 1.5) == "a = pi/2" && model.lines[safe: 1]?.resultText == "1",
+            "\(texts), \(model.lines[safe: 1]?.resultText ?? "")")
+        check("and the slider stays", ends(0) == ["0", "2pi", "pi/6"], "\(ends(0))")
+        up()
+        check("⌥↑ goes on from there", texts[safe: 0] == "a = 2pi/3", texts[safe: 0])
+        check("up to 2pi", slide(to: 6.28) == "a = 2pi", texts[safe: 0])
+        typeInField(0, .step, "7", then: pressReturn)
+        check(
+            "a step wider than the slider is none",
+            ends(0).last == "pi/6"
+                && numberField(0, .step)?.currentEditor()?.string == "7", "\(ends(0))")
+        pressEscape()
+        settle(0.2)
+        guard let field = numberField(0, .step) else { return check("there is a step", false) }
+        field.mouseDown(with: mouse(.leftMouseDown, at: CGPoint(x: 5, y: 5), in: field))
+        settle()
+        press(51, "\u{7F}")
+        pressReturn()
+        settle(0.2)
+        check("⌫ and Return take the step away", ends(0) == ["0", "2pi", ""], "\(ends(0))")
+        up()
+        check("then ⌥↑ goes a hundredth", texts[safe: 0] == "a = 2pi", texts[safe: 0])
+        down()
+        check("of the width", texts[safe: 0] == "a = 6.22", texts[safe: 0])
+    }
+
+    /// The ends when another value is typed into the line.
+    private func wider() {
+        open(["a = 3", ""])
+        model.requestFocus(id(0), caret: .end)
+        settle()
+        type("5")
+        check("35 typed in the line makes the slider wider", ends(0) == ["-100", "100", ""])
+        pressBackspace()
+        check("3 as before", ends(0) == ["-10", "10", ""], "\(ends(0))")
+        typeInField(0, .low, "0", then: pressReturn)
+        type("5")
+        check("an end that was typed", ends(0) == ["0", "35", ""], "\(ends(0))")
+        pressBackspace()
+        check("comes back too", ends(0) == ["0", "10", ""], "\(ends(0))")
+        type("5")
+        model.slideStarted(id(0))
+        model.slide(id(0), to: 2)
+        settle()
+        check(
+            "while a slider is dragged, its ends stay", ends(0) == ["0", "35", ""], "\(ends(0))")
+        model.slideEnded(id(0))
+        model.undo()
+        settle()
+        check("Undo brings the line and the ends back", ends(0) == ["0", "35", ""])
+        model.undo()
+        settle()
+        check("one after the other", ends(0) == ["0", "10", ""], "\(ends(0)), \(texts)")
+    }
+
+    /// ▶ and ⏸.
+    private func play() {
+        open(["a = 0", "f(x) = a x", ""])
+        guard let span = model.slider(of: 0) else { return check("a = 0 has a slider", false) }
+        check(
+            "▶ takes 5 seconds from one end to the other, and comes back",
+            [0, 2.5, 5, 7.5, 12.5].map { span.place(after: $0, from: 0) } == [-10, 0, 10, 0, 0])
+        model.play(id(0))
+        settle(0.5)
+        let first = model.lines[safe: 0]?.value ?? 0
+        settle(0.3)
+        let second = model.lines[safe: 0]?.value ?? 0
+        check(
+            "▶ moves the slider", model.playingID == id(0) && first > 0.5 && second > first + 0.4,
+            "\(first), \(second)")
+        model.play(id(0))
+        settle(0.2)
+        let still = texts
+        settle(0.3)
+        check(
+            "⏸ stops it", model.playingID == nil && !model.dragging && texts == still, "\(texts)")
+        model.undo()
+        settle()
+        check(
+            "one Undo takes all of that back", texts[safe: 0] == "a = 0" && model.undoName == nil,
+            "\(texts)")
+        model.play(id(0))
+        settle(0.2)
+        model.requestFocus(id(2), caret: .end)
+        settle()
+        type("7")
+        check("typing stops it as well", model.playingID == nil && texts[safe: 2] == "7")
+        model.play(id(0))
+        settle(0.2)
+        model.remove(id(0))
+        settle(0.2)
+        check(
+            "and so does × on its line",
+            model.playingID == nil && !model.dragging
+                && texts.first == "f(x) = a x", "\(texts)")
+    }
+
+    /// The knob, as the mouse drags it.
+    private func slideWithTheMouse() {
+        open(["a = 0", "f(x) = a x", ""])
+        showFarAway()
+        defer { window.orderOut(nil) }
+        guard let low = numberField(0, .low), let high = numberField(0, .high) else {
+            return check("the ends have fields", false)
+        }
+        let left = low.convert(low.bounds, to: host)
+        let right = high.convert(high.bounds, to: host)
+        let y = left.midY
+        let middle = (left.maxX + right.minX) / 2
+        let quarter = (right.minX - left.maxX) / 4
+        let points = [0, 0.3, 0.6, 1].map { CGPoint(x: middle + quarter * $0, y: y) }
+        window.sendEvent(mouse(.leftMouseDown, at: points[0], in: host))
+        settle()
+        for point in points.dropFirst() {
+            window.sendEvent(mouse(.leftMouseDragged, at: point, in: host))
+            settle()
+        }
+        window.sendEvent(mouse(.leftMouseUp, at: points[3], in: host))
+        settle(0.3)
+        let value = model.lines[safe: 0]?.value ?? 0
+        check("the mouse drags the knob", value > 3.5 && value < 6.5, "\(texts)")
+        check("and lets it go", !model.dragging && model.undoName == "Slider")
+        let button = CGPoint(x: left.minX - 20, y: y)
+        window.sendEvent(mouse(.leftMouseDown, at: button, in: host))
+        window.sendEvent(mouse(.leftMouseUp, at: button, in: host))
+        settle(0.3)
+        check("a click on ▶ starts it", model.playingID == id(0))
+        window.sendEvent(mouse(.leftMouseDown, at: button, in: host))
+        window.sendEvent(mouse(.leftMouseUp, at: button, in: host))
+        settle(0.3)
+        check("and the next one stops it", model.playingID == nil)
+        window.sendEvent(mouse(.leftMouseDown, at: CGPoint(x: right.midX, y: y), in: host))
+        window.sendEvent(mouse(.leftMouseUp, at: CGPoint(x: right.midX, y: y), in: host))
+        settle(0.3)
+        check(
+            "a click on an end selects all of it",
+            high.currentEditor()?.selectedRange == NSRange(location: 0, length: 2)
+                && model.selectedID == id(0),
+            "\(String(describing: high.currentEditor()?.selectedRange))")
+        pressEscape()
+    }
+
+    private func keptSliders() {
+        open(["a = 3", "b = 1", ""])
+        typeInField(0, .high, "2pi", then: pressReturn)
+        typeInField(0, .step, "pi/6", then: pressReturn)
+        model.slide(id(1), to: 2)
+        model.saveNow()
+        let again = SheetModel(storage: Storage(folder: folder))
+        check(
+            "ends and steps are saved",
+            again.slider(of: 0) == model.slider(of: 0)
+                && again.entries[safe: 0]?.slider?.isTyped == true
+                && again.slider(of: 1) == model.slider(of: 1), "\(text(file) ?? "")")
+        check(
+            "as they were typed",
+            text(file)?.contains(#""high" : "2pi""#) == true
+                && text(file)?.contains(#""step" : "pi\/6""#) == true, text(file))
+        let wrong = SavedSlider(SliderSettings())
+        check("nothing is kept of nothing", wrong.settings(degrees: false) == SliderSettings())
     }
 
     // MARK: Radians and degrees (step 21)
@@ -1364,7 +1657,6 @@ final class SelfTestRun {
         model.slide(aID, to: 8)
         settle(0.3)
         model.slide(aID, to: 9.99)
-        _ = model.sliderRange(for: aID, value: 9.99)
         model.slide(aID, to: 10)
         settle(0.3)
         check(
@@ -1489,7 +1781,6 @@ final class SelfTestRun {
         pressEscape()
 
         let aID = id(5)
-        _ = model.sliderRange(for: aID, value: 3)
         model.slideStarted(aID)
         model.slide(aID, to: 2.5)
         model.slideEnded(aID)
@@ -1599,7 +1890,6 @@ final class SelfTestRun {
         check("a click on a line chooses its equation", model.selectedID == id(3))
 
         let aID = id(4)
-        _ = model.sliderRange(for: aID, value: 2)
         model.slideStarted(aID)
         model.slide(aID, to: 3)
         model.slideEnded(aID)
@@ -2345,7 +2635,6 @@ final class SelfTestRun {
             $0.id == id(1) && $0.kinds.contains(.maximum)
         }
         if let top { model.points.togglePin(top) }
-        _ = model.sliderRange(for: id(0), value: 1)
         model.slideStarted(id(0))
         let slides = 60
         let started = Date()

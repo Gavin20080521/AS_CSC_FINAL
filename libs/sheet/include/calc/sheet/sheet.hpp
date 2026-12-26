@@ -94,6 +94,9 @@ struct Line {
     // "4.242640687", or "3x^2 - 3" for f'(x). Empty if there is no result.
     std::vector<std::string> copies{};
     bool adjustable = false;  // a = 3: a name and a plain number, so a slider can change it
+    // a = 3 and a = pi/6: a name and a number that no other line has a part in. A slider that goes
+    // in steps of pi/6 can change it as well (step 22).
+    bool constant = false;
     // The line, or a line that it uses, has a number with a decimal point, such as 2.5, or one
     // with an exponent, such as 2e5: its results are only decimals, never 3√2 or 1/3 (step 20).
     bool decimal = false;

@@ -33,6 +33,10 @@ struct Range {
 // other numbers, such as a step of sqrt(2), is x from + i * step.
 std::expected<std::vector<double>, std::string> x_values(const Range& range);
 
+// The number that is `i` steps of `step` after `from`, calculated in the same way: 0.3 for 3 steps
+// of 0.1 after 0. A slider of the Mac app stops at such numbers.
+double x_value(double from, double step, double i);
+
 // `parts` + 1 values from `from` to `to`, all equally far apart, for a graph. Calculated in the
 // same way: from -10 to 10 in 600 parts, the one in the middle is exactly 0. `parts` is from 1
 // to 999, and the result is always finite.
