@@ -13,6 +13,7 @@ namespace {
 
 using Column = std::vector<double>;
 
+constexpr double kPrecision = std::numeric_limits<double>::epsilon() / 2;
 constexpr double kMostRounding = 4;  // times what is expected
 
 Column high_parts(const std::vector<Wide>& numbers) {
@@ -37,7 +38,6 @@ Result::Result(const Model& model, const Samples& samples, std::vector<Wide> unk
 
 void Result::find_rounding() {
     constexpr double kStep = 1e-7;
-    constexpr double kPrecision = std::numeric_limits<double>::epsilon() / 2;
     const Column unknowns = high_parts(unknowns_);
     const auto values_for = [&](const std::vector<Column>& inputs) {
         Evaluation<double> evaluation(model_, inputs, samples_.y.size());
@@ -122,7 +122,14 @@ bool Result::fits_with(std::size_t unknown, double value) const {
     model.set(unknown, value);
     Squares squares(model, samples_);
     const Squares::Improved others = squares.improve(high_parts(unknowns_), kSteps);
-    return std::sqrt(others.place.sum) <= rest_ * (1 + kSame) + rounding_;
+    // Where the corner of |x - h| is far away, a h and k are much larger than y and cancel. Then
+    // rounding changes what is left.
+    double largest = 0;
+    for (std::size_t j = 0; j < slopes_.size(); ++j) {
+        largest = std::max(largest, std::fabs(unknowns_[j].high) * slopes_.length(j).high / unit_);
+    }
+    const double cancelled = kMostRounding * kPrecision * largest;
+    return std::sqrt(others.place.sum) <= rest_ * (1 + kSame) + rounding_ + cancelled;
 }
 
 double Result::unexplained() const {

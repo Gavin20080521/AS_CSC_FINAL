@@ -2,6 +2,7 @@
 
 // Only for the files of this library.
 
+#include <cmath>
 #include <cstddef>
 #include <vector>
 
@@ -18,6 +19,10 @@ class Result {
     Result(const Model& model, const Samples& samples, std::vector<Wide> unknowns);
 
     const std::vector<Wide>& unknowns() const { return unknowns_; }
+
+    // Whether the formula has a value for each sample. In a x^n, x^n can be too large for a double
+    // although a is so small that both together are not.
+    bool has_values() const { return std::isfinite(rest_); }
 
     // The same, but numbers that are not 0 only because the samples are rounded to 16 digits are 0.
     Result without_rounding() const;

@@ -44,8 +44,11 @@ class Search {
     };
 
     void find_waves(const Model& model);
-    // For a value of the b of sin(b x + c): how far the wave gets from one end of the samples to
-    // the other, in radians.
+    // How far a wave gets from one end of the samples to the other, in radians, and that of the
+    // fastest wave that the samples can show: half a turn from each to the next.
+    double turn(const Inside& wave, const std::vector<double>& unknowns);
+    double most_turn() const;
+    // For a value of the b of sin(b x + c), that way.
     struct Rate {
         double turn = 0;
         double value = 0;

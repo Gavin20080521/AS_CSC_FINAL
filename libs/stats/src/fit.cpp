@@ -120,11 +120,14 @@ std::expected<Fit, NoFit> fit(const Model& model, const Samples& samples) {
     if (!exact.settled) return std::unexpected(NoFit{Reason::NoEnd});
     std::vector<Wide> unknowns = centered.restored(
         Result(centered.model(), samples, exact.unknowns).without_rounding().unknowns());
-    if (!std::ranges::all_of(unknowns, [](const Wide& u) { return std::isfinite(u.high); })) {
+    // A double has less than 16 digits if it is very close to 0.
+    const auto has_digits = [](const Wide& u) { return u.high == 0 || std::isnormal(u.high); };
+    if (!std::ranges::all_of(unknowns, has_digits)) {
         return std::unexpected(NoFit{Reason::OutOfRange});
     }
     unknowns = nicest(model, samples, std::move(unknowns));
     const Result result = Result(model, samples, std::move(unknowns)).without_rounding();
+    if (!result.has_values()) return std::unexpected(NoFit{Reason::OutOfRange});
     if (std::vector<std::size_t> open = result.undetermined(); !open.empty()) {
         return std::unexpected(NoFit{Reason::Undetermined, std::move(open)});
     }

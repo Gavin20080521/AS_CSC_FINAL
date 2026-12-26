@@ -75,7 +75,8 @@ class Evaluation {
         for (std::size_t i = 0; i < steps_.size(); ++i) calculate_step(i);
         rounds_ = false;
         std::vector<double>& last = errors_.back();
-        if (last.size() != count_) last.assign(count_, last.front());
+        // assign() must not get a number of the column that it changes.
+        if (last.size() != count_) last = std::vector<double>(count_, last.front());
         return std::move(last);
     }
 

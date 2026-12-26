@@ -493,11 +493,54 @@ TEST_CASE("Fit: when there are no best numbers") {
     CHECK(constant.error().reason == Reason::Undetermined);
     CHECK(constant.error().unknowns == std::vector<std::size_t>{1});
 
+    // On a line, the corner of |x - h| can be anywhere beside the points. These are rounded, so
+    // that they are not exactly on one.
+    const Model corner = model<3>(
+        [](Term x, Term a, Term h, Term c) { return a * apply(Operation::Abs, x - h) + c; });
+    CHECK(reason(corner, points({{0.28759, 2.015},
+                                 {1.8493, 6.835},
+                                 {3.411, 11.66},
+                                 {4.9726, 16.48},
+                                 {6.5343, 21.3},
+                                 {8.096, 26.12},
+                                 {9.6577, 30.94},
+                                 {11.219, 35.76},
+                                 {12.781, 40.58}})) == Reason::Undetermined);
+
+    // x^n with n = -644 is best, because the first y is so large. The a of a x^n would be 10^-3000.
+    CHECK(reason(power_of_x, points({{0.0002, 58}, {0.0004, -1}, {0.0006, 5}})) ==
+          Reason::OutOfRange);
+
     // A line is a e^(k x) + c with an endless a and c.
     CHECK(reason(kGrowthFrom, on_a_line) == Reason::NoEnd);
     const Model vertex =
         model<3>([](Term x, Term a, Term b, Term c) { return a * power(x - b, 2) + c; });
     CHECK(reason(vertex, on_a_line) == Reason::NoEnd);
+}
+
+TEST_CASE("Fit: the best of several valleys") {
+    // |x - h| fits well with h on either side of 7.5, and a little better on the right. The
+    // numbers are from a calculation with fractions, for h between each two samples.
+    const Model corner = model<3>(
+        [](Term x, Term a, Term h, Term c) { return a * apply(Operation::Abs, x - h) + c; });
+    const Fit fit = found(corner, points({{0, 18.86},
+                                          {1.25, 14.83},
+                                          {3.11, 5.23},
+                                          {3.75, 1.04},
+                                          {5, -6.3},
+                                          {6.25, -12.22},
+                                          {7.5, -16.55},
+                                          {8.75, -12.15},
+                                          {10.58, -2.93}}));
+    check_numbers(fit, {4.986547776256648, 7.57715109312405, -17.951158323742142}, 1e-12);
+    CHECK_THAT(fit.unexplained, WithinRel(0.005407995851792419, 1e-11));
+
+    // A wave has a valley for each number of turns, and this one has only 8 samples.
+    const Model damped = model<4>(
+        [](Term x, Term a, Term k, Term w, Term p) { return a * exp(-k * x) * sin(w * x + p); });
+    const auto swing = [](double x) { return 45 * std::exp(-0.03 * x) * std::sin(0.9 * x + 5); };
+    check_numbers(found(damped, curve({0, 0.8, 1.25, 2.5, 2.7, 5, 7.5, 8.75}, swing)),
+                  {45, 0.03, 0.9, 5 - 2 * std::numbers::pi}, 1e-11);
 }
 
 TEST_CASE("Fit: 0 is found as an answer") {
@@ -512,6 +555,43 @@ TEST_CASE("Fit: 0 is found as an answer") {
     CHECK(flat.unexplained == 0);
     // All y are the same, and the formula misses them: R² says nothing then.
     CHECK(std::isnan(found(kThroughZero, curve({1, 2, 3}, [](double) { return 5; })).unexplained));
+}
+
+TEST_CASE("Fit: a formula without any input") {
+    // The best number is that for which the formula is the mean of all y.
+    Model inverse;
+    const std::size_t one = inverse.number(1);
+    inverse.add(Operation::Divide, one, inverse.unknown(0));
+    for (std::size_t count = 1; count <= 40; ++count) {
+        Samples samples;
+        for (std::size_t i = 0; i < count; ++i) samples.y.push_back(i % 2 == 0 ? 0.24 : 0.26);
+        samples.rounding.assign(count, 1e-17);
+        const double mean =
+            (0.24 * static_cast<double>((count + 1) / 2) + 0.26 * static_cast<double>(count / 2)) /
+            static_cast<double>(count);
+        INFO(count << " samples");
+        CHECK_THAT(found(inverse, samples).unknowns[0], WithinRel(1 / mean, 1e-13));
+    }
+}
+
+TEST_CASE("Fit: of waves that fit equally well, the slowest") {
+    // Between samples that all have the distance 30°, a wave can do 1, 2, 3 … whole turns more.
+    constexpr double kDegree = std::numbers::pi / 180;
+    const Model wave = model<4>(
+        [](Term x, Term a, Term b, Term c, Term d) { return a * sin(kDegree * (b * x + c)) + d; });
+    const Samples samples =
+        points({{0, 1}, {30, 2.4}, {60, 3.5}, {90, 4.1}, {120, 3.4}, {150, 2.6}, {180, 0.9}});
+    CHECK_THAT(std::fabs(found(wave, samples).unknowns[1]), WithinRel(1.014293633, 1e-9));
+
+    const Model radians =
+        model<4>([](Term x, Term a, Term b, Term c, Term d) { return a * sin(b * x + c) + d; });
+    for (const double b : {0.3, 0.7, 1.5, 2.2, 2.9}) {
+        const Fit fit =
+            found(radians,
+                  curve(from_to(0, 12), [b](double x) { return 3 * std::sin(b * x + 0.4) + 2; }));
+        CHECK_THAT(std::fabs(fit.unknowns[1]), WithinRel(b, 1e-12));
+        CHECK_THAT(std::fabs(fit.unknowns[0]), WithinRel(3, 1e-12));
+    }
 }
 
 TEST_CASE("Fit: rounding must not look like a better fit") {

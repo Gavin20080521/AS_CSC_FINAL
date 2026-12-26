@@ -95,26 +95,33 @@ void Search::find_waves(const Model& model) {
     }
 }
 
-// The values of the b of sin(b x + c) that can be told apart, up to the fastest wave that the
-// samples can show: that has half a turn from each to the next.
-std::vector<Search::Rate> Search::rates(const Inside& wave) {
+double Search::turn(const Inside& wave, const Column& unknowns) {
+    ends_.calculate(unknowns, 0);
+    const Column angles = ends_.values(wave.angle);
+    double largest = 0;
+    for (std::size_t i = 0; i + 1 < angles.size(); i += 2) {
+        largest = std::max(largest, std::fabs(angles[i + 1] - angles[i]));
+    }
+    return largest;
+}
+
+double Search::most_turn() const {
     std::size_t different = 0;
     for (const Column& input : samples_.inputs) {
         different = std::max(different, sorted_without_repeats(input).size());
     }
-    const double step = squares_.others().size() == 1 ? kPi / 8 : kPi / 2;
-    const double most = kPi * static_cast<double>(different);
+    return kPi * static_cast<double>(different);
+}
 
+// The values of the b of sin(b x + c) that can be told apart, up to the fastest wave that the
+// samples can show.
+std::vector<Search::Rate> Search::rates(const Inside& wave) {
+    const double step = squares_.others().size() == 1 ? kPi / 8 : kPi / 2;
+    const double most = most_turn();
     Column unknowns(squares_.others().size() + squares_.linear().size(), 1);
     const auto turn_for = [&](double value) {
         unknowns[wave.unknown] = value;
-        ends_.calculate(unknowns, 0);
-        const Column angles = ends_.values(wave.angle);
-        double largest = 0;
-        for (std::size_t i = 0; i + 1 < angles.size(); i += 2) {
-            largest = std::max(largest, std::fabs(angles[i + 1] - angles[i]));
-        }
-        return largest;
+        return turn(wave, unknowns);
     };
     constexpr int kPerDecade = 4;
     std::vector<Rate> found;
@@ -307,13 +314,14 @@ std::vector<Search::Candidate> Search::places(const Centered::Offset& offset) {
         place(1 + beside);
     }
     if (!alone) return found;
-    // |x - h| can have a valley between any two samples, or an edge at one of them.
+    // |x - h| can have a valley between any two samples, or an edge at one of them. Beside a sample
+    // it goes down into such a valley, even if there is a deeper one on the other side.
     squares_.at(Column(1 + squares_.linear().size(), 1));
     const Column values = sorted_without_repeats(squares_.values(offset.other));
     const double range = values.back() - values.front();
     const std::size_t each = std::max<std::size_t>(1, values.size() / 100);
     for (std::size_t i = 0; i + each < values.size(); i += each) {
-        for (const double part : {0.0, 0.2, 0.5, 0.8}) {
+        for (const double part : {0.0, 0.001, 0.2, 0.5, 0.8, 0.999}) {
             const double value = values[i] + part * (values[i + each] - values[i]);
             place((value - values.front()) / range);
         }
@@ -448,39 +456,82 @@ std::vector<Squares::Improved> Search::best() {
             if (before.sum < tried[i].sum || after.sum < tried[i].sum) continue;
             const bool is_flat = before.sum == tried[i].sum && after.sum == tried[i].sum;
             if (is_flat && i + 1 < tried.size()) continue;
-            Squares::Place lowest = squares_.with_slopes(bottom(before.unknowns, after.unknowns));
-            if (lowest.sum < tried[i].sum) {
+            // On both sides: with |x - h|, there can be a hill between two valleys at each sample.
+            bool is_lowest = true;
+            for (const Tried* side : {&before, &after}) {
+                Squares::Place lowest =
+                    squares_.with_slopes(bottom(side->unknowns, tried[i].unknowns));
+                if (!(lowest.sum < tried[i].sum)) continue;
                 valleys.push_back({lowest.sum, std::move(lowest.unknowns)});
-            } else {
-                valleys.push_back(tried[i]);
+                is_lowest = false;
             }
+            if (is_lowest) valleys.push_back(tried[i]);
         }
         tried = std::move(valleys);
     }
     std::erase_if(tried, [](const Tried& t) { return !std::isfinite(t.sum); });
     std::ranges::stable_sort(tried, {}, &Tried::sum);
 
-    // Some steps downhill for the best ones, and more for the best of those
+    // Some steps downhill for the best ones, and more for the best of those. A wave has a valley
+    // for each of its rates, so the best starts of 20 rates are among them.
     constexpr std::size_t kMostImproved = 40;
     constexpr std::size_t kMostFinished = 4;
     constexpr int kSomeSteps = 12;
     constexpr int kManySteps = 200;
     const auto by_sum = [](const Squares::Improved& improved) { return improved.place.sum; };
+    std::vector<const Tried*> chosen;
+    const auto choose = [&](std::size_t most, const auto& is_wanted) {
+        for (const Tried& t : tried) {
+            if (chosen.size() >= most) break;
+            if (!std::ranges::contains(chosen, &t) && is_wanted(t)) chosen.push_back(&t);
+        }
+    };
+    choose(kMostImproved / 2, [&](const Tried& t) {
+        return std::ranges::none_of(chosen, [&](const Tried* other) {
+            return std::ranges::all_of(waves_, [&](const Inside& wave) {
+                return t.unknowns[wave.unknown] == other->unknowns[wave.unknown];
+            });
+        });
+    });
+    choose(kMostImproved, [](const Tried&) { return true; });
     std::vector<Squares::Improved> improved;
-    for (const Tried& t : tried) {
-        if (improved.size() == kMostImproved) break;
-        Squares::Improved next = squares_.improve(t.unknowns, kSomeSteps);
+    for (const Tried* t : chosen) {
+        Squares::Improved next = squares_.improve(t->unknowns, kSomeSteps);
         if (std::isfinite(next.place.sum)) improved.push_back(std::move(next));
     }
     std::ranges::stable_sort(improved, {}, by_sum);
+
+    // Between samples with the same distance, a fast wave can do as many whole turns more as it
+    // likes. So of those that fit equally well, it is the slowest one; and one that is faster than
+    // the samples can show is nothing but chance.
+    const auto turns = [this](const Squares::Improved& i) {
+        double all = 0;
+        for (const Inside& wave : waves_) all += turn(wave, i.place.unknowns);
+        return all;
+    };
+    const double most = most_turn();
+    const auto is_too_fast = [&](const Squares::Improved& i) {
+        return std::ranges::any_of(
+            waves_, [&](const Inside& wave) { return turn(wave, i.place.unknowns) > most; });
+    };
+    if (!std::ranges::all_of(improved, is_too_fast)) std::erase_if(improved, is_too_fast);
+    constexpr double kSame = 1e-9;
+    constexpr double kRounding = 1e-20;
     for (const Squares::Improved& i : improved) {
-        if (found.size() == kMostFinished) break;
         // Many of them end in the same valley.
-        const auto is_same = [&i](const Squares::Improved& f) {
-            return i.place.sum - f.place.sum <= 1e-9 * f.place.sum;
-        };
-        if (std::ranges::any_of(found, is_same)) continue;
-        found.push_back(i.settled ? i : squares_.improve(i.place.unknowns, kManySteps));
+        const auto same = std::ranges::find_if(found, [&](const Squares::Improved& f) {
+            return i.place.sum - f.place.sum <=
+                   kSame * f.place.sum + kRounding * squares_.nothing();
+        });
+        if (same == found.end() && found.size() == kMostFinished) break;
+        if (same != found.end() && turns(i) >= (1 - kSame) * turns(*same)) continue;
+        Squares::Improved next = i.settled ? i : squares_.improve(i.place.unknowns, kManySteps);
+        if (is_too_fast(next)) next = i;
+        if (same == found.end()) {
+            found.push_back(std::move(next));
+        } else {
+            *same = std::move(next);
+        }
     }
     std::ranges::stable_sort(found, {}, by_sum);
     return found;
