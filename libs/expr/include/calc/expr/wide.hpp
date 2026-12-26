@@ -1,12 +1,10 @@
 #pragma once
 
-// Only for the files of this library.
-
 #include <cmath>
 #include <cstddef>
 #include <numbers>
 
-namespace calc::sheet {
+namespace calc::expr {
 
 // A number with about 30 digits: the sum of two doubles, where `high` is the double next to it and
 // `low` is the rest. (This is known as double-double arithmetic.)
@@ -166,4 +164,4 @@ inline Wide arcsine(Wide u) {
     return Wide{angle} + (u - found.sine) / (Wide{1} + found.cosine_less_1);
 }
 
-}  // namespace calc::sheet
+}  // namespace calc::expr

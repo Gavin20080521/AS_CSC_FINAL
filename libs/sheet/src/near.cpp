@@ -9,11 +9,15 @@
 #include <utility>
 
 #include "calc/expr/builtins.hpp"
+#include "calc/expr/wide.hpp"
 #include "root_exponent.hpp"
-#include "wide.hpp"
 
 namespace calc::sheet {
 namespace {
+
+using expr::kHalfPi;
+using expr::SineCosine;
+using expr::Wide;
 
 constexpr double kNoValue = std::numeric_limits<double>::quiet_NaN();
 constexpr double kEpsilon = std::numeric_limits<double>::epsilon();

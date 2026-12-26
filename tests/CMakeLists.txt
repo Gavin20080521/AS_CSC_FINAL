@@ -17,13 +17,13 @@ add_executable(calc_tests
     display_tests.cpp
     editor_tests.cpp
     expr_tests.cpp
+    fit_tests.cpp
     fraction_tests.cpp
     functions_tests.cpp
     graph_tests.cpp
     heading_tests.cpp
     integral_tests.cpp
     line_editor_tests.cpp
-    linear_fit_tests.cpp
     near_tests.cpp
     pasted_tests.cpp
     problem_tests.cpp
@@ -39,6 +39,8 @@ add_executable(calc_tests
 )
 target_link_libraries(calc_tests PRIVATE
     calc_repl calc_session calc_sheet calc_stats calc_graph calc_expr Catch2::Catch2WithMain)
+# For wide_functions.hpp, which only calc_stats uses
+target_include_directories(calc_tests PRIVATE ${PROJECT_SOURCE_DIR}/libs/stats/src)
 calc_enable_warnings(calc_tests)
 
 # The Catch2 program is three CTest tests, which can run at the same time (ctest --parallel 8): the

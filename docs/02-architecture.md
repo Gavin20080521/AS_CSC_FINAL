@@ -1,9 +1,10 @@
 # 02 · 软件架构与技术选型
 
-> 状态：v0.30 · 2026-12-25
+> 状态：v0.31 · 2026-12-26
 > 标签（[已验证] / [公认] / [待核实] / [估计]）和阶段名（首个闭环、阶段 1–8）的含义见 [01 文档 §0](01-requirements.md#0-信息可信度标注)。
 >
 > **修订记录**
+> - 2026-12-26 v0.31：`calc_stats` 从“只会直线”改成能拟合任何公式（第 22 步），原来的 `linear_fit()` 由它代替；30 位数字的 `wide.hpp` 从 `calc_sheet` 移到 `calc_expr`，两边都用。
 > - 2026-12-25 v0.30：§2 里 `calc_sheet` 也依赖 `calc_graph`：滑块的步长和数值表的 x 用它的 `x_values()`（第 22 步）。
 > - 2026-12-25 v0.29：§2 新增 `calc_stats`（`libs/stats`，线性回归），第 22 步的数据表会用；是从 Codex 的补丁合并进来的。
 > - 2026-12-18 v0.28：§2 和 §6 新增 Mac App `Calc.app`（`apps/mac`，第 18 步）：SwiftUI 写的窗口，用 `swiftc` 编译，计算全部交给 `calc_sheet`。
@@ -82,12 +83,12 @@
 
 | CMake target | 目录 | 职责 | 依赖 |
 |---|---|---|---|
-| `calc_expr` | `libs/expr` | 词法分析、Pratt 解析、AST、求值；运算符和内置函数的算术（`arithmetic.hpp`，第 18 步从求值器里分出来，App 也用）；内置的函数和常数（`builtins.hpp`：名字、参数个数、常数的值，第 6 步加入）；三角函数和角度模式 `AngleMode`（`trig.hpp`，第 7 步加入）；计算环境 `Context`（`evaluator.hpp`）和一行以运算符开头时补上 `Ans` 的规则（`ans.hpp`），第 8 步加入；变量表 `Variables` 和哪些名字能当变量（`variables.hpp`，第 9 步加入）；函数 Y1–Y9、Y0：函数表 `Functions`、哪一行是定义、哪些名字还没有定义（`functions.hpp`，第 15 步加入）；数字与文本的互相转换：存档格式（`number.hpp`），按显示模式 `DisplayMode` 给人看的格式（`display.hpp`，第 10 步加入），以及 `>Frac` 显示的分数（`fraction.hpp`，第 11 步加入）；缺少的 `)` 补在哪里（`parentheses.hpp`，第 13 步加入）；一个一个地读 UTF-8 字符（`utf8.hpp`，第 13 步从 `apps/cli` 的行编辑移过来，词法分析也要用）；各项限制的常量 | 只有标准库 |
+| `calc_expr` | `libs/expr` | 词法分析、Pratt 解析、AST、求值；运算符和内置函数的算术（`arithmetic.hpp`，第 18 步从求值器里分出来，App 也用）；内置的函数和常数（`builtins.hpp`：名字、参数个数、常数的值，第 6 步加入）；三角函数和角度模式 `AngleMode`（`trig.hpp`，第 7 步加入）；计算环境 `Context`（`evaluator.hpp`）和一行以运算符开头时补上 `Ans` 的规则（`ans.hpp`），第 8 步加入；变量表 `Variables` 和哪些名字能当变量（`variables.hpp`，第 9 步加入）；函数 Y1–Y9、Y0：函数表 `Functions`、哪一行是定义、哪些名字还没有定义（`functions.hpp`，第 15 步加入）；数字与文本的互相转换：存档格式（`number.hpp`），按显示模式 `DisplayMode` 给人看的格式（`display.hpp`，第 10 步加入），以及 `>Frac` 显示的分数（`fraction.hpp`，第 11 步加入）；约 30 位数字的数（`wide.hpp`，第 20 步，`calc_sheet` 和 `calc_stats` 用）；缺少的 `)` 补在哪里（`parentheses.hpp`，第 13 步加入）；一个一个地读 UTF-8 字符（`utf8.hpp`，第 13 步从 `apps/cli` 的行编辑移过来，词法分析也要用）；各项限制的常量 | 只有标准库 |
 | `calc_session` | `libs/session` | `Session`：提交一行输入 → 按需补上 `Ans` 和缺少的 `)` → 求值 → 按需存进变量 → 记入历史 → 自动保存；保存当前的角度模式、显示模式、变量和函数；`Ans` 取自历史记录最新的一条；读取存档并严格检查；存档损坏时的 `:recover` / `:reset`；`FileLock`：保证一份存档同时只有一个程序写入（D15）；保存绘图的窗口（第 17 步加入）；`write_whole_file()` 一步替换整个文件，存档和图都用它 | `calc_expr`、`calc_graph`（只用到 `Window`） |
 | `calc_graph` | `libs/graph` | 函数在许多个 x 上的值（第 16 步加入）：`x_values()` 从起点、终点和步长得出每一行的 x（D24），`make_table()` 算出每一格。图像（第 17 步加入）：窗口 `Window`，`make_graph()` 算出窗口里的曲线（D12），`svg_text()` 把它们写成 SVG 图片的文字。只做计算、生成文字，不读命令、不打印、不碰文件 | `calc_expr` |
 | `calc_repl` | `apps/cli` | 读取一行（长度受限）、分派 `:` 命令和定义函数的行（`Y1=…`）、`:table` 的解析和打印（`table_command`，第 16 步加入）、`:graph`、`:window` 和 `:open`（`graph_command`）、显示图的网页（`graph_page`）和打开它（`open_file`，第 17 步加入，D25）、打印结果或错误（带位置标记，错在函数里时标在函数的定义上）；默认存档的位置，提示里把主目录写成 `~`（D16）；在终端里的行编辑（D17）：`line_editor` 只把按键的字节变成这一行和要送给终端的字节（空行上打运算符、打出 `->`、打 `>` 或打 `×` 这类符号时先插入 `Ans`），不读写终端，`terminal` 读写终端（只支持 POSIX） | `calc_session`、`calc_graph` |
 | `calc_sheet` | `libs/sheet` | Mac App 的一页纸（第 18 步，规则在 [07 文档 §3](07-mac-app.md#3-规则一行能写什么)）：按课本写法读一行（`reader.hpp`：省略的乘号、不写括号的函数、全角符号、任意长的名字）、代入名字的值后求值（`evaluator.hpp`，算术用 `calc_expr` 的，所以结果和终端版一样）、把结果排成课本上的样子（`formula.hpp`）、打字时的式子、每个键的作用和能补全的名字（`typed.hpp`、`editor.hpp`、`completion.hpp`，第 21 步）、曲线在断开和跳变处的点（`curve.hpp`）、整页的行互相引用、次序不限（`sheet.hpp`）、夹在行之间的表、列名和粘贴（`table.hpp`、`heading.hpp`、`pasted.hpp`，第 22 步）；`c_interface/calc_sheet.h` 给 Swift 调用 | `calc_expr`、`calc_graph`（只用到 `x_values.hpp`） |
-| `calc_stats` | `libs/stats` | 最合适的直线（最小二乘，`linear_fit.hpp`）：用 QR 分解，不用正规方程（[01 文档](01-requirements.md) 的要求）。第 22 步的数据表会用，现在只有测试用它 | 标准库 |
+| `calc_stats` | `libs/stats` | 拟合（最小二乘，`fit.hpp`，第 22 步）：给一个公式（写成一步步的 `Model`）和一些点，找出里面没有值的数，不用给起点。只出现一次方的数用 QR 分解一步解出来，不用正规方程（[01 文档](01-requirements.md) 的要求）；其余的从很多起点找，最后几步用 30 位数字算。定不出来时说是哪几个数、为什么 | `calc_expr`（只用到 `wide.hpp`） |
 | `calc` | `apps/cli` | 可执行文件：解析 `--session` 等命令行参数；没有 `--session` 时找出默认存档、创建它的文件夹（D16）；然后运行 REPL，标准输入和输出都是终端时带行编辑（D17） | `calc_repl` |
 | `calc_app` | `apps/mac` | Mac App `Calc.app`（第 18 步，[07 文档](07-mac-app.md)）：窗口、一页纸的编辑（在课本样式的式子里打字、Return、↑↓、粘贴多行、撤销；每个键在式子里做什么由 `calc_sheet` 决定，第 21 步）、滑块、图的拖动和缩放、自动保存（`Sheet.json`）；`--self-test` 在不显示的窗口里自己检查，`--snapshot` 把窗口画成图片。SwiftUI 和 AppKit 写，`swiftc` 由 CMake 的 custom command 调用（Makefile 生成器不会编译 Swift） | `calc_sheet`、`calc_graph`、`calc_expr` |
 

@@ -13,18 +13,19 @@
 #include "calc/expr/builtins.hpp"
 #include "calc/expr/display.hpp"
 #include "calc/expr/fraction.hpp"
+#include "calc/expr/wide.hpp"
 #include "calc/sheet/derivative.hpp"
 #include "calc/sheet/formula.hpp"
 #include "calc/sheet/points.hpp"
 #include "identity.hpp"
 #include "rational.hpp"
-#include "wide.hpp"
 #include "zeros_beside.hpp"
 
 namespace calc::sheet {
 namespace {
 
 using namespace rational;
+using expr::Wide;
 using Form = ExactNumber::Form;
 using Outcome = Solutions::Outcome;
 
