@@ -1,7 +1,9 @@
 #include "calc/sheet/exact.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdlib>
 #include <format>
 #include <numbers>
@@ -301,6 +303,37 @@ ShownValue shown_value(double value, bool decimal, const Formula* typed,
     return {row({std::move(formula), sign(equal ? "=" : "≈"), std::move(plain.formula)}),
             text + (equal ? " = " : " ≈ ") + decimal_text,
             {text, decimal_text}};
+}
+
+std::optional<ShownValue> shown_point(double x, double y, bool decimal, const Formula& typed_x,
+                                      const Formula& typed_y) {
+    const auto point = [](const std::array<Formula, 2>& parts) {
+        return parentheses(row({parts[0], {.kind = FormulaKind::Number, .text = ", "}, parts[1]}));
+    };
+    const auto says = [&](const std::array<Formula, 2>& parts) {
+        return same_formula(parts[0], typed_x) && same_formula(parts[1], typed_y);
+    };
+    std::array<Formula, 2> decimals;
+    std::array<Formula, 2> best;
+    std::array<std::string, 2> decimal_texts;
+    std::array<std::string, 2> best_texts;
+    for (const std::size_t k : {0U, 1U}) {
+        const double value = k == 0 ? x : y;
+        decimals[k] = number_formula(value);
+        decimal_texts[k] = expr::format_for_display(value);
+        const std::optional<ExactNumber> exact = decimal ? std::nullopt : find_exact(value);
+        best[k] = exact ? exact_formula(*exact) : decimals[k];
+        best_texts[k] = exact ? exact_text(*exact) : decimal_texts[k];
+    }
+    if (says(decimals)) return std::nullopt;
+    const auto text = [](const std::array<std::string, 2>& parts) {
+        return "(" + parts[0] + ", " + parts[1] + ")";
+    };
+    const std::string as_decimals = text(decimal_texts);
+    if (says(best)) return ShownValue{point(decimals), as_decimals, {as_decimals}};
+    ShownValue shown{point(best), text(best_texts), {text(best_texts)}};
+    if (as_decimals != shown.text) shown.copies.push_back(as_decimals);
+    return shown;
 }
 
 std::optional<std::string> exact_label(double value) {

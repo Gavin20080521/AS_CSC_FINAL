@@ -1,5 +1,6 @@
 // The lines of the sheet and the state of the window. Every change of the lines goes through here,
-// so that each one can be undone and is saved. What is only about tables is in TableModel.swift.
+// so that each one can be undone and is saved. What is only about tables is in TableModel.swift, and
+// what the graph shows of the lines in GraphModel.swift.
 import AppKit
 import CalcSheetC
 import Foundation
@@ -18,7 +19,7 @@ final class SheetModel: ObservableObject {
     struct Entry: Equatable, Identifiable {
         let id: Int
         var text: String
-        var color: Int?  // of its curve; a line keeps its color while it exists
+        var color: Int?  // of its curve or its points; a line keeps its color while it exists
         var hidden = false  // the graph does not draw it, until a click on its dot shows it again
         var slider: SliderSettings?  // nil until its slider is used
         var table: TypedTable?  // then there is a table in its place, and it has no text
@@ -54,7 +55,7 @@ final class SheetModel: ObservableObject {
     /// and 8 MB in one of 20.
     static let undoLimit = 2000
 
-    @Published var entries: [Entry] = []  // changed only here and in TableModel.swift
+    @Published var entries: [Entry] = []  // changed only here, in TableModel and in GraphModel
     @Published private(set) var lines: [LineInfo] = []  // lines[i] is what entries[i] means
     @Published private(set) var degrees = false
     @Published private(set) var focusedID: Int?  // the line with the text cursor
@@ -102,6 +103,7 @@ final class SheetModel: ObservableObject {
     let curves = CurveCache()
     let namePlaces = NamePlaces()
     let points = PointCache()
+    let dots = DotCache()
     let shades = ShadeCache()
     private(set) var sheet = Sheet(texts: [], degrees: false)
     private(set) var version = 0  // counts the calculations, for CurveCache
@@ -152,10 +154,10 @@ final class SheetModel: ObservableObject {
         self.storage = storage
         if texts == nil, let saved = saved ?? storage?.load() {
             entries = saved.lines.map { line in
-                let color = line.color.flatMap { (0..<Theme.curveCount).contains($0) ? $0 : nil }
                 let table = line.table?.table
                 return Entry(
-                    id: takeID(), text: table == nil ? line.text : "", color: color,
+                    id: takeID(), text: table == nil ? line.text : "",
+                    color: Theme.known(line.color),
                     hidden: line.hidden ?? false,
                     slider: line.slider?.settings(degrees: saved.degrees ?? false), table: table)
             }
@@ -525,7 +527,7 @@ final class SheetModel: ObservableObject {
     /// line.
     var curveSource: Int? { source(where: \.hasCurve) }
 
-    private func source(where suits: (LineInfo) -> Bool) -> Int? {
+    func source(where suits: (LineInfo) -> Bool) -> Int? {
         let count = min(entries.count, lines.count)
         if let id = editor?.id, let i = index(of: id), i < count {
             if suits(lines[i]) { return id }
@@ -774,7 +776,10 @@ final class SheetModel: ObservableObject {
 
     private func showDragging() {
         let now = sliding != nil || edgeDrag != nil
-        if dragging != now { dragging = now }
+        guard dragging != now else { return }
+        dragging = now
+        // The graph stood still so far, also if the numbers of a table moved out of it.
+        if !now && !viewport.moved { standardView() }
     }
 
     /// The slider of a line moved: the number after = changes. One drag is one step to undo.
@@ -972,87 +977,6 @@ final class SheetModel: ObservableObject {
         if selectedID != id { selectedID = id }
     }
 
-    // MARK: The graph
-
-    func zoom(by factor: Double) {
-        let middle = CGPoint(x: graphSize.width / 2, y: graphSize.height / 2)
-        viewport.plane.zoom(by: factor, at: middle, in: graphSize)
-    }
-
-    func standardView() { viewport.showStandard(standardPlane) }
-
-    /// What the graph shows until it is moved. Where x is an angle in degrees, sin(x) would look
-    /// like a straight line from −5 to 5, so there x goes from −360 to 360, with room for these
-    /// numbers.
-    private var standardPlane: Plane {
-        var plane = Plane()
-        if xInDegrees { plane.scaleX = max(Double(graphSize.width) - 48, 48) / 720 }
-        return plane
-    }
-
-    /// Shows the curves from top to bottom, for the x that the graph shows now.
-    func fitCurves() {
-        let xs = viewport.plane.xRange(in: graphSize)
-        var low = Double.infinity
-        var high = -Double.infinity
-        for (i, line) in lines.enumerated() where line.hasCurve && !entries[i].hidden {
-            guard let range = sheet.goodRange(i, from: xs.lowerBound, to: xs.upperBound) else {
-                continue
-            }
-            low = min(low, range.lowerBound)
-            high = max(high, range.upperBound)
-        }
-        guard low.isFinite && high.isFinite else {
-            NSSound.beep()
-            return
-        }
-        if high - low < 1e-9 * max(1, abs(low)) {  // a flat line
-            low -= 1
-            high += 1
-        }
-        let margin = (high - low) * 0.08
-        viewport.plane.fitY((low - margin)...(high + margin), in: graphSize)
-    }
-
-    /// The line whose curve is chosen, if the graph draws it: it marks its points then.
-    var chosenCurve: Int? {
-        guard let id = selectedID, let i = index(of: id), i < lines.count, lines[i].hasCurve,
-            !entries[i].hidden
-        else { return nil }
-        return id
-    }
-
-    // MARK: Hiding
-
-    /// The line that Hide on Graph in the menu works on: like `curveSource`, but also an equation
-    /// or an integral.
-    var drawnSource: Int? { source(where: \.isDrawn) }
-
-    func isHidden(_ id: Int?) -> Bool { id.flatMap(index).map { entries[$0].hidden } ?? false }
-
-    /// A click on the dot of a line: the graph draws it no more, or again.
-    func toggleHidden(_ id: Int) {
-        guard let i = index(of: id) else { return }
-        remember(entries[i].hidden ? "Show on Graph" : "Hide on Graph")
-        entries[i].hidden.toggle()
-        changed()
-    }
-
-    /// The graph draws nothing but this line.
-    func hideOthers(than id: Int) {
-        guard let i = index(of: id) else { return }
-        remember("Hide All Others")
-        for k in entries.indices { entries[k].hidden = k != i && lines[safe: k]?.isDrawn == true }
-        changed()
-    }
-
-    func showAll() {
-        guard entries.contains(where: \.hidden) else { return }
-        remember("Show All on Graph")
-        for k in entries.indices { entries[k].hidden = false }
-        changed()
-    }
-
     // MARK: Undo
 
     func undo() {
@@ -1096,6 +1020,9 @@ final class SheetModel: ObservableObject {
     }
 
     private func restore(_ step: Step) {
+        stopPlaying()
+        sliding = nil
+        edgeDrag = nil
         // Whether a long table shows all its rows is nothing to undo.
         let open = entries.reduce(into: [:]) { $0[$1.id] = $1.table?.showsAll }
         entries = step.entries
@@ -1105,9 +1032,6 @@ final class SheetModel: ObservableObject {
         if degrees != step.degrees { degrees = step.degrees }
         lastTyping = nil
         nudged = nil
-        stopPlaying()
-        sliding = nil
-        edgeDrag = nil
         changed()
         showUndoNames()
         if let old = step.editor, let i = index(of: old.id) {
@@ -1200,7 +1124,7 @@ final class SheetModel: ObservableObject {
         tablePlaces = Dictionary(
             uniqueKeysWithValues: tables.indices.map { (entries[tables[$0].line].id, $0) })
         var colored = entries
-        SheetModel.assignColors(&colored, sheet.lines)
+        SheetModel.assignColors(&colored, sheet, tablePlaces)
         // What is written on an emptied line is new, so the graph shows it.
         for i in colored.indices where colored[i].hidden && colored[i].isEmpty {
             colored[i].hidden = false
@@ -1211,7 +1135,7 @@ final class SheetModel: ObservableObject {
         version += 1
         let waves = lines.contains { $0.wave && $0.hasColor }
         xInDegrees = degrees && (waves || (xInDegrees && sheet.usesAngles))
-        if !viewport.moved { standardView() }
+        if !viewport.moved && !dragging { standardView() }
         // The cursor was to come to a line that is gone: ⌘Z twice, faster than the window follows.
         if let id = focusRequest?.id, index(of: id) == nil { focusRequest = nil }
         // A slider that is gone cannot say that its drag has ended.
@@ -1250,27 +1174,6 @@ final class SheetModel: ObservableObject {
         var tables = placedTables()
         tables[place].source = TableSource(table)
         return Sheet(texts: entries.map(\.text), degrees: degrees, tables: tables).tables[place]
-    }
-
-    /// Each curve, each equation for x and each integral gets a color of its own while there are
-    /// enough. Older lines keep theirs first, so a new curve never takes the color of one that is
-    /// already on the screen.
-    private static func assignColors(_ entries: inout [Entry], _ lines: [LineInfo]) {
-        var used = [Int](repeating: 0, count: Theme.curveCount)
-        let curves = entries.indices.filter { lines[$0].hasColor }
-            .sorted { entries[$0].id < entries[$1].id }
-        var keeping = Set<Int>()
-        for i in curves {
-            if let color = entries[i].color, used[color] == 0 {
-                used[color] += 1
-                keeping.insert(i)
-            }
-        }
-        for i in curves where !keeping.contains(i) {
-            let color = used.indices.min { used[$0] < used[$1] } ?? 0  // the first least used
-            entries[i].color = color
-            used[color] += 1
-        }
     }
 
     func index(of id: Int) -> Int? { entries.firstIndex { $0.id == id } }

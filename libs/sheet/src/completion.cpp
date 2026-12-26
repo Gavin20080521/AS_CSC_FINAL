@@ -186,7 +186,8 @@ class Finder {
             add(word, parameter(), any_case, {}, false);
             for (std::size_t i = 0; i < sheet_->lines().size(); ++i) {
                 const std::string& name = sheet_->lines()[i].name;
-                if (i != line_) add(word, name, any_case, i, defines_function(name));
+                const bool point = sheet_->lines()[i].kind == LineKind::Points;
+                if (i != line_ && !point) add(word, name, any_case, i, defines_function(name));
             }
         }
         for (const KnownName& known : kKnownNames) {

@@ -90,8 +90,10 @@ struct Column {
     Problem problem{};
     std::vector<std::string> missing{};  // as for a line: names that a line such as a = 1 can give
     // Whether the graph shows its values as points: not those of a curve such as f(x), which is
-    // there already, nor those that only the first column is calculated from.
+    // there already, nor others that come only from the first column.
     bool plotted = false;
+    // f(x): the line of the sheet whose curve has these values.
+    std::optional<std::size_t> curve{};
 };
 
 enum class CellKind {

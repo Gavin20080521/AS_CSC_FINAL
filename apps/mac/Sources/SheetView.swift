@@ -107,6 +107,7 @@ struct SheetView: View {
         row.typedHeading = model.typedHeading?.table == id ? model.typedHeading?.column : nil
         row.dragging = model.dragging
         row.request = model.focusRequest?.id == id ? model.focusRequest : nil
+        row.dots = model.table(id).map(model.columnDots) ?? []
         return row
     }
 }
@@ -209,7 +210,7 @@ struct Chip: View {
     }
 }
 
-/// The dot beside a line, in the color of its curve: a click hides the curve on the graph, and the
+/// The dot beside a line, in the color of its curve: a click hides that on the graph, and the
 /// next one shows it again. While it is hidden, the dot is a ring. Under the pointer, an eye says
 /// what the dot is for.
 struct ColorDot: View {
@@ -315,18 +316,18 @@ struct CurveButtons: View {
 /// is not watched here: each line has these commands, and they would all be made again at each key.
 struct HidingCommands: View {
     let model: SheetModel
-    let id: Int?
+    let drawing: Drawing?
     let hidden: Bool
     var shortcut: KeyboardShortcut?
 
     var body: some View {
         Button(hidden ? "Show on Graph" : "Hide on Graph") {
-            if let id { model.toggleHidden(id) }
+            if let drawing { model.toggleHidden(drawing) }
         }
         .keyboardShortcut(shortcut)
-        .disabled(id == nil)
-        Button("Hide All Others") { if let id { model.hideOthers(than: id) } }
-            .disabled(id == nil)
+        .disabled(drawing == nil)
+        Button("Hide All Others") { if let drawing { model.hideOthers(than: drawing) } }
+            .disabled(drawing == nil)
         Button("Show All on Graph") { model.showAll() }
     }
 }
@@ -487,14 +488,17 @@ struct RowView: View, Equatable {
             ColorDot(color: theme.curve(color), hidden: entry.hidden) {
                 model.toggleHidden(entry.id)
             }
-            .contextMenu { HidingCommands(model: model, id: entry.id, hidden: entry.hidden) }
+            .contextMenu {
+                HidingCommands(
+                    model: model, drawing: Drawing(id: entry.id), hidden: entry.hidden)
+            }
         } else {
             Color.clear
         }
     }
 
-    /// What the line shows on the right: its result, or the rows of an equation, one under the
-    /// other (step 20). A right click on one copies it.
+    /// What the line shows on the right: its result, or the rows of an equation or of points, one
+    /// under the other (step 20). A right click on one copies it.
     private struct Shown {
         var box: Box
         var text: String
@@ -502,7 +506,7 @@ struct RowView: View, Equatable {
     }
 
     private var shown: [Shown] {
-        if line.kind == .equation {
+        if line.kind == .equation || line.kind == .points {
             return line.rows.map {
                 Shown(
                     box: FormulaLayout.box($0.formula, size: RowView.mathSize, color: theme.inkCG),

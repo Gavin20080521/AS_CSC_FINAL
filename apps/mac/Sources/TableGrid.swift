@@ -11,8 +11,15 @@ struct TableLayout {
         var left: CGFloat = 0
         var width: CGFloat = 0
         var point: CGFloat = 0  // where the decimal points are, from its left edge
+        var dot: ColumnDot?  // before the heading, for its points on the graph
         var heading: Box
         var note: TextLine  // behind the heading, in gray: "(m/s)"
+
+        /// The dot, the heading and the note are in the middle: how wide they are around them.
+        var room: CGFloat {
+            (dot == nil ? 0 : TableLayout.dotRoom)
+                + (note.width > 0 ? TableLayout.noteGap + note.width : 0)
+        }
     }
     /// The most characters before and behind the decimal points of a column.
     typealias Extent = (before: Int, behind: Int)
@@ -21,6 +28,7 @@ struct TableLayout {
     static let rowHeight: CGFloat = 25
     static let headSize: CGFloat = 17
     static let noteGap: CGFloat = 5
+    static let dotRoom: CGFloat = 16  // for the dot, which is 10 wide, and the gap behind it
     static let font = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular)
     static let noteFont = NSFont.systemFont(ofSize: 12)
     private static let digit = TextLine("0", font).width
@@ -35,8 +43,8 @@ struct TableLayout {
     /// `room` is the most that the table can be wide. `atLeast`: the extents from before, while a
     /// slider is dragged, so that the numbers do not jump to and fro with each digit.
     init(
-        _ table: TableInfo, in sheet: Sheet, place: Int, rows: Int, room: CGFloat, theme: Theme,
-        atLeast old: [Extent]? = nil
+        _ table: TableInfo, in sheet: Sheet, place: Int, rows: Int, dots: [ColumnDot?],
+        room: CGFloat, theme: Theme, atLeast old: [Extent]? = nil
     ) {
         self.rows = rows
         extents = table.columns.indices.map { c in
@@ -50,12 +58,12 @@ struct TableLayout {
             let heading = FormulaLayout.box(
                 column.formula, size: TableLayout.headSize, color: color)
             let note = TextLine(column.note, TableLayout.noteFont, atMost: 130)
-            let gap = note.width > 0 ? TableLayout.noteGap : 0
-            let head = heading.width + gap + note.width + 26
+            let new = Column(dot: dots[safe: c] ?? nil, heading: heading, note: note)
+            let head = heading.width + new.room + 26
             let numbers = CGFloat(extents[c].before + extents[c].behind) * TableLayout.digit + 26
             // In steps of 12, so that not each digit more moves all the columns.
             needed.append(min(max(48, ceil(max(head, numbers) / 12) * 12), 300))
-            columns.append(Column(heading: heading, note: note))
+            columns.append(new)
         }
         // As even as the room allows, but no wider than numbers look good in.
         let widths =
@@ -114,7 +122,7 @@ struct TextLine {
     }
 }
 
-final class TableGrid: NSView, NSMenuItemValidation, NSTextFieldDelegate {
+final class TableGrid: NSView, NSMenuItemValidation, NSTextFieldDelegate, NSViewToolTipOwner {
     /// What the view shows, as TableView gives it.
     struct Content {
         var sheet: Sheet
@@ -132,6 +140,7 @@ final class TableGrid: NSView, NSMenuItemValidation, NSTextFieldDelegate {
             if scroll > widest { scroll = widest }
             needsDisplay = true
             placeEditor()
+            placeToolTips()
         }
     }
 
@@ -178,6 +187,29 @@ final class TableGrid: NSView, NSMenuItemValidation, NSTextFieldDelegate {
         return (column, row)
     }
 
+    /// How a heading is set: its scale, if it is too wide, and where it begins.
+    private func place(_ column: TableLayout.Column, in rect: CGRect) -> (CGFloat, CGFloat) {
+        let scale = BoxView.scale(column.heading.width, in: rect.width - 12 - column.room)
+        let left = rect.midX - (column.heading.width * scale + column.room) / 2
+        return (scale, left + (column.dot == nil ? 0 : TableLayout.dotRoom))
+    }
+
+    /// Where a click hides or shows the points of a column; nil for one without a dot.
+    func dotRect(_ c: Int) -> CGRect? {
+        guard let column = content?.layout.columns[safe: c], column.dot != nil else { return nil }
+        let head = rect(c, ChosenCells.heading)
+        let (_, left) = place(column, in: head)
+        let dot = CGRect(x: left - 29, y: 0, width: 28, height: head.height)
+        // Not under the first column, if the others are scrolled.
+        let first = content?.layout.columns.first?.width ?? 0
+        return dot.minX + 8 < first ? nil : dot
+    }
+
+    private func dot(at point: CGPoint) -> Int? {
+        guard point.y < TableLayout.headHeight else { return nil }
+        return content?.layout.columns.indices.first { dotRect($0)?.contains(point) == true }
+    }
+
     /// Scrolls until the cell that the keyboard is at can be seen.
     private func reveal() {
         guard let cells = model?.chosenCells, cells.table == tableID, let content else { return }
@@ -191,13 +223,25 @@ final class TableGrid: NSView, NSMenuItemValidation, NSTextFieldDelegate {
         var rect = rect(cells.toColumn, cells.toRow).insetBy(dx: 0, dy: -TableLayout.rowHeight)
         if cells.toRow <= 0 { rect = rect.union(CGRect(x: 0, y: 0, width: 1, height: 1)) }
         (rect.origin.x, rect.size.width) = (0, 1)
-        scrollToVisible(rect.intersection(bounds))
+        // A new row can be below the end of the view until SwiftUI has made that higher.
+        revealsWhenHigher = top(of: cells.toRow + 1) > bounds.height + 1
+        let seen = rect.intersection(bounds)
+        if !seen.isNull { scrollToVisible(seen) }
     }
+    private var revealsWhenHigher = false
 
     /// SwiftUI needs a moment to show what a key changed, such as a new row at the end.
     private func revealSoon() {
         reveal()
         onMain { [weak self] in self?.reveal() }
+    }
+
+    override func setFrameSize(_ size: NSSize) {
+        super.setFrameSize(size)
+        if revealsWhenHigher {
+            revealsWhenHigher = false
+            onMain { [weak self] in self?.reveal() }
+        }
     }
 
     // MARK: Drawing
@@ -258,7 +302,7 @@ final class TableGrid: NSView, NSMenuItemValidation, NSTextFieldDelegate {
         lines(theme.chosenCG, head)
         if isInBlock(ChosenCells.heading) { lines(theme.selectionCG, head) }
         if editing.map({ $0.column == c && $0.row == ChosenCells.heading }) != true {
-            draw(heading: column, in: head, theme, cg)
+            draw(heading: column, in: head, isUnderPointer: hoveredDot == c, theme, cg)
         }
         for r in rows {
             let cell = rect(c, r)
@@ -287,13 +331,15 @@ final class TableGrid: NSView, NSMenuItemValidation, NSTextFieldDelegate {
     }
 
     private func draw(
-        heading column: TableLayout.Column, in rect: CGRect, _ theme: Theme, _ cg: CGContext
+        heading column: TableLayout.Column, in rect: CGRect, isUnderPointer: Bool, _ theme: Theme,
+        _ cg: CGContext
     ) {
-        let gap = column.note.width > 0 ? TableLayout.noteGap : 0
-        let room = rect.width - 12 - gap - column.note.width
-        let scale = BoxView.scale(column.heading.width, in: room)
+        let (scale, left) = place(column, in: rect)
         let width = column.heading.width * scale
-        let left = rect.midX - (width + gap + column.note.width) / 2
+        if let dot = column.dot {
+            let middle = CGPoint(x: left - TableLayout.dotRoom + 5, y: rect.midY)
+            draw(dot, at: middle, isUnderPointer: isUnderPointer, theme, cg)
+        }
         // Fractions are around the middle; letters are on one line in all headings.
         let isTall = column.heading.ascent > TableLayout.headSize * 1.1
         let baseline =
@@ -306,7 +352,41 @@ final class TableGrid: NSView, NSMenuItemValidation, NSTextFieldDelegate {
         cg.scaleBy(x: scale, y: scale)
         column.heading.draw(cg, .zero)
         cg.restoreGState()
-        column.note.draw(cg, at: CGPoint(x: left + width + gap, y: baseline), theme.quietCG)
+        column.note.draw(
+            cg, at: CGPoint(x: left + width + TableLayout.noteGap, y: baseline), theme.quietCG)
+    }
+
+    /// As ColorDot beside a line: a ring if the points are hidden, and an eye under the pointer.
+    private func draw(
+        _ dot: ColumnDot, at middle: CGPoint, isUnderPointer: Bool, _ theme: Theme, _ cg: CGContext
+    ) {
+        let color = theme.curveCG(dot.color)
+        if isUnderPointer, let ink = NSColor(cgColor: color),
+            let eye = NSImage(
+                systemSymbolName: dot.shown ? "eye" : "eye.slash", accessibilityDescription: nil)?
+                .withSymbolConfiguration(
+                    NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+                        .applying(NSImage.SymbolConfiguration(paletteColors: [ink])))
+        {
+            let size = eye.size
+            eye.draw(
+                in: CGRect(
+                    x: middle.x - size.width / 2 - 1, y: middle.y - size.height / 2,
+                    width: size.width, height: size.height),
+                from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            return
+        }
+        let radius: CGFloat = dot.shown ? 5 : 4.5
+        let circle = CGRect(
+            x: middle.x - radius, y: middle.y - radius, width: 2 * radius, height: 2 * radius)
+        if dot.shown {
+            cg.setFillColor(color)
+            cg.fillEllipse(in: circle)
+        } else {
+            cg.setStrokeColor(color)
+            cg.setLineWidth(1.75)
+            cg.strokeEllipse(in: circle)
+        }
     }
 
     private static let cellPadding: CGFloat = 7
@@ -666,9 +746,52 @@ final class TableGrid: NSView, NSMenuItemValidation, NSTextFieldDelegate {
     // MARK: The mouse
 
     private var dragging = false
+    /// The column whose dot is under the pointer.
+    private var hoveredDot: Int? {
+        didSet {
+            if hoveredDot != oldValue {
+                setNeedsDisplay(CGRect(x: 0, y: 0, width: bounds.width, height: top(of: 0)))
+            }
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.filter { $0.owner === self }.forEach(removeTrackingArea)
+        addTrackingArea(
+            NSTrackingArea(
+                rect: CGRect(x: 0, y: 0, width: bounds.width, height: TableLayout.headHeight),
+                options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow], owner: self))
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        hoveredDot = dot(at: convert(event.locationInWindow, from: nil))
+    }
+
+    override func mouseExited(with event: NSEvent) { hoveredDot = nil }
+
+    private func placeToolTips() {
+        removeAllToolTips()
+        for c in content?.layout.columns.indices ?? 0..<0 {
+            if let rect = dotRect(c) { addToolTip(rect, owner: self, userData: nil) }
+        }
+    }
+
+    func view(
+        _ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint,
+        userData data: UnsafeMutableRawPointer?
+    ) -> String {
+        guard let c = dot(at: point), let dot = content?.layout.columns[c].dot else { return "" }
+        return dot.shown ? "Hide on the graph" : "Show on the graph"
+    }
 
     override func mouseDown(with event: NSEvent) {
-        guard let (column, row) = cell(at: convert(event.locationInWindow, from: nil)) else {
+        let point = convert(event.locationInWindow, from: nil)
+        guard let (column, row) = cell(at: point) else { return }
+        if let c = dot(at: point), editing.map({ ($0.column, $0.row) == (c, row) }) != true {
+            finishEditing()
+            dragging = false
+            model?.toggleHidden(Drawing(id: tableID, column: c))
             return
         }
         finishEditing()
@@ -714,8 +837,10 @@ final class TableGrid: NSView, NSMenuItemValidation, NSTextFieldDelegate {
         if model.chosenCells?.contains(column, row) != true { model.choose(tableID, column, row) }
         let id = tableID
         let menu = NSMenu()
-        func add(_ title: String, _ act: @escaping @MainActor () -> Void) {
-            menu.addItem(ActionItem(title, act))
+        func add(
+            _ title: String, isOn: Bool = false, _ act: @escaping @MainActor () -> Void
+        ) {
+            menu.addItem(ActionItem(title, isOn: isOn, act))
         }
         if row == ChosenCells.heading && model.chosenCells?.isOne == true {
             add("Edit") { [weak self] in self?.edit(column, row) }
@@ -723,6 +848,16 @@ final class TableGrid: NSView, NSMenuItemValidation, NSTextFieldDelegate {
                 add("Use as Horizontal Axis") { model.moveColumnToFront(id, column) }
             }
             menu.addItem(.separator())
+            if let dot = content.layout.columns[column].dot {
+                let drawing = Drawing(id: id, column: column)
+                add(dot.shown ? "Hide on Graph" : "Show on Graph") { model.toggleHidden(drawing) }
+                add("Hide All Others") { model.hideOthers(than: drawing) }
+                add("Show All on Graph") { model.showAll() }
+                add("Connect the Points", isOn: model.isConnected(drawing)) {
+                    model.connectPoints(drawing)
+                }
+                menu.addItem(.separator())
+            }
             add("Add Column") { model.addColumn(id) }
             add("Delete Column") { model.deleteColumn(id, column) }
             return menu
@@ -777,7 +912,7 @@ final class TableGrid: NSView, NSMenuItemValidation, NSTextFieldDelegate {
     /// ⌫: a heading is typed anew then.
     @objc func delete(_ sender: Any?) {
         guard let model, let cells = model.chosenCells else { return }
-        if cells.isOne && cells.row == ChosenCells.heading && model.table(tableID)?.typed != .empty
+        if cells.isOne, cells.row == ChosenCells.heading, model.table(tableID)?.typed.isNew != true
         {
             return edit(cells.column, cells.row, "")
         }
@@ -821,6 +956,20 @@ final class TableGrid: NSView, NSMenuItemValidation, NSTextFieldDelegate {
         override func accessibilityPerformPress() -> Bool {
             grid?.press(column, row) ?? false
         }
+        /// What a click on the dot in a heading does.
+        override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+            guard row == ChosenCells.heading, let grid,
+                let dot = grid.content?.layout.columns[safe: column]?.dot
+            else { return nil }
+            let drawing = Drawing(id: grid.tableID, column: column)
+            let name = dot.shown ? "Hide on Graph" : "Show on Graph"
+            return [
+                NSAccessibilityCustomAction(name: name) { [weak model = grid.model] in
+                    MainActor.assumeIsolated { model?.toggleHidden(drawing) }
+                    return model != nil
+                }
+            ]
+        }
     }
     private var elements: [CellElement] = []
 
@@ -856,10 +1005,11 @@ final class TableGrid: NSView, NSMenuItemValidation, NSTextFieldDelegate {
 final class ActionItem: NSMenuItem {
     private let act: @MainActor () -> Void
 
-    init(_ title: String, _ act: @escaping @MainActor () -> Void) {
+    init(_ title: String, isOn: Bool = false, _ act: @escaping @MainActor () -> Void) {
         self.act = act
         super.init(title: title, action: #selector(run), keyEquivalent: "")
         target = self
+        state = isOn ? .on : .off
     }
 
     required init(coder: NSCoder) { fatalError("not used") }

@@ -184,11 +184,14 @@ TEST_CASE("Problem: the sign or the word that is wrong") {
         {"f(e) = 2e", "e"},
         {"x(t) = t", "x"},
         {"f(x, y) = x", "(x, y)"},
+        {"(1, 2) + 3", "(1, 2)"},
+        {"(1, 2), (3, 4, 5)", "(3, 4, 5)"},
+        {"(1, 2)(3, 4)", "(1, 2)(3, 4)"},
         // Nothing can be pointed at.
         {"2 3", ""},
         {"= 2", ""},
         {"x^2 + y^2 = 4", ""},
-        {"(1, 2)", ""},
+        {"(x, 2)", ""},
     };
     for (const Example& example : examples) {
         INFO("line: " << example.text);

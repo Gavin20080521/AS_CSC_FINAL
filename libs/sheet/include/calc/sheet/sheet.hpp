@@ -29,7 +29,8 @@ enum class LineKind {
     Variable,    // a = 3
     Function,    // f(x) = x^2
     Curve,       // y = x^2, or only x^2
-    Equation     // x^2 = 2, or 2^10 = 1024: `rows` says what solves it, or whether it is true
+    Equation,    // x^2 = 2, or 2^10 = 1024: `rows` says what solves it, or whether it is true
+    Points       // (2, 3), P = (2, 3), or (1, 2), (3, 4), which the graph shows (step 22)
 };
 
 // A line that is just an integral, as ∫(x^2, 0, 1) or A = ∫(x^2, 0, 1) are: what the graph needs
@@ -76,7 +77,7 @@ struct AngleHint {
 struct Line {
     std::string text{};  // as it was typed
     LineKind kind = LineKind::Empty;
-    std::string name{};  // what the line defines: "a" in a = 3, "f" in f(x) = x^2
+    std::string name{};  // what the line defines: "a" in a = 3, "f" in f(x) = x^2, "P" in P(2, 3)
     // The name that stands for any number in the line: x, the t of f(t) = t^2, or what an equation
     // is solved for.
     std::string parameter = "x";
@@ -96,7 +97,8 @@ struct Line {
     std::vector<std::string> copies{};
     bool adjustable = false;  // a = 3: a name and a plain number, so a slider can change it
     // a = 3 and a = pi/6: a name and a number that no other line has a part in. A slider that goes
-    // in steps of pi/6 can change it as well (step 22).
+    // in steps of pi/6 can change it as well (step 22). Points such as (2, 3), too, that no other
+    // line can move.
     bool constant = false;
     // The line, or a line that it uses, has a number with a decimal point, such as 2.5, or one
     // with an exponent, such as 2e5: its results are only decimals, never 3√2 or 1/3 (step 20).
@@ -107,6 +109,10 @@ struct Line {
     std::vector<ShownValue> rows{};
     std::vector<Solution> solutions{};  // Equation: sorted
     std::string unknown{};  // Equation: "x", or the one name without a value; "" if there is none
+    // Points: where they are. `rows` has them too, "(2, 4)" for (a, a^2), if the line does not say
+    // their numbers itself. If there is a problem with one, as in (1, 2), (3, the line has those
+    // before it, for the graph.
+    std::vector<Point> points{};
     std::optional<LineIntegral> integral{};
     // The line of the y in y', y(2) or ∫(y, 0, 1): the nearest one above that starts with y =, as
     // y = x^2 does, or if there is none, the nearest one below. Lines that use such a y themselves

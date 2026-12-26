@@ -137,7 +137,7 @@ struct ContentView: View {
             Button("") { model.zoom(by: 1.5) }.keyboardShortcut("+", modifiers: .command)
             Button("") { model.zoom(by: 1 / 1.5) }.keyboardShortcut("-", modifiers: .command)
             Button("") { model.standardView() }.keyboardShortcut("0", modifiers: .command)
-            Button("") { model.fitCurves() }.keyboardShortcut("0", modifiers: [.command, .option])
+            Button("") { model.zoomToFit() }.keyboardShortcut("0", modifiers: [.command, .option])
         }
         .hidden()
     }
@@ -176,12 +176,20 @@ struct CalcCommands: Commands {
                 .keyboardShortcut("-", modifiers: .command)
             Button("Standard View") { model.standardView() }
                 .keyboardShortcut("0", modifiers: .command)
-            Button("Fit the Curves") { model.fitCurves() }
+            Button("Zoom to Fit") { model.zoomToFit() }
                 .keyboardShortcut("0", modifiers: [.command, .option])
             Divider()
             HidingCommands(
-                model: model, id: model.drawnSource, hidden: model.isHidden(model.drawnSource),
+                model: model, drawing: model.drawnSource,
+                hidden: model.isHidden(model.drawnSource),
                 shortcut: KeyboardShortcut("h", modifiers: [.command, .shift]))
+            Toggle(
+                "Connect the Points",
+                isOn: Binding(
+                    get: { model.isConnected(model.drawnSource) },
+                    set: { _ in model.drawnSource.map(model.connectPoints) })
+            )
+            .disabled(model.drawnSource?.column == nil)
             Divider()
             Picker(
                 "Angles", selection: Binding(get: { model.degrees }, set: { model.setDegrees($0) })

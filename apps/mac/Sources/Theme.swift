@@ -55,6 +55,13 @@ struct Theme: Equatable {
     func curve(_ index: Int) -> Color {
         Theme.color(Theme.pick(index, from: dark ? Theme.darkCurves : Theme.lightCurves))
     }
+    func curveCG(_ index: Int) -> CGColor {
+        Theme.cgColor(Theme.pick(index, from: dark ? Theme.darkCurves : Theme.lightCurves))
+    }
+    /// A color from a file, or nil if there is no such color.
+    static func known(_ index: Int?) -> Int? {
+        index.flatMap { (0..<curveCount).contains($0) ? $0 : nil }
+    }
     /// For the name of a curve on the graph.
     func nameCG(_ index: Int) -> CGColor {
         Theme.cgColor(Theme.pick(index, from: dark ? Theme.darkCurves : Theme.lightNames))

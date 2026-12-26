@@ -39,7 +39,7 @@ enum SelfTest {
             ("graph", test.graph), ("hiding", test.hiding), ("saving", test.saving),
             ("layout", test.layout), ("buttons", test.curveButtons), ("sliders", test.sliders),
             ("tables", test.tables), ("columns", test.columns), ("data", test.tableData),
-            ("anything", test.anything),
+            ("points", test.points), ("anything", test.anything),
         ]
         let known = Set(parts.map(\.name))
         var wanted = names.isEmpty ? known : Set(names)
@@ -137,7 +137,7 @@ final class SelfTestRun {
         Offscreen.views(LineView.self, in: host).first { $0.lineID == id(i) }
     }
     private var editing: LineEditor.State { model.editor?.state ?? LineEditor.State() }
-    private var graphView: GraphEventView? {
+    var graphView: GraphEventView? {
         Offscreen.views(GraphEventView.self, in: host).first
     }
 
@@ -2607,11 +2607,11 @@ final class SelfTestRun {
             all.contains { $0.id == id(1) && $0.kinds.contains(.minimum) },
             "\(all.map { "\($0.title) \($0.coordinates)" })")
 
-        model.fitCurves()
+        model.zoomToFit()
         settle()
         let fitted = model.viewport.plane
         check(
-            "Fit the Curves shows y = 100x² from top to bottom",
+            "Zoom to Fit shows y = 100x² from top to bottom",
             fitted.yRange(in: size).upperBound > 2000 && fitted.scaleX == Plane.standardScale,
             "\(fitted.yRange(in: size))")
 
@@ -2716,9 +2716,9 @@ final class SelfTestRun {
             SolutionLine.lines(of: model, plane: model.viewport.plane, size: size).isEmpty
                 && model.shades.drawn(of: model, plane: model.viewport.plane, size: size).isEmpty)
         model.toggleHidden(id(4))
-        model.fitCurves()
+        model.zoomToFit()
         let shown = model.viewport.plane.yRange(in: size)
-        check("Fit the Curves leaves out what is hidden", shown.upperBound < 10, "\(shown)")
+        check("Zoom to Fit leaves out what is hidden", shown.upperBound < 10, "\(shown)")
         model.standardView()
         model.saveNow()
         let again = SheetModel(storage: Storage(folder: folder))
@@ -2732,7 +2732,7 @@ final class SelfTestRun {
         check(
             "Show All shows everything",
             drawn() == before && model.entries.allSatisfy { !$0.hidden })
-        model.hideOthers(than: id(1))
+        model.hideOthers(than: Drawing(id: id(1)))
         check("Hide All Others shows one curve", drawn() == [id(1)], "\(drawn())")
         model.undo()
         check("in one step", drawn() == before)

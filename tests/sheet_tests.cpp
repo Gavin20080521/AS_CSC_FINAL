@@ -78,6 +78,8 @@ std::string kind_name(LineKind kind) {
             return "curve";
         case LineKind::Equation:
             return "equation";
+        case LineKind::Points:
+            return "points";
     }
     return "?";
 }
@@ -361,10 +363,9 @@ TEST_CASE("Sheet: what cannot be read, and what is only not finished") {
         {"x^2 4", "problem: Something is missing before 4"},
         {"1, 5", "problem: A comma only goes between the values of a function, as in root(8, 3)"},
         {"1,2,3", "problem: A comma only goes between the values of a function, as in root(8, 3)"},
-        {"(1, 5) + 2",
-         "problem: A comma only goes between the values of a function, as in root(8, 3)"},
-        {"(1, 5)", "problem: A point such as (1, 2) cannot be drawn yet"},
-        {"(1,5)", "problem: A point such as (1, 2) cannot be drawn yet"},
+        // Lines that are only points are read in another way (sheet_point_tests.cpp).
+        {"(1, 5) + 2", "problem: A point has a line of its own, as in P = (2, 3)"},
+        {"2(1, 5)", "problem: A point has a line of its own, as in P = (2, 3)"},
         {"1.2.3", "problem: 1.2.3 has too many points"},
         {"1e999", "problem: 1e999 is too large"},
         {"1e-999", "problem: 1e-999 is too small"},
@@ -985,14 +986,14 @@ TEST_CASE("Sheet: nothing takes forever, and nothing overflows the stack") {
 
 TEST_CASE("Sheet: whatever is typed, each line has what its kind promises") {
     const std::vector<std::string> pieces{
-        "a",           "b",       "x",    "f",    "y",   "(",   ")",    "=",  "+",      "-",
-        "*",           "/",       "^",    ",",    "|",   " ",   "1",    "2",  ".",      "e",
-        "pi",          "√",       "²",    "'",    "\"",  "sin", "!",    "（", "f(",     "x)",
-        "Ans",         "_0",      "ln",   "θ",    "0",   "∛",   "root", "\n", "\xff",   "\xe5",
-        "a = ",        "f(x) = ", "f(2)", "y = ", "角",  "<",   "≤",    ">=", "tan",    "cos",
-        ", 0 ≤ x ≤ 9", "∫(",      "int(", "dx",   " dt", "t",   "30",   "°",  "sin 45", "y'",
-        ")'",          "y''(",    "%",    "[",    "]",   ":",   "==",   "0/", "1,000",  "sec",
-        "log2(",       "d/dx ",   "∞"};
+        "a",           "b",       "x",    "f",    "y",   "(",    ")",    "=",   "+",      "-",
+        "*",           "/",       "^",    ",",    "|",   " ",    "1",    "2",   ".",      "e",
+        "pi",          "√",       "²",    "'",    "\"",  "sin",  "!",    "（",  "f(",     "x)",
+        "Ans",         "_0",      "ln",   "θ",    "0",   "∛",    "root", "\n",  "\xff",   "\xe5",
+        "a = ",        "f(x) = ", "f(2)", "y = ", "角",  "<",    "≤",    ">=",  "tan",    "cos",
+        ", 0 ≤ x ≤ 9", "∫(",      "int(", "dx",   " dt", "t",    "30",   "°",   "sin 45", "y'",
+        ")'",          "y''(",    "%",    "[",    "]",   ":",    "==",   "0/",  "1,000",  "sec",
+        "log2(",       "d/dx ",   "∞",    "(1, ", "P(",  "P = ", "), (", ", 2)"};
     std::mt19937_64 random(20261218);
     const auto choose = [&random](std::size_t count) {
         return std::uniform_int_distribution<std::size_t>(0, count - 1)(random);
@@ -1045,9 +1046,19 @@ TEST_CASE("Sheet: whatever is typed, each line has what its kind promises") {
                     CHECK(std::isfinite(solution.value));
                     CHECK((std::isfinite(solution.period) && solution.period >= 0));
                 }
+            } else if (line.kind == LineKind::Points) {
+                CHECK((line.formula && line.problem.message.empty() && !line.points.empty()));
+                CHECK((line.rows.empty() || line.rows.size() == line.points.size()));
+                CHECK(std::ranges::all_of(line.points, [](const Point& point) {
+                    return std::isfinite(point.x) && std::isfinite(point.y);
+                }));
             } else {
                 CHECK((line.rows.empty() && line.solutions.empty()));
             }
+            // A line such as (1, 2), ( has the points before what is wrong.
+            CHECK((line.kind != LineKind::Points || !line.points.empty()));
+            CHECK((line.kind == LineKind::Points || line.points.empty() ||
+                   !line.problem.message.empty()));
             if (line.has_curve()) {
                 CHECK(sheet.curve(k, -10, 10, 50, 0.1).size() >= 50);
                 const auto range = sheet.good_range(k, -10, 10);

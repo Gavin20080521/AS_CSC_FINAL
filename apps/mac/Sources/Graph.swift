@@ -9,8 +9,17 @@ import SwiftUI  // Path
 /// screen one unit takes, for x and for y separately.
 struct Plane: Equatable, Codable {
     static let standardScale = 72.0
-    static let scales = 1e-6...1e9
-    static let farthest = 1e12  // the middle stays within this distance of the origin
+    /// The numbers of a table can be the masses of electrons, or of stars.
+    private static let scales = 1e-90...1e90
+    private static let farthest = 1e100  // the middle stays within this distance of the origin
+
+    /// The largest scale around `center`: a number has about 16 digits, so a smaller part of the
+    /// plane would show nothing but how they are rounded.
+    private static func largest(around center: Double) -> Double {
+        let size = abs(center)
+        let largest = size <= 1 ? 1e9 / max(size, 1e-90) : size <= 1e5 ? 1e9 : 1e14 / size
+        return min(largest, scales.upperBound)
+    }
 
     var centerX = 0.0
     var centerY = 0.0
@@ -42,15 +51,16 @@ struct Plane: Equatable, Codable {
     /// Zooms in (factor > 1) or out; the point of the plane under `p` stays where it is.
     mutating func zoom(by factor: Double, at p: CGPoint, in size: CGSize) {
         guard factor.isFinite, factor > 0 else { return }
-        var factor = min(factor, Plane.scales.upperBound / max(scaleX, scaleY))
-        factor = max(factor, Plane.scales.lowerBound / min(scaleX, scaleY))
         let dx = p.x - size.width / 2
         let dy = p.y - size.height / 2
-        centerX += dx / scaleX - dx / (scaleX * factor)
-        centerY -= dy / scaleY - dy / (scaleY * factor)
-        scaleX *= factor
-        scaleY *= factor
-        clamp()
+        var zoomed = self
+        zoomed.centerX += dx / scaleX - dx / (scaleX * factor)
+        zoomed.centerY -= dy / scaleY - dy / (scaleY * factor)
+        zoomed.scaleX *= factor
+        zoomed.scaleY *= factor
+        // It ends where x or y comes to a limit: with only one of them, a circle would be no
+        // circle any more.
+        if zoomed == zoomed.clamped() { self = zoomed }
     }
 
     /// Shows y from range.lowerBound to range.upperBound over the whole height; x stays.
@@ -63,18 +73,14 @@ struct Plane: Equatable, Codable {
 
     /// Keeps the numbers usable: a saved file or many zooms cannot make them 0, NaN or huge.
     mutating func clamp() {
-        func limit(_ scale: inout Double) {
-            if !scale.isFinite || scale <= 0 { scale = Plane.standardScale }
-            scale = min(max(scale, Plane.scales.lowerBound), Plane.scales.upperBound)
-        }
-        func limit(center: inout Double) {
+        func limit(_ scale: inout Double, _ center: inout Double) {
             if !center.isFinite { center = 0 }
             center = min(max(center, -Plane.farthest), Plane.farthest)
+            if !scale.isFinite || scale <= 0 { scale = Plane.standardScale }
+            scale = min(max(scale, Plane.scales.lowerBound), Plane.largest(around: center))
         }
-        limit(&scaleX)
-        limit(&scaleY)
-        limit(center: &centerX)
-        limit(center: &centerY)
+        limit(&scaleX, &centerX)
+        limit(&scaleY, &centerY)
     }
 
     func clamped() -> Plane {
@@ -98,6 +104,9 @@ final class Viewport: ObservableObject {
     /// The graph was moved or zoomed. Until then, it shows the standard view of the sheet, which
     /// changes with the sheet (SheetModel.standardPlane).
     private(set) var moved = false
+    /// Where the numbers of the tables are, if the standard view shows just them; nil if it is the
+    /// usual one, from −5 to 5.
+    var data: Extent?
     var changed: (() -> Void)?
 
     func showStandard(_ standard: Plane) {
@@ -715,11 +724,13 @@ enum NumberText {
     static func axis(_ value: Double, step: Double) -> String {
         if abs(value) < step * 1e-6 { return "0" }
         let stepPower = Int(floor(log10(step) + 1e-9))
-        if abs(value) >= 1e6 || step < 1e-4 {
-            let power = Int(floor(log10(abs(value)) + 1e-9))
-            return pretty(String(format: "%.*e", max(0, power - stepPower), value))
-        }
-        return pretty(String(format: "%.*f", max(0, -stepPower), value))
+        let power = Int(floor(log10(abs(value)) + 1e-9))
+        // 2 × 10⁶, but 1000001 and 5.00001: with a power of ten, so many digits would be longer.
+        let digits = power - stepPower
+        let isUsual = abs(value) < 1e6 && step >= 1e-4
+        return isUsual || (digits > 3 && (-4..<12).contains(power))
+            ? pretty(String(format: "%.*f", max(0, -stepPower), value))
+            : pretty(String(format: "%.*e", max(0, digits), value))
     }
 
     /// A value with about `digits` significant digits: 1.301, −0.0425, 1.5 × 10²⁰.

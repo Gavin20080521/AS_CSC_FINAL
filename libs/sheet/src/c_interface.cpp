@@ -41,6 +41,7 @@ struct CalcSheet {
     std::deque<std::vector<const char*>> names{};  // and copies
     std::deque<std::vector<CalcRow>> rows{};
     std::deque<std::vector<CalcSolution>> solutions{};
+    std::deque<std::vector<CalcPoint>> line_points{};
     std::deque<CalcIntegral> integrals{};
     std::vector<CalcPoint> points{};                 // of the last curve
     std::vector<CalcSpecialPoint> special_points{};  // of the last calc_sheet_points()
@@ -284,6 +285,8 @@ CalcLineKind c_kind(sheet::LineKind kind) {
             return CalcLineCurve;
         case sheet::LineKind::Equation:
             return CalcLineEquation;
+        case sheet::LineKind::Points:
+            return CalcLinePoints;
     }
     return CalcLineEmpty;  // not reached
 }
@@ -348,7 +351,9 @@ CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degree
                                .problem = column.problem.message.c_str(),
                                .missing = missing.data(),
                                .missing_count = missing.size(),
-                               .plotted = column.plotted});
+                               .plotted = column.plotted,
+                               .has_curve = column.curve.has_value(),
+                               .curve = column.curve.value_or(0)});
         }
         made->columns.push_back(std::move(columns));
     }
@@ -371,6 +376,9 @@ CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degree
         for (const sheet::Solution& solution : line.solutions) {
             solutions.push_back({.value = solution.value, .period = solution.period});
         }
+        std::vector<CalcPoint>& points = made->line_points.emplace_back();
+        for (const sheet::Point& point : line.points)
+            points.push_back({.x = point.x, .y = point.y});
         const CalcIntegral* integral = nullptr;
         if (const std::optional<sheet::LineIntegral>& found = line.integral) {
             integral =
@@ -425,6 +433,8 @@ CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degree
              .solutions = solutions.data(),
              .solution_count = solutions.size(),
              .unknown = line.unknown.c_str(),
+             .points = points.data(),
+             .point_count = points.size(),
              .integral = integral,
              .uses_y = line.y_line.has_value(),
              .y_line = line.y_line.value_or(0),

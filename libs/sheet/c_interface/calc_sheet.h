@@ -130,11 +130,17 @@ typedef enum CalcLineKind {
     CalcLineVariable,  // a = 3
     CalcLineFunction,  // f(x) = x^2
     CalcLineCurve,     // y = x^2 or x^2
-    CalcLineEquation   // x^2 = 2 or 2^10 = 1024
+    CalcLineEquation,  // x^2 = 2 or 2^10 = 1024
+    CalcLinePoints     // (2, 3), P = (2, 3) or (1, 2), (3, 4)
 } CalcLineKind;
 
+typedef struct CalcPoint {
+    double x;
+    double y;
+} CalcPoint;
+
 // A row of what an equation shows, one under the other: "x = −√2 ≈ −1.414213562", "k ∈ ℤ",
-// "No solution", "true".
+// "No solution", "true"; or of what points show: "(√2, 1/2)".
 typedef struct CalcRow {
     const CalcFormula* formula;
     const char* text;           // the same as plain text
@@ -212,8 +218,10 @@ typedef struct CalcLine {
     double value;                // of a number or a variable, or else NaN
     bool has_curve;
     bool adjustable;  // a = 3: a slider can change it
-    bool constant;    // a = 3 and a = pi/6: so can a slider that goes in steps of pi/6
-    bool decimal;     // the line uses a number such as 2.5: its values are only decimals
+    // a = 3 and a = pi/6: so can a slider that goes in steps of pi/6. Or points such as (2, 3)
+    // that no other line can move.
+    bool constant;
+    bool decimal;  // the line uses a number such as 2.5: its values are only decimals
     // An equation: the rows that it shows instead of `result`, its solutions, sorted, and what it
     // solves for: "x", another name, or "" if it has no unknown and the row says whether it is
     // true.
@@ -222,6 +230,10 @@ typedef struct CalcLine {
     const CalcSolution* solutions;
     size_t solution_count;
     const char* unknown;
+    // The points that the line is, which can have `rows` too: "(2, 4)" for (a, a^2). If there is a
+    // problem with one, as in (1, 2), (3, those before it.
+    const CalcPoint* points;
+    size_t point_count;
     const CalcIntegral* integral;  // NULL if the line is not just an integral
     // The line of the y in y', y(2) or ∫(y, 0, 1), such as y = x^2: `uses_y` is true, and `y_line`
     // is that line.
@@ -260,11 +272,6 @@ double calc_sheet_value(const CalcSheet* sheet, size_t line, double x);
 
 // The slope of that curve at one x, from its derivative. NaN if it has none there, as |x| at 0.
 double calc_sheet_slope(const CalcSheet* sheet, size_t line, double x);
-
-typedef struct CalcPoint {
-    double x;
-    double y;
-} CalcPoint;
 
 // The curve of the line from x = `from` to x = `to`, as points to connect with straight lines. NaN
 // for y ends a piece. `count` points are at equal distances, at least 2, and more are added where
@@ -330,6 +337,9 @@ typedef struct CalcColumn {
     const char* const* missing;  // names in it that only need a line such as a = 1
     size_t missing_count;
     bool plotted;  // whether the graph shows it as points if nobody says something else
+    // f(x): `has_curve` is true, and `curve` is the line of the sheet whose curve has its values.
+    bool has_curve;
+    size_t curve;
 } CalcColumn;
 
 typedef struct CalcTableResult {

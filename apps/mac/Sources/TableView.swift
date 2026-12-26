@@ -18,6 +18,7 @@ struct TableView: View, Equatable {
         var typedHeading: Int?  // the column
         var dragging = false  // a slider
         var request: SheetModel.FocusRequest?
+        var dots: [ColumnDot?] = []  // one for each column
     }
     let model: SheetModel  // only for what a click does, and for the values of this version
     let row: Row
@@ -62,7 +63,8 @@ struct TableView: View, Equatable {
     private func layout(in room: CGFloat) -> TableLayout {
         let layout = TableLayout(
             info, in: model.sheet, place: row.place, rows: row.table.shownRows(of: info.rows),
-            room: room, theme: theme, atLeast: row.dragging ? memory.extents : nil)
+            dots: row.dots, room: room, theme: theme,
+            atLeast: row.dragging ? memory.extents : nil)
         memory.extents = layout.extents
         return layout
     }

@@ -44,11 +44,17 @@ struct TypedItem: Equatable {
 }
 
 enum LineKind: Equatable {
-    case empty, unfinished, wrong, number, variable, function, curve, equation
+    case empty, unfinished, wrong, number, variable, function, curve, equation, points
+}
+
+/// A point of the plane.
+struct XY: Equatable {
+    var x: Double
+    var y: Double
 }
 
 /// A row of what an equation shows, one under the other (CalcRow): "x = −√2 ≈ −1.414213562",
-/// "k ∈ ℤ", "No solution", "true".
+/// "k ∈ ℤ", "No solution", "true"; or of what points show, "(2, 4)" for (a, a^2).
 struct ResultRow: Equatable {
     var formula: Formula
     var text: String
@@ -125,7 +131,8 @@ struct LineInfo: Equatable {
     var value = Double.nan
     var hasCurve = false
     var adjustable = false  // a = 3: a slider can change it
-    var constant = false  // so can one that goes in steps of pi/6 change a = pi/6
+    // So can one that goes in steps of pi/6 change a = pi/6. Or points that no other line can move
+    var constant = false
     var decimal = false  // the line uses a number such as 2.5, so its values are only decimals
     // An equation: the rows it shows instead of `result`, its solutions from small to large, and
     // what it solves for: "x", another name, or "" for 2^10 = 1024, whose row says whether it is
@@ -133,6 +140,7 @@ struct LineInfo: Equatable {
     var rows: [ResultRow] = []
     var solutions: [Solution] = []
     var unknown = ""
+    var points: [XY] = []  // (2, 3), or (1, 2), (3, 4)
     var integral: IntegralInfo?
     var yLine: Int?  // the line of its y: of y = x^2 for the lines y' and ∫(y, 0, 1) below it
     var curveName = ""  // "f" for f(x) = x^2, "f'", "y'"; "" for a curve without a name
@@ -142,11 +150,15 @@ struct LineInfo: Equatable {
     /// An equation for x with solutions: the graph draws a dashed vertical line at each.
     var hasSolutionLines: Bool { kind == .equation && unknown == "x" && !solutions.isEmpty }
     /// The line draws on the graph in a color of its own: a curve, an equation for x, which keeps
-    /// its color while a slider takes its solutions away for a moment, or an integral, whose area
-    /// the graph shades.
-    var hasColor: Bool { hasCurve || (kind == .equation && unknown == "x") || integral != nil }
+    /// its color while a slider takes its solutions away for a moment, points, or an integral, whose
+    /// area the graph shades.
+    var hasColor: Bool {
+        hasCurve || (kind == .equation && unknown == "x") || hasPoints || integral != nil
+    }
+    /// Also those of a line such as (1, 2), (3, 4), ( that is not finished.
+    var hasPoints: Bool { kind == .points || !points.isEmpty }
     /// The graph has something of this line, unless it is hidden.
-    var isDrawn: Bool { hasCurve || hasSolutionLines || integral != nil }
+    var isDrawn: Bool { hasCurve || hasSolutionLines || hasPoints || integral != nil }
 
     // NaN is not equal to itself, but two lines without a value are the same.
     static func == (a: LineInfo, b: LineInfo) -> Bool {
@@ -157,6 +169,7 @@ struct LineInfo: Equatable {
             && a.hasCurve == b.hasCurve && a.adjustable == b.adjustable
             && a.constant == b.constant && a.decimal == b.decimal
             && a.rows == b.rows && a.solutions == b.solutions && a.unknown == b.unknown
+            && a.points == b.points
             && a.integral == b.integral && a.yLine == b.yLine && a.curveName == b.curveName
             && a.angleHint == b.angleHint && a.wave == b.wave
     }
@@ -285,6 +298,9 @@ final class Sheet {
             Solution(value: line.solutions[$0].value, period: line.solutions[$0].period)
         }
         info.unknown = String(cString: line.unknown)
+        info.points = (0..<line.point_count).map {
+            XY(x: line.points[$0].x, y: line.points[$0].y)
+        }
         if let found = line.integral?.pointee {
             info.integral = IntegralInfo(
                 from: found.from, to: found.to, area: found.area, below: found.below,
@@ -342,6 +358,7 @@ final class Sheet {
         case CalcLineFunction: return .function
         case CalcLineCurve: return .curve
         case CalcLineEquation: return .equation
+        case CalcLinePoints: return .points
         default: return .empty
         }
     }

@@ -71,6 +71,12 @@ struct ShownValue {
 ShownValue shown_value(double value, bool decimal, const Formula* typed = nullptr,
                        const std::optional<ExactNumber>& known = std::nullopt);
 
+// A point as a result of the sheet: "(√2/2, 1/2)", exact where there is an exact number; or if the
+// line says that already, "(0.7071067812, 0.5)". `typed_x` and `typed_y` are what it says. Nothing
+// if it says the decimals already, as (2, 3) does.
+std::optional<ShownValue> shown_point(double x, double y, bool decimal, const Formula& typed_x,
+                                      const Formula& typed_y);
+
 // The text for a coordinate of a point that the graph marks, if it should be exact: "√3", "1/3",
 // "−π/2". Nothing if there is no exact number, or if it is a fraction with at most 6 digits as a
 // decimal, such as 1.5 and −2.25: the graph writes those as decimals.

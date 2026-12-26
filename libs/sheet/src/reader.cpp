@@ -392,9 +392,9 @@ class Parser {
         const Parts inside = read_inside(TokenKind::Close);
         if (!inside) return std::unexpected(inside.error());
         if (inside->size() == 1) return inside->front();
-        const bool all = first == 0 && peek().kind == TokenKind::End;
-        if (all && inside->size() == 2 && !is_in_thousands(comma_)) {
-            return wrong("A point such as (1, 2) cannot be drawn yet");
+        // A line that is only points does not come here (pairs.hpp).
+        if (inside->size() == 2 && !number_with_comma(tokens_, symbols_[comma_].source)) {
+            return wrong_from(first, "A point has a line of its own, as in P = (2, 3)");
         }
         return misplaced_comma(comma_);
     }

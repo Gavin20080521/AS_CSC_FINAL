@@ -9,6 +9,10 @@ struct TypedTable: Equatable {
     struct Column: Equatable {
         var heading = ""  // a name, "v (m/s)", or how the column is calculated, "f(x)"
         var cells: [String] = []  // from the top; none if the column is calculated
+        // Its points on the graph (GraphPoints.swift)
+        var color: Int?
+        var shown: Bool?  // nil: as it is with such a column (TableInfo.Column.plotted)
+        var connected = false  // with lines from each point to the next
 
         func cell(_ row: Int) -> String { cells.indices.contains(row) ? cells[row] : "" }
     }
@@ -34,6 +38,16 @@ struct TypedTable: Equatable {
 
     /// What the button Table makes.
     static let empty = TypedTable(columns: [Column(heading: "x"), Column(heading: "y")])
+
+    /// The same is typed in it. Its colors and such can be others.
+    func hasTheText(of other: TypedTable) -> Bool {
+        steps == other.steps && columns.count == other.columns.count
+            && zip(columns, other.columns).allSatisfy {
+                $0.heading == $1.heading && $0.cells == $1.cells
+            }
+    }
+    /// Nothing was typed since the button Table made it.
+    var isNew: Bool { hasTheText(of: .empty) }
 
     /// How many rows are on the screen for a table with `rows` rows. Where rows can be typed, there
     /// is always an empty one at the end to write in, as in the sheet.
@@ -68,9 +82,7 @@ final class TableSource {
 
     deinit { calc_table_destroy(pointer) }
 
-    func isFor(_ table: TypedTable) -> Bool {
-        typed.columns == table.columns && typed.steps == table.steps
-    }
+    func isFor(_ table: TypedTable) -> Bool { typed.hasTheText(of: table) }
 }
 
 /// What the sheet found out about a table (CalcTableResult).
@@ -89,7 +101,10 @@ struct TableInfo: Equatable {
         var note = ""  // beside it in gray: "(m/s)"
         var problem = ""  // why it has no values; "" if there is nothing to say
         var missing: [String] = []  // names in it that only need a line such as a = 1
+        /// Whether its values are points on the graph if nobody says something else: not those of a
+        /// curve that is there already.
         var plotted = false
+        var curve: Int?  // f(x): the line whose curve has its values
 
         /// Numbers can be typed into it. Those of a first column with steps then replace the steps.
         var takesCells: Bool { kind != .calculated }
@@ -147,7 +162,7 @@ extension Sheet {
             formula: column.formula.map { formula($0) } ?? Formula(kind: .row),
             note: String(cString: column.note), problem: String(cString: column.problem),
             missing: (0..<column.missing_count).map { String(cString: column.missing[$0]!) },
-            plotted: column.plotted)
+            plotted: column.plotted, curve: column.has_curve ? column.curve : nil)
     }
 
     private static func kind(_ kind: CalcColumnKind) -> TableInfo.Kind {
@@ -181,6 +196,13 @@ extension Sheet {
         }
         return CellInfo(
             kind: kind, value: cell.value, text: String(cString: cell.text), behind: cell.behind)
+    }
+
+    /// The numbers of a column, one for each row: NaN where there is none.
+    func values(_ table: Int, _ column: Int) -> [Double] {
+        guard has(table, column), let values = calc_sheet_column_values(pointer, table, column)
+        else { return [] }
+        return Array(UnsafeBufferPointer(start: values, count: tables[table].rows))
     }
 
     /// The most characters that a cell of the column has before and behind its decimal point.

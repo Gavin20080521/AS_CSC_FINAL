@@ -23,6 +23,7 @@
 #include "calc/sheet/integral.hpp"
 #include "calc/sheet/reader.hpp"
 #include "names.hpp"
+#include "pairs.hpp"
 #include "symbols.hpp"
 #include "table_maker.hpp"
 
@@ -179,6 +180,7 @@ class Calculation {
             wrong(i, "There are too many lines");
         const std::size_t count = std::min(lines_.size(), kMaxLines);
         for (std::size_t i = 0; i < count; ++i) read_left_side(i);
+        for (std::size_t i = 0; i < count; ++i) read_named_point(i);
         find_curves_of_y(count);
         read_headings(tables);
         for (std::size_t i = 0; i < count; ++i) read_right_side(i);
@@ -238,6 +240,12 @@ class Calculation {
         std::optional<End> to{};
         std::optional<Formula> range_formula{};
 
+        // Points, such as (1, 2), (3, 4) (step 22): their coordinates.
+        bool are_points = false;
+        bool like_a_call = false;  // P(2, 3), not P = (2, 3)
+        std::vector<Pair> pairs{};
+        std::vector<std::array<ExpressionPtr, 2>> coordinates{};
+
         // Angles (step 21). The ends of the range, or of the integral that the line is, as they are
         // written.
         std::vector<WrittenAngle> ends{};
@@ -269,7 +277,7 @@ class Calculation {
             if (tokens.size() == 1) return;  // an empty line
             line.kind = LineKind::Number;    // or a curve, if there is an x in it
             work.tokens = std::move(tokens);
-            return;
+            return find_points(i);
         }
 
         const std::span<const Token> left(tokens.begin(), equals);
@@ -301,6 +309,46 @@ class Calculation {
         if (read.problem) return set_problem(i, *read.problem);
         if (nothing_after) return unfinished(i, "Something is missing after =");
         work.tokens.assign(equals + 1, tokens.end());
+        if (line.kind == LineKind::Variable) find_points(i);
+    }
+
+    // Finds out whether line `i` is a point, such as (2, 3) or P = (2, 3), or more of them.
+    void find_points(std::size_t i) {
+        Work& work = work_[i];
+        auto pairs = read_pairs(work.tokens);
+        if (!pairs) return;
+        work.are_points = true;
+        if (!lines_[i].name.empty() && pairs->pairs.size() + (pairs->problem ? 1 : 0) > 1) {
+            pairs->pairs.resize(1);
+            pairs->problem = {.message = std::string(kNamedPoint)};
+        }
+        lines_[i].kind = LineKind::Points;
+        work.pairs = std::move(pairs->pairs);
+        if (pairs->problem) set_problem(i, *pairs->problem);
+    }
+
+    // P(2, 3) is P = (2, 3), as textbooks write it, unless a line defines a function P.
+    void read_named_point(std::size_t i) {
+        Work& work = work_[i];
+        if (lines_[i].kind != LineKind::Number || work.tokens.size() < 2) return;
+        const Token name = work.tokens.front();
+        const bool capital =
+            name.kind == TokenKind::Word && name.text[0] >= 'A' && name.text[0] <= 'Z';
+        if (!capital || find_known_name(name.text) || names_.functions.contains(name.text) ||
+            !read_pairs(std::span(work.tokens).subspan(1))) {
+            return;
+        }
+        if (defined_in_.contains(name.text)) {
+            work.tokens.clear();
+            return wrong(i, std::format("{} is already defined in another line", name.text),
+                         name.from, name.to);
+        }
+        defined_in_.emplace(name.text, i);
+        names_.variables.insert(name.text);
+        lines_[i].name = name.text;
+        work.like_a_call = true;
+        work.tokens.erase(work.tokens.begin());
+        find_points(i);
     }
 
     // Reads what is before the =: a, f(x) or y. Returns false if it is none of them, as for the
@@ -448,6 +496,7 @@ class Calculation {
         Work& work = work_[i];
         if (work.tokens.empty()) return;
         if (work.equation) return read_equation(i);
+        if (work.are_points) return read_points(i);
         Line& line = lines_[i];
         if (line.kind == LineKind::Number && goes_on(work.tokens.front().kind)) {
             work.tokens.insert(work.tokens.begin(), {TokenKind::Word, "Ans"});
@@ -464,6 +513,34 @@ class Calculation {
                                 ? "An integral cannot be used in a function yet"
                                 : "An integral cannot be used in a curve yet");
         }
+    }
+
+    void read_points(std::size_t i) {
+        Work& work = work_[i];
+        const std::string& name = lines_[i].name;
+        std::vector<Formula> parts;
+        if (!name.empty()) parts.push_back(name_formula(name));
+        if (!name.empty() && !work.like_a_call) parts.push_back(sign("="));
+        for (const Pair& pair : work.pairs) {
+            std::array<ExpressionPtr, 2> read_ones;
+            for (const std::size_t k : {0U, 1U}) {
+                const auto expression = read(k == 0 ? pair.x : pair.y, i);
+                if (expression && !uses_of(**expression).parameter) {
+                    read_ones[k] = *expression;
+                    continue;
+                }
+                if (!expression) return set_problem(i, expression.error());
+                return wrong(i, "x has no value here. Use another letter, as in (a, a^2)");
+            }
+            if (!work.coordinates.empty()) {
+                parts.push_back({.kind = FormulaKind::Number, .text = ", "});
+            }
+            parts.push_back(parentheses(row({formula_of(*read_ones[0]),
+                                             {.kind = FormulaKind::Number, .text = ", "},
+                                             formula_of(*read_ones[1])})));
+            work.coordinates.push_back(std::move(read_ones));
+        }
+        if (lines_[i].problem.message.empty()) lines_[i].formula = row(std::move(parts));
     }
 
     // Reads the formula of a column.
@@ -555,11 +632,14 @@ class Calculation {
     void calculate(std::size_t i) {
         Work& work = work_[i];
         if (work.state == State::Active) return report_circle(i);
-        if (work.state == State::Done || !(work.expression || work.table)) return;
+        const bool nothing = !work.expression && work.coordinates.empty() && !work.table;
+        if (work.state == State::Done || nothing) return;
         work.state = State::Active;
         active_.push_back(i);
         if (work.table) {
             calculate_column(i);
+        } else if (work.are_points && !lines_[i].problem.message.empty()) {
+            place_first_points(i);
         } else if (fill_in(i)) {
             work.radians = is_in_radians(expressions_of(i), i);
             find_result(i);
@@ -788,6 +868,10 @@ class Calculation {
         const bool column = work_[other].table.has_value();
         if (column && lines_[other].problem.message.empty()) return true;
         const std::string shown = shown_function(name);
+        if (lines_[other].kind == LineKind::Points) {
+            wrong(i, std::format("{} is a point, which has no single value", shown));
+            return false;
+        }
         std::string message;
         if (lines_[other].kind == LineKind::Wrong) {
             message = column ? "There is a mistake in the column " +
@@ -808,7 +892,8 @@ class Calculation {
     bool find_ans(std::size_t i) {
         for (std::size_t other = i; other-- > 0;) {
             const LineKind kind = lines_[other].kind;
-            if (kind == LineKind::Empty || lines_[other].has_curve() || work_[other].equation) {
+            if (kind == LineKind::Empty || lines_[other].has_curve() || work_[other].equation ||
+                work_[other].are_points) {
                 continue;
             }
             if (!need(i, other)) return false;
@@ -841,6 +926,7 @@ class Calculation {
     // The names in line `i` have their values now.
     void find_result(std::size_t i) {
         if (work_[i].equation) return solve_equation(i);
+        if (work_[i].are_points) return place_points(i);
         Line& line = lines_[i];
         const Expression& expression = *work_[i].expression;
         line.decimal = uses_decimal(i);
@@ -894,6 +980,58 @@ class Calculation {
         line.copies = std::move(shown.copies);
     }
 
+    // ---- Points (step 22) ----
+
+    // While (1, 2), (3, is typed, the graph keeps the points that are finished.
+    void place_first_points(std::size_t i) {
+        Line line = lines_[i];
+        if (fill_in(i)) place_points(i);
+        line.points = std::move(lines_[i].points);
+        line.constant = lines_[i].constant;
+        lines_[i] = std::move(line);
+    }
+
+    void place_points(std::size_t i) {
+        constexpr std::size_t kMostShown = 8;
+        Line& line = lines_[i];
+        line.decimal = uses_decimal(i);
+        std::vector<Point> points;
+        std::vector<ShownValue> shown;
+        bool says_all = true;
+        for (const auto& [x, y] : work_[i].coordinates) {
+            std::array<double, 2> values{};
+            for (const std::size_t k : {0U, 1U}) {
+                const auto value = number_of(k == 0 ? *x : *y);
+                if (!value) return set_problem(i, value.error());
+                values[k] = *value;
+            }
+            points.push_back({values[0], values[1]});
+            const Formula typed_x = formula_of(*x);
+            const Formula typed_y = formula_of(*y);
+            std::optional<ShownValue> point;
+            if (!is_plain_number(*x) || !is_plain_number(*y)) {
+                point = shown_point(values[0], values[1], line.decimal, typed_x, typed_y);
+            }
+            says_all = says_all && !point;
+            if (!point) {
+                const std::string text =
+                    std::format("({}, {})", expr::format_for_display(values[0]),
+                                expr::format_for_display(values[1]));
+                point = ShownValue{
+                    parentheses(
+                        row({typed_x, {.kind = FormulaKind::Number, .text = ", "}, typed_y})),
+                    text,
+                    {text}};
+            }
+            shown.push_back(std::move(*point));
+        }
+        line.points = std::move(points);
+        const Uses uses = uses_of_line(i);
+        line.constant = uses.variables.empty() && uses.functions.empty();
+        // A long list would only push the other lines away.
+        if (!says_all && shown.size() <= kMostShown) show_rows(i, std::move(shown));
+    }
+
     // ---- Tables (step 22) ----
 
     // Calculates a column, or reads what is typed in it.
@@ -926,6 +1064,31 @@ class Calculation {
             const auto column = maker.places().find(name);
             if (column != maker.places().end()) source.uses.push_back(column->second);
         }
+    }
+
+    // The line with the curve whose values the column of `e` has: f(x), y(x) or f'(x), or x^2 + 1
+    // if that is a line too.
+    std::optional<std::size_t> curve_of_column(const Expression& e) const {
+        const std::span lines(lines_.begin(), tables_.front().first_line);
+        const auto found = [&lines](auto is_it) -> std::optional<std::size_t> {
+            const auto line = std::ranges::find_if(lines, is_it);
+            if (line == lines.end()) return std::nullopt;
+            return static_cast<std::size_t>(line - lines.begin());
+        };
+        if (e.kind != Kind::Call || e.parts[0]->kind != Kind::Parameter) {
+            if (!uses_of(e).parameter) return std::nullopt;
+            return found([&, text = to_text(e)](const Line& line) {
+                const auto i = static_cast<std::size_t>(&line - lines_.data());
+                return line.has_curve() && to_text(*work_[i].expression) == text;
+            });
+        }
+        const DerivativeName split = split_derivative_name(e.name);
+        const std::size_t function = defined_in_.find(split.function)->second;
+        if (split.order == 0) return function;
+        return found([&, name = shown_function(e.name)](const Line& line) {  // a line f'(x)
+            return line.kind == LineKind::Curve && line.curve_name == name &&
+                   (!is_curve_of_y(e.name) || line.y_line == function);
+        });
     }
 
     // "x from 0 to 2pi step pi/6".
@@ -1047,8 +1210,13 @@ class Calculation {
         for (TableWork& work : tables_) {
             for (std::size_t c = 0; c < work.maker.columns().size(); ++c) {
                 Line& line = lines_[work.first_line + c];
-                work.maker.columns()[c].problem = std::move(line.problem);
-                work.maker.columns()[c].missing = std::move(line.missing);
+                const ExpressionPtr& formula = work_[work.first_line + c].expression;
+                Column& column = work.maker.columns()[c];
+                column.problem = std::move(line.problem);
+                column.missing = std::move(line.missing);
+                if (column.kind == ColumnKind::Calculated && formula) {
+                    column.curve = curve_of_column(*formula);
+                }
             }
             if (!work.maker.columns().empty()) work.maker.find_plotted();
         }
@@ -1217,10 +1385,15 @@ class Calculation {
     }
 
     // The expressions of line `i`: what it calculates; for an equation, its sides and the ends of
-    // its range.
+    // its range; for points, their coordinates.
     std::vector<const Expression*> expressions_of(std::size_t i) const {
         const Work& work = work_[i];
-        std::vector<const Expression*> expressions{work.expression.get()};
+        std::vector<const Expression*> expressions;
+        if (work.expression) expressions.push_back(work.expression.get());
+        for (const auto& [x, y] : work.coordinates) {
+            expressions.push_back(x.get());
+            expressions.push_back(y.get());
+        }
         if (work.right) expressions.push_back(work.right.get());
         if (work.from) expressions.push_back(work.from->expression.get());
         if (work.to) expressions.push_back(work.to->expression.get());

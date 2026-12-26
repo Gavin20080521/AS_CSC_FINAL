@@ -18,7 +18,8 @@ shows things and handles the keyboard, mouse and trackpad:
 |---|---|
 | `CalcApp.swift` | Starts `--self-test`, `--snapshot` or the app; the window, menus (Edit, View, Math) and keyboard shortcuts; asks before quitting when the sheet cannot be saved (`AppDelegate`) |
 | `Sheet.swift` | Swift types around the C interface: `Sheet`, `LineInfo`, `Formula`, the rows and solutions of an equation (`ResultRow`, `Solution`), what the graph needs to shade an integral (`IntegralInfo`); exact coordinates (`Sheet.exactLabel`) and exact numbers to type (`Sheet.exactInput`) |
-| `SheetModel.swift` | The state of the window: lines, colors (of curves, equations for x and integrals), the line with the cursor (`editor`) and what each key does to the sheet, the names that are offered (`names`), what the button beside a message changes (`correct`), undo and redo, sliders, ⌘D and ⌘I (which curve, and where the new line goes; the C++ writes its text), which ends a new integral has and why (`ends`, `endsHint`), dragging the ends of integrals, radians and degrees (`writeDegrees`, `closeHint`), what the graph shows until it is moved (`standardPlane`), saving, and why it did not work (`saveFailure`) |
+| `SheetModel.swift` | The state of the window: lines, colors (of curves, equations for x and integrals), the line with the cursor (`editor`) and what each key does to the sheet, the names that are offered (`names`), what the button beside a message changes (`correct`), undo and redo, sliders, ⌘D and ⌘I (which curve, and where the new line goes; the C++ writes its text), which ends a new integral has and why (`ends`, `endsHint`), dragging the ends of integrals, radians and degrees (`writeDegrees`, `closeHint`), saving, and why it did not work (`saveFailure`) |
+| `GraphModel.swift` | What is on the graph, as an extension of `SheetModel`: the colors of lines and of columns (`assignColors`, `columnDots`), what is hidden or connected (a `Drawing` is a line or a column of a table), what the graph shows until it is moved (`standardView`, see below), Zoom to Fit, which dot was clicked |
 | `Storage.swift` | `Sheet.json`: where it is, its format, what happens to a file that cannot be read, or to one that cannot even be moved aside |
 | `SheetView.swift` | The left side: rows, results and the solutions of equations one under the other (`Shown`; a right click copies one), messages (`problem` says when) with a button that puts the line right (`correction`), hints about angles, sliders, "Add a slider", the buttons d/dx, ∫ and table beside each curve (`CurveButtons`), the button Table above the lines (`TopBar`) |
 | `SliderSpan.swift` | The ends and the step of a slider: which it has, where it stops, what it writes into the line, what of it is kept (`SliderSettings`) |
@@ -33,11 +34,13 @@ shows things and handles the keyboard, mouse and trackpad:
 | `LineField.swift` | `LineView`, the view of a line, whether it has the cursor or not: draws the formula, the cursor and what is selected; takes the keyboard, the mouse, the clipboard and the input method |
 | `FormulaView.swift` | `FormulaLayout` sets a line as it is typed (`TypedRow`) or a result (`Formula`) as in a textbook, with the STIX Two fonts of macOS (the ∫ from STIX Two Math); `FormulaStyle` has its colors, and which part of a line is wrong; `Stop` is a place where the cursor can be |
 | `Graph.swift` | `Plane` (the view of the graph; `Viewport.moved` says whether the user moved it), curves for the screen (`CurveCache`), the marked points and their fixed labels (`PointCache`; `Mark.coordinates` writes them exactly, as (√3, 0)), the dashed lines at solutions (`SolutionLine`), the shaded areas of integrals with their edges and handles (`ShadeCache`, `Shade`), grid steps, numbers as text |
+| `GraphPoints.swift` | The points of lines and columns: where they are on the screen (`DotCache`), which one is under the pointer and what is said about it, the rings around the chosen row (`Ring`), the part of the plane that shows them all (`Extent`) |
 | `CurveNames.swift` | Where the names of the curves go: beside their curves, on nothing else (`NamePlaces`) |
 | `GraphView.swift` | The right side: painting curves, points, solution lines and shaded areas, mouse and trackpad (dragging along a curve or an end of an integral, clicking a point or a solution line), the card under the pointer with value, slope and tangent, the solution or the integral, zoom buttons |
 | `Theme.swift` | Colors for light and dark mode, and the 8 colors of curves and of their names |
 | `SelfTest.swift` | `--self-test`, the checks that CTest runs as `mac_app.1` to `mac_app.9` |
 | `SelfTestTables.swift` | The checks of tables, and random keys, clicks and commands (`anything`) |
+| `SelfTestPoints.swift` | The checks of points and scatter plots |
 | `Snapshot.swift` | `--snapshot`, a picture of the window without showing it |
 
 ## Build, look, test
@@ -121,6 +124,12 @@ ditto build/release/apps/mac/Calc.app /Applications/Calc.app
 - Each change of a line is a step to undo that keeps a copy of its editor (`SheetModel.Step`).
   `same_step` from the C++ editor says which of them belong to one number or name and are undone
   together.
+- Until the user moves it, the graph shows what `SheetModel.standardView()` says. What came first
+  decides: numbers of a table fill the graph (`Viewport.data` remembers their extent), but a graph
+  that already has a curve stays at −5 to 5 if that shows the numbers well (all of them, on at
+  least a quarter of its width or height). Nothing moves when a curve is added to numbers, when
+  the last points are hidden, or while something is dragged. Points of lines such as `(20, 30)`
+  are zoomed out to; those that another line can move, `(a, f(a))`, are not.
 - The points of curves are found in C++ (`calc_sheet_points`) for three times the width of the
   graph, and found again only when the sheet or the chosen line changes, the graph moves out of
   that range, or the scale changes twice or more. At each step of a slider they are found

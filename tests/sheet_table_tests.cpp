@@ -275,6 +275,27 @@ TEST_CASE("Table: which columns become points") {
     CHECK(table.columns()[3].plotted);
 }
 
+TEST_CASE("Table: the curve whose values a column has") {
+    const Sheet sheet = sheet_with({"f(x) = x^2", "f'(x)", "y = 2x", "y'", "a = 1", "a x + 1"},
+                                   {{"x"},
+                                    {"f(x)"},
+                                    {"f'(x)"},
+                                    {"f''(x)"},
+                                    {"y(x)"},
+                                    {"y'"},
+                                    {"a x + 1"},
+                                    {"a x + 2"},
+                                    {"2f(x)"},
+                                    {"f(2x)"},
+                                    {"y"}},  // not the curve: what is typed in it
+                                   TypedSteps{"0", "2", "1"});
+    std::vector<int> curves;  // -1 for none
+    for (const auto& column : sheet.tables()[0].columns()) {
+        curves.push_back(column.curve ? static_cast<int>(*column.curve) : -1);
+    }
+    CHECK(curves == std::vector{-1, 0, 1, -1, 2, 3, 5, -1, -1, -1, -1});
+}
+
 TEST_CASE("Table: headings get names, and long tables end") {
     std::vector<std::string> many(10002, "1");
     many[3] = "2pi";
@@ -374,6 +395,9 @@ TEST_CASE("Table: the C interface") {
     CHECK(curve.columns[1].kind == CalcColumnCalculated);
     CHECK(curve.columns[1].formula != nullptr);
     CHECK(std::string(curve.columns[1].name).empty());
+    CHECK((curve.columns[1].has_curve && curve.columns[1].curve == 0));
+    CHECK_FALSE((curve.columns[0].has_curve || curve.columns[2].has_curve));
+    CHECK_FALSE((curve.columns[1].plotted || curve.columns[2].plotted));
     CHECK(calc_sheet_column_values(sheet, 0, 1)[1] == 0.5);
     const CalcCell half_pi = calc_sheet_cell(sheet, 0, 0, 1);
     CHECK(half_pi.kind == CalcCellNumber);

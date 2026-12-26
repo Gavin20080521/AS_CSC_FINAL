@@ -401,7 +401,7 @@ extension SheetModel {
             cells.columns.count == table.typed.columns.count && rows.count >= table.info.rows
             && cells.rows.lowerBound == ChosenCells.heading
         let isEmpty = table.typed.steps == nil && table.typed.columns.allSatisfy(\.cells.isEmpty)
-        if table.typed == .empty || (hasAll && (isEmpty || table.typed.steps != nil)) {
+        if table.typed.isNew || (hasAll && (isEmpty || table.typed.steps != nil)) {
             return removeTable(cells.table)
         }
         guard let first = columns.first else { return refuseTyping(cells.table, cells.column) }

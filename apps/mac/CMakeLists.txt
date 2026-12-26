@@ -12,12 +12,15 @@ set(app_sources
     Sources/CurveNames.swift
     Sources/FormulaView.swift
     Sources/Graph.swift
+    Sources/GraphModel.swift
+    Sources/GraphPoints.swift
     Sources/GraphView.swift
     Sources/LineEditor.swift
     Sources/LineField.swift
     Sources/NameList.swift
     Sources/NumberField.swift
     Sources/SelfTest.swift
+    Sources/SelfTestPoints.swift
     Sources/SelfTestTables.swift
     Sources/Sheet.swift
     Sources/SheetModel.swift

@@ -3,27 +3,27 @@ import AppKit
 
 extension SelfTestRun {
     /// The view of the table at line i.
-    private func grid(_ i: Int) -> TableGrid? {
+    func grid(_ i: Int) -> TableGrid? {
         Offscreen.views(TableGrid.self, in: host).first { $0.tableID == id(i) }
     }
 
     /// The typed cells of the table at line i, a text for each column: "0 0.5 1".
-    private func cells(_ i: Int) -> [String] {
+    func cells(_ i: Int) -> [String] {
         model.entries[safe: i]?.table?.columns.map {
             $0.cells.map { $0.isEmpty ? "_" : $0 }.joined(separator: " ")
         } ?? []
     }
-    private func headings(_ i: Int) -> [String] {
+    func headings(_ i: Int) -> [String] {
         model.entries[safe: i]?.table?.columns.map(\.heading) ?? []
     }
     private func info(_ i: Int) -> TableInfo { model.table(id(i))?.info ?? TableInfo() }
     /// What the cells of a column show.
-    private func shown(_ i: Int, _ column: Int) -> [String] {
+    func shown(_ i: Int, _ column: Int) -> [String] {
         guard let table = model.table(id(i)), column < table.info.columns.count else { return [] }
         return (0..<table.info.rows).map { model.sheet.cell(table.place, column, $0).text }
     }
     /// The column and the row of the chosen cell, "1, 0"; "none" if the keyboard is in no table.
-    private var chosen: String {
+    var chosen: String {
         guard let cells = model.chosenCells else { return "none" }
         let corner = cells.isOne ? "" : " to \(cells.toColumn), \(cells.toRow)"
         return "\(cells.column), \(cells.row)\(corner)"
@@ -39,7 +39,7 @@ extension SelfTestRun {
         "v": #selector(LineView.paste(_:)), "x": #selector(LineView.cut(_:)),
     ]
     /// Presses keys one after the other, wherever the keyboard is. ⇧ and ⌘ are for the next one.
-    private func keys(_ text: String, wait: Double = 0.15) {
+    func keys(_ text: String, wait: Double = 0.15) {
         var modifiers: NSEvent.ModifierFlags = []
         for key in text {
             if key == "⇧" { modifiers.insert(.shift) }
@@ -77,7 +77,7 @@ extension SelfTestRun {
         settle(0.3)
     }
 
-    private func click(_ i: Int, _ column: Int, _ row: Int, clicks: Int = 1) {
+    func click(_ i: Int, _ column: Int, _ row: Int, clicks: Int = 1) {
         guard let grid = grid(i) else { return }
         let cell = grid.rect(column, row)
         let point = CGPoint(x: cell.midX, y: cell.midY)
@@ -88,7 +88,7 @@ extension SelfTestRun {
         settle()
     }
 
-    private func paste(_ text: String, wait: Double = 0.2) {
+    func paste(_ text: String, wait: Double = 0.2) {
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
         _ = window.firstResponder?.tryToPerform(#selector(LineView.paste(_:)), with: nil)
@@ -203,7 +203,7 @@ extension SelfTestRun {
     }
     /// The commands of the menu that a right click on a cell opens; `run` does one of them.
     @discardableResult
-    private func menu(_ i: Int, _ column: Int, _ row: Int, run title: String? = nil) -> [String] {
+    func menu(_ i: Int, _ column: Int, _ row: Int, run title: String? = nil) -> [String] {
         guard let grid = grid(i) else { return [] }
         let cell = grid.rect(column, row)
         let event = mouse(.rightMouseDown, at: CGPoint(x: cell.midX, y: cell.midY), in: grid)
@@ -326,7 +326,10 @@ extension SelfTestRun {
         check(
             "a right click on a heading shows what can be done with a column",
             menu(1, 2, ChosenCells.heading)
-                == ["Edit", "Use as Horizontal Axis", "Add Column", "Delete Column"],
+                == [
+                    "Edit", "Use as Horizontal Axis", "Show on Graph", "Hide All Others",
+                    "Show All on Graph", "Connect the Points", "Add Column", "Delete Column",
+                ],
             "\(menu(1, 2, ChosenCells.heading))")
         menu(1, 4, ChosenCells.heading, run: "Delete Column")
         menu(1, 3, ChosenCells.heading, run: "Delete Column")
@@ -566,7 +569,7 @@ extension SelfTestRun {
     // MARK: Anything at all
 
     /// Random numbers that are the same in each run.
-    private struct Dice {
+    struct Dice {
         var state: UInt64
         mutating func callAsFunction(_ count: Int) -> Int {
             state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
@@ -594,6 +597,7 @@ extension SelfTestRun {
         let pastes = [
             "3", "1\t2\n3\t4", "t (s)\tv\n1\t2\n2\t5\n3\t7", "a,b,c", "1\n2\n3", "x\n", "",
             (0..<30).map { "\($0)\t\($0 * $0)" }.joined(separator: "\n"),
+            "r\tT\n5.79e10\t7.6e6\n1.496e11\t3.16e7\n7.785e11\t3.74e8", "4e-7\t5e-19\n6e-7\t3e-19",
         ]
         let formulas = [
             "f(x)", "f'(x)", "v^2", "p = 1/x", "2x", "t (s)", "x", "y", "", "q z", "Zeit", "y'",
@@ -620,7 +624,7 @@ extension SelfTestRun {
                     return "cells \(chosen) are outside of the table"
                 }
             }
-            return nil
+            return troubleWithDots()
         }
         var found: String?
         for _ in 0..<250 {
@@ -630,7 +634,8 @@ extension SelfTestRun {
             let table = model.table(id)
             let column = dice((table?.typed.columns.count ?? 1))
             let row = dice(table?.shownRows ?? 1)
-            let what = dice(tables.isEmpty ? 6 : 40)
+            let what = dice(tables.isEmpty ? 6 : 47)
+            let drawing = Drawing(id: id, column: column)
             log.append("\(what) at \(i): \(column), \(row); chosen \(chosen)")
             switch what {
             case 0: model.addTable()
@@ -665,6 +670,15 @@ extension SelfTestRun {
             case 29, 30: keys("⇥", wait: 0)
             case 31, 32, 33: keys("⏎", wait: 0)
             case 34, 35, 36: keys(dice.pick(["↑", "↓", "←", "→"]), wait: 0)
+            case 37: model.toggleHidden(drawing)
+            case 38: model.connectPoints(drawing)
+            case 39: dice(3) == 0 ? model.showAll() : model.hideOthers(than: drawing)
+            case 40: dice(2) == 0 ? model.zoomToFit() : model.standardView()
+            case 41, 42: clickAnyDot(&dice)
+            case 43:
+                model.requestFocus(self.id(model.entries.count - 1), caret: .end)
+                settle(0.01)
+                type(dice.pick(["(a, a^2)", "P = (2, 3)", "(1, 2), (3, 40", "(50, -70)", "(1, "]))
             default: for _ in 0...dice(4) { keys(dice.pick(typed), wait: 0) }
             }
             settle(0.01)

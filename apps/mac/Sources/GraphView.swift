@@ -1,6 +1,7 @@
 // The graph on the right of the window: grid, axes, the curves of the sheet, their names, their
-// zeros, maxima, minima and crossings, the solutions of equations as dashed vertical lines, the
-// shaded areas of integrals, the value and slope under the pointer, and the zoom buttons.
+// zeros, maxima, minima and crossings, the numbers of tables and points such as (2, 3) as dots, the
+// solutions of equations as dashed vertical lines, the shaded areas of integrals, the value and
+// slope under the pointer, and the zoom buttons.
 // Dragging and two fingers move it; pinching and the mouse wheel zoom at the pointer. Dragging on a
 // curve moves a point along it; dragging an edge of a shaded area moves that end of the integral.
 import AppKit
@@ -81,6 +82,9 @@ struct GraphPainter {
                 path, with: .color(theme.curve(curve.color)),
                 style: StrokeStyle(lineWidth: chosen ? 3 : 2, lineCap: .round, lineJoin: .round))
         }
+        let series = model.dots.series(of: model, plane: plane, size: size)
+        for one in series { GraphPainter.draw(one, big: isChosen(one), g, theme) }
+        GraphPainter.draw(model.dots.rings(of: model, plane: plane, size: size), g, theme)
         let chosen = model.shades.shades(of: model, plane: plane, size: size).first {
             $0.id == model.selectedID
         }
@@ -96,7 +100,7 @@ struct GraphPainter {
             GraphPainter.bead(
                 mark, at: plane.point(mark.x, mark.y, in: size), small ? .small : .normal, g, theme)
         }
-        names(curves, marks, ends.map(\.frame), g)
+        names(curves, series, marks, ends.map(\.frame), g)
         for (text, frame) in ends {
             g.fill(
                 Path(roundedRect: frame, cornerRadius: 4), with: .color(theme.paper.opacity(0.85)))
@@ -106,6 +110,60 @@ struct GraphPainter {
             Card.draw(
                 GraphPainter.label(of: mark), near: plane.point(mark.x, mark.y, in: size), g,
                 size: size, theme: theme)
+        }
+    }
+
+    /// A line with points is chosen: then they are bigger, as its curve would be thicker. In a
+    /// table, a ring shows what is chosen.
+    private func isChosen(_ series: DotCache.Series) -> Bool {
+        series.points.source == model.selectedID.map { Drawing(id: $0) }
+    }
+
+    /// The dots of a column or a line. A ring of paper keeps each apart from the others and from a
+    /// curve that goes through them.
+    static func draw(
+        _ series: DotCache.Series, big: Bool, _ g: GraphicsContext, _ theme: Theme
+    ) {
+        let color = theme.curve(series.points.color)
+        if !series.lines.isEmpty {
+            var path = Path()
+            for line in series.lines { path.addLines(line) }
+            g.stroke(
+                path, with: .color(color),
+                style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+        }
+        let radius = series.radius + (big ? 1.5 : 0)
+        if series.hasRings {
+            for q in series.drawn { dot(at: q, radius: radius, ring: 2, color, g, theme) }
+        } else {
+            var path = Path()
+            for q in series.drawn { path.addEllipse(in: square(q, radius)) }
+            g.fill(path, with: .color(color))
+        }
+    }
+
+    private static func square(_ q: CGPoint, _ radius: CGFloat) -> CGRect {
+        CGRect(x: q.x - radius, y: q.y - radius, width: 2 * radius, height: 2 * radius)
+    }
+
+    static func dot(
+        at q: CGPoint, radius: CGFloat, ring: CGFloat, _ color: Color, _ g: GraphicsContext,
+        _ theme: Theme
+    ) {
+        g.fill(Path(ellipseIn: square(q, radius + ring)), with: .color(theme.paper))
+        g.fill(Path(ellipseIn: square(q, radius)), with: .color(color))
+    }
+
+    /// The points of the chosen cells, in rings. First the paper for all of them, so that none
+    /// covers the next one.
+    static func draw(_ rings: [DotCache.Ring], _ g: GraphicsContext, _ theme: Theme) {
+        for ring in rings {
+            g.fill(Path(ellipseIn: square(ring.at, 11.5)), with: .color(theme.paper))
+        }
+        for ring in rings {
+            let color = GraphicsContext.Shading.color(theme.curve(ring.color))
+            g.stroke(Path(ellipseIn: square(ring.at, 9)), with: color, lineWidth: 2)
+            g.fill(Path(ellipseIn: square(ring.at, 4)), with: color)
         }
     }
 
@@ -350,15 +408,22 @@ struct GraphPainter {
     }
 
     /// Each curve's name beside it, in its color, near the right edge where there is room: f for
-    /// f(x) = …, the whole formula for a short line such as y = x^2.
+    /// f(x) = …, the whole formula for a short line such as y = x^2. And P beside P = (2, 3).
     private func names(
-        _ curves: [CurveCache.Curve], _ marks: [PointCache.Mark], _ ends: [CGRect],
-        _ g: GraphicsContext
+        _ curves: [CurveCache.Curve], _ dots: [DotCache.Series], _ marks: [PointCache.Mark],
+        _ ends: [CGRect], _ g: GraphicsContext
     ) {
-        // The chosen curve has the first choice.
+        let points = dots.filter { $0.points.source.column == nil }.compactMap { one in
+            one.dots.first.map {
+                CurveCache.Curve(
+                    id: one.points.source.id, line: one.points.line, color: one.points.color,
+                    pieces: [[$0.at]])
+            }
+        }
+        // The chosen line has the first choice, then the points: a curve has many places.
+        let all = points + curves
         let sorted =
-            curves.filter { $0.id == model.selectedID }
-            + curves.filter { $0.id != model.selectedID }
+            all.filter { $0.id == model.selectedID } + all.filter { $0.id != model.selectedID }
         let named = sorted.compactMap { curve -> (curve: CurveCache.Curve, box: Box)? in
             guard let formula = GraphPainter.name(of: model.lines[curve.line]) else { return nil }
             let box = FormulaLayout.box(formula, size: 17, color: theme.nameCG(curve.color))
@@ -380,6 +445,7 @@ struct GraphPainter {
             let q = plane.point(mark.x, mark.y, in: size)
             others.append(CGRect(x: q.x - 6, y: q.y - 6, width: 12, height: 12))
         }
+        for one in dots { others += one.drawn.map { GraphPainter.square($0, one.radius + 1) } }
         for line in SolutionLine.lines(of: model, plane: plane, size: size) {
             let h = plane.point(line.x, 0, in: size).x
             others.append(CGRect(x: h - 1, y: 0, width: 2, height: size.height))
@@ -404,9 +470,11 @@ struct GraphPainter {
 
     /// The name of a curve on the graph: f for f(x) = …, f′ for the line f'(x), y′ for y', the
     /// formula for y = x^2, and y = … for a line such as x^2 − 2, and for (x^2)', which is y = 2x.
+    /// And P for P = (2, 3).
     static func name(of line: LineInfo) -> Formula? {
         guard let formula = line.formula else { return nil }
-        if line.kind == .function {
+        if line.kind == .points && line.name.isEmpty { return nil }
+        if line.kind == .function || line.kind == .points {
             return formula.kind == .row ? formula.parts.first : nil
         }
         // f(x) or f′(x): a name, with its primes, and (x)
@@ -526,11 +594,27 @@ struct HoverLayer: View {
                 }
                 return
             }
-            // A marked point under the pointer says what it is.
-            if hover.traced == nil,
-                let mark = model.points.mark(
+            // A marked point under the pointer says what it is, and so does a dot that is nearer.
+            let mark =
+                hover.traced != nil
+                ? nil
+                : model.points.mark(
                     near: location, of: model, plane: plane, size: size, within: 9)
+            if hover.traced == nil,
+                let (series, dot) = model.dots.dot(
+                    at: location, before: mark, of: model, plane: plane, size: size, within: 9)
             {
+                let color = theme.curve(series.points.color)
+                GraphPainter.dot(at: dot.at, radius: 6, ring: 2.5, color, g, theme)
+                let words = model.dots.words(of: series, dot, in: model)
+                Card.draw(
+                    words.enumerated().map { k, text in
+                        Text(text).font(
+                            .system(size: k == 0 ? 13 : 12, weight: k == 0 ? .semibold : .regular))
+                    }, near: dot.at, g, size: size, theme: theme)
+                return
+            }
+            if let mark {
                 let q = plane.point(mark.x, mark.y, in: size)
                 GraphPainter.bead(mark, at: q, .big, g, theme)
                 if !model.points.isPinned(mark) {
@@ -749,9 +833,16 @@ final class GraphEventView: NSView {
         let p = location(of: event)
         let plane = model.viewport.plane
         window?.makeFirstResponder(nil)
-        if let mark = model.points.mark(
+        let mark = model.points.mark(
             near: p, of: model, plane: plane, size: bounds.size, within: 8)
+        // A click on a dot chooses its cell in the table, or its line.
+        if let (series, dot) = model.dots.dot(
+            at: p, before: mark, of: model, plane: plane, size: bounds.size, within: 8)
         {
+            model.chooseDot(series.points.source, row: dot.row)
+            return
+        }
+        if let mark {
             model.points.togglePin(mark)
             model.select(mark.id)
             return
@@ -845,7 +936,9 @@ struct ZoomButtons: View {
             Divider().frame(height: 16)
             button("plus", "Zoom In (⌘+)") { model.zoom(by: 1.5) }
             Divider().frame(height: 16)
-            button("arrow.up.and.down", "Fit the Curves (⌥⌘0)") { model.fitCurves() }
+            button("arrow.up.left.and.arrow.down.right", "Zoom to Fit (⌥⌘0)") {
+                model.zoomToFit()
+            }
             Divider().frame(height: 16)
             button("scope", "Standard View (⌘0)") { model.standardView() }
         }

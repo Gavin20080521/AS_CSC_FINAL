@@ -37,6 +37,9 @@ struct SavedTable: Codable, Equatable {
     struct Column: Codable, Equatable {
         var heading: String
         var cells: [String]?  // nil for a column that its heading says how to calculate
+        var color: Int?  // of its points on the graph
+        var shown: Bool?  // whether they are there, if the user said so
+        var connected: Bool?
     }
     var columns: [Column]
     var from: String?  // x from … to … step …: all three or none
@@ -46,7 +49,9 @@ struct SavedTable: Codable, Equatable {
 
     init(_ table: TypedTable) {
         columns = table.columns.map {
-            Column(heading: $0.heading, cells: $0.cells.isEmpty ? nil : $0.cells)
+            Column(
+                heading: $0.heading, cells: $0.cells.isEmpty ? nil : $0.cells, color: $0.color,
+                shown: $0.shown, connected: $0.connected ? true : nil)
         }
         from = table.steps?.from
         to = table.steps?.to
@@ -60,7 +65,8 @@ struct SavedTable: Codable, Equatable {
         var table = TypedTable(
             columns: columns.prefix(TypedTable.maxColumns).map {
                 TypedTable.Column(
-                    heading: $0.heading, cells: Array(($0.cells ?? []).prefix(TypedTable.maxRows)))
+                    heading: $0.heading, cells: Array(($0.cells ?? []).prefix(TypedTable.maxRows)),
+                    color: Theme.known($0.color), shown: $0.shown, connected: $0.connected ?? false)
             }, showsAll: showsAll ?? false)
         if let from, let to, let step {
             table.steps = TypedTable.Steps(from: from, to: to, step: step)
