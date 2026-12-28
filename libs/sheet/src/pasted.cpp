@@ -1,6 +1,7 @@
 #include "calc/sheet/pasted.hpp"
 
 #include <algorithm>
+#include <iterator>
 #include <map>
 #include <utility>
 

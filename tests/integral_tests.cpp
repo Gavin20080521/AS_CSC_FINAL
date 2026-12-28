@@ -2,6 +2,7 @@
 // section 3: an integral shows 10 digits, and all of them must be right; if they cannot be, the
 // sheet says so instead of showing a wrong number.
 
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <format>
