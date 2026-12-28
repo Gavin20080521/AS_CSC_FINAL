@@ -85,8 +85,10 @@ struct GraphPainter {
                 style: StrokeStyle(lineWidth: chosen ? 3 : 2, lineCap: .round, lineJoin: .round))
         }
         let series = model.dots.series(of: model, plane: plane, size: size)
-        for one in series { GraphPainter.draw(one, big: isChosen(one), g, theme) }
-        GraphPainter.draw(model.dots.rings(of: model, plane: plane, size: size), g, theme)
+        for one in series { GraphPainter.connect(one, g, theme) }
+        for one in series where !one.hasRings {
+            GraphPainter.draw(one, big: isChosen(one), g, theme)
+        }
         let chosen = model.shades.shades(of: model, plane: plane, size: size).first {
             $0.id == model.selectedID
         }
@@ -102,6 +104,12 @@ struct GraphPainter {
             GraphPainter.bead(
                 mark, at: plane.point(mark.x, mark.y, in: size), small ? .small : .normal, g, theme)
         }
+        // The user's own points are on top of those that the graph marks by itself, unless there
+        // are so many that they would hide them.
+        for one in series where one.hasRings {
+            GraphPainter.draw(one, big: isChosen(one), g, theme)
+        }
+        GraphPainter.draw(model.dots.rings(of: model, plane: plane, size: size), g, theme)
         names(curves, preview, series, marks, ends.map(\.frame), g)
         for (text, frame) in ends {
             g.fill(
@@ -121,19 +129,22 @@ struct GraphPainter {
         series.points.source == model.selectedID.map { Drawing(id: $0) }
     }
 
+    /// The lines from point to point of a column, if they are connected.
+    static func connect(_ series: DotCache.Series, _ g: GraphicsContext, _ theme: Theme) {
+        guard !series.lines.isEmpty else { return }
+        var path = Path()
+        for line in series.lines { path.addLines(line) }
+        g.stroke(
+            path, with: .color(theme.curve(series.points.color)),
+            style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+    }
+
     /// The dots of a column or a line. A ring of paper keeps each apart from the others and from a
     /// curve that goes through them.
     static func draw(
         _ series: DotCache.Series, big: Bool, _ g: GraphicsContext, _ theme: Theme
     ) {
         let color = theme.curve(series.points.color)
-        if !series.lines.isEmpty {
-            var path = Path()
-            for line in series.lines { path.addLines(line) }
-            g.stroke(
-                path, with: .color(color),
-                style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-        }
         let radius = series.radius + (big ? 1.5 : 0)
         if series.hasRings {
             for q in series.drawn { dot(at: q, radius: radius, ring: 2, color, g, theme) }

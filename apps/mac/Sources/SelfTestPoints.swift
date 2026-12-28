@@ -36,6 +36,16 @@ extension SelfTestRun {
             .map { model.dots.words(of: $0.series, $0.dot, in: model) } ?? []
     }
 
+    /// What color a point of the graph has.
+    private func color(_ x: Double, _ y: Double) -> NSColor? {
+        guard let graph = graphView else { return nil }
+        let place = CGRect(origin: plane.point(x, y, in: size), size: CGSize(width: 1, height: 1))
+        let part = graph.convert(place, to: host)
+        guard let picture = host.bitmapImageRepForCachingDisplay(in: part) else { return nil }
+        host.cacheDisplay(in: part, to: picture)
+        return picture.colorAt(x: 0, y: 0)?.usingColorSpace(.sRGB)
+    }
+
     /// A click on the dot in a heading.
     private func clickDot(_ i: Int, _ column: Int) {
         guard let grid = grid(i), let dot = grid.dotRect(column) else {
@@ -147,6 +157,17 @@ extension SelfTestRun {
         while texts[safe: 4] != "" && model.undoName != nil { model.undo() }
         settle()
         check("without it the graph is as before", plane == usual, "\(texts)")
+
+        open(["f(x) = 2sin(1.5x)", "P = (1, f(1))", ""])
+        model.select(nil)
+        settle(0.3)
+        let color = color(1, 2 * sin(1.5))
+        check(
+            "a point is on top of the maximum that the graph marks beside it",
+            model.points.marks(of: model, plane: plane, size: size).contains {
+                hypot(($0.x - 1) * plane.scaleX, ($0.y - 2 * sin(1.5)) * plane.scaleY) < 5
+            } && color.map { $0.redComponent > $0.blueComponent + 0.3 } ?? false,
+            String(describing: color))
         numbers()
         curvesAndNumbers()
         largeAndSmall()
