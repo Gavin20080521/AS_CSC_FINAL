@@ -20,6 +20,7 @@ constexpr std::size_t kMostStarts = 12000;
 // More rates of a wave than this are only tried if the samples show such a wave.
 constexpr std::size_t kMostRates = 200;
 constexpr std::size_t kMostForSizes = 40;  // samples
+constexpr double kNear = 1.5;              // to x = 0, in lengths of the range of the samples
 // A number can be as small as 10^-this, or as large as 10^this.
 constexpr int kMostDecades = 40;
 
@@ -89,8 +90,14 @@ void Search::find_waves(const Model& model) {
             // sin(b x + c) and on the T of sin(2 pi x/T), but not on c.
             ends_.calculate(Column(model.unknowns(), 1), only(k));
             const auto [low, high] = std::ranges::minmax(ends_.derivative(step.first, k));
-            const bool changes = high - low > 1e-9 * (std::fabs(low) + std::fabs(high));
-            (changes ? waves_ : phases_).push_back({k, step.first});
+            const double most = std::max(std::fabs(low), std::fabs(high));
+            const bool changes = high - low > 1e-9 * most;
+            if (changes) {
+                const bool is_tangent = step.operation == Operation::Tan;
+                waves_.push_back({k, step.first, most / (high - low), is_tangent});
+            } else {
+                phases_.push_back({k, step.first});
+            }
         }
     }
 }
@@ -116,7 +123,8 @@ double Search::most_turn() const {
 // The values of the b of sin(b x + c) that can be told apart, up to the fastest wave that the
 // samples can show.
 std::vector<Search::Rate> Search::rates(const Inside& wave) {
-    const double step = squares_.others().size() == 1 ? kPi / 8 : kPi / 2;
+    const bool alone = squares_.others().size() == 1;
+    const double step = alone ? kPi / 8 : kPi / 2;
     const double most = most_turn();
     Column unknowns(squares_.others().size() + squares_.linear().size(), 1);
     const auto turn_for = [&](double value) {
@@ -134,22 +142,26 @@ std::vector<Search::Rate> Search::rates(const Inside& wave) {
             // The turn is a power of the value, or nearly, between two values that are close.
             const double low = std::min(here.turn, there.turn);
             const double high = std::min(std::max(here.turn, there.turn), most);
+            const double power =
+                std::log(there.value / here.value) / std::log(there.turn / here.turn);
             for (double n = std::ceil(low / step - 0.5); (n + 0.5) * step < high; ++n) {
                 const double turn = (n + 0.5) * step;
-                const double part = std::log(turn / here.turn) / std::log(there.turn / here.turn);
-                found.push_back({turn, here.value * std::pow(there.value / here.value, part)});
+                found.push_back({turn, here.value * std::pow(turn / here.turn, power), power});
             }
         }
         here = there;
     }
     std::ranges::stable_sort(found, {}, &Rate::turn);
-    return found.size() > kMostRates ? strongest(found, wave) : found;
+    if (found.size() > kMostRates) found = strongest(found, wave, step);
+    const bool is_near = wave.distance < kNear && !wave.is_tangent;
+    return alone && !is_near ? placed(found, wave, step) : found;
 }
 
-// Of many rates, the first ones and those of the waves that the samples show best. With 10000
-// samples there are 20000 rates, and the search would take minutes.
-std::vector<Search::Rate> Search::strongest(const std::vector<Rate>& rates, const Inside& wave) {
-    constexpr std::size_t kFirst = 20;
+// Of many rates, those up to 5 whole turns and those of the waves that the samples show best. With
+// 10000 samples there are 20000 rates, and the search would take minutes.
+std::vector<Search::Rate> Search::strongest(const std::vector<Rate>& rates, const Inside& wave,
+                                            double step) {
+    const std::ptrdiff_t first = std::lround(10 * kPi / step);
     constexpr std::size_t kPeaks = 40;
     // Where each sample is between the ends of the wave
     Column unknowns(squares_.others().size() + squares_.linear().size(), 1);
@@ -175,19 +187,65 @@ std::vector<Search::Rate> Search::strongest(const std::vector<Rate>& rates, cons
         strengths.push_back(std::norm(sum));
     }
     std::vector<std::size_t> peaks;
-    for (std::size_t r = kFirst; r + 1 < rates.size(); ++r) {
+    for (auto r = static_cast<std::size_t>(first); r + 1 < rates.size(); ++r) {
         if (strengths[r] >= strengths[r - 1] && strengths[r] >= strengths[r + 1])
             peaks.push_back(r);
     }
     std::ranges::stable_sort(peaks, std::ranges::greater{},
                              [&](std::size_t r) { return strengths[r]; });
     if (peaks.size() > kPeaks) peaks.resize(kPeaks);
-    std::vector<Rate> chosen(rates.begin(), rates.begin() + kFirst);
+    std::vector<Rate> chosen(rates.begin(), rates.begin() + first);
     for (const std::size_t r : peaks) {
         chosen.insert(chosen.end(), rates.begin() + static_cast<std::ptrdiff_t>(r) - 1,
                       rates.begin() + static_cast<std::ptrdiff_t>(r) + 2);
     }
     return chosen;
+}
+
+// Without a c, the b of sin(b x) also says where the wave is. If the samples are far away from
+// x = 0, its place changes much faster with b than the turn does, so there has to be a value for
+// each place. Those are many, so this takes only the best of the rates: at each of them, the wave
+// can be at any place within one more turn of the angle. And a tangent goes to infinity between
+// two samples, so these say very exactly where it is.
+std::vector<Search::Rate> Search::placed(const std::vector<Rate>& rates, const Inside& wave,
+                                         double step) {
+    constexpr int kWholeTurn = 16;  // steps
+    constexpr std::size_t kBest = 20;
+    constexpr double kMostWork = 100000;  // samples for each of the best
+    const auto count = static_cast<double>(samples_.y.size());
+    // Three places between two samples
+    const auto places = [&](const Rate& rate) {
+        return wave.is_tangent ? std::max(1.0, 3 * count * step / rate.turn) : 1;
+    };
+    const auto parts_of = [&](const Rate& rate) {
+        const double most = std::max(1.0, kMostWork / count);
+        return static_cast<int>(std::ceil(std::min(wave.distance * places(rate), most)));
+    };
+    const auto part_of = [&](const Rate& rate, int part) {
+        const double turn = rate.turn + ((part + 0.5) / parts_of(rate) - 0.5) * step;
+        return Rate{turn, rate.value * std::pow(turn / rate.turn, rate.power), rate.power};
+    };
+
+    Column unknowns(1 + squares_.linear().size(), 1);
+    std::vector<std::pair<double, Rate>> best;
+    for (const Rate& rate : rates) {
+        double least = std::numeric_limits<double>::infinity();
+        const int parts = parts_of(rate);
+        const int tries = std::min(parts, static_cast<int>(kWholeTurn * places(rate)));
+        for (int part = (parts - tries) / 2; part < (parts + tries) / 2; ++part) {
+            unknowns[wave.unknown] = part_of(rate, part).value;
+            least = std::min(least, squares_.at(unknowns).sum);
+        }
+        best.emplace_back(least, rate);
+    }
+    std::ranges::stable_sort(best, {}, &std::pair<double, Rate>::first);
+    if (best.size() > kBest) best.resize(kBest);
+    std::vector<Rate> found;
+    for (const auto& [sum, rate] : best) {
+        const int parts = parts_of(rate);
+        for (int part = 0; part < parts; ++part) found.push_back(part_of(rate, part));
+    }
+    return found;
 }
 
 void Search::find_candidates() {
@@ -449,27 +507,42 @@ std::vector<Squares::Improved> Search::best() {
         tried.push_back({sum, std::move(start)});
     }
     if (alone) {  // the bottom of each valley
-        std::vector<Tried> valleys;
+        struct Low {
+            std::size_t place = 0;
+            std::size_t flat_from = 0;
+        };
+        std::vector<Low> lows;
+        const auto before = [](std::size_t i) { return i == 0 ? i : i - 1; };
+        const auto after = [&](std::size_t i) { return i + 1 == tried.size() ? i : i + 1; };
         std::size_t flat_from = 0;
         for (std::size_t i = 0; i < tried.size(); ++i) {
             if (tried[i].sum != tried[flat_from].sum) flat_from = i;
-            const Tried& before = tried[i == 0 ? i : i - 1];
-            const Tried& after = tried[i + 1 == tried.size() ? i : i + 1];
-            if (before.sum < tried[i].sum || after.sum < tried[i].sum) continue;
-            const bool is_flat = before.sum == tried[i].sum && after.sum == tried[i].sum;
-            if (is_flat && i + 1 < tried.size()) continue;
+            const double left = tried[before(i)].sum;
+            const double right = tried[after(i)].sum;
+            if (left < tried[i].sum || right < tried[i].sum) continue;
+            const bool is_flat = left == tried[i].sum && right == tried[i].sum;
+            if (!is_flat || i + 1 == tried.size()) lows.push_back({i, flat_from});
+        }
+        constexpr std::size_t kMostValleys = 400;
+        std::ranges::stable_sort(lows, {}, [&](const Low& low) { return tried[low.place].sum; });
+        if (lows.size() > kMostValleys) lows.resize(kMostValleys);
+        std::vector<Tried> valleys;
+        for (const Low& low : lows) {
+            const Tried& here = tried[low.place];
             // On both sides: with |x - h|, there can be a hill between two valleys at each sample.
             bool is_lowest = true;
-            for (const Tried* side : {&before, &after}) {
+            for (const std::size_t side : {before(low.place), after(low.place)}) {
                 Squares::Place lowest =
-                    squares_.with_slopes(bottom(side->unknowns, tried[i].unknowns));
-                if (!(lowest.sum < tried[i].sum)) continue;
+                    squares_.with_slopes(bottom(tried[side].unknowns, here.unknowns));
+                if (!(lowest.sum < here.sum)) continue;
                 valleys.push_back({lowest.sum, std::move(lowest.unknowns)});
                 is_lowest = false;
             }
-            if (is_lowest) valleys.push_back(tried[i]);
+            if (is_lowest) valleys.push_back(here);
             // Not only the end of a flat part: there, the slope of √(x + b) can be infinite.
-            if (is_lowest && i > flat_from) valleys.push_back(tried[(flat_from + i) / 2]);
+            if (is_lowest && low.place > low.flat_from) {
+                valleys.push_back(tried[(low.flat_from + low.place) / 2]);
+            }
         }
         tried = std::move(valleys);
     }

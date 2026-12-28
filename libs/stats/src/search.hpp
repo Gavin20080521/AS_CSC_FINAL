@@ -41,6 +41,10 @@ class Search {
     struct Inside {
         std::size_t unknown = 0;
         std::size_t angle = 0;
+        // For the b of sin(b x): how far the samples are from x = 0, in lengths of their range. The
+        // angles there change so many times faster with b than the turn does.
+        double distance = 1;
+        bool is_tangent = false;
     };
 
     void find_waves(const Model& model);
@@ -48,13 +52,15 @@ class Search {
     // fastest wave that the samples can show: half a turn from each to the next.
     double turn(const Inside& wave, const std::vector<double>& unknowns);
     double most_turn() const;
-    // For a value of the b of sin(b x + c), that way.
+    // For a value of the b of sin(b x + c), that way. Near it, values are like turn^power.
     struct Rate {
         double turn = 0;
         double value = 0;
+        double power = 1;
     };
     std::vector<Rate> rates(const Inside& wave);
-    std::vector<Rate> strongest(const std::vector<Rate>& rates, const Inside& wave);
+    std::vector<Rate> strongest(const std::vector<Rate>& rates, const Inside& wave, double step);
+    std::vector<Rate> placed(const std::vector<Rate>& rates, const Inside& wave, double step);
     void find_candidates();
     struct Sizes {
         std::vector<double> values{};

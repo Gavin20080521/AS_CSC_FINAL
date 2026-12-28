@@ -770,6 +770,33 @@ TEST_CASE("Fit: of waves that fit equally well, the slowest") {
     }
 }
 
+TEST_CASE("Fit: a wave without a phase, far away from x = 0") {
+    // The b of sin(b x) also says where the wave is. For years, a b that is only a little different
+    // puts it at another place, where it nearly fits, too.
+    const Model sine = model<3>([](Term x, Term a, Term b, Term c) { return a * sin(b * x) + c; });
+    const Model cosine = model<3>(
+        [](Term x, Term a, Term t, Term c) { return a * cos(2 * std::numbers::pi * x / t) + c; });
+    const Model tangent =
+        model<3>([](Term x, Term a, Term b, Term c) { return a * tan(b * x) + c; });
+    for (const Column& xs : {from_to(100, 110, 0.5), from_to(1990, 2026), from_to(2000, 2024, 2)}) {
+        const double range = xs.back() - xs.front();
+        for (const double turns : {0.6, 1.4, 2.3, 4.1}) {
+            INFO(turns << " turns from " << xs.front() << " to " << xs.back());
+            const double b = 2 * std::numbers::pi * turns / range;
+            check_numbers(found(sine, curve(xs, [&](double x) { return 3 * std::sin(b * x) + 7; })),
+                          {3, b, 7}, 1e-9);
+            const double t = range / turns;
+            const auto swing = [&](double x) {
+                return 0.4 * std::cos(2 * std::numbers::pi * x / t) - 1;
+            };
+            check_numbers(found(cosine, curve(xs, swing)), {0.4, t, -1}, 1e-9);
+        }
+        const double b = 0.7 / range;
+        check_numbers(found(tangent, curve(xs, [&](double x) { return 2 * std::tan(b * x) + 5; })),
+                      {2, b, 5}, 1e-9);
+    }
+}
+
 TEST_CASE("Fit: rounding must not look like a better fit") {
     // For a very large b, a (1 - e^(-x/b)) has steps, because 1 - e^(-x/b) has few digits left. By
     // chance they fit points with errors better than the curve that is meant.
