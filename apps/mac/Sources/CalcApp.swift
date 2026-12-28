@@ -107,7 +107,21 @@ struct ContentView: View {
     var body: some View {
         let theme = Theme(dark: dark ?? (colorScheme == .dark))
         GeometryReader { geometry in
-            let size = geometry.size
+            panes(geometry.size, theme)
+                .overlayPreferenceValue(FormulaListPlace.self) { place in
+                    if let place, let list = model.formulas, list.sheet != nil {
+                        FormulaListOverlay(
+                            model: model, list: list, button: geometry[place],
+                            size: geometry.size, theme: theme)
+                    }
+                }
+        }
+        .ignoresSafeArea()
+        .background(shortcuts)
+    }
+
+    private func panes(_ size: CGSize, _ theme: Theme) -> some View {
+        Group {
             if size.width >= ContentView.sideBySideWidth {
                 let width = ContentView.sheetWidth(for: size.width)
                 HStack(spacing: 0) {
@@ -126,8 +140,6 @@ struct ContentView: View {
                 }
             }
         }
-        .ignoresSafeArea()
-        .background(shortcuts)
     }
 
     /// Keys of the View menu that work in the window too: ⌘= is ⌘+ without Shift.

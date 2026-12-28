@@ -205,6 +205,29 @@ extension Sheet {
         return Array(UnsafeBufferPointer(start: values, count: tables[table].rows))
     }
 
+    /// Whether at least two rows have a number in this column and in the first one, so that a
+    /// formula can be fitted to them.
+    func hasPoints(_ table: Int, _ column: Int) -> Bool {
+        guard has(table, column), let xs = calc_sheet_column_values(pointer, table, 0),
+            let ys = calc_sheet_column_values(pointer, table, column)
+        else { return false }
+        var count = 0
+        for row in 0..<tables[table].rows where xs[row].isFinite && ys[row].isFinite {
+            count += 1
+            if count == 2 { return true }
+        }
+        return false
+    }
+
+    /// Lines that fit a formula to a column, for a list to choose from: first the straight line,
+    /// "v = m t + b". None for a column such as f(x) (calc_sheet_fit_texts).
+    func fitTexts(_ table: Int, _ column: Int) -> [String] {
+        guard has(table, column) else { return [] }
+        var count = 0
+        guard let texts = calc_sheet_fit_texts(pointer, table, column, &count) else { return [] }
+        return (0..<count).map { String(cString: texts[$0]!) }
+    }
+
     /// The most characters that a cell of the column has before and behind its decimal point.
     func extent(_ table: Int, _ column: Int) -> (before: Int, behind: Int) {
         guard has(table, column) else { return (0, 0) }

@@ -29,6 +29,7 @@ struct SavedLine: Codable, Equatable {
     var hidden: Bool?  // the graph does not draw it
     var hintClosed: Bool?  // the user closed the line's hint about angles
     var slider: SavedSlider?
+    var fitsItself: Bool?  // its fit goes by y itself, not by ln y
     var table: SavedTable?  // then the text is empty
 }
 

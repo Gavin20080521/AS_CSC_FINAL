@@ -13,7 +13,7 @@ struct TypedNumber: Equatable {
 
     /// Nil if the text is no number, or uses a name of the sheet.
     init?(_ text: String, degrees: Bool) {
-        let line = Sheet(texts: [text], degrees: degrees).lines[0]
+        let line = Sheet(TypedSheet(texts: [text], degrees: degrees)).lines[0]
         guard line.kind == .number, line.value.isFinite, abs(line.value) < 1e300,
             !text.contains(where: { "=＝".contains($0) })  // 2+3= can be a line
         else { return nil }

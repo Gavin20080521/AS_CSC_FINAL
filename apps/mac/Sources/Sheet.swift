@@ -45,6 +45,7 @@ struct TypedItem: Equatable {
 
 enum LineKind: Equatable {
     case empty, unfinished, wrong, number, variable, function, curve, equation, points
+    case fit  // of a formula with more columns of a table than the graph can show
 }
 
 /// A point of the plane.
@@ -99,6 +100,33 @@ struct IntegralInfo: Equatable {
     }
 }
 
+/// A line that fits a formula to a table, v = u + a t (CalcFit): how well it does, and what can be
+/// done with it. Its `LineInfo.rows` have the numbers that were found.
+struct FitInfo: Equatable {
+    var table = 0  // among those of the sheet
+    var isAbove = true  // the table, seen from the line
+    var column: Int?  // whose points the curve goes through; nil if there can be no curve
+    var points = 0
+    var rSquared = ""  // "0.9995", or "> 0.9999999999"; "" if there is none
+    var r = ""  // of a straight line
+    var isBelowZero = false  // R²: this is worse than no formula at all
+    // y = a b^x is fitted to ln y, as on a TI-84, or to y itself. `lnY` is "ln(y)", or nil if only
+    // one of the two is possible.
+    var ofLn = false
+    var y = Formula(kind: .row)
+    var lnY: Formula?
+    var copied = ""  // "v = 0.3070909091 + 1.936848485t"; "" if there are no numbers
+    var label: Formula?  // the same with 4 digits, for the graph
+    var residuals = ""  // the heading of a column with what is left over: "v - v(t)"
+    var notes: [String] = []  // "a stays 2"
+    var unsuitable = ""  // why this formula is none for these points: "needs t > 0"; or ""
+
+    /// Whether it is the same formula with the same numbers, whatever its letters are called.
+    func isSame(as other: FitInfo) -> Bool {
+        table == other.table && column == other.column && !copied.isEmpty && copied == other.copied
+    }
+}
+
 /// sin(30) where angles are in radians, or sin(pi/6) where they are in degrees: most likely not
 /// what was meant (CalcAngleHint, step 21).
 struct AngleHint: Equatable {
@@ -142,6 +170,7 @@ struct LineInfo: Equatable {
     var unknown = ""
     var points: [XY] = []  // (2, 3), or (1, 2), (3, 4)
     var integral: IntegralInfo?
+    var fit: FitInfo?
     var yLine: Int?  // the line of its y: of y = x^2 for the lines y' and ∫(y, 0, 1) below it
     var curveName = ""  // "f" for f(x) = x^2, "f'", "y'"; "" for a curve without a name
     var angleHint: AngleHint?
@@ -150,10 +179,11 @@ struct LineInfo: Equatable {
     /// An equation for x with solutions: the graph draws a dashed vertical line at each.
     var hasSolutionLines: Bool { kind == .equation && unknown == "x" && !solutions.isEmpty }
     /// The line draws on the graph in a color of its own: a curve, an equation for x, which keeps
-    /// its color while a slider takes its solutions away for a moment, points, or an integral, whose
-    /// area the graph shades.
+    /// its color while a slider takes its solutions away for a moment, a fit, which keeps it while
+    /// a cell is changed, points, or an integral, whose area the graph shades.
     var hasColor: Bool {
         hasCurve || (kind == .equation && unknown == "x") || hasPoints || integral != nil
+            || fit?.column != nil
     }
     /// Also those of a line such as (1, 2), (3, 4), ( that is not finished.
     var hasPoints: Bool { kind == .points || !points.isEmpty }
@@ -170,8 +200,25 @@ struct LineInfo: Equatable {
             && a.constant == b.constant && a.decimal == b.decimal
             && a.rows == b.rows && a.solutions == b.solutions && a.unknown == b.unknown
             && a.points == b.points
-            && a.integral == b.integral && a.yLine == b.yLine && a.curveName == b.curveName
+            && a.integral == b.integral && a.fit == b.fit && a.yLine == b.yLine
+            && a.curveName == b.curveName
             && a.angleHint == b.angleHint && a.wave == b.wave
+    }
+}
+
+/// What a sheet is made of.
+struct TypedSheet {
+    var texts: [String]  // "" for a line that has the place of a table
+    var degrees = false
+    var tables: [(line: Int, source: TableSource)] = []
+    /// The lines whose fit goes by y itself where it could go by ln y too (FitInfo.lnY).
+    var fitsItself: Set<Int> = []
+
+    /// Puts other lines below line `i`, to see what they would be.
+    mutating func insert(_ lines: [String], below i: Int) {
+        texts.insert(contentsOf: lines, at: i + 1)
+        for t in tables.indices where tables[t].line > i { tables[t].line += lines.count }
+        fitsItself = Set(fitsItself.map { $0 > i ? $0 + lines.count : $0 })
     }
 }
 
@@ -185,18 +232,23 @@ final class Sheet {
     let usesAngles: Bool
     let pointer: OpaquePointer  // only for the functions about tables, in TableData.swift
 
-    /// The text of a line that has the place of a table is empty.
-    init(texts: [String], degrees: Bool, tables: [(line: Int, source: TableSource)] = []) {
-        let copies = texts.map { strdup($0) }
+    init(_ typed: TypedSheet) {
+        let copies = typed.texts.map { strdup($0) }
         defer { copies.forEach { free($0) } }
         let pointers = copies.map { UnsafePointer($0) }
-        let placed = Sheet.placed(tables)
+        let placed = Sheet.placed(typed.tables)
+        let itself = typed.texts.indices.map(typed.fitsItself.contains)
         let sheet: OpaquePointer = pointers.withUnsafeBufferPointer {
-            calc_sheet_create($0.baseAddress, $0.count, degrees, placed, placed.count, nil)
+            calc_sheet_create(
+                $0.baseAddress, $0.count, typed.degrees, placed, placed.count, itself)
         }
         pointer = sheet
-        lines = texts.indices.map { Sheet.info(calc_sheet_line(sheet, $0)) }
-        self.tables = Sheet.tables(of: sheet, count: tables.count)
+        lines = typed.texts.indices.map { i in
+            var line = Sheet.info(calc_sheet_line(sheet, i))
+            if let fit = line.fit { line.fit?.isAbove = placed[fit.table].line < i }
+            return line
+        }
+        tables = Sheet.tables(of: sheet, count: placed.count)
         usesAngles = calc_sheet_uses_angles(sheet)
     }
 
@@ -312,6 +364,7 @@ final class Sheet {
                 toBytes: found.to_start..<max(found.to_start, found.to_end),
                 fromDraggable: found.from_draggable, toDraggable: found.to_draggable)
         }
+        info.fit = line.fit.map { Sheet.info($0.pointee) }
         info.yLine = line.uses_y ? line.y_line : nil
         info.curveName = String(cString: line.curve_name)
         let hint = AngleHint(
@@ -322,6 +375,17 @@ final class Sheet {
         if !hint.message.isEmpty { info.angleHint = hint }
         info.wave = line.wave
         return info
+    }
+
+    private static func info(_ fit: CalcFit) -> FitInfo {
+        FitInfo(
+            table: fit.table, column: fit.has_column ? fit.column : nil, points: fit.points,
+            rSquared: String(cString: fit.r_squared_text), r: String(cString: fit.r_text),
+            isBelowZero: fit.r_squared < 0, ofLn: fit.of_ln, y: formula(fit.y),
+            lnY: fit.ln_y.map { formula($0) }, copied: String(cString: fit.copied),
+            label: fit.label.map { formula($0) }, residuals: String(cString: fit.residuals),
+            notes: (0..<fit.note_count).map { String(cString: fit.notes[$0]!) },
+            unsuitable: String(cString: fit.unsuitable))
     }
 
     /// A coordinate of a point on the graph, if it should be written exactly: "√3", "1/3", "−π/2".
@@ -359,6 +423,7 @@ final class Sheet {
         case CalcLineCurve: return .curve
         case CalcLineEquation: return .equation
         case CalcLinePoints: return .points
+        case CalcLineFit: return .fit
         default: return .empty
         }
     }

@@ -624,7 +624,7 @@ extension SelfTestRun {
                     return "cells \(chosen) are outside of the table"
                 }
             }
-            return troubleWithDots()
+            return troubleWithDots() ?? troubleWithFits()
         }
         var found: String?
         for _ in 0..<250 {
@@ -634,7 +634,7 @@ extension SelfTestRun {
             let table = model.table(id)
             let column = dice((table?.typed.columns.count ?? 1))
             let row = dice(table?.shownRows ?? 1)
-            let what = dice(tables.isEmpty ? 6 : 47)
+            let what = dice(tables.isEmpty ? 6 : 57)
             let drawing = Drawing(id: id, column: column)
             log.append("\(what) at \(i): \(column), \(row); chosen \(chosen)")
             switch what {
@@ -679,6 +679,7 @@ extension SelfTestRun {
                 model.requestFocus(self.id(model.entries.count - 1), caret: .end)
                 settle(0.01)
                 type(dice.pick(["(a, a^2)", "P = (2, 3)", "(1, 2), (3, 40", "(50, -70)", "(1, "]))
+            case 44, 45, 46, 47, 48, 49, 50, 51, 52, 53: fitAnything(id, &dice)
             default: for _ in 0...dice(4) { keys(dice.pick(typed), wait: 0) }
             }
             settle(0.01)

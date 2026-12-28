@@ -10,6 +10,8 @@ set(app_executable ${app_bundle}/Contents/MacOS/Calc)
 set(app_sources
     Sources/CalcApp.swift
     Sources/CurveNames.swift
+    Sources/FitModel.swift
+    Sources/FitView.swift
     Sources/FormulaView.swift
     Sources/Graph.swift
     Sources/GraphModel.swift
@@ -20,6 +22,7 @@ set(app_sources
     Sources/NameList.swift
     Sources/NumberField.swift
     Sources/SelfTest.swift
+    Sources/SelfTestFits.swift
     Sources/SelfTestPoints.swift
     Sources/SelfTestTables.swift
     Sources/Sheet.swift

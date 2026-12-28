@@ -19,6 +19,7 @@ struct TableView: View, Equatable {
         var dragging = false  // a slider
         var request: SheetModel.FocusRequest?
         var dots: [ColumnDot?] = []  // one for each column
+        var fits: FitButtons.Content?  // if there are points that a formula can be fitted to
     }
     let model: SheetModel  // only for what a click does, and for the values of this version
     let row: Row
@@ -46,6 +47,9 @@ struct TableView: View, Equatable {
                 }
                 if row.table.isLong(info.rows) { rowsButton }
                 if let steps = row.table.steps { stepsRow(steps) }
+                if let fits = row.fits {
+                    FitButtons(model: model, id: row.id, content: fits, theme: theme)
+                }
                 words(room)
             }
             .frame(width: room, alignment: .leading)

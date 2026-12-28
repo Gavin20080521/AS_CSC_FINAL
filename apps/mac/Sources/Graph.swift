@@ -144,37 +144,44 @@ final class CurveCache {
         if let key, key.version == model.version, key.plane == plane, key.size == size {
             return cached
         }
-        let xs = plane.xRange(in: size)
-        let ys = plane.yRange(in: size)
-        let count = max(2, Int(size.width.rounded()) + 1)  // one point for each point across
-        let smallestJump = (ys.upperBound - ys.lowerBound) / 50
-        // Far outside the view, y is clamped: Core Graphics draws badly with huge numbers.
-        let top = -10 * size.height
-        let bottom = 11 * size.height
         var curves: [Curve] = []
         for (i, line) in model.lines.enumerated() where line.hasCurve && !model.entries[i].hidden {
-            var pieces: [[CGPoint]] = []
-            var piece: [CGPoint] = []
-            let points = model.sheet.curve(
-                i, from: xs.lowerBound, to: xs.upperBound, count: count,
-                smallestJump: smallestJump)
-            for p in points {
-                guard p.y.isFinite else {
-                    if !piece.isEmpty { pieces.append(piece) }
-                    piece = []
-                    continue
-                }
-                var q = plane.point(p.x, p.y, in: size)
-                q.y = min(max(q.y, top), bottom)
-                piece.append(q)
-            }
-            if !piece.isEmpty { pieces.append(piece) }
             let entry = model.entries[i]
-            curves.append(Curve(id: entry.id, line: i, color: entry.color ?? 0, pieces: pieces))
+            curves.append(
+                Curve(
+                    id: entry.id, line: i, color: entry.color ?? 0,
+                    pieces: CurveCache.pieces(of: i, in: model.sheet, plane: plane, size: size)))
         }
         key = (model.version, plane, size)
         cached = curves
         return curves
+    }
+
+    /// The curve of one line: points to connect, in pieces if it has gaps.
+    static func pieces(of line: Int, in sheet: Sheet, plane: Plane, size: CGSize) -> [[CGPoint]] {
+        let xs = plane.xRange(in: size)
+        let ys = plane.yRange(in: size)
+        let points = sheet.curve(
+            line, from: xs.lowerBound, to: xs.upperBound,
+            count: max(2, Int(size.width.rounded()) + 1),  // one for each point across
+            smallestJump: (ys.upperBound - ys.lowerBound) / 50)
+        // Far outside the view, y is clamped: Core Graphics draws badly with huge numbers.
+        let top = -10 * size.height
+        let bottom = 11 * size.height
+        var pieces: [[CGPoint]] = []
+        var piece: [CGPoint] = []
+        for p in points {
+            guard p.y.isFinite else {
+                if !piece.isEmpty { pieces.append(piece) }
+                piece = []
+                continue
+            }
+            var q = plane.point(p.x, p.y, in: size)
+            q.y = min(max(q.y, top), bottom)
+            piece.append(q)
+        }
+        if !piece.isEmpty { pieces.append(piece) }
+        return pieces
     }
 
     /// The point of a curve nearest to `p`, if one is at most `within` points away.

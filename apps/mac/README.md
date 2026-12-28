@@ -29,6 +29,8 @@ shows things and handles the keyboard, mouse and trackpad:
 | `TableModel.swift` | What one can do with a table, as an extension of `SheetModel`: add one, choose cells (`ChosenCells`), type, copy and paste, change rows, columns and headings, x from … to … step … |
 | `TableGrid.swift` | The cells and headings of a table: one `NSView` that draws those that can be seen, takes the keyboard and the mouse, and puts a text field over the cell in which one types; `TableLayout` says how wide the columns are |
 | `TableView.swift` | What is around the cells: + and ×, "Show All 120 Rows", x from … to … step …, what there is to say about the chosen cell or a column |
+| `FitModel.swift` | Fitting formulas to a table, as an extension of `SheetModel`: which column (`fittedColumn`), "Fit a Line", the list of "Fit a Curve" (`FormulaList`) with its keys and the curve that the graph shows for the one under the pointer (`preview`), and the buttons under a line that fits something |
+| `FitView.swift` | How that looks: R², r and buttons under a line (`FitNote`), the two buttons under a table (`FitButtons`), the list over the whole window (`FormulaListOverlay`) |
 | `LineEditor.swift` | The line with the cursor: the C++ editor (`CalcEditor`), which decides what a key does in a formula, and what is seen after it (`State`) |
 | `NameList.swift` | The names offered for the letters before the cursor: what the keys do with the list (`NameList`), and how it looks (`NameListView`). Which names there are is decided in C++ (`completion.cpp`) |
 | `LineField.swift` | `LineView`, the view of a line, whether it has the cursor or not: draws the formula, the cursor and what is selected; takes the keyboard, the mouse, the clipboard and the input method |
@@ -41,6 +43,7 @@ shows things and handles the keyboard, mouse and trackpad:
 | `SelfTest.swift` | `--self-test`, the checks that CTest runs as `mac_app.1` to `mac_app.9` |
 | `SelfTestTables.swift` | The checks of tables, and random keys, clicks and commands (`anything`) |
 | `SelfTestPoints.swift` | The checks of points and scatter plots |
+| `SelfTestFits.swift` | The checks of fits, with clicks and keys that go through the app as real ones do (`post`) |
 | `Snapshot.swift` | `--snapshot`, a picture of the window without showing it |
 
 ## Build, look, test
@@ -53,14 +56,14 @@ needed: the Command Line Tools have `swiftc`, which `apps/mac/CMakeLists.txt` ca
 cmake --preset debug
 cmake --build --preset debug          # also builds build/debug/apps/mac/Calc.app
 ctest --preset debug -j 14            # all tests; the app's own check is mac_app.1 to mac_app.9
-ctest --preset debug -j 9 -R mac_app  # only the app, about 20 seconds
+ctest --preset debug -j 9 -R mac_app  # only the app, about 30 seconds
 ```
 
 The executable inside the app has three modes besides the normal one:
 
 ```bash
 APP=build/debug/apps/mac/Calc.app/Contents/MacOS/Calc
-$APP --self-test                       # one line per check, "ok" or "FAIL"; about 2 minutes
+$APP --self-test                       # one line per check, "ok" or "FAIL"; about 4 minutes
 $APP --self-test keys undo             # only these parts (`SelfTest.run` lists them)
 $APP --self-test 2/9                   # the second of nine shares of the parts, as in CTest
 $APP --snapshot window.png --lines lines.txt --focus 1 --hover 1.5,-1 --pin -1,2 --dark
@@ -73,7 +76,8 @@ open build/debug/apps/mac/Calc.app --args --data-folder /tmp/calc-try
   ends with `.json` (without it, the first sheet of a new user), `--hide 1,3` hides lines on the graph, `--focus N` puts the cursor in line N
   (both counted from 0), `--type KEYS` then types there as the keyboard does (← → ↑ ↓ ⇥ ⌫ ⏎ are
   these keys, ⇧ is for the arrow behind it, and ⌘D ⌘I ⌘T ⌘Z are these commands), so that a list of
-  names is in the picture too,
+  names is in the picture too, `--formulas N,K` opens the list of "Fit a Curve" under the table in
+  line N with the pointer on formula K,
   `--hover X,Y` puts the pointer on the point (X, Y) of the graph, `--pin X,Y` fixes the label
   of the marked point nearest to (X, Y) as a click does, `--size 1180x760`, `--dark` and
   `--degrees` are what they say. Look at the picture after every change to the window.
@@ -138,6 +142,14 @@ ditto build/release/apps/mac/Calc.app /Applications/Calc.app
   code uses `@LocalState` (a typealias in `CalcApp.swift`); no `#Preview`, `@Entry` or
   `@Observable` either.
 
+- "Fit a Curve" shows how well 11 formulas fit. They are lines of a sheet that is made only for the
+  list: that of the user, with the 11 lines below the table (`TypedSheet.insert`). It is made on
+  another thread, since 10000 points take 0.6 s; a `Sheet` can be, because it never changes and
+  shares nothing. The thread has a stack of 8 MB, as lines can need each other one after the other.
+- What a button does begins with `openCell?.take()` if it reads a table: the last number can still
+  be in its field, and a click on a button does not end the typing.
+- A click on a small button (`Chip`) counts once, also a double click (`isSecondClick`): after the
+  first click, another button can be under the pointer.
 - The cells of a table are worked out in C++ when they are drawn. A column or a row that is not there
   ends the app, so all ways to them in `Sheet` look first (`has`). A key can change a table before
   the window shows it: a click can come for a column that was just deleted.
@@ -164,6 +176,11 @@ ditto build/release/apps/mac/Calc.app /Applications/Calc.app
   scrolling would go nowhere.
 - A hidden window does not take mouse events that go through `NSWindow.sendEvent`. For those, the
   self-test opens its window far outside the screen (`showFarAway`).
+- An event monitor (the keys in the list of "Fit a Curve"), and `NSApp.currentEvent` with its
+  `clickCount`, are there only for events that come out of the app's queue: `post` in
+  `SelfTestFits.swift` puts them in and takes them out. The app takes a first event before it opens a
+  window (`SelfTest.run`). Without that, clicks were lost, and only in the bundle: an app that shows
+  no window is hidden at its first event, together with the windows that are open.
 - An `.alignmentGuide` on a view in `.overlay { if let … }` does nothing: the list of names sat on
   the corner of its row. `RowView.Floating`, a small `Layout`, puts it under the letters.
 - `NSEvent.mouseEvent` cannot make a `.mouseExited` event: AppKit raises an assertion and the

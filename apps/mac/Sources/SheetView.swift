@@ -107,7 +107,15 @@ struct SheetView: View {
         row.typedHeading = model.typedHeading?.table == id ? model.typedHeading?.column : nil
         row.dragging = model.dragging
         row.request = model.focusRequest?.id == id ? model.focusRequest : nil
-        row.dots = model.table(id).map(model.columnDots) ?? []
+        guard let state = model.table(id) else { return row }
+        row.dots = model.columnDots(state)
+        if let column = model.fittedColumn(state) {
+            let isOpen = model.formulas?.table == id
+            row.fits = FitButtons.Content(
+                column: column,
+                name: model.fittedColumns(state).count > 1 ? info.columns[column].formula : nil,
+                isOpen: isOpen, isSlow: isOpen && model.formulas?.isSlow == true)
+        }
         return row
     }
 }
@@ -190,15 +198,17 @@ struct SaveFailureNote: View {
 }
 
 /// A small button with a word or a formula.
-struct Chip: View {
-    let title: String
+struct Chip<Label: View>: View {
     let help: String
     let theme: Theme
     let action: () -> Void
+    @ViewBuilder let label: () -> Label
 
     var body: some View {
-        Button(action: action) {
-            Text(title)
+        Button {
+            if !isSecondClick() { action() }
+        } label: {
+            label()
                 .font(.system(size: 11.5, weight: .medium)).foregroundStyle(theme.ink)
                 .padding(.horizontal, 9).padding(.vertical, 3)
                 .background(
@@ -207,6 +217,20 @@ struct Chip: View {
         }
         .buttonStyle(.plain)
         .help(help)
+    }
+}
+
+/// Whether this is the second click of a double click. After the first one, another button can be
+/// under the pointer, which was not meant.
+@MainActor func isSecondClick() -> Bool {
+    guard let event = NSApp.currentEvent, [.leftMouseDown, .leftMouseUp].contains(event.type)
+    else { return false }
+    return event.clickCount > 1
+}
+
+extension Chip where Label == Text {
+    init(title: String, help: String, theme: Theme, action: @escaping () -> Void) {
+        self.init(help: help, theme: theme, action: action) { Text(title) }
     }
 }
 
@@ -373,12 +397,13 @@ struct RowView: View, Equatable {
     }
 
     /// What the row shows under its line, and how high it is, when nobody types in it or drags a
-    /// slider. While one does, it gets no lower, and nothing new comes under the line: with each
-    /// key that makes the line complete or not, the lines below would jump.
+    /// slider. While one does, it gets no lower, and nothing new comes under the line but results:
+    /// with each key that makes the line complete or not, the lines below would jump.
     private struct Rest: Equatable {
         var slider = false
         var buttons = false  // of a curve
         var words = false  // a message or a hint
+        var fit = false  // how well a formula fits a table
     }
     private var still: Bool { row.typing || row.dragging }
     @LocalState private var rest = Rest()
@@ -410,7 +435,7 @@ struct RowView: View, Equatable {
             $0.size.height
         } action: { new in
             height = new
-            if !still { restHeight = new }
+            if !still || new > restHeight { restHeight = new }
             if row.focused { grown() }
         }
         .onChange(of: still) { _, still in if !still { restHeight = height } }
@@ -419,7 +444,8 @@ struct RowView: View, Equatable {
                 ? nil
                 : Rest(
                     slider: row.slider != nil, buttons: line.hasCurve,
-                    words: problem != nil || row.angleHint != nil || row.endsHint != nil),
+                    words: problem != nil || row.angleHint != nil || row.endsHint != nil,
+                    fit: line.fit != nil),
             initial: true
         ) {
             if let now = $1 { rest = now }
@@ -506,7 +532,7 @@ struct RowView: View, Equatable {
     }
 
     private var shown: [Shown] {
-        if line.kind == .equation || line.kind == .points {
+        if line.kind == .equation || line.kind == .points || line.fit != nil {
             return line.rows.map {
                 Shown(
                     box: FormulaLayout.box($0.formula, size: RowView.mathSize, color: theme.inkCG),
@@ -538,7 +564,11 @@ struct RowView: View, Equatable {
     private func set(in width: CGFloat) -> SetLine {
         var shown = shown
         var style = FormulaStyle(theme)
-        if let problem, saysMore, !problem.bytes.isEmpty { style.wrongPart = problem.bytes }
+        // For v'(t), "Write v'(x)" is about all of the line, and nothing in it is wrong.
+        let isAll = problem?.bytes.count == entry.text.utf8.count && line.kind == .unfinished
+        if let problem, saysMore, !isAll, !problem.bytes.isEmpty {
+            style.wrongPart = problem.bytes
+        }
         let box = FormulaLayout.box(line.typed, size: RowView.mathSize, style: style)
         var room = width - box.width - LineView.margin - RowView.gap
         var buttons: ButtonPlace?
@@ -549,7 +579,10 @@ struct RowView: View, Equatable {
             if fit { room -= CurveButtons.width + RowView.gap }
         }
         let widest = shown.map(\.box.width).max() ?? 0
-        let first = widest + 3 <= room && !shown.isEmpty ? shown.removeFirst() : nil
+        // The numbers of a fit are under its line, one below the other: they do not jump beside it
+        // when a cell or a slider makes them shorter.
+        let fits = widest + 3 <= room && !shown.isEmpty && line.fit == nil
+        let first = fits ? shown.removeFirst() : nil
         let ascent = max(LineView.ascent, box.ascent, first?.box.ascent ?? 0)
         return SetLine(
             box: box, beside: first, others: shown, buttons: buttons, ascent: ascent)
@@ -633,6 +666,9 @@ struct RowView: View, Equatable {
                 .font(.system(size: 12)).foregroundStyle(theme.quiet)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        if let fit = line.fit, !still || rest.fit {
+            FitNote(model: model, id: entry.id, fit: fit, theme: theme)
+        }
         if let span = row.slider, !row.typing || rest.slider {
             SliderRow(
                 model: model, id: entry.id, name: line.name, value: line.value, span: span,
@@ -679,7 +715,7 @@ struct RowView: View, Equatable {
     }
 
     /// A message with its buttons beside it, or under it if there is not enough room.
-    private static func beside(_ message: some View, @ViewBuilder _ buttons: () -> some View)
+    static func beside(_ message: some View, @ViewBuilder _ buttons: () -> some View)
         -> some View
     {
         let buttons = buttons()

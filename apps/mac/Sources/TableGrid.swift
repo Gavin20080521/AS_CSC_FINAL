@@ -641,6 +641,7 @@ final class TableGrid: NSView, NSMenuItemValidation, NSTextFieldDelegate, NSView
         box.field.stringValue = text == nil ? input : ""
         box.field.setAccessibilityLabel(name(ofColumn: column, row: row))
         editing = Editing(column: column, row: row, box: box, begin: input)
+        model.openCell = (tableID, { [weak self] in self?.finishEditing() })
         addSubview(box)
         placeEditor()
         window.makeFirstResponder(box.field)
@@ -676,6 +677,7 @@ final class TableGrid: NSView, NSMenuItemValidation, NSTextFieldDelegate, NSView
         let text = field.currentEditor()?.string ?? field.stringValue
         let hadKeyboard = hasKeyboard
         self.editing = nil
+        if model.openCell?.table == tableID { model.openCell = nil }
         if hadKeyboard { window?.makeFirstResponder(self) }
         editing.box.removeFromSuperview()
         needsDisplay = true

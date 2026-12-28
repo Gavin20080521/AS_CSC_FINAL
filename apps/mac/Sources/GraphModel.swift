@@ -18,10 +18,11 @@ struct ColumnDot: Equatable {
 extension SheetModel {
     // MARK: Colors
 
-    /// Each curve, each equation for x, each line with points, each integral and each column of
-    /// numbers gets a color of its own while there are enough. Older ones keep theirs first, so a
-    /// new curve never takes the color of one that is already on the screen.
-    static func assignColors(_ entries: inout [Entry], _ sheet: Sheet, _ places: [Int: Int]) {
+    /// What has a color of its own, the oldest first: each curve, each equation for x, each line
+    /// with points, each integral and each column of numbers.
+    private static func colorOwners(_ entries: [Entry], _ sheet: Sheet, _ places: [Int: Int])
+        -> [(i: Int, column: Int?)]
+    {
         var owners: [(i: Int, column: Int?)] = []
         for i in entries.indices.sorted(by: { entries[$0].id < entries[$1].id }) {
             guard let table = entries[i].table else {
@@ -37,12 +38,34 @@ extension SheetModel {
                 owners.append((i, c))
             }
         }
+        return owners
+    }
+
+    private static func color(_ owner: (i: Int, column: Int?), _ entries: [Entry]) -> Int? {
+        guard let column = owner.column else { return entries[owner.i].color }
+        return entries[owner.i].table?.columns[column].color
+    }
+
+    /// The color that a new curve will get.
+    var nextColor: Int {
+        var used = [Int](repeating: 0, count: Theme.curveCount)
+        for owner in SheetModel.colorOwners(entries, sheet, tablePlaces) {
+            if let color = SheetModel.color(owner, entries) { used[color] += 1 }
+        }
+        return used.indices.min { used[$0] < used[$1] } ?? 0
+    }
+
+    /// Everything gets a color of its own while there are enough. Older ones keep theirs first, so
+    /// a new curve never takes the color of one that is already on the screen.
+    static func assignColors(_ entries: inout [Entry], _ sheet: Sheet, _ places: [Int: Int]) {
         var used = [Int](repeating: 0, count: Theme.curveCount)
         var others: [(i: Int, column: Int?)] = []
-        for owner in owners {
-            var color = entries[owner.i].color
-            if let column = owner.column { color = entries[owner.i].table?.columns[column].color }
-            if let color, used[color] == 0 { used[color] += 1 } else { others.append(owner) }
+        for owner in colorOwners(entries, sheet, places) {
+            if let color = color(owner, entries), used[color] == 0 {
+                used[color] += 1
+            } else {
+                others.append(owner)
+            }
         }
         for owner in others {
             let color = used.indices.min { used[$0] < used[$1] } ?? 0  // the first least used

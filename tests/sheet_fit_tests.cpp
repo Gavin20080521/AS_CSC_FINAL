@@ -452,6 +452,30 @@ TEST_CASE("Fit line: why there are no numbers") {
           "~ fits a formula to a table, and there is no table yet");
 }
 
+TEST_CASE("Fit line: the graph calls the first column x") {
+    const auto instead = [](const std::string& line) {
+        const Line last = below(kTrolley, {"v = u + a t", line}).lines().back();
+        INFO(line);
+        CHECK(last.kind == LineKind::Unfinished);
+        CHECK(plain(last.problem.message) == "t is a column of a table, so it has no single value");
+        CHECK(last.problem.to == (last.problem.instead.empty() ? 0 : line.size()));
+        return last.problem.instead;
+    };
+    CHECK(instead("v'(t)") == "v'(x)");
+    CHECK(instead("v(t) - 2t") == "v(x) - 2x");
+    CHECK(instead("s = 2t") == "s = 2x");
+    CHECK(instead("y = v(t)^2") == "y = v(x)^2");
+    CHECK(instead("∫(v(t), 0, t)") == "∫(v(t), 0, x)");
+    // They would be no curves.
+    CHECK(instead("t") == "");
+    CHECK(instead("(t, v(t))") == "");
+    CHECK(instead("f(x) = x t") == "");
+    // It draws what it says.
+    const Sheet sheet = below(kTrolley, {"v = u + a t", "v'(x)", "v(x) - 2x"});
+    CHECK(sheet.lines()[2].has_curve());
+    CHECK(sheet.lines()[3].has_curve());
+}
+
 TEST_CASE("Fit line: without R²") {
     CHECK(notes({{"t", "1 2 3"}, {"p", "3 3 3"}}, "p = m t + b") ==
           Texts{"There is no R², because p is the same for all the points"});

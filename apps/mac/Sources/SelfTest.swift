@@ -19,6 +19,12 @@ enum SelfTest {
         let activity = Offscreen.stayAwake("Calc checks itself")
         defer { ProcessInfo.processInfo.endActivity(activity) }
         NSApplication.shared.setActivationPolicy(.prohibited)
+        // In its bundle, such an app is hidden when it takes its first event, with all windows that
+        // are open by then, and SwiftUI takes no clicks in them. So it takes one before that.
+        NSApp.finishLaunching()
+        while let event = NSApp.nextEvent(
+            matching: .any, until: Date().addingTimeInterval(0.1), inMode: .default, dequeue: true)
+        { NSApp.sendEvent(event) }
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("calc-self-test-\(getpid())", isDirectory: true)
         try? FileManager.default.removeItem(at: folder)
@@ -29,6 +35,7 @@ enum SelfTest {
         defer { pasteboard.releaseGlobally() }
 
         let test = SelfTestRun(folder: folder, pasteboard: pasteboard)
+        // CTest runs every ninth of them in one process: in this order, all take about as long.
         let parts: [(name: String, run: () -> Void)] = [
             ("keys", test.keys), ("formulas", test.formulas), ("mouse", test.mouseInFormulas),
             ("rows", test.calmRows), ("messages", test.messages), ("functions", test.functions),
@@ -38,8 +45,9 @@ enum SelfTest {
             ("derivatives", test.derivatives), ("integrals", test.integrals),
             ("graph", test.graph), ("hiding", test.hiding), ("saving", test.saving),
             ("layout", test.layout), ("buttons", test.curveButtons), ("sliders", test.sliders),
-            ("tables", test.tables), ("columns", test.columns), ("data", test.tableData),
-            ("points", test.points), ("anything", test.anything),
+            ("anything", test.anything), ("columns", test.columns), ("data", test.tableData),
+            ("points", test.points), ("fits", test.fits), ("choosing", test.choosingFormulas),
+            ("tables", test.tables),
         ]
         let known = Set(parts.map(\.name))
         var wanted = names.isEmpty ? known : Set(names)
@@ -133,7 +141,7 @@ final class SelfTestRun {
     private var field: LineView? { window.firstResponder as? LineView }
     var cursorLine: Int? { field?.lineID }
     /// The view of line i.
-    private func field(_ i: Int) -> LineView? {
+    func field(_ i: Int) -> LineView? {
         Offscreen.views(LineView.self, in: host).first { $0.lineID == id(i) }
     }
     private var editing: LineEditor.State { model.editor?.state ?? LineEditor.State() }
@@ -512,7 +520,7 @@ final class SelfTestRun {
     }
 
     /// Where line i starts, from the bottom of the window.
-    private func top(_ i: Int) -> CGFloat {
+    func top(_ i: Int) -> CGFloat {
         field(i).map { $0.convert($0.bounds, to: nil).maxY } ?? 0
     }
 

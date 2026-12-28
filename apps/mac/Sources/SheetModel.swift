@@ -1,6 +1,6 @@
 // The lines of the sheet and the state of the window. Every change of the lines goes through here,
-// so that each one can be undone and is saved. What is only about tables is in TableModel.swift, and
-// what the graph shows of the lines in GraphModel.swift.
+// so that each one can be undone and is saved. What is only about tables is in TableModel.swift,
+// about fitting formulas to them in FitModel.swift, and what the graph shows in GraphModel.swift.
 import AppKit
 import CalcSheetC
 import Foundation
@@ -22,6 +22,7 @@ final class SheetModel: ObservableObject {
         var color: Int?  // of its curve or its points; a line keeps its color while it exists
         var hidden = false  // the graph does not draw it, until a click on its dot shows it again
         var slider: SliderSettings?  // nil until its slider is used
+        var fitsItself = false  // its fit goes by y itself where it could go by ln y
         var table: TypedTable?  // then there is a table in its place, and it has no text
 
         var isEmpty: Bool { text.isEmpty && table == nil }
@@ -91,9 +92,14 @@ final class SheetModel: ObservableObject {
     @Published var tableNote: TableNote?
     /// The heading that is being typed.
     @Published var typedHeading: TypedHeading?
+    /// Set while a field is open over a cell or a heading of a table: `take` closes it, and what is
+    /// typed there counts.
+    var openCell: (table: Int, take: () -> Void)?
     /// The names offered for the letters before the cursor. Every change of the sheet and of the
     /// cursor closes the list; after a letter there is a new one.
     @Published private(set) var names: NameList?
+    /// The formulas to choose from under a table. Every change of the sheet closes the list.
+    @Published var formulas: FormulaList?
     /// Where the letters begin whose list was closed with Esc: none opens for them again.
     private var declined: Int?
     @Published private(set) var undoName: String?
@@ -105,7 +111,7 @@ final class SheetModel: ObservableObject {
     let points = PointCache()
     let dots = DotCache()
     let shades = ShadeCache()
-    private(set) var sheet = Sheet(texts: [], degrees: false)
+    private(set) var sheet = Sheet(TypedSheet(texts: []))
     private(set) var version = 0  // counts the calculations, for CurveCache
     /// The tables as the C++ has them, by the id of their entry, and where each is in
     /// `sheet.tables`.
@@ -159,7 +165,8 @@ final class SheetModel: ObservableObject {
                     id: takeID(), text: table == nil ? line.text : "",
                     color: Theme.known(line.color),
                     hidden: line.hidden ?? false,
-                    slider: line.slider?.settings(degrees: saved.degrees ?? false), table: table)
+                    slider: line.slider?.settings(degrees: saved.degrees ?? false),
+                    fitsItself: line.fitsItself ?? false, table: table)
             }
             closedHints = Set(
                 zip(entries, saved.lines).filter { $1.hintClosed == true }.map(\.0.id))
@@ -560,16 +567,19 @@ final class SheetModel: ObservableObject {
 
     /// Adds a line that uses the curve of line `i` below it, and gives it the cursor; one step to
     /// undo. If the same line is on the sheet already, the cursor goes there, and the graph shows
-    /// it if it was hidden; the y' of another y = … is not the same. Returns the line, or nil if
-    /// the sheet is full.
+    /// it if it was hidden; the y' of another y = … is not the same. `fit` is that of the new line:
+    /// v = m1 t + b1 is the same as v = m t + b if both fit it to the same column. Returns the
+    /// line, or nil if the sheet is full.
     @discardableResult
-    private func add(
-        _ text: String, below i: Int, step: String, caret: CaretTarget = .end
+    func add(
+        _ text: String, below i: Int, step: String, caret: CaretTarget = .end, fit: FitInfo? = nil
     ) -> Int? {
         let y = lines[safe: i]?.yLine ?? i
-        if let there = entries.indices.first(where: {
-            SheetModel.compact(entries[$0].text) == SheetModel.compact(text)
-                && (lines[safe: $0]?.yLine ?? y) == y
+        if let there = entries.indices.first(where: { k in
+            let line = lines[safe: k]
+            if let fit, line?.fit?.isSame(as: fit) == true { return true }
+            return SheetModel.compact(entries[k].text) == SheetModel.compact(text)
+                && (line?.yLine ?? y) == y && line?.fit?.table == fit?.table
         }) {
             if entries[there].hidden { toggleHidden(entries[there].id) }
             requestFocus(entries[there].id, caret: caret)
@@ -652,11 +662,11 @@ final class SheetModel: ObservableObject {
             plane.scaleX >= 30 ? 1 : gridSteps(scale: plane.scaleX, degrees: xInDegrees).major
         let numbers = pairs(multiples(of: step, in: xs), areZeros: false)
         let first = numbers.filter { $0.from == 0 }
-        var texts = entries.map(\.text)
-        texts.insert("", at: i + 1)
+        var typed = typed
+        typed.insert([""], below: i)
         let best = (zeros.prefix(6) + first + numbers.prefix(6)).first {
-            texts[i + 1] = line($0)
-            let tried = Sheet(texts: texts, degrees: degrees).lines[safe: i + 1]
+            typed.texts[i + 1] = line($0)
+            let tried = Sheet(typed).lines[safe: i + 1]
             return tried.map { $0.message.isEmpty && !$0.resultText.isEmpty } ?? false
         }
         return best ?? Ends(from: 0, to: step, areZeros: false)
@@ -1102,7 +1112,8 @@ final class SheetModel: ObservableObject {
                 SavedLine(
                     text: $0.text, color: $0.color, hidden: $0.hidden ? true : nil,
                     hintClosed: closedHints.contains($0.id) ? true : nil,
-                    slider: $0.slider.map(SavedSlider.init), table: $0.table.map(SavedTable.init))
+                    slider: $0.slider.map(SavedSlider.init),
+                    fitsItself: $0.fitsItself ? true : nil, table: $0.table.map(SavedTable.init))
             }, degrees: degrees, view: viewport.moved ? viewport.plane : nil)
     }
 
@@ -1110,6 +1121,7 @@ final class SheetModel: ObservableObject {
 
     func changed() {
         closeNames()
+        closeFormulas()
         recalculate()
         scheduleSave()
     }
@@ -1119,15 +1131,18 @@ final class SheetModel: ObservableObject {
         if entries.last.map({ !$0.isBlank }) ?? true {
             entries.append(Entry(id: takeID(), text: ""))
         }
-        let tables = placedTables()
-        let sheet = Sheet(texts: entries.map(\.text), degrees: degrees, tables: tables)
+        let typed = typed
+        let sheet = Sheet(typed)
         tablePlaces = Dictionary(
-            uniqueKeysWithValues: tables.indices.map { (entries[tables[$0].line].id, $0) })
+            uniqueKeysWithValues: typed.tables.indices.map {
+                (entries[typed.tables[$0].line].id, $0)
+            })
         var colored = entries
         SheetModel.assignColors(&colored, sheet, tablePlaces)
         // What is written on an emptied line is new, so the graph shows it.
-        for i in colored.indices where colored[i].hidden && colored[i].isEmpty {
-            colored[i].hidden = false
+        for i in colored.indices where colored[i].isEmpty {
+            if colored[i].hidden { colored[i].hidden = false }
+            if colored[i].fitsItself { colored[i].fitsItself = false }
         }
         if colored != entries { entries = colored }
         self.sheet = sheet
@@ -1153,6 +1168,13 @@ final class SheetModel: ObservableObject {
         }
     }
 
+    /// All that the sheet is made of.
+    var typed: TypedSheet {
+        TypedSheet(
+            texts: entries.map(\.text), degrees: degrees, tables: placedTables(),
+            fitsItself: Set(entries.indices.filter { entries[$0].fitsItself }))
+    }
+
     /// The tables between the lines. Those that nobody typed in are the same as before.
     private func placedTables() -> [(line: Int, source: TableSource)] {
         var kept: [Int: TableSource] = [:]
@@ -1171,9 +1193,9 @@ final class SheetModel: ObservableObject {
     /// What the sheet would say about table `id` if it were `table`.
     func tried(_ table: TypedTable, for id: Int) -> TableInfo? {
         guard let place = tablePlaces[id] else { return nil }
-        var tables = placedTables()
-        tables[place].source = TableSource(table)
-        return Sheet(texts: entries.map(\.text), degrees: degrees, tables: tables).tables[place]
+        var typed = typed
+        typed.tables[place].source = TableSource(table)
+        return Sheet(typed).tables[place]
     }
 
     func index(of id: Int) -> Int? { entries.firstIndex { $0.id == id } }

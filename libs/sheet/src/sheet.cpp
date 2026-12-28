@@ -1028,6 +1028,37 @@ class Calculation {
             table_names_, [name](const TableNames& table) { return table.find(name).has_value(); });
     }
 
+    // Whether the graph shows the other columns of a table over this one: there, t is x.
+    bool is_axis_somewhere(std::string_view name) const {
+        return std::ranges::any_of(
+            table_names_, [name](const TableNames& table) { return table.axis() == name; });
+    }
+
+    // Line `i` as a curve, if it is one with x in the place of the column `t`: "v'(x)" for "v'(t)".
+    // Empty if it is none.
+    std::string as_curve(std::size_t i, const std::string& t) const {
+        const Line& line = lines_[i];
+        const Work& work = work_[i];
+        const bool can_be_curve =
+            line.kind == LineKind::Number || line.kind == LineKind::Variable || line.has_curve();
+        if (!can_be_curve || work.equation || work.are_points || !work.expression) return "";
+        if (work.expression->kind == Kind::Variable) return "";  // only t
+        if (uses_of_line(i).parameter) return "";
+        std::vector<const Expression*> places;
+        const auto find = [&](const auto& self, const Expression& e) -> void {
+            if (e.kind == Kind::Variable && e.name == t) places.push_back(&e);
+            for (const ExpressionPtr& part : e.parts) self(self, *part);
+        };
+        find(find, *work.expression);
+        std::ranges::sort(places, std::ranges::greater(), &Expression::from);
+        std::string text = line.text;
+        for (const Expression* const e : places) {
+            if (e->to <= e->from || e->to > text.size()) return "";
+            text.replace(e->from, e->to - e->from, "x");
+        }
+        return places.empty() ? "" : text;
+    }
+
     // What to say to line `i`, which uses a column but fits nothing to a table. `names` have no
     // value.
     Problem no_single_value(std::size_t i, const std::vector<std::string>& names,
@@ -1076,6 +1107,9 @@ class Calculation {
             problem.instead = std::format("{} = {}", trimmed_cell(text.substr(equals->to)),
                                           trimmed_cell(text.substr(0, equals->from)));
             problem.to = text.size();
+        } else if (names.size() == 1 && is_axis_somewhere(column)) {
+            problem.instead = as_curve(i, column);
+            if (!problem.instead.empty()) problem.to = line.text.size();
         }
         return problem;
     }

@@ -64,10 +64,12 @@ struct GraphPainter {
                 line, plane: plane, size: size, wide: line.id == model.selectedID, g, theme)
         }
         let curves = model.curves.curves(of: model, plane: plane, size: size)
+        // That of a formula which could be taken for a table
+        let preview = model.formulas?.preview(plane: plane, size: size)
         // The chosen curve last, so that it is on top.
         for curve in curves.sorted(by: {
             ($0.id == model.selectedID ? 1 : 0) < ($1.id == model.selectedID ? 1 : 0)
-        }) {
+        }) + [preview].compactMap({ $0 }) {
             var path = Path()
             for piece in curve.pieces {
                 if piece.count == 1 {
@@ -77,7 +79,7 @@ struct GraphPainter {
                     path.addLines(piece)
                 }
             }
-            let chosen = curve.id == model.selectedID
+            let chosen = curve.id == model.selectedID || curve.id == preview?.id
             g.stroke(
                 path, with: .color(theme.curve(curve.color)),
                 style: StrokeStyle(lineWidth: chosen ? 3 : 2, lineCap: .round, lineJoin: .round))
@@ -100,7 +102,7 @@ struct GraphPainter {
             GraphPainter.bead(
                 mark, at: plane.point(mark.x, mark.y, in: size), small ? .small : .normal, g, theme)
         }
-        names(curves, series, marks, ends.map(\.frame), g)
+        names(curves, preview, series, marks, ends.map(\.frame), g)
         for (text, frame) in ends {
             g.fill(
                 Path(roundedRect: frame, cornerRadius: 4), with: .color(theme.paper.opacity(0.85)))
@@ -408,10 +410,11 @@ struct GraphPainter {
     }
 
     /// Each curve's name beside it, in its color, near the right edge where there is room: f for
-    /// f(x) = …, the whole formula for a short line such as y = x^2. And P beside P = (2, 3).
+    /// f(x) = …, the whole formula for a short line such as y = x^2, and that of a fit with its
+    /// numbers. And P beside P = (2, 3).
     private func names(
-        _ curves: [CurveCache.Curve], _ dots: [DotCache.Series], _ marks: [PointCache.Mark],
-        _ ends: [CGRect], _ g: GraphicsContext
+        _ curves: [CurveCache.Curve], _ preview: CurveCache.Curve?, _ dots: [DotCache.Series],
+        _ marks: [PointCache.Mark], _ ends: [CGRect], _ g: GraphicsContext
     ) {
         let points = dots.filter { $0.points.source.column == nil }.compactMap { one in
             one.dots.first.map {
@@ -422,12 +425,20 @@ struct GraphPainter {
         }
         // The chosen line has the first choice, then the points: a curve has many places.
         let all = points + curves
+        let curves = curves + [preview].compactMap { $0 }
         let sorted =
-            all.filter { $0.id == model.selectedID } + all.filter { $0.id != model.selectedID }
+            [preview].compactMap { $0 } + all.filter { $0.id == model.selectedID }
+            + all.filter { $0.id != model.selectedID }
         let named = sorted.compactMap { curve -> (curve: CurveCache.Curve, box: Box)? in
-            guard let formula = GraphPainter.name(of: model.lines[curve.line]) else { return nil }
+            let line =
+                curve.id == preview?.id
+                ? model.formulas?.sheet?.lines[curve.line] : model.lines[curve.line]
+            guard let line, let formula = GraphPainter.name(of: line) else { return nil }
             let box = FormulaLayout.box(formula, size: 17, color: theme.nameCG(curve.color))
-            return box.width < 160 ? (curve, box) : nil
+            if line.fit == nil { return box.width < 160 ? (curve, box) : nil }
+            // The numbers of a fit are what one looks for, so they can take more room.
+            let scale = min(1, size.width * 0.6 / box.width)
+            return scale > 0.7 ? (curve, box.scaled(by: scale)) : nil
         }
         // Not on the points, the numbers along the axes, the solutions or the zoom buttons.
         let origin = plane.point(0, 0, in: size)
@@ -470,8 +481,9 @@ struct GraphPainter {
 
     /// The name of a curve on the graph: f for f(x) = …, f′ for the line f'(x), y′ for y', the
     /// formula for y = x^2, and y = … for a line such as x^2 − 2, and for (x^2)', which is y = 2x.
-    /// And P for P = (2, 3).
+    /// For a fit such as v = u + a t, v = 0.3071 + 1.937t. And P for P = (2, 3).
     static func name(of line: LineInfo) -> Formula? {
+        if let label = line.fit?.label { return label }
         guard let formula = line.formula else { return nil }
         if line.kind == .points && line.name.isEmpty { return nil }
         if line.kind == .function || line.kind == .points {

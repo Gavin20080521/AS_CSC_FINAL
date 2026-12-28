@@ -1,10 +1,12 @@
 // `Calc --snapshot picture.png [--size 1180x760] [--dark] [--degrees] [--lines lines.txt]
-// [--hide N,N…] [--focus N [--type KEYS]] [--hover X,Y] [--pin X,Y]` draws the window into a PNG
+// [--hide N,N…] [--focus N [--type KEYS]] [--formulas N,K] [--hover X,Y] [--pin X,Y]`
+// draws the window into a PNG
 // file without showing it: for the pictures in the docs, and to look at the window without a
 // screen. If the file of --lines ends with .json, it is a saved sheet, with its sliders and so on.
 // --hide hides lines on the graph, as a click on their dots does; --focus gives line N
 // (from 0) the cursor; --type then types KEYS one by one, where ← → ↑ ↓ ⇥ ⌫ ⏎ are those keys, ⇧ is
-// for the arrow behind it, and ⌘D ⌘I ⌘T ⌘Z are those commands; --hover puts the pointer over the
+// for the arrow behind it, and ⌘D ⌘I ⌘T ⌘Z are those commands; --formulas opens the list of "Fit a
+// Curve" under the table in line N, with formula K chosen; --hover puts the pointer over the
 // point (X, Y) of the graph; --pin fixes the label of the marked point nearest to (X, Y), as a click
 // does.
 import AppKit
@@ -113,6 +115,14 @@ enum Snapshot {
             Offscreen.settle(host, 0.05)
         }
         if value("--type") != nil { Offscreen.settle(host, 1) }
+        if let numbers = value("--formulas")?.split(separator: ",").compactMap({ Int($0) }),
+            numbers.count == 2, let table = model.entries[safe: numbers[0]]
+        {
+            model.showFormulas(table.id)
+            Offscreen.settle(host, 1)
+            model.selectFormula(numbers[1])
+            Offscreen.settle(host, 0.3)
+        }
         if let point = value("--pin")?.split(separator: ",").compactMap({ Double($0) }),
             point.count == 2, let graph = Offscreen.views(GraphEventView.self, in: host).first
         {
