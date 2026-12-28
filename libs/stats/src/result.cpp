@@ -16,12 +16,6 @@ using Column = std::vector<double>;
 constexpr double kPrecision = std::numeric_limits<double>::epsilon() / 2;
 constexpr double kMostRounding = 4;  // times what is expected
 
-Column high_parts(const std::vector<Wide>& numbers) {
-    Column high;
-    for (const Wide& a : numbers) high.push_back(a.high);
-    return high;
-}
-
 }  // namespace
 
 Result::Result(const Model& model, const Samples& samples, std::vector<Wide> unknowns)
@@ -64,76 +58,143 @@ void Result::find_rounding() {
 }
 
 Result Result::without_rounding() const {
-    const Column influences = slopes_.influences();
     Model model = model_;
     std::vector<Wide> unknowns = unknowns_;
     for (std::size_t k = 0; k < unknowns.size(); ++k) {
-        const double size = std::fabs(unknowns[k].high);
-        if (size == 0 || !(size <= influences[k] * rounding_ * unit_)) continue;
-        Model next = model;
-        next.set(k, 0);
+        if (unknowns[k].high == 0) model.set(k, 0);  // stays 0 when the others change
+    }
+    Column influences = slopes_.influences();
+    std::vector<bool> is_needed(unknowns.size(), false);
+    while (true) {
+        // Next is the one that is closest to 0 for how well the samples determine it.
+        std::size_t next = unknowns.size();
+        double least = 1;
+        for (std::size_t k = 0; k < unknowns.size(); ++k) {
+            const double share = std::fabs(unknowns[k].high) / (influences[k] * rounding_ * unit_);
+            if (is_needed[k] || !(share > 0 && share <= least)) continue;
+            next = k;
+            least = share;
+        }
+        if (next == unknowns.size()) break;
+        Model without = model;
+        without.set(next, 0);
         Column close = high_parts(unknowns);
-        close[k] = 0;
-        const Exact others = last_steps(next, samples_, close);
-        if (!others.settled || !(std::sqrt(others.sum) <= rest_ + rounding_)) continue;
-        model = std::move(next);
-        unknowns = others.unknowns;
+        close[next] = 0;
+        Exact others = last_steps(without, samples_, close);
+        if (!others.settled || !(std::sqrt(others.sum) <= rest_ + rounding_)) {
+            is_needed[next] = true;
+            continue;
+        }
+        model = std::move(without);
+        unknowns = std::move(others.unknowns);
+        // Those that are left are determined better now.
+        influences = Result(model, samples_, unknowns).slopes_.influences();
     }
     return {model_, samples_, std::move(unknowns)};
 }
 
+std::vector<std::size_t> Result::without_influence() const {
+    std::vector<std::size_t> found;
+    for (std::size_t j = 0; j < slopes_.size(); ++j) {
+        if (slopes_.length(j).high == 0 && can_change(j, high_parts(unknowns_))) found.push_back(j);
+    }
+    return found;
+}
+
 std::vector<std::size_t> Result::undetermined() const {
     constexpr double kAlmostNothing = 1e-9;
-    constexpr double kShare = 1e-6;
-    for (std::size_t j = 0; j < slopes_.size(); ++j) {
+    const Unknowns linear = linear_unknowns(model_);
+    const auto may_change = [&](std::size_t j) {
         const double part = std::fabs(unknowns_[j].high) * slopes_.length(j).high / unit_;
-        const bool matters = part > rounding_;
-        if (matters && slopes_.rest(j) > kAlmostNothing) continue;
-        if (!can_change(j)) continue;
-        std::vector<std::size_t> found;
-        if (matters) {  // the others with which it can change
-            const Column shares = slopes_.makeup(j);
-            for (std::size_t k = 0; k < j; ++k) {
-                if (std::fabs(shares[k]) > kShare) found.push_back(k);
-            }
-        }
+        if (part <= rounding_ || slopes_.rest(j) <= kAlmostNothing) return true;
+        // If the formula goes through all samples, its slopes can say too little: a b that can be
+        // anything below 57 in 10 (1 - e^(-2000/b)) is found at 57, where it begins to matter.
+        return is_exact() && !contains(linear, j);
+    };
+    const Column here = high_parts(unknowns_);
+    Column other = here;
+    std::vector<std::size_t> found;
+    for (std::size_t j = 0; j < slopes_.size(); ++j) {
+        if (!may_change(j) || !can_change(j, here)) continue;
         found.push_back(j);
-        return found;
+        other[j] = 0;
     }
-    return {};
+    if (found.empty()) return found;
+    // Others can change with these, if not from here: for k = 0, the c of a e^(k x) + c can.
+    for (std::size_t j = 0; j < slopes_.size(); ++j) {
+        if (std::ranges::contains(found, j)) continue;
+        if (can_change(j, here) || can_change(j, other)) found.push_back(j);
+    }
+    std::ranges::sort(found);
+    return found;
 }
 
 // Whether the formula fits just as well with another value of one number, and with the values of
-// the others that are best for it.
-bool Result::can_change(std::size_t unknown) const {
-    constexpr int kMostDecades = 40;
+// the others that are best for it. The way to those starts at `start`.
+bool Result::can_change(std::size_t unknown, const Column& start) const {
     const double value = unknowns_[unknown].high;
-    if (value != 0) return fits_with(unknown, 1.5 * value) || fits_with(unknown, 0.5 * value);
-    for (int decade = -kMostDecades; decade <= kMostDecades; ++decade) {
-        if (!fits_with(unknown, std::pow(10, decade))) return false;
+    const auto fits_with = [&](double other) {
+        return is_as_good(rest_with(unknown, other, start));
+    };
+    // Two values have to fit: a single one can be another answer by chance. They are not round, as
+    // the formula may have no value where b in a/(x - b) is one of the x.
+    if (value != 0) {
+        return (fits_with(1.53 * value) && fits_with(1.27 * value)) ||
+               (fits_with(0.51 * value) && fits_with(0.76 * value));
     }
-    return true;
+
+    // One that is 0 is changed so much that the formula changes by as much as y is.
+    if (const double length = slopes_.length(unknown).high; length > 0 && std::isfinite(length)) {
+        const double much = unit_ / length;
+        if (fits_with(much) && fits_with(much / 2)) return true;
+        if (fits_with(-much) && fits_with(-much / 2)) return true;
+    }
+    // Where the formula does not change with it, that does not say how much is much. Then it can
+    // be anything if all values fit with which the formula can be calculated: the k of 0 e^(k x)
+    // can, but not that of cos(k x).
+    bool fits = false;
+    constexpr int kMostDecades = 40;
+    Evaluation<double> evaluation(model_, samples_.inputs, samples_.y.size());
+    Column unknowns = high_parts(unknowns_);
+    for (int decade = -kMostDecades; decade <= kMostDecades; ++decade) {
+        unknowns[unknown] = std::pow(10, decade);
+        // Mostly it fits already if the others stay as they are, and this is much faster.
+        evaluation.calculate(unknowns, 0);
+        Column left = evaluation.values();
+        for (std::size_t i = 0; i < left.size(); ++i) left[i] = samples_.y[i] - left[i];
+        if (is_as_good(length_of(left) / unit_) || fits_with(unknowns[unknown])) {
+            fits = true;
+        } else if (std::isfinite(rest_with(unknown, unknowns[unknown], start))) {
+            return false;
+        }
+    }
+    return fits;
 }
 
-bool Result::fits_with(std::size_t unknown, double value) const {
+// What is left of y if one number has another value, and the others are the best for it. Infinite
+// if the formula has no value then.
+double Result::rest_with(std::size_t unknown, double value, const Column& start) const {
     constexpr int kSteps = 50;
-    constexpr double kSame = 1e-9;
     Model model = model_;
     model.set(unknown, value);
-    Squares squares(model, samples_);
-    const Squares::Improved others = squares.improve(high_parts(unknowns_), kSteps);
+    return std::sqrt(Squares(model, samples_).improve(start, kSteps).place.sum);
+}
+
+bool Result::is_as_good(double rest) const {
+    constexpr double kSame = 1e-9;
     // Where the corner of |x - h| is far away, a h and k are much larger than y and cancel. Then
     // rounding changes what is left.
     double largest = 0;
     for (std::size_t j = 0; j < slopes_.size(); ++j) {
-        largest = std::max(largest, std::fabs(unknowns_[j].high) * slopes_.length(j).high / unit_);
+        const double part = std::fabs(unknowns_[j].high) * slopes_.length(j).high / unit_;
+        if (std::isfinite(part)) largest = std::max(largest, part);
     }
     const double cancelled = kMostRounding * kPrecision * largest;
-    return std::sqrt(others.place.sum) <= rest_ * (1 + kSame) + rounding_ + cancelled;
+    return rest <= rest_ * (1 + kSame) + rounding_ + cancelled;
 }
 
 double Result::unexplained() const {
-    if (rest_ <= rounding_) return 0;
+    if (is_exact()) return 0;
     Wide mean{};
     for (const double y : samples_.y) mean = mean + Wide{y};
     mean = mean / Wide{static_cast<double>(samples_.y.size())};

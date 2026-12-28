@@ -12,52 +12,69 @@
 namespace calc::stats {
 namespace {
 
-using Column = std::vector<double>;
-
 class Nicest {
   public:
     Nicest(const Model& model, const Samples& samples, std::vector<Wide> unknowns)
         : model_(model),
+          samples_(samples),
           evaluation_(model, samples.inputs, samples.y.size()),
-          squares_(model, samples),
           unknowns_(std::move(unknowns)) {
-        sum_ = squares_.at(doubles(unknowns_)).sum;
+        const Unknowns linear = linear_unknowns(model);
+        for (std::size_t k = 0; k < model.unknowns(); ++k) {
+            (contains(linear, k) ? linear_ : others_).push_back(k);
+        }
+        std::vector<Wide> same = unknowns_;
+        values_ = solve(same);
     }
 
     std::vector<Wide> found() {
-        if (!std::isfinite(sum_)) return unknowns_;
+        if (values_.empty()) return unknowns_;
         make_positive();
-        for (const std::size_t k : squares_.others()) turn_back(k);
+        for (const std::size_t k : others_) turn_back(k);
         return unknowns_;
     }
 
   private:
-    static Column doubles(const std::vector<Wide>& unknowns) {
-        Column high;
-        for (const Wide& u : unknowns) high.push_back(u.high);
-        return high;
+    // Gives the linear numbers the values that are best for the others. Returns the values of the
+    // formula, or none if it has none for a sample.
+    std::vector<Wide> solve(std::vector<Wide>& unknowns) {
+        const auto is_finite = [](const std::vector<Wide>& column) {
+            return std::isfinite(length_of(column).high);
+        };
+        for (const std::size_t k : linear_) unknowns[k] = Wide{};
+        evaluation_.calculate(unknowns, linear_unknowns(model_));
+        const std::vector<Wide> without = evaluation_.values();
+        std::vector<Wide> rest;
+        for (std::size_t i = 0; i < without.size(); ++i) {
+            rest.push_back(Wide{samples_.y[i]} - without[i]);
+        }
+        if (!is_finite(rest)) return {};
+        Orthogonal<Wide> factors;
+        for (const std::size_t k : linear_) {
+            std::vector<Wide> factor = evaluation_.derivative(k);
+            if (!is_finite(factor)) return {};
+            factors.add(std::move(factor));
+        }
+        const std::vector<Wide> times = factors.combine(factors.take_out(rest));
+        for (std::size_t j = 0; j < linear_.size(); ++j) unknowns[linear_[j]] = times[j];
+        for (std::size_t i = 0; i < rest.size(); ++i) rest[i] = Wide{samples_.y[i]} - rest[i];
+        return rest;
     }
 
     // Takes other values for the numbers that are not linear, if the formula is the same with them.
-    // Then each of the linear ones is what it was, or the opposite of that.
-    bool take(const std::vector<Wide>& others, bool only_if_better = false) {
-        const Squares::Place there = squares_.at(doubles(others));
-        constexpr double kSame = 1e-9;
-        constexpr double kRounding = 1e-20;
-        if (!(std::fabs(there.sum - sum_) <= kSame * sum_ + kRounding * squares_.nothing()))
-            return false;
-        std::vector<Wide> next = others;
-        int fewer_negative = 0;
-        for (const std::size_t k : squares_.linear()) {
-            next[k] = unknowns_[k];
-            const double was = unknowns_[k].high;
-            const double is = there.unknowns[k];
-            if (std::fabs(is + was) >= std::fabs(is - was)) continue;
-            next[k] = -unknowns_[k];
-            fewer_negative += was < 0 ? 1 : -1;
-        }
-        if (only_if_better && fewer_negative <= 0) return false;
-        unknowns_ = next;
+    // The linear ones can change too: the d of c/(1 + e^(-k (x - h))) + d is d + c for -k.
+    bool take(std::vector<Wide> next, bool only_if_better = false) {
+        constexpr double kSame = 1e-15;  // the samples have no more digits, nor has π
+        std::vector<Wide> change = solve(next);
+        if (change.empty()) return false;
+        subtract(change, Wide{1}, values_);
+        if (!(length_of(change).high <= kSame * length_of(values_).high)) return false;
+        const auto negative = [&](const std::vector<Wide>& unknowns) {
+            return std::ranges::count_if(linear_,
+                                         [&](std::size_t k) { return unknowns[k].high < 0; });
+        };
+        if (only_if_better && negative(next) >= negative(unknowns_)) return false;
+        unknowns_ = std::move(next);
         return true;
     }
 
@@ -83,25 +100,24 @@ class Nicest {
 
     // Changes the signs of as few numbers as possible, so that as few as possible are negative.
     void make_positive() {
-        const std::vector<std::size_t>& others = squares_.others();
         constexpr std::size_t kMost = 6;
-        if (others.size() > kMost) return;
+        if (others_.size() > kMost) return;
         std::vector<bool> counts;  // the sign of a c in sin(b x + c) says nothing
-        for (const std::size_t k : others) counts.push_back(turn_of(k).high == 0);
+        for (const std::size_t k : others_) counts.push_back(turn_of(k).high == 0);
         const auto negative = [&](const std::vector<Wide>& unknowns) {
             int count = 0;
-            for (std::size_t j = 0; j < others.size(); ++j) {
-                if (counts[j] && unknowns[others[j]].high < 0) ++count;
+            for (std::size_t j = 0; j < others_.size(); ++j) {
+                if (counts[j] && unknowns[others_[j]].high < 0) ++count;
             }
             return count;
         };
         std::vector<Unknowns> choices;
-        for (Unknowns set = 1; set < only(others.size()); ++set) choices.push_back(set);
+        for (Unknowns set = 1; set < only(others_.size()); ++set) choices.push_back(set);
         std::ranges::stable_sort(choices, {}, [](Unknowns set) { return std::popcount(set); });
         for (const Unknowns set : choices) {
             std::vector<Wide> next = unknowns_;
-            for (std::size_t j = 0; j < others.size(); ++j) {
-                if (contains(set, j)) next[others[j]] = -next[others[j]];
+            for (std::size_t j = 0; j < others_.size(); ++j) {
+                if (contains(set, j)) next[others_[j]] = -next[others_[j]];
             }
             if (negative(next) < negative(unknowns_)) take(next);
         }
@@ -123,10 +139,12 @@ class Nicest {
     }
 
     const Model& model_;
+    const Samples& samples_;
+    std::vector<std::size_t> linear_;
+    std::vector<std::size_t> others_;
     Evaluation<Wide> evaluation_;
-    Squares squares_;
     std::vector<Wide> unknowns_;
-    double sum_ = 0;
+    std::vector<Wide> values_;  // of the formula for all samples
 };
 
 }  // namespace

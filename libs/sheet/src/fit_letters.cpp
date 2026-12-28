@@ -854,7 +854,7 @@ class LetterFinder {
                                                   letters_text(), count, listed(across)),
                                       std::format("needs {} different {}", count, listed(across)));
                 }
-                return undetermined(question_.letters);  // y = a + b
+                return cannot_say(question_.letters, true);  // y = a + b
             case Reason::NoValue:
                 if (const Expression* const power =
                         power_without_value(*question_.right.expression)) {
@@ -865,10 +865,11 @@ class LetterFinder {
                 return unfinished(
                     "No numbers were found with which this has a value for all the points",
                     "no value for some");
+            case Reason::TooManyUnknowns:
             case Reason::Undetermined: {
                 std::vector<std::string> letters;
                 for (const std::size_t k : none.unknowns) letters.push_back(question_.letters[k]);
-                return undetermined(letters);
+                return cannot_say(letters, none.reason == Reason::TooManyUnknowns);
             }
             case Reason::NoEnd:
                 return unfinished(
@@ -892,12 +893,17 @@ class LetterFinder {
         return nullptr;
     }
 
-    void undetermined(const std::vector<std::string>& letters) {
+    // `whatever_y_is`: more points would not help, because the formula has a letter too many.
+    void cannot_say(const std::vector<std::string>& letters, bool whatever_y_is) {
         std::vector<std::string> names;
         for (const std::string& letter : letters) names.push_back(shown_name(letter));
-        unfinished(std::format("These points do not say what {} {}: other numbers fit just as well",
-                               listed(names), names.size() == 1 ? "is" : "are"),
-                   kNoBest);
+        const std::string what =
+            std::format("say what {} {}", listed(names), names.size() == 1 ? "is" : "are");
+        unfinished(
+            whatever_y_is
+                ? std::format("No points can {}: other numbers give the same values", what)
+                : std::format("These points do not {}: other numbers fit just as well", what),
+            kNoBest);
     }
 
     // Returns false if a number is too large or too small, as the a of a b^x can be where x is a

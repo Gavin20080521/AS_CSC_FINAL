@@ -12,12 +12,6 @@ namespace {
 using Column = std::vector<double>;
 using WideColumn = std::vector<Wide>;
 
-Column high_parts(const WideColumn& column) {
-    Column high;
-    for (const Wide& a : column) high.push_back(a.high);
-    return high;
-}
-
 // The formula is curved: how it changes with one unknown number depends on the others. This is what
 // that adds to the change of the slopes of the sum of squares: the second derivatives by j and k,
 // times what the formula leaves, added up for all samples.

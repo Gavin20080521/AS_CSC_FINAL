@@ -422,9 +422,15 @@ TEST_CASE("Fit line: why there are no numbers") {
     CHECK(found({{"t", "3 3 3"}, {"v", "1 2 3"}}, "v = m t + b") ==
           "m and b need at least 2 points with different t");
     CHECK(found({{"t", "0 1 2 3"}, {"V", "12 7.3 4.4 2.7"}}, "V = V0 e^(-t/(R C))") ==
-          "These points do not say what R and C are: other numbers fit just as well");
+          "No points can say what R and C are: other numbers give the same values");
     CHECK(found(kShort, "v = a + b") ==
-          "These points do not say what a and b are: other numbers fit just as well");
+          "No points can say what a and b are: other numbers give the same values");
+    CHECK(found(kShort, "v = a sqrt(b t + c)") ==
+          "No points can say what a, b and c are: other numbers give the same values");
+    CHECK(found(kGrowth, "y = a e^(k x + c)") ==
+          "No points can say what a and c are: other numbers give the same values");
+    CHECK(found({{"t", "1 2 3 4"}, {"v", "5 5 5 5"}}, "v = a e^(k t) + c") ==
+          "These points do not say what a, k and c are: other numbers fit just as well");
     CHECK(found(kGrowth, "y = a sin(b x + c) + d") ==
           "No numbers are the best: the larger they get, the better this fits");
     CHECK(found(kShort, "v = a ln(-t) + b") == "ln(−t) has no value for any of these points");

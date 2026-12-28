@@ -62,7 +62,7 @@ class Squares {
     Unknowns others_set_ = 0;
     std::vector<double> y_;
     double length_of_y_ = 0;
-    double scale_ = 1;  // 1 over that, if it is not 0
+    double size_of_y_ = 1;  // the same, if that is not 0
     Evaluation<double> evaluation_;
 };
 

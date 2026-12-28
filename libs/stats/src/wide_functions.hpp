@@ -3,6 +3,7 @@
 // Only for the files of this library.
 
 #include <cmath>
+#include <vector>
 
 #include "calc/expr/wide.hpp"
 
@@ -143,5 +144,10 @@ struct Functions<Wide> {
 
 inline double high_of(double a) { return a; }
 inline double high_of(Wide a) { return a.high; }
+inline std::vector<double> high_parts(const std::vector<Wide>& numbers) {
+    std::vector<double> high;
+    for (const Wide& a : numbers) high.push_back(a.high);
+    return high;
+}
 
 }  // namespace calc::stats

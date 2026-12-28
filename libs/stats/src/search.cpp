@@ -450,7 +450,9 @@ std::vector<Squares::Improved> Search::best() {
     }
     if (alone) {  // the bottom of each valley
         std::vector<Tried> valleys;
+        std::size_t flat_from = 0;
         for (std::size_t i = 0; i < tried.size(); ++i) {
+            if (tried[i].sum != tried[flat_from].sum) flat_from = i;
             const Tried& before = tried[i == 0 ? i : i - 1];
             const Tried& after = tried[i + 1 == tried.size() ? i : i + 1];
             if (before.sum < tried[i].sum || after.sum < tried[i].sum) continue;
@@ -466,6 +468,8 @@ std::vector<Squares::Improved> Search::best() {
                 is_lowest = false;
             }
             if (is_lowest) valleys.push_back(tried[i]);
+            // Not only the end of a flat part: there, the slope of √(x + b) can be infinite.
+            if (is_lowest && i > flat_from) valleys.push_back(tried[(flat_from + i) / 2]);
         }
         tried = std::move(valleys);
     }
@@ -478,12 +482,17 @@ std::vector<Squares::Improved> Search::best() {
     constexpr std::size_t kMostFinished = 4;
     constexpr int kSomeSteps = 12;
     constexpr int kManySteps = 200;
-    const auto by_sum = [](const Squares::Improved& improved) { return improved.place.sum; };
+    // Of those that fit equally well, one next to which nothing is better: not √(x + b) at its end.
+    const auto by_sum = [](const Squares::Improved& improved) {
+        return std::pair(improved.place.sum, !improved.settled);
+    };
     std::vector<const Tried*> chosen;
     const auto choose = [&](std::size_t most, const auto& is_wanted) {
         for (const Tried& t : tried) {
             if (chosen.size() >= most) break;
-            if (!std::ranges::contains(chosen, &t) && is_wanted(t)) chosen.push_back(&t);
+            if (std::ranges::contains(chosen, &t) || !is_wanted(t)) continue;
+            // at() does not see if only rounding makes it fit so well, as in (k x + 10^16) - 10^16.
+            if (std::isfinite(squares_.with_slopes(t.unknowns).sum)) chosen.push_back(&t);
         }
     };
     choose(kMostImproved / 2, [&](const Tried& t) {

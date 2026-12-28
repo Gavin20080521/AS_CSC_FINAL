@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "centered.hpp"
+#include "interchangeable.hpp"
 #include "last_steps.hpp"
 #include "nicest.hpp"
 #include "orthogonal.hpp"
@@ -31,16 +32,28 @@ std::vector<std::size_t> ordered(const Samples& samples) {
     return order;
 }
 
-// How many samples there are with different inputs
-std::size_t count_different(const Samples& samples, const std::vector<std::size_t>& order) {
-    std::size_t count = order.empty() ? 0 : 1;
-    for (std::size_t i = 1; i < order.size(); ++i) {
-        const auto differs = [&](const Column& input) {
-            return input[order[i]] != input[order[i - 1]];
-        };
-        if (std::ranges::any_of(samples.inputs, differs)) ++count;
+// The places of samples with different inputs
+std::vector<std::size_t> different(const Samples& samples, const std::vector<std::size_t>& order) {
+    std::vector<std::size_t> found;
+    for (const std::size_t i : order) {
+        const auto differs = [&](const Column& input) { return input[i] != input[found.back()]; };
+        if (found.empty() || std::ranges::any_of(samples.inputs, differs)) found.push_back(i);
     }
-    return count;
+    return found;
+}
+
+// At most so many of the samples at `places`, from all of them
+Samples some_at(const Samples& samples, const std::vector<std::size_t>& places, std::size_t most) {
+    Samples some{.inputs = std::vector<Column>(samples.inputs.size())};
+    const std::size_t count = std::min(most, places.size());
+    for (std::size_t k = 0; k < count; ++k) {
+        const std::size_t i = places[k * places.size() / count];
+        for (std::size_t j = 0; j < samples.inputs.size(); ++j) {
+            some.inputs[j].push_back(samples.inputs[j][i]);
+        }
+        some.y.push_back(samples.y[i]);
+    }
+    return some;
 }
 
 // Enough of the samples for the search, from all of them. Each is taken from its part by chance:
@@ -96,7 +109,8 @@ Exact finish(const Model& model, const Samples& samples, const Column& close) {
 std::expected<Fit, NoFit> fit(const Model& model, const Samples& samples) {
     using Reason = NoFit::Reason;
     const std::vector<std::size_t> order = ordered(samples);
-    if (order.empty() || count_different(samples, order) < model.unknowns()) {
+    const std::vector<std::size_t> places = different(samples, order);
+    if (places.empty() || places.size() < model.unknowns()) {
         return std::unexpected(NoFit{Reason::TooFewSamples});
     }
     Column middle;
@@ -117,17 +131,27 @@ std::expected<Fit, NoFit> fit(const Model& model, const Samples& samples) {
     }
 
     const Exact exact = finish(centered.model(), samples, found.front().place.unknowns);
-    if (!exact.settled) return std::unexpected(NoFit{Reason::NoEnd});
-    std::vector<Wide> unknowns = centered.restored(
-        Result(centered.model(), samples, exact.unknowns).without_rounding().unknowns());
+    constexpr std::size_t kFew = 40;  // more than the 32 unknown numbers that a formula can have
+    std::vector<std::size_t> needless =
+        interchangeable(model, centered, some_at(samples, places, kFew), exact.unknowns);
+    if (!needless.empty()) {
+        return std::unexpected(NoFit{Reason::TooManyUnknowns, std::move(needless)});
+    }
+    const Result near = Result(centered.model(), samples, exact.unknowns).without_rounding();
+    // The k of 0 e^(k x) + 5 can be anything. Then nothing else matters: it may go on and on, or be
+    // so large that the formula has no value any more when it is written as it was.
+    const auto none = [&near](Reason reason) {
+        if (near.without_influence().empty()) return std::unexpected(NoFit{reason});
+        return std::unexpected(NoFit{Reason::Undetermined, near.undetermined()});
+    };
+    if (!exact.settled && !near.is_exact()) return none(Reason::NoEnd);
+    std::vector<Wide> unknowns = centered.restored(near.unknowns());
     // A double has less than 16 digits if it is very close to 0.
     const auto has_digits = [](const Wide& u) { return u.high == 0 || std::isnormal(u.high); };
-    if (!std::ranges::all_of(unknowns, has_digits)) {
-        return std::unexpected(NoFit{Reason::OutOfRange});
-    }
+    if (!std::ranges::all_of(unknowns, has_digits)) return none(Reason::OutOfRange);
     unknowns = nicest(model, samples, std::move(unknowns));
     const Result result = Result(model, samples, std::move(unknowns)).without_rounding();
-    if (!result.has_values()) return std::unexpected(NoFit{Reason::OutOfRange});
+    if (!result.has_values()) return none(Reason::OutOfRange);
     if (std::vector<std::size_t> open = result.undetermined(); !open.empty()) {
         return std::unexpected(NoFit{Reason::Undetermined, std::move(open)});
     }

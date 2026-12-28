@@ -17,8 +17,10 @@
 
 #include "calc/stats/fit.hpp"
 #include "calc/stats/model.hpp"
+#include "evaluation.hpp"
 #include "wide_functions.hpp"
 
+using calc::stats::Evaluation;
 using calc::stats::Fit;
 using calc::stats::fit;
 using calc::stats::Model;
@@ -87,6 +89,13 @@ Samples points(const std::vector<std::pair<double, double>>& all) {
         samples.y.push_back(y);
     }
     return samples;
+}
+
+Column values(const Model& model, const Column& numbers, const Column& xs) {
+    const std::vector<Column> inputs{xs};
+    Evaluation<double> evaluation(model, inputs, xs.size());
+    evaluation.calculate(numbers, 0);
+    return evaluation.values();
 }
 
 // Points on a curve
@@ -309,6 +318,24 @@ TEST_CASE("Fit: points that are exactly on a curve give its numbers, and 0 where
     CHECK_THAT(growth.unknowns[1], WithinRel(0.5, 1e-13));
     CHECK(growth.unknowns[2] == 0);
     CHECK(growth.unexplained == 0);
+    // For years, d would hardly be missed, and not c either. d is the one that is 0.
+    const Fit years = found(cubic, curve(from_to(2000, 2012, 2), [](double x) {
+                                return ((-1.5 * x - 0.5) * x - 1.5) * x;
+                            }));
+    check_numbers(years, {-1.5, -0.5, -1.5, 0}, 1e-12);
+    // At these places the slopes by p and q are the same, and that by h is infinite.
+    const Model product =
+        model<3>([](Term x, Term a, Term p, Term q) { return a * (x - p) * (x - q); });
+    const Fit touching =
+        found(product, curve(from_to(0.5, 3, 0.25), [](double x) { return -7 * x * x; }));
+    CHECK_THAT(touching.unknowns[0], WithinRel(-7, 1e-6));
+    CHECK(std::fabs(touching.unknowns[1]) < 1e-6);
+    CHECK(std::fabs(touching.unknowns[2]) < 1e-6);
+    const Model steep =
+        model<3>([](Term x, Term a, Term h, Term k) { return a * cube_root(x - h) + k; });
+    check_numbers(
+        found(steep, curve(from_to(1, 9), [](double x) { return 4 * std::cbrt(x - 5) + 1.5; })),
+        {4, 5, 1.5}, 1e-12);
 }
 
 TEST_CASE("Fit: every function that a formula can have") {
@@ -462,6 +489,30 @@ TEST_CASE("Fit: of numbers that fit equally well, those that a person would writ
     const Samples hill =
         curve(from_to(0, 9), [](double x) { return 5 * std::exp(-(x - 4) * (x - 4) / 4.5); });
     check_numbers(found(bell, hill), {5, 4, 1.5}, 1e-11);
+
+    // With the other sign of k, d changes too: -3/(1 + e^(1.5 (x - 10))) - 5 goes from -8 to -5.
+    const Model step_up = model<4>(
+        [](Term x, Term c, Term k, Term h, Term d) { return c / (1 + exp(-k * (x - h))) + d; });
+    const Samples rising =
+        curve(from_to(1, 16), [](double x) { return -3 / (1 + std::exp(1.5 * (x - 10))) - 5; });
+    const Fit positive = found(step_up, rising);
+    check_numbers(positive, {3, 1.5, 10, -8}, 1e-12);
+    CHECK(positive.unexplained == 0);
+    // A cosine that is written as a sine, with a π of 16 digits
+    const Model cosine = model<3>(
+        [](Term x, Term a, Term b, Term c) { return a * sin(std::numbers::pi / 2 + b * x) + c; });
+    for (const double b : {0.3, 0.458, 0.7, 1.1}) {
+        const Samples swing =
+            curve(from_to(0, 8), [&](double x) { return 1.35 * std::cos(b * x) + 6.7; });
+        check_numbers(found(cosine, swing), {1.35, b, 6.7}, 1e-12);
+    }
+    // For years, 2/(x - 7) and 2/(x + 7) are almost the same, but not quite.
+    const Model hyperbola =
+        model<3>([](Term x, Term a, Term b, Term c) { return a / (x - b) + c; });
+    const Fit left =
+        found(hyperbola, curve(from_to(2000, 2010, 2), [](double x) { return 2 / (x + 7) + 5; }));
+    check_numbers(left, {2, -7, 5}, 1e-4);
+    CHECK(left.unexplained == 0);
 }
 
 TEST_CASE("Fit: when there are no best numbers") {
@@ -478,20 +529,6 @@ TEST_CASE("Fit: when there are no best numbers") {
     // for.
     const Model power_of_x = model<2>([](Term x, Term a, Term n) { return a * power(x, n); });
     CHECK(reason(power_of_x, points({{-2, 4}, {-1, 1}, {1, 1}, {2, 4}})) == Reason::NoValue);
-
-    // Only R·C matters.
-    const Model discharge =
-        model<3>([](Term x, Term v, Term r, Term c) { return v * exp(-x / (r * c)); });
-    const auto voltage =
-        fit(discharge, curve(from_to(0, 5), [](double t) { return 9 * std::exp(-t / 2); }));
-    REQUIRE_FALSE(voltage.has_value());
-    CHECK(voltage.error().reason == Reason::Undetermined);
-    CHECK(voltage.error().unknowns == std::vector<std::size_t>{1, 2});
-    // 0 e^(k x) + 5 is 5 for every k.
-    const auto constant = fit(kGrowthFrom, curve(from_to(1, 6), [](double) { return 5; }));
-    REQUIRE_FALSE(constant.has_value());
-    CHECK(constant.error().reason == Reason::Undetermined);
-    CHECK(constant.error().unknowns == std::vector<std::size_t>{1});
 
     // On a line, the corner of |x - h| can be anywhere beside the points. These are rounded, so
     // that they are not exactly on one.
@@ -516,6 +553,145 @@ TEST_CASE("Fit: when there are no best numbers") {
     const Model vertex =
         model<3>([](Term x, Term a, Term b, Term c) { return a * power(x - b, 2) + c; });
     CHECK(reason(vertex, on_a_line) == Reason::NoEnd);
+}
+
+TEST_CASE("Fit: a formula with more unknown numbers than it needs") {
+    struct Case {
+        std::string formula;
+        Model model;
+        Column numbers;  // for the points
+        std::vector<std::size_t> needless;
+    };
+    const std::vector<Case> cases = {
+        // Only R C matters.
+        {"v e^(-x/(r c))",
+         model<3>([](Term x, Term v, Term r, Term c) { return v * exp(-x / (r * c)); }),
+         {9, 2000, 0.001},
+         {1, 2}},
+        {"a x + b x",
+         model<2>([](Term x, Term a, Term b) { return a * x + b * x; }),
+         {1, 2},
+         {0, 1}},
+        {"a + b + c x",
+         model<3>([](Term x, Term a, Term b, Term c) { return a + b + c * x; }),
+         {1, 2, 3},
+         {0, 1}},
+        {"a e^(k x + c)",
+         model<3>([](Term x, Term a, Term k, Term c) { return a * exp(k * x + c); }),
+         {3, 0.5, 0.1},
+         {0, 2}},
+        {"a b^(x - c)",
+         model<3>([](Term x, Term a, Term b, Term c) { return a * power(b, x - c); }),
+         {3, 1.2, 4},
+         {0, 2}},
+        {"a (b x)^n",
+         model<3>([](Term x, Term a, Term b, Term n) { return a * power(b * x, n); }),
+         {3, 2, 1.5},
+         {0, 1}},
+        {"a ln(b x) + c",
+         model<3>([](Term x, Term a, Term b, Term c) { return a * ln(b * x) + c; }),
+         {3, 2, 1},
+         {1, 2}},
+        {"a sqrt(b x + c)",
+         model<3>([](Term x, Term a, Term b, Term c) { return a * sqrt(b * x + c); }),
+         {2, 3, 1},
+         {0, 1, 2}},
+        {"a (b (x - c))^2 + d",
+         model<4>(
+             [](Term x, Term a, Term b, Term c, Term d) { return a * power(b * (x - c), 2) + d; }),
+         {2, 3, 4, 5},
+         {0, 1}},
+        {"(a x + b)/(c x + d)",
+         model<4>([](Term x, Term a, Term b, Term c, Term d) { return (a * x + b) / (c * x + d); }),
+         {2, 3, 1, 5},
+         {0, 1, 2, 3}},
+        {"a sin(b (x - c) + d)",
+         model<4>([](Term x, Term a, Term b, Term c, Term d) { return a * sin(b * (x - c) + d); }),
+         {2, 1.5, 1, 0.5},
+         {2, 3}},
+    };
+    // Also if x is a year, or very small. And whether the points are on such a curve or not: no
+    // points can say what those numbers are.
+    for (const auto& [formula, model, numbers, needless] : cases) {
+        for (const Column& xs :
+             {from_to(1, 8), from_to(1990, 2004, 2), from_to(0.001, 0.008, 0.001)}) {
+            INFO(formula << " for x from " << xs.front() << " to " << xs.back());
+            const Column on_it = values(model, numbers, xs);
+            const Column beside = {1, 3.1, 5.2, 6.8, 9.1, 9.9, 12.5, 12.7};
+            const Column constant(xs.size(), 5);
+            for (const Column& y : {on_it, beside, constant}) {
+                if (!std::isfinite(y.back())) continue;  // e^(k x) for a year
+                INFO("y is " << y[0] << ", " << y[1] << ", " << y[2] << ", ...");
+                const auto result = fit(model, Samples{.inputs = {xs}, .y = y});
+                REQUIRE_FALSE(result.has_value());
+                CHECK(result.error().reason == Reason::TooManyUnknowns);
+                CHECK(result.error().unknowns == needless);
+            }
+        }
+    }
+}
+
+TEST_CASE("Fit: numbers that the points do not say although they are on the curve") {
+    const auto open = [](const Model& model, const Samples& samples) {
+        const auto result = fit(model, samples);
+        REQUIRE_FALSE(result.has_value());
+        CHECK(result.error().reason == Reason::Undetermined);
+        return result.error().unknowns;
+    };
+    // e^(-2000/b) is nothing for every b up to 57.
+    const Model rising = model<2>([](Term x, Term a, Term b) { return a * (1 - exp(-x / b)); });
+    CHECK(open(rising, curve(from_to(2000, 2010), [](double) { return 10; })) ==
+          std::vector<std::size_t>{1});
+    // A line has no corner. It can be at the first point, too.
+    const Model corner =
+        model<3>([](Term x, Term a, Term h, Term c) { return a * abs(x - h) + c; });
+    CHECK(open(corner, curve(from_to(1, 8), [](double x) { return 5 * x - 3; })) ==
+          std::vector<std::size_t>{1, 2});
+    // Far away from its middle, an arctangent is a hyperbola.
+    const Model arctangent =
+        model<4>([](Term x, Term a, Term b, Term c, Term d) { return a * atan(b * (x - c)) + d; });
+    const std::vector<std::size_t> far =
+        open(arctangent,
+             curve(from_to(2000, 2016, 2), [](double x) { return 0.5 * std::atan(3 * x) + 0.25; }));
+    for (const std::size_t k : {0U, 1U, 3U}) CHECK(std::ranges::contains(far, k));
+}
+
+TEST_CASE("Fit: numbers that can be anything if y is always the same") {
+    // 0 e^(k x) + y fits for every k, and so does a e^(0 x) + y - a for every a.
+    const Model power_from =
+        model<3>([](Term x, Term a, Term n, Term c) { return a * power(x, n) + c; });
+    for (const double y : {1.0, 2.0, 5.0, 19.0, 8.96, 282.9, 4901.0, 6759.0, 0.6183, -3.0, 0.0}) {
+        for (const Column& xs : {from_to(1, 6), from_to(0.5, 5.5), from_to(1, 2.25, 0.25)}) {
+            INFO("y is always " << y << ", for x from " << xs.front() << " to " << xs.back());
+            const Samples constant = curve(xs, [&](double) { return y; });
+            for (const Model& model : {kGrowthFrom, power_from}) {
+                const auto result = fit(model, constant);
+                REQUIRE_FALSE(result.has_value());
+                CHECK(result.error().reason == Reason::Undetermined);
+                if (y != 0) CHECK(result.error().unknowns == std::vector<std::size_t>{0, 1, 2});
+                CHECK(std::ranges::contains(result.error().unknowns, 1));
+            }
+            // These have one answer.
+            check_numbers(found(kLine, constant), {0, y}, 1e-15);
+            if (y != 0) check_numbers(found(kGrowth, constant), {y, 0}, 1e-15);
+        }
+    }
+    // These have no number too many, although it looks like that next to the places that fit.
+    const Model shifted_logarithm =
+        model<3>([](Term x, Term a, Term b, Term c) { return a * ln(x - b) + c; });
+    const Model shifted_root =
+        model<3>([](Term x, Term a, Term b, Term c) { return a * sqrt(x - b) + c; });
+    const Model corner =
+        model<4>([](Term x, Term a, Term h, Term b, Term c) { return a * abs(x - h) + b * x + c; });
+    int which = 0;
+    for (const Model& model : {shifted_logarithm, shifted_root, corner, kWave}) {
+        ++which;
+        for (const double y : {5.0, 0.0}) {
+            INFO("formula " << which << ", y is always " << y);
+            CHECK(reason(model, curve(from_to(1, 6), [&](double) { return y; })) ==
+                  Reason::Undetermined);
+        }
+    }
 }
 
 TEST_CASE("Fit: the best of several valleys") {

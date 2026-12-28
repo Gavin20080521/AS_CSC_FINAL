@@ -37,8 +37,11 @@ struct NoFit {
         TooFewSamples,
         // The formula has no value for one of the samples, whatever numbers were tried
         NoValue,
-        // Other values of the numbers in `unknowns` fit just as well, as those of R and C in
-        // e^(-t/(R C)) do
+        // The formula has more unknown numbers than it needs: whatever the samples are, others for
+        // those in `unknowns` give the same values, as those of R and C in e^(-t/(R C)) do
+        TooManyUnknowns,
+        // Other values of the numbers in `unknowns` fit these samples just as well: if all y are
+        // the same, k can be anything in a e^(k x) + c
         Undetermined,
         // It fits better and better, the larger some numbers get: as a e^(k x) + c does if the
         // samples are on a straight line. So no values are the best.

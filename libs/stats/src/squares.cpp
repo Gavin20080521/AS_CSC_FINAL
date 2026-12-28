@@ -29,7 +29,7 @@ Squares::Squares(const Model& model, const Samples& samples)
       y_(samples.y),
       length_of_y_(length_of(y_)),
       evaluation_(model, samples.inputs, samples.y.size()) {
-    if (length_of_y_ > 0) scale_ = 1 / length_of_y_;
+    if (length_of_y_ > 0) size_of_y_ = length_of_y_;
     for (std::size_t k = 0; k < model.unknowns(); ++k) {
         (contains(linear_set_, k) ? linear_ : others_).push_back(k);
         if (!contains(linear_set_, k)) others_set_ |= only(k);
@@ -53,14 +53,14 @@ Squares::Place Squares::place(std::vector<double> unknowns, bool with_slopes) {
     const std::vector<double> times = factors.combine(factors.take_out(here.rest));
     if (!are_finite(times)) return here;
     for (std::size_t j = 0; j < linear_.size(); ++j) {
-        if (std::fabs(times[j]) * factors.length(j) > kMostCancelled * length_of_y_) return here;
+        if (std::fabs(times[j]) * factors.length(j) > kMostCancelled * size_of_y_) return here;
         unknowns[linear_[j]] = times[j];
     }
     double sum = 0;
-    for (const double left : here.rest) sum += (left * scale_) * (left * scale_);
+    for (const double left : here.rest) sum += (left / size_of_y_) * (left / size_of_y_);
     if (with_slopes) {
         evaluation_.calculate(unknowns, others_set_);
-        if (!(length_of(evaluation_.rounding()) <= kMostCancelled * length_of_y_)) return here;
+        if (!(length_of(evaluation_.rounding()) <= kMostCancelled * size_of_y_)) return here;
         for (const std::size_t k : others_) {
             std::vector<double> slope = evaluation_.derivative(k);
             if (!are_finite(slope)) break;

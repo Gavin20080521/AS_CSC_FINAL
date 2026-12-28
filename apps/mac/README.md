@@ -213,6 +213,10 @@ ditto build/release/apps/mac/Calc.app /Applications/Calc.app
   part shuffles the tests for itself, and some are in none). ThreadSanitizer works too
   (`-DCMAKE_CXX_FLAGS=-fsanitize=thread`): six threads that calculated sheets at the same time, as
   "Fit a Curve" does on its own thread, shared nothing that changes.
+- **Rounding on Linux.** The computers of the CI calculate a·b + c in two steps, each rounded, and
+  this Mac in one, so the last digits differ. To test with their rounding here:
+  `cmake -S . -B build/nofma -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS='-ffp-contract=off -O1'`,
+  build the target `calc_tests` there and run it. It found fits that gave numbers by chance.
 - The Mac where this was written has no `timeout` command; CTest's `TIMEOUT` limits the
   self-test.
 - `CGWindowListCopyWindowInfo` says that a new window is not on screen while another app is in
