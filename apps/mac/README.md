@@ -207,7 +207,12 @@ ditto build/release/apps/mac/Calc.app /Applications/Calc.app
 - Synthetic `CGEvent`s take the modifier keys held on the real keyboard: clear their `flags`
   (with Shift held, a vertical scroll becomes horizontal).
 - AddressSanitizer hangs before `main` on the Mac where this was written; use the `ubsan` preset
-  there. The app is never built with a sanitizer.
+  there. The app is never built with a sanitizer. For errors with memory there is macOS's own Guard
+  Malloc: `env DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib calc_tests`, which takes about 40
+  seconds in ten parts (`--shard-count 10 --shard-index 0 --order decl`; without a fixed order, each
+  part shuffles the tests for itself, and some are in none). ThreadSanitizer works too
+  (`-DCMAKE_CXX_FLAGS=-fsanitize=thread`): six threads that calculated sheets at the same time, as
+  "Fit a Curve" does on its own thread, shared nothing that changes.
 - The Mac where this was written has no `timeout` command; CTest's `TIMEOUT` limits the
   self-test.
 - `CGWindowListCopyWindowInfo` says that a new window is not on screen while another app is in
