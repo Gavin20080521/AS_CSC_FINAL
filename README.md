@@ -4,9 +4,10 @@ A command-line calculator written in C++23. It started as an AS Computer Science
 project in November 2026; the goal now is simply a good calculator, built in stages toward a
 TI-84-style graphing calculator (see `docs/03-roadmap.md`).
 
-**What it does now** (2026-12-21): a Mac app, [Calc.app](#the-mac-app), where you write
-mathematics as on paper and the graph is drawn while you type; and stage 1, a scientific
-calculator for the terminal, with the first parts of stage 3: functions, tables and graphs.
+**What it does now** (2026-12-28): a Mac app, [Calc.app](#the-mac-app), where you write
+mathematics as on paper and the graph is drawn while you type, with tables, points and
+formulas that are fitted to them; and stage 1, a scientific calculator for the terminal, with
+the first parts of stage 3: functions, tables and graphs.
 The list below is the terminal program.
 
 - Arithmetic, powers, parentheses and numbers such as `2.5e-3`, worked out in the order that
@@ -259,6 +260,29 @@ next to each other, near its middle, or from 0 to 1. A line under it says where 
 from. The lower end is selected: type another one, then Tab, and the upper one. Or drag the edges of
 the area on the graph.
 
+A line such as `a = 3` has a slider. A click on one of the numbers at its ends changes it, and
+`2pi` works there too. While the line is chosen, "step" is beside the slider: with 0.5 it stops
+at every half. ▶ moves it to and fro until you click there again, type or drag.
+
+The button Table above the lines adds a table, with the columns x and y to start with. Or copy
+columns from Numbers, Excel or a web page, and paste them. The table button beside a curve makes
+one with its values: x from … to … step …, which you can change. A heading can have a unit that
+does not count, as `t (s)` or `v / (m/s)`; under one that is a formula, such as `v^2`, `1/u` or
+`f(x)`, the whole column is calculated. A cell can be a formula too, such as `pi/6`. The graph
+shows the numbers as points, in the color of the dot in their heading, and a click on that dot
+hides them. `(2, 3)`, `P = (2, 3)` and `(a, f(a))` are points as well, and move with the sliders.
+
+Under a table with the columns t and v, the line `v = u + a t` finds the u and the a with which it
+fits the points best. It shows them with R², and r for a straight line, and the graph shows the
+curve. Other formulas work the same way, such as `T = 2pi sqrt(L/g)` or `1/v = 1/f - 1/u`, and you
+need not guess where to start. A letter that has a value keeps it: with a line `u = 0`, only a is
+found. Then `v(6)`, `v'(6)` and `∫(v(t), 0, 4)` use the formula. If you do not know which one to
+write, two buttons are under the table: "Fit a Line" writes that line, and "Fit a Curve" lists 11
+formulas with how well they fit, and the graph shows the one under the pointer. "Copy the Formula"
+copies a fit with its numbers, and "Add Residuals" adds a column with what it leaves over at each
+point. `a b^x`, `a e^(k x)` and `a x^n` are fitted by the logarithm of y, as on a TI-84 and in
+Excel; "Fit y Itself" is the other way. Where the points cannot decide a number, the line says why.
+
 On a Mac, the build commands above also build the app, as `build/debug/apps/mac/Calc.app`.
 To put the faster release version into Applications and open it:
 
@@ -282,6 +306,12 @@ open /Applications/Calc.app
 | Command-Z, Shift-Command-Z | undo and redo: a number, a name or a sign at a time, and also slider drags, deleted lines and the switch between radians and degrees |
 | Command-D | the derivative of the curve on this line, on a new line below |
 | Command-I | the integral of the curve on this line, between two zeros that the graph shows, on a new line below |
+| Command-T | a table of the curve on this line, or an empty table, below |
+| Option-Up, Option-Down | on a line with a slider: one step more or less, or a hundredth of its range |
+| the arrows, Tab, Return in a table | to another cell; Return in the last row adds a row |
+| typing in a table | replaces the cell; a double click changes a part of it, and Backspace empties it |
+| Shift with the arrows, or a drag, in a table | chooses cells; Command-C copies them so that Numbers and Excel can paste them, and Command-V pastes from there |
+| a right click in a table | adds and deletes rows and columns; on a heading, it also makes the column the horizontal axis or connects its points |
 | a click on the colored dot, or Shift-Command-H | hides what the line draws on the graph, or shows it again; the line still counts for the others. The View menu, and a right click on the dot, also have Hide All Others and Show All on Graph |
 | Esc | closes the list of names; without one, leaves the line |
 
@@ -290,11 +320,12 @@ open /Applications/Calc.app
 | drag beside the curves, or two fingers on a trackpad | moves the graph |
 | pinch, or the mouse wheel | zooms, keeping the point under the pointer where it is |
 | Command-+, Command-−, or the buttons in the corner | zoom in or out at the middle |
-| Command-0 | the standard view: 0 in the middle, the same scale on both axes |
-| Option-Command-0 | fits the curves from top to bottom |
+| Command-0 | the standard view: 0 in the middle, the same scale on both axes; or all the points of a table, if they need another |
+| Option-Command-0 | fits the points and, from top to bottom, the curves |
 | the pointer on a curve | shows its value and its slope there, with the tangent; a click chooses its line |
 | drag on a curve | moves the point along the curve |
 | the dots on the graph | zeros, maxima, minima and crossings of the chosen curve, or of all curves when no line is chosen (small dots when there are many curves); the pointer on a dot says what it is and where, a click keeps that label on the graph |
+| a point of a table | the pointer on it says its coordinates and its row, and a click chooses that row |
 | a dashed line | a solution of an equation; the pointer on it says which, as x = √2 ≈ 1.414214, and a click chooses its line |
 | a shaded area | an integral; the pointer in it shows the value, and the area too when a part is below the x axis, or says why there is no value |
 | drag an edge of a shaded area | moves that end of the integral to a round number, or onto a zero, maximum, minimum or crossing nearby, written exactly, as `sqrt(3)`; an end written with a name, such as `b`, is moved by its slider |
@@ -309,9 +340,9 @@ works again, and until then quitting asks first. While a line has the cursor, th
 with Latin letters, even if a Chinese input method is on, and switches back afterwards.
 
 `Calc.app/Contents/MacOS/Calc --self-test` opens the window without showing it and checks
-typing in formulas, the names that are offered, the keys, sliders, undo, exact results, equations,
-derivatives, integrals, the graph's mouse and trackpad handling, its points and saving; `ctest`
-runs it as the tests `mac_app.1` to `mac_app.9`.
+typing in formulas, the names that are offered, the keys, sliders, tables, fits, undo, exact
+results, equations, derivatives, integrals, the graph's mouse and trackpad handling, its points and
+saving; `ctest` runs it as the tests `mac_app.1` to `mac_app.9`.
 `--snapshot picture.png` draws the window into a picture.
 
 The app is signed only on the Mac that built it. Copied to another Mac, it is blocked the

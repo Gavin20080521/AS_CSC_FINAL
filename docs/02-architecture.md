@@ -1,9 +1,10 @@
 # 02 · 软件架构与技术选型
 
-> 状态：v0.31 · 2026-12-26
+> 状态：v0.32 · 2026-12-28
 > 标签（[已验证] / [公认] / [待核实] / [估计]）和阶段名（首个闭环、阶段 1–8）的含义见 [01 文档 §0](01-requirements.md#0-信息可信度标注)。
 >
 > **修订记录**
+> - 2026-12-28 v0.32：§2 里 `calc_app` 加上第 22 步的表格、散点图和拟合。
 > - 2026-12-26 v0.31：`calc_stats` 从“只会直线”改成能拟合任何公式（第 22 步），原来的 `linear_fit()` 由它代替；`calc_sheet` 用它给式子里没有值的字母找数；30 位数字的 `wide.hpp` 从 `calc_sheet` 移到 `calc_expr`，两边都用。
 > - 2026-12-25 v0.30：§2 里 `calc_sheet` 也依赖 `calc_graph`：滑块的步长和数值表的 x 用它的 `x_values()`（第 22 步）。
 > - 2026-12-25 v0.29：§2 新增 `calc_stats`（`libs/stats`，线性回归），第 22 步的数据表会用；是从 Codex 的补丁合并进来的。
@@ -90,7 +91,7 @@
 | `calc_sheet` | `libs/sheet` | Mac App 的一页纸（第 18 步，规则在 [07 文档 §3](07-mac-app.md#3-规则一行能写什么)）：按课本写法读一行（`reader.hpp`：省略的乘号、不写括号的函数、全角符号、任意长的名字）、代入名字的值后求值（`evaluator.hpp`，算术用 `calc_expr` 的，所以结果和终端版一样）、把结果排成课本上的样子（`formula.hpp`）、打字时的式子、每个键的作用和能补全的名字（`typed.hpp`、`editor.hpp`、`completion.hpp`，第 21 步）、曲线在断开和跳变处的点（`curve.hpp`）、整页的行互相引用、次序不限（`sheet.hpp`）、夹在行之间的表、列名和粘贴（`table.hpp`、`heading.hpp`、`pasted.hpp`，第 22 步）、把公式拟合到表里的点（`src/fit_line.hpp`、`fit_letters.hpp`、`fit_curve.hpp`，第 22 步）；`c_interface/calc_sheet.h` 给 Swift 调用 | `calc_expr`、`calc_graph`（只用到 `x_values.hpp`）、`calc_stats` |
 | `calc_stats` | `libs/stats` | 拟合（最小二乘，`fit.hpp`，第 22 步）：给一个公式（写成一步步的 `Model`）和一些点，找出里面没有值的数，不用给起点。只出现一次方的数用 QR 分解一步解出来，不用正规方程（[01 文档](01-requirements.md) 的要求）；其余的从很多起点找，最后几步用 30 位数字算。定不出来时说是哪几个数、为什么 | `calc_expr`（只用到 `wide.hpp`） |
 | `calc` | `apps/cli` | 可执行文件：解析 `--session` 等命令行参数；没有 `--session` 时找出默认存档、创建它的文件夹（D16）；然后运行 REPL，标准输入和输出都是终端时带行编辑（D17） | `calc_repl` |
-| `calc_app` | `apps/mac` | Mac App `Calc.app`（第 18 步，[07 文档](07-mac-app.md)）：窗口、一页纸的编辑（在课本样式的式子里打字、Return、↑↓、粘贴多行、撤销；每个键在式子里做什么由 `calc_sheet` 决定，第 21 步）、滑块、图的拖动和缩放、自动保存（`Sheet.json`）；`--self-test` 在不显示的窗口里自己检查，`--snapshot` 把窗口画成图片。SwiftUI 和 AppKit 写，`swiftc` 由 CMake 的 custom command 调用（Makefile 生成器不会编译 Swift） | `calc_sheet`、`calc_graph`、`calc_expr` |
+| `calc_app` | `apps/mac` | Mac App `Calc.app`（第 18 步，[07 文档](07-mac-app.md)）：窗口、一页纸的编辑（在课本样式的式子里打字、Return、↑↓、粘贴多行、撤销；每个键在式子里做什么由 `calc_sheet` 决定，第 21 步）、滑块、表格、散点图和拟合的按钮（第 22 步）、图的拖动和缩放、自动保存（`Sheet.json`）；`--self-test` 在不显示的窗口里自己检查，`--snapshot` 把窗口画成图片。SwiftUI 和 AppKit 写，`swiftc` 由 CMake 的 custom command 调用（Makefile 生成器不会编译 Swift） | `calc_sheet`、`calc_graph`、`calc_expr` |
 
 为什么把 REPL 做成库：测试可以把字符串流交给它，像用户一样输入、检查输出，而不必启动真实的程序。真实的程序另由一个 CTest 脚本启动和检查。
 
