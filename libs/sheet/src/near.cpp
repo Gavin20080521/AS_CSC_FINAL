@@ -44,7 +44,7 @@ constexpr double kAlmostTooSmall = 1e-300;
 // A part of the expression, at the place and at place + distance.
 struct Near {
     double value = kNoValue;  // at place + distance
-    Wide there;               // at the place; or 0 if it has no value there
+    Wide there{};             // at the place; or 0 if it has no value there
     Wide change{kNoValue};    // value - there
     // How much `there` changes if the place is moved by its rounding. With its sign: next to 0,
     // that of x and that of sin(x) cancel in x - sin(x).

@@ -94,8 +94,8 @@ struct End {
 struct Piece {
     double from = 0;
     double to = 0;
-    End left;   // next to `from`
-    End right;  // next to `to`
+    End left{};   // next to `from`
+    End right{};  // next to `to`
     double value = 0;
     double absolute = 0;  // the integral of |f|
     double error = kInfinity;

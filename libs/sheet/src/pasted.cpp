@@ -89,8 +89,8 @@ Rows cut(std::string_view text, char separator) {
             if (!row.empty() && row.back().empty()) row.pop_back();
         }
         std::erase_if(rows, [](const Row& row) {
-            return !is_empty(row) && std::ranges::all_of(row, [](const std::string& cell) {
-                return cell.find_first_not_of("-: ") == std::string::npos;
+            return !is_empty(row) && std::ranges::all_of(row, [](const std::string& dashes) {
+                return dashes.find_first_not_of("-: ") == std::string::npos;
             });
         });
     }

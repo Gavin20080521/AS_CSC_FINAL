@@ -385,7 +385,7 @@ std::vector<ProperHeading> proper_headings(const std::vector<NewHeading>& headin
         return read[c].name.empty() && read[c].formula.empty();
     };
     std::size_t nameless_beside = 0;
-    for (std::size_t c = 1; c < count; ++c) nameless_beside += nameless(c) ? 1 : 0;
+    for (std::size_t c = 1; c < count; ++c) nameless_beside += nameless(c) ? 1U : 0U;
     for (std::size_t c = 0; c < count; ++c) {
         if (!nameless(c)) continue;
         const std::string name =

@@ -691,10 +691,11 @@ CalcEditorState calc_editor_state(CalcEditor* editor) {
     CalcEditorState state{.text = e.text().c_str(),
                           .row = c_line(e.row(), editor->storage),
                           .caret = e.number_of(e.caret()),
+                          .selection_from = e.number_of(e.caret()),
+                          .selection_to = e.number_of(e.caret()),
                           .selected_text = editor->selected.c_str(),
                           .after_space = e.after_space(),
                           .same_step = e.same_step()};
-    state.selection_from = state.selection_to = state.caret;
     if (const std::optional<sheet::Selection> selection = e.selection()) {
         state.selection_from = e.number_of({.way = selection->way, .at = selection->first});
         state.selection_to = e.number_of({.way = selection->way, .at = selection->last});
