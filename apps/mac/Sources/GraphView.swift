@@ -93,7 +93,7 @@ struct GraphPainter {
             $0.id == model.selectedID
         }
         // The handles of the chosen integral are on top of the curves, with the values of its ends.
-        let ends = chosen.map { ends(of: $0, g) } ?? []
+        let values = chosen.map { ends(of: $0, g) } ?? []
         for edge in chosen?.edges ?? [] {
             GraphPainter.stroke(edge, color: theme.curve(chosen?.color ?? 0), .chosen, g, theme)
         }
@@ -110,8 +110,8 @@ struct GraphPainter {
             GraphPainter.draw(one, big: isChosen(one), g, theme)
         }
         GraphPainter.draw(model.dots.rings(of: model, plane: plane, size: size), g, theme)
-        names(curves, preview, series, marks, ends.map(\.frame), g)
-        for (text, frame) in ends {
+        names(curves, preview, series, marks, values.map(\.frame), g)
+        for (text, frame) in values {
             g.fill(
                 Path(roundedRect: frame, cornerRadius: 4), with: .color(theme.paper.opacity(0.85)))
             g.draw(text, at: CGPoint(x: frame.midX, y: frame.midY))
