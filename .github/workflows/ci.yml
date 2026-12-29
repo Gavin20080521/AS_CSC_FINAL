@@ -40,3 +40,19 @@ jobs:
         run: cmake --build --preset asan --parallel
       - name: Test
         run: ctest --preset asan --parallel 4
+
+  # Only until the answer is known: what macOS 26 does with clicks in a window that is not active, as
+  # that of the app's self-test (docs/experiments/mac_clicks.swift).
+  clicks:
+    name: Clicks on a Mac
+    runs-on: macos-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        run: swiftc -parse-as-library -swift-version 5 docs/experiments/mac_clicks.swift -o mac_clicks
+      - name: Not active
+        run: ./mac_clicks
+      - name: Active
+        run: ./mac_clicks --active --real
