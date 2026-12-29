@@ -165,7 +165,13 @@ ditto build/release/apps/mac/Calc.app /Applications/Calc.app
   test that calls it without a mouse-up hangs.
 - `NSWindow` makes a view the first responder before it hands the click on to its `mouseDown`.
 - SwiftUI's `Slider` is no `NSSlider` on macOS 27. The self-test drags it with mouse events through
-  the window.
+  the window. On macOS 26 it is one, and follows only the pointer of the system: the self-test
+  leaves two checks out there (`docs/experiments/mac_clicks.swift`).
+- On the CI's macOS 26, `onTapGesture` on the empty place beside the list of "Fit a Curve" got no
+  clicks. The reason was not found: each part of the list worked in a small program. `BesideList`,
+  a view of AppKit, takes them now.
+- The CI has an older Swift (Xcode 26.6). `let ends = x.map { ends(of: $0) }`, a variable with the
+  name of the method inside a closure, compiles here and is an error there.
 - macOS offers codes out of messages in a text field where one types digits. A content type of its
   own stops that (`offerNothing`).
 - The `LineField` of a row must be at the same place of the view tree in every case
