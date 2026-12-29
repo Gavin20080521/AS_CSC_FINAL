@@ -427,6 +427,11 @@ void run_paste(const fs::path& calc, const fs::path& home) {
         all = all && t.output().find(std::format("= {}\r\n", i + 1)) != std::string::npos;
     }
     check(all, "every line of the paste is calculated");
+    // After "= 71", calc still has to switch back to raw mode. Until then, Linux takes Ctrl-D as
+    // the end of a file, and calc never sees the key.
+    expect(
+        t, [&t, at_prompt = line_is(t, "", 0)] { return at_prompt() && raw_mode(t.settings()); },
+        "calc waits for the next line");
     t.type(kCtrlD);
     check(exited_normally(t.wait_exit()), "Ctrl-D ends calc normally");
 }
