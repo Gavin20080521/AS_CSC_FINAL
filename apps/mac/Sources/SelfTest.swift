@@ -1527,17 +1527,22 @@ final class SelfTestRun {
         let middle = (left.maxX + right.minX) / 2
         let quarter = (right.minX - left.maxX) / 4
         let points = [0, 0.3, 0.6, 1].map { CGPoint(x: middle + quarter * $0, y: y) }
-        window.sendEvent(mouse(.leftMouseDown, at: points[0], in: host))
-        settle()
-        for point in points.dropFirst() {
-            window.sendEvent(mouse(.leftMouseDragged, at: point, in: host))
+        // Before macOS 27, the system's slider follows only the pointer of the system itself.
+        if #available(macOS 27, *) {
+            window.sendEvent(mouse(.leftMouseDown, at: points[0], in: host))
             settle()
+            for point in points.dropFirst() {
+                window.sendEvent(mouse(.leftMouseDragged, at: point, in: host))
+                settle()
+            }
+            window.sendEvent(mouse(.leftMouseUp, at: points[3], in: host))
+            settle(0.3)
+            let value = model.lines[safe: 0]?.value ?? 0
+            check("the mouse drags the knob", value > 3.5 && value < 6.5, "\(texts)")
+            check("and lets it go", !model.dragging && model.undoName == "Slider")
+        } else {
+            print("note  Before macOS 27, the check cannot drag the knob of a slider")
         }
-        window.sendEvent(mouse(.leftMouseUp, at: points[3], in: host))
-        settle(0.3)
-        let value = model.lines[safe: 0]?.value ?? 0
-        check("the mouse drags the knob", value > 3.5 && value < 6.5, "\(texts)")
-        check("and lets it go", !model.dragging && model.undoName == "Slider")
         let button = CGPoint(x: left.minX - 20, y: y)
         window.sendEvent(mouse(.leftMouseDown, at: button, in: host))
         window.sendEvent(mouse(.leftMouseUp, at: button, in: host))
