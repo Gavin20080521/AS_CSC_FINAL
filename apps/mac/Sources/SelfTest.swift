@@ -747,6 +747,11 @@ final class SelfTestRun {
             "a click beside a line puts it at the end of the line",
             cursorLine == id(2) && editing.isAtEnd,
             "line \(String(describing: cursorLine)), place \(editing.caret)")
+        let last = field(3).map { $0.convert($0.bounds, to: host).maxY } ?? 0
+        clickInWindow(host, CGPoint(x: 200, y: last + 80))
+        check(
+            "a click under all lines puts it in the last one", cursorLine == id(3),
+            "line \(String(describing: cursorLine))")
         pressEscape()
     }
 
