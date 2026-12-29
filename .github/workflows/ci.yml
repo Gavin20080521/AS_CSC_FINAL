@@ -46,7 +46,7 @@ jobs:
   clicks:
     name: Clicks on a Mac
     runs-on: macos-latest
-    timeout-minutes: 10
+    timeout-minutes: 4
     continue-on-error: true
     steps:
       - uses: actions/checkout@v7
@@ -54,5 +54,5 @@ jobs:
         run: swiftc -parse-as-library -swift-version 5 docs/experiments/mac_clicks.swift -o mac_clicks
       - name: Not active
         run: ./mac_clicks
-      - name: Active
-        run: ./mac_clicks --active --real
+      - name: The system's pointer
+        run: ./mac_clicks --real
