@@ -199,8 +199,7 @@ struct FormulaListOverlay: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            Color.clear.contentShape(Rectangle())
-                .onTapGesture { if !isSecondClick() { model.closeFormulas() } }
+            BesideList { model.closeFormulas() }
             UnderButton(button: button) {
                 FormulaListView(
                     model: model, list: list, theme: theme,
@@ -237,6 +236,27 @@ struct FormulaListOverlay: View {
                     at: CGPoint(x: bounds.minX + x, y: bounds.minY + y), proposal: .unspecified)
             }
         }
+    }
+}
+
+/// The window under an open list. Pressing a button of the mouse there closes the list, as beside a
+/// menu, and nothing under it takes clicks or scrolls. This is a view of AppKit, because a tap
+/// gesture in this place got no clicks on macOS 26.
+struct BesideList: NSViewRepresentable {
+    let close: () -> Void
+
+    func makeNSView(context: Context) -> Catcher { Catcher() }
+    func updateNSView(_ view: Catcher, context: Context) { view.close = close }
+
+    final class Catcher: NSView {
+        var close: () -> Void = {}
+
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        /// The second click of a double click on the button that opened the list was not meant.
+        override func mouseDown(with event: NSEvent) { if event.clickCount == 1 { close() } }
+        override func rightMouseDown(with event: NSEvent) { close() }
+        override func scrollWheel(with event: NSEvent) {}
     }
 }
 

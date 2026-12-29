@@ -387,7 +387,8 @@ extension SelfTestRun {
         let graph = CGPoint(x: 900, y: 500)
         check(
             "while it is open, nothing under it takes clicks or scrolls",
-            host.hitTest(graph) === host && host.hitTest(place(.line, 0)) === host,
+            host.hitTest(graph) is BesideList.Catcher
+                && host.hitTest(place(.line, 0)) is BesideList.Catcher,
             "\(String(describing: host.hitTest(graph)))")
         click(graph)
         check("a click elsewhere closes it", model.formulas == nil && texts.count == 3)
