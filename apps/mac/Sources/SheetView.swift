@@ -117,6 +117,10 @@ struct SheetView: View {
                 name: model.fittedColumns(state).count > 1 ? info.columns[column].formula : nil,
                 isOpen: isOpen, isSlow: isOpen && model.formulas?.isSlow == true)
         }
+        if let column = model.statisticsColumn(state) {
+            row.statistics = StatisticsButton.Content(
+                name: model.numberColumns(state).count > 1 ? info.columns[column].formula : nil)
+        }
         return row
     }
 }
@@ -440,7 +444,7 @@ struct RowView: View, Equatable {
         var angleHint: AngleHint?  // unless the user closed it
         var endsHint: String?  // of a new integral: where its ends come from
         var names: NameList?  // offered for the letters before the cursor
-        var isLost = false  // a random variable that cannot be seen where the graph is
+        var isLost = false  // it has something that cannot be seen where the graph is
         var id: Int { entry.id }
     }
     let model: SheetModel  // only for what a click does
@@ -467,20 +471,28 @@ struct RowView: View, Equatable {
         var buttons: Buttons?
         var words = false  // a message or a hint
         var fit = false  // how well a formula fits a table
+        var statistics = false  // the numbers of stats(v)
         var note = false  // "mean 100, standard deviation 15"
     }
     /// Those at the right end of the line
     private enum Buttons {
-        case curve, table, distribution
+        case curve, table, distribution, list
 
         init?(_ line: LineInfo) {
-            guard line.hasFunction || line.distribution != nil else { return nil }
-            self = line.hasDerivative ? .curve : line.hasFunction ? .table : .distribution
+            if line.hasFunction {
+                self = line.hasDerivative ? .curve : .table
+            } else if line.distribution != nil {
+                self = .distribution
+            } else if line.kind == .list {
+                self = .list
+            } else {
+                return nil
+            }
         }
         var width: CGFloat {
             switch self {
             case .curve: return CurveButtons.width
-            case .table: return SignButtonSize.width
+            case .table, .list: return SignButtonSize.width
             case .distribution: return DistributionButtons.width
             }
         }
@@ -525,7 +537,7 @@ struct RowView: View, Equatable {
                 : Rest(
                     slider: row.slider != nil, buttons: Buttons(line),
                     words: problem != nil || row.angleHint != nil || row.endsHint != nil,
-                    fit: line.fit != nil, note: hasNote),
+                    fit: line.fit != nil, statistics: line.statistics != nil, note: hasNote),
             initial: true
         ) {
             if let now = $1 { rest = now }
@@ -603,8 +615,8 @@ struct RowView: View, Equatable {
         }
     }
 
-    /// What the line shows on the right: its result, or the rows of an equation or of points, one
-    /// under the other (step 20). A right click on one copies it.
+    /// What the line shows on the right: its result, or the rows of an equation, of points or of a
+    /// list, one under the other (step 20). A right click on one copies it.
     private struct Shown {
         var box: Box
         var text: String
@@ -612,7 +624,7 @@ struct RowView: View, Equatable {
     }
 
     private var shown: [Shown] {
-        if line.kind == .equation || line.kind == .points || line.fit != nil {
+        if [.equation, .points, .list].contains(line.kind) || line.fit != nil {
             return line.rows.map {
                 Shown(
                     box: FormulaLayout.box($0.formula, size: RowView.mathSize, color: theme.inkCG),
@@ -710,6 +722,7 @@ struct RowView: View, Equatable {
                 chosen: row.selected, theme: theme)
         case .distribution:
             DistributionButtons(model: model, id: entry.id, chosen: row.selected, theme: theme)
+        case .list: ListButton(model: model, id: entry.id, chosen: row.selected, theme: theme)
         }
     }
 
@@ -737,7 +750,9 @@ struct RowView: View, Equatable {
         BoxView(box: shown.box, ascent: ascent, maxWidth: maxWidth, label: shown.text)
             .contextMenu {
                 ForEach(shown.copies, id: \.self) { text in
-                    Button("Copy \(text)") { model.copy(text) }
+                    // A list can have a thousand numbers.
+                    let title = text.count > 48 ? "\(text.prefix(40))…" : text
+                    Button("Copy \(title)") { model.copy(text) }
                 }
             }
     }
@@ -772,6 +787,9 @@ struct RowView: View, Equatable {
         }
         if let fit = line.fit, !still || rest.fit {
             FitNote(model: model, id: entry.id, fit: fit, theme: theme)
+        }
+        if let statistics = line.statistics, !still || rest.statistics {
+            StatisticsNote(model: model, id: entry.id, statistics: statistics, theme: theme)
         }
         if let span = row.slider, !row.typing || rest.slider {
             SliderRow(

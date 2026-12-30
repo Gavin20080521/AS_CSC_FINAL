@@ -1,7 +1,8 @@
 // The graph on the right of the window: grid, axes, the curves of the sheet, their names, their
 // zeros, maxima, minima and crossings, the numbers of tables and points such as (2, 3) as dots, the
 // solutions of equations as dashed vertical lines, the shaded areas of integrals, the bars and
-// probabilities of random variables, the value and slope under the pointer, and the zoom buttons.
+// probabilities of random variables, histograms and box plots, the value and slope under the
+// pointer, and the zoom buttons.
 // Dragging and two fingers move it; pinching and the mouse wheel zoom at the pointer. Dragging on a
 // curve moves a point along it; dragging an edge of a shaded area moves that end of the integral.
 import AppKit
@@ -65,6 +66,11 @@ struct GraphPainter {
             GraphPainter.draw(one, chosen: false, g, theme)
         }
         numbers(g)
+        let boxes = model.boxes.boxes(of: model, plane: plane, size: size)
+        for box in boxes {
+            GraphPainter.draw(box, chosen: box.id == model.selectedID, g, theme)
+            name(box, g)
+        }
         for shade in model.shades.drawn(of: model, plane: plane, size: size) {
             GraphPainter.fill(shade, chosen: shade.id == model.selectedID, g, theme)
         }
@@ -111,7 +117,9 @@ struct GraphPainter {
             GraphPainter.draw(one, big: isChosen(one), g, theme)
         }
         GraphPainter.draw(model.dots.rings(of: model, plane: plane, size: size), g, theme)
-        names(curves, preview, series, bars, marks, values.map(\.frame), g)
+        names(
+            curves, preview, series, bars, marks,
+            values.map(\.frame) + boxes.map { $0.frame.insetBy(dx: -4, dy: -2) }, g)
         for (text, frame) in values {
             g.fill(
                 Path(roundedRect: frame, cornerRadius: 4), with: .color(theme.paper.opacity(0.85)))
@@ -151,7 +159,8 @@ struct GraphPainter {
             style: StrokeStyle(lineWidth: chosen ? 3 : 2, lineCap: .round, lineJoin: .round))
     }
 
-    /// The bars of a random variable: those that the shaded P( ) is not about are pale.
+    /// The bars of a random variable or a histogram: those that the shaded P( ) is not about are
+    /// pale.
     static func draw(_ bars: Bars, chosen: Bool, _ g: GraphicsContext, _ theme: Theme) {
         let color = theme.curve(bars.color)
         for isInPart in [false, true] {
@@ -176,7 +185,9 @@ struct GraphPainter {
                 for bar in these { inside.addPath(shape(bar.frame)) }
                 outline = inside
             }
-            let opacity = isInPart ? (theme.dark ? 0.55 : 0.5) : (theme.dark ? 0.2 : 0.14)
+            var opacity = isInPart ? (theme.dark ? 0.55 : 0.5) : (theme.dark ? 0.2 : 0.14)
+            // The grid behind a histogram shows how high its bars are.
+            if bars.histogram != nil { opacity = theme.dark ? 0.4 : 0.32 }
             g.fill(inside, with: .color(color.opacity(opacity)))
             g.stroke(
                 outline, with: .color(color.opacity(isInPart ? 1 : 0.55)),
@@ -497,7 +508,8 @@ struct GraphPainter {
 
     /// Each curve's name beside it, in its color, near the right edge where there is room: f for
     /// f(x) = …, the whole formula for a short line such as y = x^2, and that of a fit with its
-    /// numbers. And P beside P = (2, 3), and X beside the curve or over the bars of X ~ N(100, 15).
+    /// numbers. And P beside P = (2, 3), X beside the curve or over the bars of X ~ N(100, 15), and
+    /// v over those of histogram(v, 5). `ends`: other things that no name should cover.
     private func names(
         _ curves: [CurveCache.Curve], _ preview: CurveCache.Curve?, _ dots: [DotCache.Series],
         _ bars: [Bars], _ marks: [PointCache.Mark], _ ends: [CGRect], _ g: GraphicsContext
@@ -577,10 +589,11 @@ struct GraphPainter {
     /// The name of a curve on the graph: f for f(x) = …, f′ for the line f'(x), y′ for y', the
     /// formula for y = x^2, and y = … for a line such as x^2 − 2, and for (x^2)', which is y = 2x.
     /// For a fit such as v = u + a t, v = 0.3071 + 1.937t. And P for P = (2, 3), X for
-    /// X ~ N(100, 15), and Z for P(Z > 1.96), if no line says what Z is.
+    /// X ~ N(100, 15), Z for P(Z > 1.96), if no line says what Z is, and v for histogram(v, 5).
     static func name(of line: LineInfo) -> Formula? {
         if let label = line.fit?.label { return label }
         if line.distribution != nil { return line.formula?.parts.first }
+        if let histogram = line.histogram { return histogram.label }
         if let variable = line.probability?.variable {
             return Formula(kind: .name, text: variable.name)
         }
@@ -680,15 +693,21 @@ struct HoverInfo {
 /// A small card with lines of text beside a point of the graph, on the side where it fits.
 @MainActor
 enum Card {
+    /// `kept`: what it should not cover. Then it is above that, or below where there is no room.
     static func draw(
-        _ lines: [Text], near q: CGPoint, _ g: GraphicsContext, size: CGSize, theme: Theme
+        _ lines: [Text], near q: CGPoint, keeping kept: CGRect? = nil, _ g: GraphicsContext,
+        size: CGSize, theme: Theme
     ) {
         let resolved = lines.map { g.resolve($0.foregroundStyle(theme.ink)) }
         let measured = resolved.map { $0.measure(in: size) }
         let width = (measured.map(\.width).max() ?? 0) + 20
         let height = measured.reduce(0) { $0 + $1.height } + 12 + CGFloat(lines.count - 1) * 2
         let x = q.x + 16 + width < size.width - 8 ? q.x + 16 : max(8, q.x - 16 - width)
-        let y = min(max(q.y - height / 2, 8), size.height - height - 8)
+        var y = min(max(q.y - height / 2, 8), size.height - height - 8)
+        if let kept, CGRect(x: x, y: y, width: width, height: height).intersects(kept) {
+            let above = kept.minY - 8 - height
+            y = above >= 8 ? above : min(kept.maxY + 8, size.height - height - 8)
+        }
         let card = Path(
             roundedRect: CGRect(x: x, y: y, width: width, height: height), cornerRadius: 8)
         g.fill(card, with: .color(theme.sheet))
@@ -810,9 +829,24 @@ struct HoverLayer: View {
                 g.fill(shape, with: .color(color.opacity(bars.areNarrow ? 1 : 0.25)))
                 g.stroke(shape, with: .color(color), lineWidth: 2)
                 Card.draw(
-                    HoverLayer.texts(bars.card(of: bar)),
+                    HoverLayer.texts(bars.card(of: bar, in: model.sheet)),
                     near: CGPoint(x: bar.frame.maxX - 14, y: location.y), g, size: size,
                     theme: theme)
+                return
+            }
+            // A box plot shows its numbers, and one of its points which number it is.
+            if hover.traced == nil, (curve ?? .infinity) > 8,
+                let (box, outlier) = model.boxes.box(
+                    at: location, of: model, plane: plane, size: size)
+            {
+                GraphPainter.draw(box, chosen: true, g, theme)
+                if let outlier {
+                    let q = box.outliers[outlier]
+                    GraphPainter.dot(at: q, radius: 6, ring: 2.5, theme.curve(box.color), g, theme)
+                }
+                Card.draw(
+                    HoverLayer.texts(box.card(outlier: outlier)), near: location,
+                    keeping: box.frame, g, size: size, theme: theme)
                 return
             }
             guard let info else { return }
@@ -1003,8 +1037,9 @@ final class GraphEventView: NSView {
             model.select(edge)
             return
         }
-        // A click on a curve chooses its line, and so does a click on the line of a solution or on
-        // a bar. Elsewhere it chooses none, and the graph marks the points of all curves.
+        // A click on a curve chooses its line, and so does a click on the line of a solution, on a
+        // bar or on a box plot. Elsewhere it chooses none, and the graph marks the points of all
+        // curves.
         if tracing == nil,
             let line = SolutionLine.nearest(
                 to: p, of: model, plane: plane, size: bounds.size, within: 6)
@@ -1013,7 +1048,8 @@ final class GraphEventView: NSView {
             return
         }
         let bars = model.bars.bar(at: p, of: model, plane: plane, size: bounds.size)?.bars
-        model.select(tracing ?? bars?.id)
+        let box = model.boxes.box(at: p, of: model, plane: plane, size: bounds.size)?.box
+        model.select(tracing ?? bars?.id ?? box?.id)
     }
 
     override func scrollWheel(with event: NSEvent) {

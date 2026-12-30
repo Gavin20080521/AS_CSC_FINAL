@@ -104,6 +104,8 @@ struct TableInfo: Equatable {
         /// Whether its values are points on the graph if nobody says something else: not those of a
         /// curve that is there already.
         var plotted = false
+        /// It is called f, freq or frequency, and says how often the other numbers are there.
+        var counts = false
         var curve: Int?  // f(x): the line whose curve has its values
 
         /// Numbers can be typed into it. Those of a first column with steps then replace the steps.
@@ -162,7 +164,8 @@ extension Sheet {
             formula: column.formula.map { formula($0) } ?? Formula(kind: .row),
             note: String(cString: column.note), problem: String(cString: column.problem),
             missing: (0..<column.missing_count).map { String(cString: column.missing[$0]!) },
-            plotted: column.plotted, curve: column.has_curve ? column.curve : nil)
+            plotted: column.plotted, counts: column.counts,
+            curve: column.has_curve ? column.curve : nil)
     }
 
     private static func kind(_ kind: CalcColumnKind) -> TableInfo.Kind {

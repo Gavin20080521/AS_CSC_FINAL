@@ -43,10 +43,11 @@ works it with key, mouse and trackpad events: typing in formulas and the keys of
 sheet, the names that are offered while typing, functions in functions, both angle modes
 and the hints about them, sliders with their ends, steps and ▶, tables and what is pasted
 into them, points and scatter plots, fits and the list of formulas to choose from,
-distributions with their curves, bars and shaded probabilities, undo, the
+distributions with their curves, bars and shaded probabilities, lists, statistics,
+histograms and box plots, undo, the
 graph's dragging, zooming and pointer, hiding curves, messages with the part of a line that is
 wrong, saving and reopening, a sheet that cannot be saved, hundreds of random keys and clicks,
-and the layout of long lines and narrow windows, 693 checks in all on 2026-12-30.
+and the layout of long lines and narrow windows, 748 checks in all on 2026-12-30.
 `Calc --self-test undo` runs one part of them.
 The app's system log is printed too, and SwiftUI's warnings about the window, such as "Cycle
 detected", fail the test. How the app feels to use (the trackpad, the look, a Chinese input

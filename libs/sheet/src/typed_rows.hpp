@@ -16,7 +16,7 @@ inline bool is_digit(const TypedItem& item) { return item.kind == TypedKind::Dig
 // A letter or a digit of a name.
 bool is_in_name(const TypedItem& item);
 
-// (x+1) or |x|.
+// (x+1), [3, 5] or |x|.
 bool is_group(const TypedItem& item);
 
 // A denominator, an exponent, a root or the k of n nCr k that nobody has closed with a ).

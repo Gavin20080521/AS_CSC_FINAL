@@ -206,6 +206,15 @@ class BoundsFinder {
 
     // 5! or P(X < x), which is a probability whatever x is.
     MaybeBounds special(const Expression& e, Bounds x) const {
+        if (is_min_or_max(e)) {
+            const MaybeBounds a = of(*e.parts[0], x);
+            const MaybeBounds b = of(*e.parts[1], x);
+            if (!a || !b) return std::nullopt;
+            if (a->has_gap() || b->has_gap()) return kAnything;
+            return e.special->id == SpecialId::Greatest
+                       ? Bounds{std::max(a->low, b->low), std::max(a->high, b->high)}
+                       : Bounds{std::min(a->low, b->low), std::min(a->high, b->high)};
+        }
         const auto changes = [](const ExpressionPtr& part) { return uses_of(*part).parameter; };
         const ExpressionPtr all = std::make_shared<const Expression>(e);
         const auto value = evaluate({.expression = all}, angle_mode_, x.low);

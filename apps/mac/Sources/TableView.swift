@@ -20,6 +20,7 @@ struct TableView: View, Equatable {
         var request: SheetModel.FocusRequest?
         var dots: [ColumnDot?] = []  // one for each column
         var fits: FitButtons.Content?  // if there are points that a formula can be fitted to
+        var statistics: StatisticsButton.Content?  // if there are numbers
     }
     let model: SheetModel  // only for what a click does, and for the values of this version
     let row: Row
@@ -47,9 +48,7 @@ struct TableView: View, Equatable {
                 }
                 if row.table.isLong(info.rows) { rowsButton }
                 if let steps = row.table.steps { stepsRow(steps) }
-                if let fits = row.fits {
-                    FitButtons(model: model, id: row.id, content: fits, theme: theme)
-                }
+                buttons
                 words(room)
             }
             .frame(width: room, alignment: .leading)
@@ -111,6 +110,25 @@ struct TableView: View, Equatable {
         ) { model.showAllRows(row.id, !all) }
     }
 
+    /// What can be found out about the numbers
+    @ViewBuilder private var buttons: some View {
+        if row.fits != nil || row.statistics != nil {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) { eachButton }
+                VStack(alignment: .leading, spacing: 6) { eachButton }
+            }
+        }
+    }
+
+    @ViewBuilder private var eachButton: some View {
+        if let fits = row.fits {
+            FitButtons(model: model, id: row.id, content: fits, theme: theme)
+        }
+        if let statistics = row.statistics {
+            StatisticsButton(model: model, id: row.id, content: statistics, theme: theme)
+        }
+    }
+
     // MARK: From … to … step …
 
     private func stepsRow(_ steps: TypedTable.Steps) -> some View {
@@ -143,7 +161,8 @@ struct TableView: View, Equatable {
     // MARK: What there is to say
 
     /// Under the table: what a heading can be while one is typed; the whole result of the chosen
-    /// cell, or why it has none; and why a column cannot be calculated.
+    /// cell, or why it has none; the sum and the mean of several; and why a column cannot be
+    /// calculated.
     @ViewBuilder private func words(_ room: CGFloat) -> some View {
         let detail = detail
         let calculates = info.columns.contains { $0.kind == .calculated }
@@ -152,6 +171,8 @@ struct TableView: View, Equatable {
                 message("A name, or a formula such as f'(x), v^2 or p = 1/u", theme.quiet)
             } else if let note = row.note {
                 message(note, theme.quiet)
+            } else if !summary.isEmpty {
+                CellsSummary(model: model, rows: summary, theme: theme)
             } else if let formula = detail.formula {
                 BoxView(
                     box: FormulaLayout.box(formula, size: 16, color: theme.inkCG), maxWidth: room,
@@ -186,6 +207,13 @@ struct TableView: View, Equatable {
     private var detail: CellDetail {
         guard let cells = row.cells, cells.isOne, cells.row >= 0 else { return CellDetail() }
         return model.sheet.detail(row.place, cells.column, cells.row)
+    }
+
+    /// Of the chosen cells, if there are several with numbers
+    private var summary: [Statistic] {
+        guard let cells = row.cells, !cells.isOne else { return [] }
+        let rows = model.sheet.summary(row.place, columns: cells.columns, rows: cells.rows)
+        return (rows.first?.copy).flatMap { Double($0) } ?? 0 > 1 ? rows : []
     }
 
     private struct Problem {

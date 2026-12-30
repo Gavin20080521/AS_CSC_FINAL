@@ -326,6 +326,19 @@ Near power(const Near& base, const Near& exponent) {
     return result;
 }
 
+Near absolute(const Near& a);
+
+// The larger one of two numbers. If that is not the same one at the place as next to it, both are
+// in the result: (a + b + |a - b|)/2.
+Near larger(const Near& a, const Near& b) {
+    const Near apart = sum(a, negated(b));
+    if (std::isnan(apart.value)) return {};
+    const bool first = apart.value >= 0;
+    const double there = apart.there.high;
+    if (std::isnan(there) || there == 0 || (there > 0) == first) return first ? a : b;
+    return quotient(sum(sum(a, b), absolute(apart)), constant(2));
+}
+
 Near absolute(const Near& a) {
     Near result = a.there.high < 0 ? negated(a) : a;
     if (result.value < 0) {  // on the other side of 0
@@ -493,6 +506,7 @@ class NearEvaluator {
                 }
                 return change(a, kLastOfFunctions);
             case Kind::Special:
+                if (is_min_or_max(e)) break;
                 return change(a, kLastOfFunctions);
             default:
                 break;
@@ -586,6 +600,10 @@ class NearEvaluator {
             case Kind::Derivative:  // the sheet calculates them first
             case Kind::Integral:
             case Kind::Column:  // only in tables
+            case Kind::List:
+            case Kind::Dots:
+            case Kind::Index:
+            case Kind::NamedList:
                 break;
         }
         return {};
@@ -651,6 +669,12 @@ class NearEvaluator {
 
     // 5! or P(X < x): with the digits of a double, and no more.
     Near special(const Expression& e, const Near& x) const {
+        if (is_min_or_max(e)) {
+            const Near a = part(*e.parts[0], x);
+            const Near b = part(*e.parts[1], x);
+            return e.special->id == SpecialId::Greatest ? larger(a, b)
+                                                        : negated(larger(negated(a), negated(b)));
+        }
         std::array<Near, kMostSpecialParts> parts{};
         const std::size_t count = e.parts.size();
         for (std::size_t i = 0; i < count; ++i) parts[i] = part(*e.parts[i], x);

@@ -30,8 +30,8 @@ TokenKind kind_at(std::span<const Symbol> symbols, std::size_t i) {
 std::size_t closing(std::span<const Symbol> symbols, std::size_t open) {
     int depth = 0;
     for (std::size_t i = open; i + 1 < symbols.size(); ++i) {
-        if (kind_at(symbols, i) == TokenKind::Open) ++depth;
-        if (kind_at(symbols, i) == TokenKind::Close && --depth == 0) return i;
+        if (opens(kind_at(symbols, i))) ++depth;
+        if (closes(kind_at(symbols, i)) && --depth == 0) return i;
     }
     return symbols.size() - 1;
 }

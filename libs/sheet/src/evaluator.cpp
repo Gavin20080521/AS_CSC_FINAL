@@ -76,6 +76,10 @@ class Evaluator {
                 }
                 [[fallthrough]];
             case Kind::Integral:
+            case Kind::List:  // without_lists() calculates these first
+            case Kind::Dots:
+            case Kind::Index:
+            case Kind::NamedList:
                 return expr::fail(ErrorKind::Domain, "This cannot be calculated here yet", {});
             default: {
                 const Result<double> left = value_of(*e.parts[0], parameter);
@@ -421,13 +425,20 @@ bool changes_with_x(const Part& part, std::vector<Part>& constants) {
 Prepared prepare(const Expression& expression, const Values& values, const ColumnPlaces& columns) {
     Expression filled_in = expression;
     Prepared prepared{.steps = 1};
-    if (expression.kind == Kind::Ans) filled_in.value = values.ans;
+    const auto fill_in_list = [&](std::string_view name) {
+        if (!values.lists.contains(name)) return false;
+        filled_in.kind = Kind::NamedList;
+        filled_in.value = -1;
+        filled_in.name = name;
+        return true;
+    };
+    if (expression.kind == Kind::Ans && !fill_in_list(kAns)) filled_in.value = values.ans;
     if (expression.kind == Kind::Variable) {
         const auto column = columns.find(expression.name);
         if (column != columns.end()) {
             filled_in.kind = Kind::Column;
             filled_in.value = static_cast<double>(column->second);
-        } else {
+        } else if (!fill_in_list(expression.name)) {
             filled_in.value = values.variables.find(expression.name)->second;
         }
     }

@@ -3,9 +3,11 @@
 #include <cstddef>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "calc/expr/trig.hpp"
@@ -37,20 +39,33 @@ struct RandomVariable {
     std::vector<Prepared> numbers{};  // as many as the distribution has
 };
 
+// The numbers of a list (step 23). Where a table has a row without a number, it is NaN.
+struct ListValues {
+    std::vector<double> numbers{};
+    // The table whose rows these are, if they come only from its columns: then those of two lists
+    // belong together also if one has a number less.
+    std::optional<std::size_t> table{};
+};
+using ListPtr = std::shared_ptr<const ListValues>;
+
 // What the names of a sheet stand for.
 struct Values {
     std::map<std::string, double, std::less<>> variables{};
+    std::map<std::string, ListPtr, std::less<>> lists{};  // variables too, and kAns
+    std::map<ColumnCode, ListPtr> columns{};
     std::map<std::string, Prepared, std::less<>> functions{};
     std::map<std::string, RandomVariable, std::less<>> randoms{};
-    double ans = 0;
+    double ans = 0;  // if there is no list with the name kAns
 };
+inline constexpr std::string_view kAns = "Ans";
 
 // The columns of a table (table.hpp) by their names: the index of each.
 using ColumnPlaces = std::map<std::string, std::size_t, std::less<>>;
 
 // Fills in `values`, which must have all the names that the expression uses, except those of
 // `columns`: these get a value for each row of a table only when it is calculated. The result can
-// be calculated only if it is not above the two limits.
+// be calculated only if it is not above the two limits, and after without_lists() (lists.hpp) if
+// there are lists in it.
 Prepared prepare(const Expression& expression, const Values& values,
                  const ColumnPlaces& columns = {});
 

@@ -178,6 +178,12 @@ std::optional<Cut> cut_brackets(std::string_view text) {
     return Cut{quantity, text.substr(open), text.substr(open + 1, text.size() - open - 2)};
 }
 
+// Whether the [ ] can be those of L[2] and L[x], and not of v [m/s] or v[m].
+bool can_be_place(const Cut& cut) {
+    const bool space = cut.quantity.data() + cut.quantity.size() != cut.note.data();
+    return cut.note.front() == '[' && !space && !is_unit(cut.inside);
+}
+
 // t/s, v / (m/s), v / m s^-1: cuts at the first / behind which there is only a unit.
 std::optional<Cut> cut_slash(std::string_view text) {
     int depth = 0;
@@ -217,13 +223,14 @@ std::size_t equals_in(std::string_view text) {
 
 // The name of the column that a heading says for sure, whatever else the table and the sheet have:
 // v, v (m/s), v [any words], v / s, p = 1/u.
-std::string sure_name(std::string_view text) {
+std::string sure_name(std::string_view text, bool typed) {
     const std::size_t equals = equals_in(text);
     if (equals != std::string_view::npos) text = trimmed(text.substr(0, equals));
     if (is_column_name(text)) return name_of(text);
     if (const auto cut = cut_brackets(text)) {
         const bool unit = cut->note.front() == '[' || is_unit(cut->inside);
-        if (unit && is_column_name(cut->quantity)) return name_of(cut->quantity);
+        const bool place = !typed && equals == std::string_view::npos && can_be_place(*cut);
+        if (unit && !place && is_column_name(cut->quantity)) return name_of(cut->quantity);
     }
     if (const auto cut = cut_slash(text); cut && is_column_name(cut->quantity)) {
         return name_of(cut->quantity);
@@ -320,6 +327,10 @@ Heading read_heading(std::string_view text, bool typed, const std::set<std::stri
 
     const std::optional<Cut> brackets = cut_brackets(all);
     const std::optional<Cut> slash = cut_slash(all);
+    // v/v[1] and L[2] for a column v and a list L
+    if (!typed && brackets && can_be_place(*brackets) && whole.readable && whole.all) {
+        return formula(all, "");
+    }
     for (const std::optional<Cut>& cut : {brackets, slash}) {
         if (!cut || !is_column_name(cut->quantity)) continue;
         const std::string name = name_of(cut->quantity);
@@ -368,13 +379,15 @@ Heading read_heading(std::string_view text, bool typed, const std::set<std::stri
 }
 
 std::vector<ProperHeading> proper_headings(const std::vector<NewHeading>& headings,
-                                           const Names& sheet) {
+                                           const Names& defined) {
+    Names sheet = defined;
+    sheet.columns.clear();  // those of other tables mean nothing here
     const std::size_t count = headings.size();
     std::vector<std::string> texts;
     std::vector<std::string> names;  // that are sure
     for (const NewHeading& heading : headings) {
         texts.push_back(plain(heading.text));
-        names.push_back(sure_name(texts.back()));
+        names.push_back(sure_name(texts.back(), heading.typed));
     }
     const auto read_beside = [&](std::size_t c) {
         std::set<std::string> others;

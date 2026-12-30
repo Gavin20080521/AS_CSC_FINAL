@@ -206,6 +206,8 @@ struct CalcCommands: Commands {
                 .disabled(model.areaSource == nil)
             Button("Add Table") { model.addTable() }
                 .keyboardShortcut("t", modifiers: .command)
+            Button("Add Statistics") { model.addStatistics() }
+                .disabled(model.statisticsSource == nil)
             Divider()
             Menu("Add Distribution") {
                 ForEach(DistributionName.all, id: \.title) { name in

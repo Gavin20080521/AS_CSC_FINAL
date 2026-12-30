@@ -44,6 +44,9 @@ enum class TokenKind {
     Integral,      // ∫ (step 20); the word int is one too
     Degree,        // the ° of 30° (step 21)
     Factorial,     // the ! of 5! (step 23)
+    OpenBracket,   // [ and {, for a list such as [3, 5, 8] (step 23)
+    CloseBracket,  // ] }
+    Dots,          // … and ..., as in [1, ..., 10]
     Unknown,       // a sign without a meaning, such as #: only from all_tokens()
     End
 };
@@ -51,10 +54,18 @@ enum class TokenKind {
 // < ≤ > ≥
 bool is_comparison(TokenKind kind);
 
+// ( and [, and what closes them. A comma inside them does not divide what is around them.
+constexpr bool opens(TokenKind kind) {
+    return kind == TokenKind::Open || kind == TokenKind::OpenBracket;
+}
+constexpr bool closes(TokenKind kind) {
+    return kind == TokenKind::Close || kind == TokenKind::CloseBracket;
+}
+
 struct Token {
     TokenKind kind = TokenKind::End;
-    // Number: its digits, "2.5e-3". Word: its letters. Root: "sqrt" or "cbrt". The many ways to
-    // write the same character are one here: （ is (, ２ is 2.
+    // Number: its digits, "2.5e-3". Word: its letters. Root: "sqrt" or "cbrt". Unknown: the sign.
+    // The many ways to write the same character are one here: （ is (, ２ is 2.
     std::string text{};
     double value = 0;  // Number
     // Where it is in the line, in bytes: from `from` up to `to`. The app changes the ends of an
@@ -79,6 +90,8 @@ struct Names {
     std::set<std::string, std::less<>> variables{};
     std::set<std::string, std::less<>> functions{};
     std::set<std::string, std::less<>> randoms{};  // the X of X ~ N(100, 15)
+    // Those of the columns of all tables. A formula can use them only as lists, as in mean(v).
+    std::set<std::string, std::less<>> columns{};
     // Whether a line such as y = x^2 says what y is in y', y(2) and ∫(y, 0, 1).
     bool y = false;
     expr::AngleMode angle_mode = expr::AngleMode::Radians;

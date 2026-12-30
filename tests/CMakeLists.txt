@@ -25,6 +25,7 @@ add_executable(calc_tests
     heading_tests.cpp
     integral_tests.cpp
     line_editor_tests.cpp
+    list_tests.cpp
     near_tests.cpp
     pasted_tests.cpp
     problem_tests.cpp

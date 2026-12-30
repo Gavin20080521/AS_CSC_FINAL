@@ -6,6 +6,7 @@
 #include <string_view>
 
 #include "calc/expr/trig.hpp"
+#include "calc/sheet/evaluator.hpp"
 #include "calc/sheet/expression.hpp"
 
 namespace calc::sheet {
@@ -24,11 +25,13 @@ inline constexpr std::size_t kMaxDerivativeOrder = 9;
 // rules of differentiation and written as simply as a textbook would: 3x^2 - a. Names such as a
 // are constants. It works on both kinds of trees:
 // - as read, with names: a call f(u) gives f'(u)·u', the chain rule, and the sheet defines f'.
+//   `values` says which names are lists.
 // - prepared (evaluator.hpp): each call carries the expression of its function, and so does the
 //   call of f' that replaces it, so the result can be calculated as it is.
 // In degrees, sin(x) is the sine of πx/180, so its derivative is π/180·cos(x).
 // Nothing if the result would have more than `max_parts` parts.
 std::optional<ExpressionPtr> derivative(const ExpressionPtr& expression, expr::AngleMode angle_mode,
+                                        const Values* values = nullptr,
                                         std::size_t max_parts = 100000);
 
 // The derivative of a prepared expression, to calculate with: it has no value where the function
@@ -36,6 +39,9 @@ std::optional<ExpressionPtr> derivative(const ExpressionPtr& expression, expr::A
 // at 0. So 0·ln(x) is added for each such part of the function that is not in the result anyway.
 std::optional<ExpressionPtr> derivative_in_domain(const ExpressionPtr& expression,
                                                   expr::AngleMode angle_mode);
+
+// Whether there is a ' in an expression: (x^2)', or in the result of derivative() what has none.
+bool has_derivative(const Expression& expression);
 
 // The expression with each parameter called `parameter`: f'(x) shows the derivative of
 // s(t) = 4.9t^2 as 9.8x.

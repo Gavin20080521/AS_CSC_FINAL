@@ -107,8 +107,8 @@ final class Viewport: ObservableObject {
     /// Where the numbers of the tables are, if the standard view shows just them; nil if it is the
     /// usual one, from −5 to 5.
     var data: Extent?
-    /// And where the random variables are, if it shows just them.
-    var random: Extent?
+    /// And where the random variables, histograms and box plots are, if it shows just them.
+    var places: Extent?
     /// Shown instead of `plane` for a moment: where the distribution is that the pointer is on in
     /// their list.
     @Published var preview: Plane?

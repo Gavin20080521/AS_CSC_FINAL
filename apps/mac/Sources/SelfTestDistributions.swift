@@ -50,7 +50,7 @@ extension SelfTestRun {
             return Shade.card(of: shade, in: model)
         }
         return model.bars.bar(at: p, of: model, plane: plane, size: size)
-            .map { $0.bars.card(of: $0.bar) } ?? []
+            .map { $0.bars.card(of: $0.bar, in: model.sheet) } ?? []
     }
 
     /// Drags an edge of the P( ) at line i to these x, one after the other.

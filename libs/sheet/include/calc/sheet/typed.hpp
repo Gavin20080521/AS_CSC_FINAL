@@ -25,6 +25,7 @@ enum class TypedKind {
     Sign,          // the − of −2
     Relation,      // = < ≤ > ≥, also those of P(85 < X < 115)
     Comma,         // not between parentheses: before the range of an equation
+    Dots,          // the … of [1, …, 10]
     Mark,          // the ′ of f′(x), ° and !
     Wrong,         // a sign without a meaning where it is, such as a ) without a (
     // With rows inside
@@ -34,6 +35,7 @@ enum class TypedKind {
     Choice,       // the 10 and the 3 of 10 nCr 3, which are one above the other in parentheses, or
                   // of 10 nPr 3, which are lowered on both sides of a P
     Parentheses,  // one row for each part between commas
+    Brackets,     // the same between [ and ]
     Bars,         // |x|
     Integral,     // the lower end, the upper end, what is integrated
     Caret         // the cursor, while the editor changes a line (editor.cpp)
@@ -51,9 +53,9 @@ struct TypedItem {
     std::string typed{};
     bool space = false;   // whether the user has typed a space before it
     bool joined = false;  // it goes on with the name or the number of the item before it
-    // Nothing in the text says where it ends. Parentheses and Bars: the ) is not typed yet, so it
-    // is gray. Fraction, Power, Root and Choice: there are no parentheses, as in 1/2, so what is
-    // typed next can still belong to it.
+    // Nothing in the text says where it ends. Parentheses, Brackets and Bars: the ) is not typed
+    // yet, so it is gray. Fraction, Power, Root and Choice: there are no parentheses, as in 1/2, so
+    // what is typed next can still belong to it.
     bool open = false;
     // Nobody typed it: a · that keeps two numbers apart, as in x²·3 for a 3 typed after x².
     bool added = false;
@@ -76,7 +78,7 @@ struct TypedRow {
 
 // What nobody typed in a text, by where it is, in bytes.
 struct AddedSigns {
-    std::vector<std::size_t> closing{};  // ) which are gray
+    std::vector<std::size_t> closing{};  // ) and ] which are gray
     std::vector<std::size_t> dots{};     // *
     std::vector<std::size_t> spaces{};
     std::vector<std::size_t> spaces_right_behind{};  // those before a TypedItem::right_behind

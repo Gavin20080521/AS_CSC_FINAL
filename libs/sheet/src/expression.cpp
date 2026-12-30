@@ -1,6 +1,7 @@
 #include "calc/sheet/expression.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 
 #include "calc/sheet/special.hpp"
@@ -10,6 +11,9 @@ namespace {
 
 void add_name(std::vector<std::string>& names, const std::string& name) {
     if (std::ranges::find(names, name) == names.end()) names.push_back(name);
+}
+void add_column(std::vector<ColumnCode>& columns, ColumnCode code) {
+    if (std::ranges::find(columns, code) == columns.end()) columns.push_back(code);
 }
 
 void add_uses(const Expression& expression, Uses& uses) {
@@ -29,6 +33,13 @@ void add_uses(const Expression& expression, Uses& uses) {
         case Kind::Special:
             if (!expression.name.empty()) add_name(uses.randoms, expression.name);
             break;
+        case Kind::NamedList:
+            if (is_column(expression)) {
+                add_column(uses.columns, column_code(expression));
+            } else {
+                add_name(uses.variables, expression.name);
+            }
+            break;
         case Kind::Integral: {
             uses.integral = true;
             // The x of what is integrated is the integral's own.
@@ -37,6 +48,7 @@ void add_uses(const Expression& expression, Uses& uses) {
             for (const std::string& name : inside.variables) add_name(uses.variables, name);
             for (const std::string& name : inside.functions) add_name(uses.functions, name);
             for (const std::string& name : inside.randoms) add_name(uses.randoms, name);
+            for (const ColumnCode code : inside.columns) add_column(uses.columns, code);
             uses.ans = uses.ans || inside.ans;
             add_uses(*expression.parts[1], uses);
             add_uses(*expression.parts[2], uses);
@@ -84,6 +96,14 @@ const Expression* degrees_of(const Expression& expression) {
     return degrees ? expression.parts[0]->parts[0].get() : nullptr;
 }
 
+bool is_column(const Expression& named_list) { return named_list.value >= 0; }
+
+ColumnCode column_code(const Expression& named_list) {
+    const double table = std::floor(named_list.value / kColumnsOfTable);
+    return {static_cast<std::size_t>(table),
+            static_cast<std::size_t>(named_list.value - table * kColumnsOfTable)};
+}
+
 Uses uses_of(const Expression& expression) {
     Uses uses;
     add_uses(expression, uses);
@@ -112,6 +132,20 @@ std::string special_text(const Expression& special, std::string (*text_of)(const
         }
     }
     return text + ")";
+}
+
+std::string list_text(const Expression& list, std::string (*text_of)(const Expression&)) {
+    std::string text = "[";
+    for (const ExpressionPtr& part : list.parts) {
+        if (text.size() > 1) text += ", ";
+        text += part->kind == Kind::Dots ? "..." : text_of(*part);
+    }
+    return text + "]";
+}
+
+std::string index_text(const Expression& index, std::string (*text_of)(const Expression&)) {
+    const Expression& place = *index.parts[1];
+    return place.kind == Kind::List ? list_text(place, text_of) : "[" + text_of(place) + "]";
 }
 
 std::string to_text(const Expression& expression) {
@@ -148,8 +182,14 @@ std::string to_text(const Expression& expression) {
         case Kind::Integral:
             return "∫(" + to_text(*expression.parts[0]) + " d" + expression.name + ", " +
                    to_text(*expression.parts[1]) + ", " + to_text(*expression.parts[2]) + ")";
+        case Kind::List:
+            return list_text(expression, to_text);
+        case Kind::Dots:
+            return "...";
+        case Kind::Index:
+            return to_text(*expression.parts[0]) + index_text(expression, to_text);
         default:
-            return expression.name;  // Number, Variable and Parameter
+            return expression.name;  // Number, Variable, Parameter and NamedList
     }
 }
 

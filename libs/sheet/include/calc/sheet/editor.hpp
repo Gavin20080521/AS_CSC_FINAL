@@ -80,8 +80,8 @@ class Editor {
     bool move_to_box(bool forward);
     // The lower end of the first integral in the line. False if it has none.
     bool select_lower_end();
-    // The first number, or the last one, of the distributions and P( ) in the line. False if there
-    // is none.
+    // The first number, or the last one, of the distributions and P( ) in the line, or the width of
+    // the bars of a histogram. False if there is none.
     bool select_number(bool first);
     // The row above or below the cursor, for ↑ and ↓: from a numerator to its denominator.
     std::optional<std::vector<std::size_t>> row_beside(bool above) const;
@@ -125,6 +125,7 @@ class Editor {
     std::vector<Selection> numbers() const;
     bool is_distribution(const std::vector<TypedItem>& items, std::size_t at) const;
     bool is_chance(const std::vector<TypedItem>& items, std::size_t at) const;
+    bool has_width(const std::vector<TypedItem>& items, std::size_t at) const;
     std::optional<Selection> next_number(bool forward) const;
     void select_items(const Selection& items);
     void count_typed(std::string_view key);
@@ -145,7 +146,7 @@ class Editor {
                                std::string_view key);
     void type_space();
     void type_behind(std::string_view key, TokenKind sign, bool closed);
-    void type_closing();
+    void type_closing(TokenKind sign);
     void close_group(std::size_t level);
     bool type_comma();
     bool make_choice_of_two();

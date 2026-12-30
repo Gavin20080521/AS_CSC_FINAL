@@ -10,6 +10,7 @@
 #include "calc/expr/utf8.hpp"
 #include "calc/sheet/derivative.hpp"
 #include "calc/stats/fit.hpp"
+#include "list_names.hpp"
 #include "names.hpp"
 #include "symbols.hpp"
 
@@ -150,7 +151,9 @@ class FitReader {
             reading.left = {column->column};
             return true;
         }
-        fit.left = with_columns(*expression, fit.nameless);
+        const auto left = with_own_lists(with_columns(*expression, fit.nameless), fit);
+        if (!left) return false;
+        fit.left = *left;
         const Uses uses = uses_of(*fit.left);
         if (uses.ans || uses.integral) return false;
         for (const std::string& name : uses.functions) {
@@ -188,6 +191,12 @@ class FitReader {
 
     static std::uint16_t place(std::size_t at) { return static_cast<std::uint16_t>(at); }
 
+    // The t of mean(t) is all of a column, and not its number in a row (list_names.hpp).
+    std::expected<ExpressionPtr, Problem> with_own_lists(const ExpressionPtr& e,
+                                                         const FitLine& fit) const {
+        return with_lists(e, {.tables = tables_, .names = names_, .line = line_, .own = fit.table});
+    }
+
     static std::vector<std::size_t> columns_in(const Uses& uses, const TableNames& table) {
         std::vector<std::size_t> columns;
         if (uses.parameter) columns.push_back(0);
@@ -218,7 +227,9 @@ class FitReader {
             if (!expression || problem_) {
                 return keep_problem(reading, problem_ ? *problem_ : expression.error(), parameter);
             }
-            right = with_columns(*expression, fit.nameless);
+            const auto listed = with_own_lists(with_columns(*expression, fit.nameless), fit);
+            if (!listed) return keep_problem(reading, listed.error(), parameter);
+            right = *listed;
             uses = uses_of(*right);
             std::size_t more = 0;
             const auto add = [&](std::string letter) {

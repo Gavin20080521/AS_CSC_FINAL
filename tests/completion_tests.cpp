@@ -110,7 +110,7 @@ TEST_CASE("Completion: the names for the letters before the cursor") {
         {"in", "∫ Integral"},
         {"ar", "arcsin Inverse sine, arccos Inverse cosine, arctan Inverse tangent"},
         {"as", "asin Inverse sine"},
-        {"co", "cos Cosine"},
+        {"co", "cos Cosine, count How many numbers there are"},
         {"ab", "|x| Absolute value"},
         {"lo", "log Logarithm with base 10"},
         {"An", "Ans The result above"},
@@ -199,10 +199,14 @@ TEST_CASE("Completion: counting and probability") {
         {"5fa", "! Factorial, as in 5!", "5!"},
         {"x fac", "! Factorial, as in 5!", "x!"},
         {"fact", "", "fact"},
-        {"me", "mean Mean, also E(X)", "mean()"},
-        {"Va", "Var Variance, as in Var(X)", "Var()"},
-        {"st", "stdev Standard deviation, as in stdev(X)", "stdev()"},
-        {"std", "stdev Standard deviation, as in stdev(X)", "stdev()"},
+        {"me", "mean Mean, also E(X), median Median of a list", "mean()"},
+        {"Va", "Var Variance, as in Var(X), varp Variance, population", "Var()"},
+        {"st",
+         "stdev Standard deviation, as in stdev(X), stdevp Standard deviation, population, stats "
+         "Mean, deviations, quartiles",
+         "stdev()"},
+        {"std", "stdev Standard deviation, as in stdev(X), stdevp Standard deviation, population",
+         "stdev()"},
         {"1-no", "", "1-no"},
         {"Y~No", "N(μ, σ) Normal", "Y~N()"},
         {"Y~N", "", "Y~N"},
@@ -228,8 +232,8 @@ TEST_CASE("Completion: counting and probability") {
         if (!names.empty()) CHECK(complete(line.editor, names[0]));
         CHECK(line.editor.text() == example.typed);
     }
-    // E(X), Var(X) and stdev(X) need an X.
-    CHECK(list(Typing("Va").names()).empty());
+    // Var(X) needs an X. Without one, these are those of a list.
+    CHECK(list(Typing("Va").names()) == "var Variance, sample, varp Variance, population");
 }
 
 TEST_CASE("Completion: a name is typed as by hand") {

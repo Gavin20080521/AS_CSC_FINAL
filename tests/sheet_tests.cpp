@@ -85,6 +85,14 @@ std::string kind_name(LineKind kind) {
             return "points";
         case LineKind::Distribution:
             return "distribution";
+        case LineKind::List:
+            return "list";
+        case LineKind::Statistics:
+            return "statistics";
+        case LineKind::Histogram:
+            return "histogram";
+        case LineKind::BoxPlot:
+            return "box plot";
     }
     return "?";
 }
@@ -372,8 +380,9 @@ TEST_CASE("Sheet: what cannot be read, and what is only not finished") {
         {"2 3", "problem: Something is missing between 2 and 3"},
         {"x 2", "problem: Something is missing between x and 2"},
         {"x^2 4", "problem: Something is missing before 4"},
-        {"1, 5", "problem: A comma only goes between the values of a function, as in root(8, 3)"},
-        {"1,2,3", "problem: A comma only goes between the values of a function, as in root(8, 3)"},
+        {"1, 5", "problem: A list is written in [ ]"},
+        {"1,2,3", "problem: A list is written in [ ]"},
+        {"2 + 1, 5", "problem: A list is written in [ ]"},
         // Lines that are only points are read in another way (sheet_point_tests.cpp).
         {"(1, 5) + 2", "problem: A point has a line of its own, as in P = (2, 3)"},
         {"2(1, 5)", "problem: A point has a line of its own, as in P = (2, 3)"},
@@ -393,7 +402,6 @@ TEST_CASE("Sheet: what cannot be read, and what is only not finished") {
         {"sin'(x)", "problem: For the derivative, write sin(x)'"},
         {"f(2)'", "problem: Write the ' before the (, as in f'(2)"},
         {"5 % 2", "problem: % cannot be used yet"},
-        {"[1, 2]", "problem: [ cannot be used yet"},
         {"floor(2.5)", "problem: floor cannot be used yet"},
         {"∫(e^-x, 0, infinity)", "problem: infinity cannot be used yet"},
         {"log2", "problem: For a logarithm with base 2, write ln(8)/ln(2)"},
@@ -996,14 +1004,18 @@ TEST_CASE("Sheet: nothing takes forever, and nothing overflows the stack") {
 
 TEST_CASE("Sheet: whatever is typed, each line has what its kind promises") {
     const std::vector<std::string> pieces{
-        "a",           "b",       "x",    "f",    "y",   "(",    ")",    "=",   "+",      "-",
-        "*",           "/",       "^",    ",",    "|",   " ",    "1",    "2",   ".",      "e",
-        "pi",          "√",       "²",    "'",    "\"",  "sin",  "!",    "（",  "f(",     "x)",
-        "Ans",         "_0",      "ln",   "θ",    "0",   "∛",    "root", "\n",  "\xff",   "\xe5",
-        "a = ",        "f(x) = ", "f(2)", "y = ", "角",  "<",    "≤",    ">=",  "tan",    "cos",
-        ", 0 ≤ x ≤ 9", "∫(",      "int(", "dx",   " dt", "t",    "30",   "°",   "sin 45", "y'",
-        ")'",          "y''(",    "%",    "[",    "]",   ":",    "==",   "0/",  "1,000",  "sec",
-        "log2(",       "d/dx ",   "∞",    "(1, ", "P(",  "P = ", "), (", ", 2)"};
+        "a",    "b",       "x",           "f",      "y",          "(",       ")",      "=",
+        "+",    "-",       "*",           "/",      "^",          ",",       "|",      " ",
+        "1",    "2",       ".",           "e",      "pi",         "√",       "²",      "'",
+        "\"",   "sin",     "!",           "（",     "f(",         "x)",      "Ans",    "_0",
+        "ln",   "θ",       "0",           "∛",      "root",       "\n",      "\xff",   "\xe5",
+        "a = ", "f(x) = ", "f(2)",        "y = ",   "角",         "<",       "≤",      ">=",
+        "tan",  "cos",     ", 0 ≤ x ≤ 9", "∫(",     "int(",       "dx",      " dt",    "t",
+        "30",   "°",       "sin 45",      "y'",     ")'",         "y''(",    "%",      "[",
+        "]",    ":",       "==",          "0/",     "1,000",      "sec",     "log2(",  "d/dx ",
+        "∞",    "(1, ",    "P(",          "P = ",   "), (",       ", 2)",    "[1, 2]", "{",
+        "}",    "...",     "[1, ",        "...4]",  "L = ",       "L",       "L[2]",   "[x, ",
+        "sum(", "max(",    "mean(L)",     "stats(", "histogram(", "boxplot("};
     std::mt19937_64 random(test_seed(20261218));
     const auto choose = [&random](std::size_t count) {
         return std::uniform_int_distribution<std::size_t>(0, count - 1)(random);
@@ -1062,9 +1074,19 @@ TEST_CASE("Sheet: whatever is typed, each line has what its kind promises") {
                 CHECK(std::ranges::all_of(line.points, [](const Point& point) {
                     return std::isfinite(point.x) && std::isfinite(point.y);
                 }));
+            } else if (line.kind == LineKind::List) {
+                CHECK((line.formula && line.problem.message.empty()));
+                REQUIRE(line.list);
+                CHECK_FALSE(line.list->numbers.empty());
+                CHECK(std::ranges::all_of(line.list->numbers,
+                                          [](double number) { return std::isfinite(number); }));
             } else {
                 CHECK((line.rows.empty() && line.solutions.empty()));
             }
+            CHECK((line.list != nullptr) == (line.kind == LineKind::List));
+            CHECK(line.statistics.has_value() == (line.kind == LineKind::Statistics));
+            CHECK(line.histogram.has_value() == (line.kind == LineKind::Histogram));
+            CHECK(line.box_plot.has_value() == (line.kind == LineKind::BoxPlot));
             // A line such as (1, 2), ( has the points before what is wrong.
             CHECK((line.kind != LineKind::Points || !line.points.empty()));
             CHECK((line.kind == LineKind::Points || line.points.empty() ||

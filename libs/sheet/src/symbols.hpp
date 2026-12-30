@@ -69,6 +69,10 @@ std::vector<Symbol> symbols_of(std::span<const Token> tokens, const Names& names
 // can also be a ^ that was forgotten.
 bool ends_before_number(TokenKind kind);
 
+// Whether the symbol `i` is the [ of L[2], and not that of 2[a + b] or L [2]: whether there is a
+// name or something in parentheses before it, without a space.
+bool can_be_index(std::span<const Symbol> symbols, std::size_t i);
+
 // Whether a function is drawn as a sign, and not with its name: √, ∛, a root and |x|.
 bool is_drawn_as_sign(const expr::BuiltinInfo& function);
 

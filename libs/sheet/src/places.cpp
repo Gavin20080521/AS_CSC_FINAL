@@ -111,6 +111,9 @@ class Search {
             if (!argument) parts_.push_back({{.expression = e, .steps = 1}});
             return {.changes = true};
         }
+        if (e->kind == Kind::Special && is_min_or_max(*e)) {  // it has the corners of |u - v|
+            return collect(with_absolute_value(*e), argument, before);
+        }
         Size size;
         const auto include = [&size](const Size& inner) {
             size.steps += inner.steps;

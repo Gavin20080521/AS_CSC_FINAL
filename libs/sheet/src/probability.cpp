@@ -59,8 +59,8 @@ std::optional<ProbabilityPlace> probability_at(std::span<const Token> tokens, st
     std::size_t k = place.open;
     for (; tokens[k].kind != TokenKind::End; ++k) {
         const TokenKind kind = tokens[k].kind;
-        if (kind == TokenKind::Open) ++depth;
-        if (kind == TokenKind::Close && --depth == 0) break;
+        if (opens(kind)) ++depth;
+        if (closes(kind) && --depth == 0) break;
         if (depth == 1 && kind == TokenKind::Bar) ++bars;
         if (depth != 1 || !is_sign(kind)) continue;
         if (signs > 0 && kind == TokenKind::Equals && second_equals == 0) second_equals = k;
@@ -143,8 +143,8 @@ const DistributionName* distribution_at(std::span<const Token> tokens, std::size
     if (found == nullptr) return nullptr;
     int depth = 0;
     for (std::size_t k = word + 1; tokens[k].kind != TokenKind::End; ++k) {
-        if (tokens[k].kind == TokenKind::Open) ++depth;
-        if (tokens[k].kind == TokenKind::Close && --depth == 0) break;
+        if (opens(tokens[k].kind)) ++depth;
+        if (closes(tokens[k].kind) && --depth == 0) break;
         if (tokens[k].kind == TokenKind::Comma && depth == 1) return found;  // N(0, 1)
     }
     return nullptr;
@@ -165,8 +165,8 @@ EndPlaces end_places(std::span<const Token> tokens, const Names& names) {
     for (std::size_t k = start; k <= place->close; ++k) {
         const TokenKind kind = tokens[k].kind;
         if (k < place->close) {
-            if (kind == TokenKind::Open) ++depth;
-            if (kind == TokenKind::Close) --depth;
+            if (opens(kind)) ++depth;
+            if (closes(kind)) --depth;
             if (depth > 0 || !is_sign(kind)) continue;
         }
         const bool is_x = start <= x->token && x->token < k;
@@ -205,6 +205,7 @@ std::optional<SpecialId> moment_at(std::span<const Token> tokens, std::size_t wo
         return std::nullopt;
     }
     x = {word + 2, tokens[word + 2].text};
+    if (names.columns.contains(x.name) && !names.randoms.contains(x.name)) return std::nullopt;
     if (is_random(x.name, names)) return moment->second;
     x.name = with_capital(x.name);
     const bool small =

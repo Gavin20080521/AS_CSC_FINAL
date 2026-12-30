@@ -511,10 +511,10 @@ extension SelfTestRun {
         openTable(SelfTestRun.trolley, ["v = u + a t", "v'(t)"])
         model.select(nil)
         settle(1)
-        model.correct(id(2))
+        model.writeNote(id(2))
         settle()
         check(
-            "v'(t) can be put right as v'(x), which the graph shows",
+            "v'(t) has a number for each t, and a button writes v'(x), which the graph shows",
             texts[safe: 2] == "v'(x)" && model.lines[safe: 2]?.hasCurve == true, "\(texts)")
         model.removeTable(id(0))
         settle()

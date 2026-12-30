@@ -22,6 +22,7 @@ enum class FormulaKind {
     Choice,       // two parts, the 10 and the 3 of nCr(10, 3): one above the other in parentheses,
                   // or for nPr with the text "P", lowered on both sides of a P
     Parentheses,  // one part, between ( and )
+    Brackets,     // one part, between [ and ] (step 23)
     Absolute,     // one part, between | and |
     Text,         // words, as in "No solution": upright, in the font of the window (step 20)
     // ∫ with its ends below and above it, then what is integrated and the d of its x: four parts,
@@ -56,6 +57,7 @@ Formula number_formula(double value);
 Formula row(std::vector<Formula> parts);
 Formula sign(std::string_view text);  // an Operator
 Formula parentheses(Formula inside);
+Formula brackets(Formula inside);
 
 // The formula in LaTeX, such as "\frac{1}{2}x^{2}". Tests use it to check formulas.
 std::string latex(const Formula& formula);

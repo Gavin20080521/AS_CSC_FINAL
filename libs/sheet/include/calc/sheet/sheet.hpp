@@ -19,6 +19,7 @@
 #include "calc/sheet/problem.hpp"
 #include "calc/sheet/reader.hpp"
 #include "calc/sheet/special.hpp"
+#include "calc/sheet/statistics.hpp"
 #include "calc/sheet/table.hpp"
 #include "calc/stats/distribution.hpp"
 
@@ -38,7 +39,11 @@ enum class LineKind {
     // v = u + a t, where v and t are columns of a table: `fit` and `rows` say what u and a are
     // (step 22). If the graph has a curve of it, the kind is Function or Curve instead.
     Fit,
-    Distribution  // X ~ N(100, 15): `name` is a random variable (step 23)
+    Distribution,  // X ~ N(100, 15): `name` is a random variable (step 23)
+    List,          // [3, 5, 8] or L = 2v + 1: `rows` has its numbers
+    Statistics,    // stats(v)
+    Histogram,     // histogram(v, 5)
+    BoxPlot        // boxplot(v)
 };
 
 // A line that is just an integral, as ∫(x^2, 0, 1) or A = ∫(x^2, 0, 1) are: what the graph needs
@@ -130,8 +135,8 @@ struct LineProbability {
 };
 
 // What to know about a line that is right, and what else could have been meant (step 23): "mean
-// 100, standard deviation 15", and a button "15 Is the Variance". A click on that makes the line
-// `written`. Both are empty if there is no button.
+// 100, standard deviation 15", and a button "15 Is the Variance"; or "100 numbers" for a list that
+// is cut short. A click on the button makes the line `written`. Both are empty if there is none.
 struct LineNote {
     std::string message{};
     std::string button{};
@@ -203,6 +208,11 @@ struct Line {
     std::optional<LineNote> note{};
     // A line that would give this one what it needs: "X ~ N(0, 1)" for P(X < 3). Or empty.
     std::string added{};
+    // List: its numbers. A row of a table without a number is NaN.
+    ListPtr list{};
+    std::optional<LineStatistics> statistics{};
+    std::optional<LineHistogram> histogram{};
+    std::optional<LineBoxPlot> box_plot{};
 
     bool has_curve() const {
         return kind == LineKind::Function || kind == LineKind::Curve ||
@@ -259,6 +269,19 @@ class Sheet {
     // "v = m t + b", then others. Their letters are those that no line uses, so m1 and b1 if m has
     // a value. None for the first column, and for one such as f(x).
     std::vector<std::string> fit_texts(std::size_t table, std::size_t column) const;
+    // A line with the statistics of a column: "stats(v)", or "stats(v, f)" if another column says
+    // how often each number is there. "" for one with words.
+    std::string statistics_text(std::size_t table, std::size_t column) const;
+    // Whether a column says how often the numbers of the others are there: it is called f, freq or
+    // frequency, has no unit, and its numbers can be that.
+    bool is_frequency(std::size_t table, std::size_t column) const;
+    // A line with the statistics of the list in line `i`: "stats(L)", or "stats([3, 5, 8])" if it
+    // has no name. "" for other lines.
+    std::string statistics_text(std::size_t i) const;
+    // Lines that draw the numbers of a line stats(v): "histogram(v, 5)" with bars of a good width,
+    // and "boxplot(v)". "" for other lines.
+    std::string histogram_text(std::size_t i) const;
+    std::string box_plot_text(std::size_t i) const;
 
     // Whether a line has sin, asin or another function of angles, or a °: then the user should see
     // whether angles are in radians or in degrees.
@@ -295,6 +318,9 @@ class Sheet {
     const Prepared& drawn(std::size_t i) const;
     // What the curve of line `i` is, as it is typed: "x^2" in y = x^2 and in x^2.
     std::string body_text(std::size_t i) const;
+    // How a line names a column, "" for one with words; and what is between the ( ) of stats( ).
+    std::string column_text(std::size_t table, std::size_t column) const;
+    std::string inside_statistics(std::size_t i) const;
 
     expr::AngleMode angle_mode_;
     bool uses_angles_ = false;

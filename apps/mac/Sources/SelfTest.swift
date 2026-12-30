@@ -47,6 +47,7 @@ enum SelfTest {
             ("distributions", test.distributions), ("data", test.tableData),
             ("points", test.points),
             ("chances", test.chances), ("list", test.choosingDistributions),
+            ("statistics", test.statistics), ("lists", test.lists),
             ("anything", test.anything),
             ("layout", test.layout), ("choosing", test.choosingFormulas), ("tables", test.tables),
         ]

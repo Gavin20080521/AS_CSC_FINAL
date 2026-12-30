@@ -23,12 +23,14 @@
 #include "calc/sheet/exact.hpp"
 #include "calc/sheet/heading.hpp"
 #include "calc/sheet/integral.hpp"
+#include "calc/sheet/lists.hpp"
 #include "calc/sheet/reader.hpp"
 #include "calc/sheet/special.hpp"
 #include "conditions.hpp"
 #include "fit_curve.hpp"
 #include "fit_letters.hpp"
 #include "fit_line.hpp"
+#include "list_names.hpp"
 #include "names.hpp"
 #include "pairs.hpp"
 #include "probability.hpp"
@@ -68,12 +70,6 @@ bool has_decimal(const Expression& expression) {
                                [](const ExpressionPtr& part) { return has_decimal(*part); });
 }
 
-bool has_derivative(const Expression& e) {
-    return e.kind == Kind::Derivative ||
-           std::ranges::any_of(e.parts,
-                               [](const ExpressionPtr& part) { return has_derivative(*part); });
-}
-
 // 3 or -3, as it was typed.
 bool is_plain_number(const Expression& expression) {
     if (expression.kind == Kind::Negate) return expression.parts[0]->kind == Kind::Number;
@@ -104,12 +100,14 @@ std::string_view comparison_sign(TokenKind kind) {
 }
 
 // The expression, with `curve` as the y that it uses: "y@3", if line 3 says what y is. In the
-// formula of a column y(x) is that curve too, which in a line could also be y times x.
+// formula of a column, and in sum((y - y(x))^2), y(x) is that curve too, which in a line could also
+// be y times x.
 ExpressionPtr with_curve_of_y(const ExpressionPtr& e, const std::string& curve,
                               bool in_column = false) {
+    const bool in_list = in_column || (e->kind == Kind::Special && takes_list(e->special->id));
     const ExpressionPtr changed =
-        with_parts(e, e->parts.size(), [&curve, in_column](const ExpressionPtr& part) {
-            return with_curve_of_y(part, curve, in_column);
+        with_parts(e, e->parts.size(), [&curve, in_list](const ExpressionPtr& part) {
+            return with_curve_of_y(part, curve, in_list);
         });
     const bool y = in_column && e->name == "y";
     if (e->kind != Kind::Call || !(y || is_curve_of_y(e->name))) return changed;
@@ -159,6 +157,9 @@ Uses uses_of_all(std::span<const Expression* const> expressions) {
         }
         for (const std::string& name : uses.randoms) {
             if (!std::ranges::contains(all.randoms, name)) all.randoms.push_back(name);
+        }
+        for (const ColumnCode code : uses.columns) {
+            if (!std::ranges::contains(all.columns, code)) all.columns.push_back(code);
         }
         all.parameter = all.parameter || uses.parameter;
         all.ans = all.ans || uses.ans;
@@ -232,6 +233,7 @@ class Calculation {
         find_fits(count, tables);
         find_condition_letters(count);
         find_curves_of_y(count);
+        find_nameless_columns();
         read_headings(tables);
         for (std::size_t i = 0; i < count; ++i) read_right_side(i);
         for (std::size_t i = 0; i < count; ++i) {
@@ -374,6 +376,11 @@ class Calculation {
         for (std::size_t i = 0; i < count; ++i) read_random(i);
         table_names_.clear();
         for (const PlacedTable& table : tables) table_names_.push_back(names_of_table(table));
+        for (const TableNames& table : table_names_) {
+            for (const TableNames::Column& column : table.columns) {
+                if (!is_nameless_column(column.name)) names_.columns.insert(column.name);
+            }
+        }
     }
 
     void read_left_side(std::size_t i) {
@@ -442,6 +449,10 @@ class Calculation {
             pairs->problem = {.message = std::string(kNamedPoint)};
         }
         lines_[i].kind = LineKind::Points;
+        if (pairs->list) {
+            const auto [from, to] = *pairs->list;
+            pairs->problem->instead = "[" + lines_[i].text.substr(from, to - from) + "]";
+        }
         work.pairs = std::move(pairs->pairs);
         if (pairs->problem) set_problem(i, *pairs->problem);
     }
@@ -519,11 +530,17 @@ class Calculation {
                               "x is the horizontal axis. Use another name for the function");
         }
         if (name == "x") return false;  // a vertical line
+        // Neither sin(x) = 1/2 nor mean(v) = 5 says what something is. But mean = 5 and Q1(t) = 5t
+        // do.
         const SpecialFunction* const special = find_special(name);
-        if (find_known_name(name) || (special != nullptr && special->name == name)) {
-            if (function) return false;  // sin(x) = 1/2 and invNorm(p) = 2
-            return wrong_word(
-                left[0], std::format("{} already has a meaning, so it cannot be defined", name));
+        const bool is_special = special != nullptr && special->name == name;
+        if (find_known_name(name) || is_special) {
+            if (function && !(is_special && is_quartile(special->id))) return false;
+            if (!is_special || !takes_list(special->id)) {
+                return wrong_word(
+                    left[0],
+                    std::format("{} already has a meaning, so it cannot be defined", name));
+            }
         }
         if (name != "y") {
             const auto found = defined_in_.find(name);
@@ -713,8 +730,8 @@ class Calculation {
         int depth = 1;
         std::size_t k = 0;
         for (; tokens[k].kind != TokenKind::End && depth > 0; ++k) {
-            if (tokens[k].kind == TokenKind::Open) ++depth;
-            if (tokens[k].kind == TokenKind::Close) --depth;
+            if (opens(tokens[k].kind)) ++depth;
+            if (closes(tokens[k].kind)) --depth;
         }
         return k;
     }
@@ -808,8 +825,8 @@ class Calculation {
         int depth = 0;
         std::size_t k = start;
         for (; tokens[k].kind != TokenKind::End; ++k) {
-            if (tokens[k].kind == TokenKind::Open) ++depth;
-            if (tokens[k].kind == TokenKind::Close) --depth;
+            if (opens(tokens[k].kind)) ++depth;
+            if (closes(tokens[k].kind)) --depth;
             if (tokens[k].kind == TokenKind::Comma && depth == 0) break;
         }
         return k;
@@ -968,9 +985,71 @@ class Calculation {
 
     // Reads an expression of line `i`.
     std::expected<ExpressionPtr, Problem> read(std::span<const Token> tokens, std::size_t i) const {
-        auto expression = read_expression(tokens, names_of(i), work_[i].parameter);
-        if (!expression || y_lines_.empty()) return expression;
-        return with_curve_of_y(*expression, curve_of_y(y_line_of(i)));
+        return read(tokens, i, work_[i].parameter);
+    }
+    std::expected<ExpressionPtr, Problem> read(std::span<const Token> tokens, std::size_t i,
+                                               std::string_view parameter) const {
+        auto expression = read_expression(tokens, names_of(i), parameter);
+        if (!expression) return expression;
+        if (!y_lines_.empty()) {
+            expression = with_curve_of_y(*expression, curve_of_y(y_line_of(i)));
+        }
+        return with_lists(*expression, list_places(i));
+    }
+
+    // ---- Lists (step 23) ----
+
+    // Finds the columns without a name that a line can have a list of, as of t^2 in mean(t^2).
+    void find_nameless_columns() {
+        for (const TableNames& table : table_names_) {
+            std::vector<NamelessColumn>& found = nameless_.emplace_back();
+            if (!std::ranges::any_of(table.columns, is_nameless_column,
+                                     &TableNames::Column::name)) {
+                continue;
+            }
+            Names names = names_;
+            for (const TableNames::Column& column : table.columns) {
+                names.variables.insert(column.name);
+            }
+            found = nameless_columns(table, names);
+        }
+    }
+
+    // Which columns the names in line `i` can mean.
+    ListPlaces list_places(std::size_t i) const {
+        const Work& work = work_[i];
+        return {.tables = table_names_,
+                .nameless = nameless_,
+                .names = &names_,
+                .line = work.table ? table_names_[*work.table].line : i,
+                .own = work.calculated ? work.table : std::nullopt,
+                .x_is_column = lines_[i].kind != LineKind::Function};
+    }
+
+    // v/2, where v is a column of a table and no line says what it is, is a list.
+    std::expected<ExpressionPtr, Problem> with_columns_as_lists(const ExpressionPtr& e,
+                                                                std::size_t i) const {
+        if (table_names_.empty() || lines_[i].kind == LineKind::Function ||
+            lines_[i].kind == LineKind::Curve) {
+            return e;
+        }
+        const auto found = with_lists_outside(e, list_places(i));
+        if (!found || *found == e || lines_[i].kind != LineKind::Variable) return found;
+        // Where nothing says what m is, s = m t + b is more likely meant as a fit.
+        const std::vector<std::string> others = uses_of(**found).variables;
+        const bool known = std::ranges::all_of(
+            others, [this](const std::string& name) { return names_.variables.contains(name); });
+        return known ? *found : e;
+    }
+
+    // What to say where a list is, and a number should be.
+    static Problem needs_a_number(const std::string& name) {
+        return {.message = name.empty() ? "This is a list, but here a single number is needed"
+                                        : name + " is a list, but here a single number is needed"};
+    }
+
+    static bool is_whole_line(const Expression& e) {
+        return e.kind == Kind::Special && sheet::is_whole_line(e.special->id);
     }
 
     void read_right_side(std::size_t i) {
@@ -984,7 +1063,8 @@ class Calculation {
         if (line.kind == LineKind::Number && goes_on(work.tokens.front().kind)) {
             work.tokens.insert(work.tokens.begin(), {TokenKind::Word, "Ans"});
         }
-        const auto expression = read(work.tokens, i);
+        auto expression = read(work.tokens, i);
+        if (expression) expression = with_columns_as_lists(*expression, i);
         if (!expression) return set_problem(i, expression.error());
         work.expression = *expression;
         const Uses uses = uses_of(**expression);
@@ -1075,8 +1155,8 @@ class Calculation {
         std::vector<Formula> parts;
         for (WrittenCondition& condition : work.conditions) {
             const std::string parameter = condition.letter.empty() ? "x" : condition.letter;
-            const auto left = read_expression(condition.left_tokens, names_, parameter);
-            const auto right = read_expression(condition.right_tokens, names_, parameter);
+            const auto left = read(condition.left_tokens, i, parameter);
+            const auto right = read(condition.right_tokens, i, parameter);
             if (!left || !right) {
                 work.letters.clear();
                 return set_problem(i, !left ? left.error() : right.error());
@@ -1198,8 +1278,16 @@ class Calculation {
             return !table_names_[*work.table].columns[c.column].typed;
         });
         work.expression = with_columns(*expression, nameless);
-        if (y_lines_.empty()) return;
-        work.expression = with_curve_of_y(work.expression, curve_of_y(y_line_of(i)), true);
+        if (!y_lines_.empty()) {
+            work.expression = with_curve_of_y(work.expression, curve_of_y(y_line_of(i)), true);
+        }
+        const auto listed = with_lists(work.expression, list_places(i));
+        if (listed) {
+            work.expression = *listed;
+        } else {
+            work.expression.reset();  // nothing to calculate
+            set_problem(i, listed.error());
+        }
     }
 
     // The column v of (v^2)', which is not the first one, or null.
@@ -1383,11 +1471,35 @@ class Calculation {
                 return false;
             }
         }
+        for (const ColumnCode code : uses.columns) {
+            if (!need_column(i, code)) return false;
+        }
         if (uses.ans && work_[i].table) {
             wrong(i, "Ans is only for lines, not for tables");
             return false;
         }
         return !uses.ans || find_ans(i);
+    }
+
+    // Calculates a column that line `i` uses as a list. Returns false if it has no numbers; then
+    // the line says why.
+    bool need_column(std::size_t i, ColumnCode code) {
+        const TableWork& table = tables_[code.table];
+        const std::vector<Column>& columns = table.maker.table().columns();
+        // The steps say how many rows there are.
+        if (columns[0].kind == ColumnKind::Steps && !need(i, table.first_line)) return false;
+        const std::string title = table_names_[code.table].title(code.column);
+        if (!need(i, table.first_line + code.column, title)) return false;
+        if (columns[code.column].kind == ColumnKind::Words) {
+            wrong(i, title + " has no numbers");
+            return false;
+        }
+        if (values_.columns.contains(code)) return true;
+        const std::span<const double> numbers = table.maker.table().values(code.column);
+        values_.columns.emplace(
+            code, std::make_shared<const ListValues>(ListValues{
+                      .numbers = {numbers.begin(), numbers.end()}, .table = code.table}));
+        return true;
     }
 
     // Z is N(0, 1) without a line that says so.
@@ -1457,34 +1569,57 @@ class Calculation {
         return true;
     }
 
-    // An expression of a line, ready to calculate. Its names have their values. An error if that
-    // takes too long.
-    std::expected<Prepared, std::string> ready(const Expression& expression,
-                                               const ColumnPlaces& columns = {}) const {
+    // An expression of a line, ready to calculate. Its names have their values, and its lists are
+    // calculated already. An error if that takes too long, or if its value is a list itself.
+    std::expected<Prepared, Problem> ready(const Expression& expression,
+                                           const ColumnPlaces& columns = {}) const {
         return ready(expression, values_, columns);
     }
-    std::expected<Prepared, std::string> ready(const Expression& expression, const Values& values,
-                                               const ColumnPlaces& columns = {}) const {
+    std::expected<Prepared, Problem> ready(const Expression& expression, const Values& values,
+                                           const ColumnPlaces& columns = {}) const {
+        auto prepared = with_names(expression, values, columns);
+        if (!prepared || !has_lists(*prepared->expression)) return prepared;
+        const auto found = without_lists(prepared->expression, values, angle_mode_, integrals());
+        if (!found) return std::unexpected(found.error());
+        if (!found->expression) return std::unexpected(needs_a_number(found->name));
+        return measured(found->expression);
+    }
+    static std::expected<Prepared, Problem> measured(const ExpressionPtr& expression) {
+        Prepared prepared = measure(expression);
+        if (prepared.steps <= kMaxSteps && prepared.depth <= kMaxDepth) return prepared;
+        return std::unexpected(Problem{.message = "This takes too long to calculate"});
+    }
+    // The same, but it can still have lists in it.
+    std::expected<Prepared, Problem> with_names(const Expression& expression, const Values& values,
+                                                const ColumnPlaces& columns = {}) const {
         Prepared prepared = prepare(expression, values, columns);
-        if (prepared.steps <= kMaxSteps && prepared.depth <= kMaxDepth) {
-            const ExpressionPtr derived =
-                with_derivatives(prepared.expression, [this](const ExpressionPtr& e) {
-                    const std::optional<Prepared> found = prepared_derivative(e, angle_mode_);
-                    return found ? found->expression : nullptr;
-                });
-            if (!derived) return std::unexpected("This derivative takes too long to calculate");
-            if (derived != prepared.expression) prepared = measure(derived);
-        }
         if (prepared.steps > kMaxSteps || prepared.depth > kMaxDepth) {
-            return std::unexpected("This takes too long to calculate");
+            return std::unexpected(Problem{.message = "This takes too long to calculate"});
         }
-        return prepared;
+        const ExpressionPtr derived = with_derivatives(
+            with_products(prepared.expression, values), [this](const ExpressionPtr& e) {
+                const std::optional<Prepared> found = prepared_derivative(e, angle_mode_);
+                return found ? found->expression : nullptr;
+            });
+        if (!derived) {
+            return std::unexpected(
+                Problem{.message = "This derivative takes too long to calculate"});
+        }
+        if (derived == prepared.expression) return prepared;
+        return measured(derived);
+    }
+    // Puts the values of the integrals in the expressions of a list.
+    WithIntegrals integrals() const {
+        return [this](const ExpressionPtr& e) {
+            std::optional<LineIntegral> none;
+            return with_integrals(e, none);
+        };
     }
 
     // An expression of a line as a textbook writes it, with 2x for (x^2)'. Null if it is too long.
     ExpressionPtr written(const ExpressionPtr& expression) const {
         return with_derivatives(with_typed_numbers(expression), [this](const ExpressionPtr& e) {
-            return derivative(e, angle_mode_).value_or(nullptr);
+            return derivative(e, angle_mode_, &values_).value_or(nullptr);
         });
     }
 
@@ -1524,7 +1659,8 @@ class Calculation {
             shown = written_derivative(expression.name);
             if (shown) shown = with_parameter(shown, expression.parts[0]->name);
         }
-        if (!shown) return;
+        // For max(L x)' there is a curve, but no formula.
+        if (!shown || shown->kind == Kind::Derivative) return;
         lines_[i].result = formula_of(*shown);
         lines_[i].result_text = input_text(*shown);
         lines_[i].copies = {lines_[i].result_text};
@@ -1539,7 +1675,8 @@ class Calculation {
         const ExpressionPtr source =
             split.order == 1 ? written(work_[defined_in_.find(split.function)->second].expression)
                              : written_derivative(name.substr(0, name.size() - 1));
-        ExpressionPtr result = source ? derivative(source, angle_mode_).value_or(nullptr) : nullptr;
+        ExpressionPtr result =
+            source ? derivative(source, angle_mode_, &values_).value_or(nullptr) : nullptr;
         written_.emplace(name, result);
         return result;
     }
@@ -1569,14 +1706,16 @@ class Calculation {
     std::string as_curve(std::size_t i, const std::string& t) const {
         const Line& line = lines_[i];
         const Work& work = work_[i];
-        const bool can_be_curve =
-            line.kind == LineKind::Number || line.kind == LineKind::Variable || line.has_curve();
+        const bool can_be_curve = line.kind == LineKind::Number ||
+                                  line.kind == LineKind::Variable || line.kind == LineKind::List ||
+                                  line.has_curve();
         if (!can_be_curve || work.equation || work.are_points || !work.expression) return "";
-        if (work.expression->kind == Kind::Variable) return "";  // only t
+        if (work.expression->parts.empty()) return "";  // only t
         if (uses_of_line(i).parameter) return "";
         std::vector<const Expression*> places;
         const auto find = [&](const auto& self, const Expression& e) -> void {
-            if (e.kind == Kind::Variable && e.name == t) places.push_back(&e);
+            const bool named = e.kind == Kind::Variable || e.kind == Kind::NamedList;
+            if (named && e.name == t) places.push_back(&e);
             for (const ExpressionPtr& part : e.parts) self(self, *part);
         };
         find(find, *work.expression);
@@ -1701,7 +1840,8 @@ class Calculation {
     // Whether line `other`, which is calculated, has what line `i` needs. If not, line `i` says so.
     bool has_value(std::size_t i, std::size_t other, std::string_view name) {
         if (lines_[i].kind == LineKind::Wrong) return false;  // they need each other
-        if (lines_[other].value || curves_[other].expression || lines_[other].distribution) {
+        if (lines_[other].value || lines_[other].list || curves_[other].expression ||
+            lines_[other].distribution) {
             return true;
         }
         if (!work_[other].letters.empty() && lines_[other].problem.message.empty()) {
@@ -1752,16 +1892,28 @@ class Calculation {
         for (std::size_t other = i; other-- > 0;) {
             const LineKind kind = lines_[other].kind;
             if (kind == LineKind::Empty || lines_[other].has_curve() || work_[other].equation ||
-                work_[other].are_points || work_[other].fit || work_[other].tilde) {
+                work_[other].are_points || work_[other].fit || work_[other].tilde ||
+                (work_[other].expression && is_whole_line(*work_[other].expression))) {
                 continue;
             }
             if (!need(i, other)) return false;
-            values_.ans = *lines_[other].value;
+            const auto last = values_.lists.find(kAns);
+            if (last != values_.lists.end()) values_.lists.erase(last);
+            if (lines_[other].list) {
+                values_.lists.emplace(kAns, lines_[other].list);
+            } else {
+                values_.ans = *lines_[other].value;
+            }
             ans_line_[i] = other;
             return true;
         }
         set_problem(i, {.message = "There is no result above to go on from", .unfinished = true});
         return false;
+    }
+
+    // What a column is called in a message.
+    std::string title_of_column(std::size_t i) const {
+        return table_names_[*work_[i].table].title(work_[i].column);
     }
 
     // Every line from `i` on that is being calculated right now needs the next one, and the last
@@ -1772,6 +1924,7 @@ class Calculation {
         for (auto line = first; line != active_.end(); ++line) {
             const std::string& name = lines_[*line].name;
             names.push_back(!name.empty()                   ? name
+                            : work_[*line].table            ? title_of_column(*line)
                             : work_[*line].starts_with_y    ? "y"
                             : work_[*line].fit              ? "a fit"
                             : !work_[*line].letters.empty() ? work_[*line].letters.front()
@@ -1792,10 +1945,19 @@ class Calculation {
         if (work_[i].are_points) return place_points(i);
         if (work_[i].fit) return find_fit(i);
         Line& line = lines_[i];
+        work_[i].expression = with_products(work_[i].expression, values_);
         const Expression& expression = *work_[i].expression;
         line.decimal = uses_decimal(i);
-        auto found = ready(expression);
-        if (!found) return wrong(i, found.error());
+        auto found = with_names(expression, values_);
+        if (found && has_lists(*found->expression)) {
+            if (is_whole_line(expression)) return describe_list(i, *found->expression);
+            const auto calculated =
+                without_lists(found->expression, values_, angle_mode_, integrals());
+            if (!calculated) return set_problem(i, calculated.error());
+            if (!calculated->expression) return find_list(i, *calculated);
+            found = measured(calculated->expression);
+        }
+        if (!found) return set_problem(i, found.error());
         Prepared prepared = std::move(*found);
         if (expression.kind == Kind::Integral) {
             integrands_[i] = measure(prepared.expression->parts[0]);
@@ -1843,6 +2005,151 @@ class Calculation {
         line.result = std::move(shown.formula);
         line.result_text = std::move(shown.text);
         line.copies = std::move(shown.copies);
+    }
+
+    // ---- Results that are lists (step 23) ----
+
+    // L = 2v + 1
+    void find_list(std::size_t i, const WithoutLists& found) {
+        Line& line = lines_[i];
+        const Expression& expression = *work_[i].expression;
+        if (line.has_curve() || !found.list) {
+            return wrong(i, "A list of curves cannot be drawn yet");
+        }
+        std::vector<double> numbers = found.list->numbers;
+        std::erase_if(numbers, [](double number) { return std::isnan(number); });
+        if (numbers.empty()) {
+            return wrong(i, (found.name.empty() ? "This list" : found.name) + " has no numbers");
+        }
+        line.kind = LineKind::List;
+        line.list = found.list;
+        if (!line.name.empty()) values_.lists[line.name] = found.list;
+        const bool says_all = expression.kind == Kind::List &&
+                              std::ranges::all_of(expression.parts, [](const ExpressionPtr& part) {
+                                  return is_plain_number(*part);
+                              });
+        if (says_all) return;
+        ShownList shown = shown_list(numbers, line.decimal, formula_of(expression));
+        show_rows(i, std::move(shown.rows));
+        for (const ShownValue& shown_row : line.rows) {
+            line.copies.insert(line.copies.end(), shown_row.copies.begin(), shown_row.copies.end());
+        }
+        if (shown.cut) line.note = LineNote{.message = std::format("{} numbers", numbers.size())};
+        offer_curve(i);
+    }
+
+    // 4.9t^2, where t is the first column of a table, can also be meant as a curve.
+    void offer_curve(std::size_t i) {
+        const Expression& expression = *work_[i].expression;
+        const std::vector<ColumnCode> columns = uses_of(expression).columns;
+        if (columns.size() != 1 || columns[0].column != 0 || has_function_of_list(expression)) {
+            return;
+        }
+        const std::string t = table_names_[columns[0].table].title(0);
+        const std::string written = as_curve(i, t);
+        if (written.empty()) return;
+        LineNote& note = lines_[i].note ? *lines_[i].note : lines_[i].note.emplace();
+        note.message = std::format(
+            "{} numbers, one for each {}",
+            std::ranges::count_if(lines_[i].list->numbers, [](double x) { return !std::isnan(x); }),
+            t);
+        note.button = "Draw a Curve";
+        note.written = written;
+    }
+    static bool has_function_of_list(const Expression& e) {
+        if (e.kind == Kind::Index || (e.kind == Kind::Special && takes_list(e.special->id))) {
+            return true;
+        }
+        return std::ranges::any_of(
+            e.parts, [](const ExpressionPtr& part) { return has_function_of_list(*part); });
+    }
+
+    // stats(v), histogram(v, 5) or boxplot(v)
+    void describe_list(std::size_t i, const Expression& prepared) {
+        Line& line = lines_[i];
+        if (!line.name.empty()) {
+            return wrong(i, std::format("{}( ) shows many numbers, so it cannot have a name",
+                                        prepared.special->name));
+        }
+        const auto data = data_of(prepared, values_, angle_mode_, integrals());
+        if (!data) return set_problem(i, data.error());
+        switch (prepared.special->id) {
+            case SpecialId::Statistics: {
+                auto found = statistics_of(*data);
+                if (!found) return wrong(i, found.error());
+                line.kind = LineKind::Statistics;
+                line.statistics = std::move(*found);
+                line.statistics->of_list = std::ranges::any_of(
+                    prepared.parts,
+                    [this](const ExpressionPtr& part) { return is_list(*part, &values_); });
+                for (const Statistic& row : line.statistics->rows) {
+                    if (!line.result_text.empty()) line.result_text += "; ";
+                    const std::string& name = row.label.empty() ? row.sign : row.label;
+                    line.result_text += std::format("{} = {}", name, row.text);
+                }
+                return;
+            }
+            case SpecialId::Histogram: {
+                auto found = histogram_of(*data);
+                if (!found) return wrong_histogram(i, *data, found.error());
+                line.kind = LineKind::Histogram;
+                line.histogram = std::move(*found);
+                line.histogram->label = label_of_list(i);
+                line.histogram->variable = number_of_list(i, *data);
+                return;
+            }
+            default: {
+                auto found = box_plot_of(*data);
+                if (!found) return wrong(i, found.error());
+                line.kind = LineKind::BoxPlot;
+                line.box_plot = std::move(*found);
+                line.box_plot->label = label_of_list(i);
+                return;
+            }
+        }
+    }
+
+    // The v of histogram(v, 5), as it is typed; nothing for [3, 5, 8].
+    std::optional<Formula> label_of_list(std::size_t i) const {
+        for (const ExpressionPtr& part : work_[i].expression->parts) {
+            if (!is_list(*part, &values_)) continue;
+            return part->kind == Kind::List ? std::nullopt : std::optional(formula_of(*part));
+        }
+        return std::nullopt;
+    }
+
+    // One of its numbers, for 5 ≤ v < 10: v, or 2v as it is typed. x if that is long, and for
+    // [3, 5, 8].
+    std::string number_of_list(std::size_t i, const ListData& data) const {
+        constexpr std::size_t kMost = 16;  // characters
+        for (const ExpressionPtr& part : work_[i].expression->parts) {
+            if (!is_list(*part, &values_)) continue;
+            if (part->kind == Kind::NamedList) return data.name;
+            if (part->kind == Kind::List || part->to - part->from > kMost) break;
+            return lines_[i].text.substr(part->from, part->to - part->from);
+        }
+        return "x";
+    }
+
+    // The 5 of histogram(v, 5), or null.
+    const Expression* width_of_bars(const Expression& histogram) const {
+        for (const ExpressionPtr& part : histogram.parts) {
+            if (!is_list(*part, &values_)) return part.get();
+        }
+        return nullptr;
+    }
+
+    // Says what is wrong with a histogram, and offers a good width if it is that.
+    void wrong_histogram(std::size_t i, const ListData& data, std::string message) {
+        Problem problem{.message = std::move(message)};
+        const Expression* const width = width_of_bars(*work_[i].expression);
+        if (data.width && width != nullptr && !data.numbers.empty()) {
+            problem.from = width->from;
+            problem.to = width->to;
+            problem.instead =
+                expr::format_for_display(stats::good_width(data.numbers, data.counts));
+        }
+        set_problem(i, std::move(problem));
     }
 
     // ---- Random variables (step 23) ----
@@ -2038,7 +2345,7 @@ class Calculation {
         for (const bool left : {true, false}) {
             const Expression& side = left ? *written.left : *written.right;
             auto prepared = ready(side, all);
-            if (!prepared) return std::unexpected(Problem{.message = prepared.error()});
+            if (!prepared) return std::unexpected(prepared.error());
             (left ? condition.left : condition.right) = std::move(*prepared);
         }
         return condition;
@@ -2123,7 +2430,7 @@ class Calculation {
         }
         const auto left = ready(*fit.left, places);
         const auto right = ready(*fit.right, places);
-        if (!left || !right) return wrong(i, !left ? left.error() : right.error());
+        if (!left || !right) return set_problem(i, !left ? left.error() : right.error());
         for (const Prepared* const side : {&*left, &*right}) {
             if (const auto problem = why_never_a_value(*side, angle_mode_)) {
                 return set_problem(i, *problem);
@@ -2405,7 +2712,7 @@ class Calculation {
         const Work& work = work_[i];
         TableMaker& maker = tables_[*work.table].maker;
         auto found = ready(*work.expression, maker.places());
-        if (!found) return wrong(i, found.error());
+        if (!found) return set_problem(i, found.error());
         if (const auto problem = why_never_a_value(*found, angle_mode_)) {
             return set_problem(i, *problem);
         }
@@ -2553,7 +2860,7 @@ class Calculation {
     // The value of an expression whose names have their values.
     std::expected<double, Problem> number_of(const Expression& expression) const {
         const auto prepared = ready(expression);
-        if (!prepared) return std::unexpected(Problem{.message = prepared.error()});
+        if (!prepared) return std::unexpected(prepared.error());
         std::optional<LineIntegral> none;
         const auto computed = with_integrals(prepared->expression, none);
         if (!computed) return std::unexpected(computed.error());
@@ -2675,8 +2982,8 @@ class Calculation {
         std::size_t start = 2;
         for (std::size_t k = 1; k < tokens.size(); ++k) {
             const TokenKind kind = tokens[k].kind;
-            if (kind == TokenKind::Open) ++depth;
-            if (kind == TokenKind::Close) --depth;
+            if (opens(kind)) ++depth;
+            if (closes(kind)) --depth;
             if (kind == TokenKind::End || depth == 0) {
                 parts.emplace_back(start, k);
                 break;
@@ -2714,9 +3021,10 @@ class Calculation {
     // Whether line `i` has a number with a decimal point, or uses a line that has one.
     bool uses_decimal(std::size_t i) const {
         const std::vector<const Expression*> expressions = expressions_of(i);
-        const std::vector<std::string> randoms = uses_of_all(expressions).randoms;
-        return std::ranges::any_of(
-                   randoms, [this](const std::string& x) { return is_standard_normal(x); }) ||
+        const Uses uses = uses_of_all(expressions);
+        return !uses.columns.empty() ||  // numbers of a table are measured ones
+               std::ranges::any_of(
+                   uses.randoms, [this](const std::string& x) { return is_standard_normal(x); }) ||
                is_in(expressions, i, has_decimal,
                      [this](std::size_t other) { return lines_[other].decimal; });
     }
@@ -2852,7 +3160,10 @@ class Calculation {
             return values_.variables.contains(name) || values_.functions.contains(name);
         };
         if (uses.parameter || uses.integral || !std::ranges::all_of(uses.variables, has_value) ||
-            !std::ranges::all_of(uses.functions, has_value)) {
+            !std::ranges::all_of(uses.functions, has_value) ||
+            !std::ranges::all_of(uses.columns, [this](const ColumnCode code) {
+                return values_.columns.contains(code);
+            })) {
             return found;
         }
         const auto prepared = ready(**expression);
@@ -2919,8 +3230,8 @@ class Calculation {
         std::size_t comma = tokens.size() - 1;
         int depth = 0;
         for (std::size_t k = equals + 1; k + 1 < tokens.size(); ++k) {
-            if (tokens[k].kind == TokenKind::Open) ++depth;
-            if (tokens[k].kind == TokenKind::Close) --depth;
+            if (opens(tokens[k].kind)) ++depth;
+            if (closes(tokens[k].kind)) --depth;
             if (tokens[k].kind == TokenKind::Comma && depth == 0) {
                 comma = k;
                 break;
@@ -3007,8 +3318,8 @@ class Calculation {
         int depth = 0;
         for (const Token& token : work.range_tokens) {
             if (token.kind == TokenKind::End) break;
-            if (token.kind == TokenKind::Open) ++depth;
-            if (token.kind == TokenKind::Close) --depth;
+            if (opens(token.kind)) ++depth;
+            if (closes(token.kind)) --depth;
             if (depth == 0 && is_comparison(token.kind)) {
                 signs.push_back(token.kind);
                 pieces.emplace_back();
@@ -3089,9 +3400,9 @@ class Calculation {
         const Work& work = work_[i];
         line.decimal = uses_decimal(i);
         auto left = ready(*work.expression);
-        if (!left) return wrong(i, left.error());
+        if (!left) return set_problem(i, left.error());
         auto right = ready(*work.right);
-        if (!right) return wrong(i, right.error());
+        if (!right) return set_problem(i, right.error());
         if (left->steps + right->steps >= kMaxSteps ||
             std::max(left->depth, right->depth) >= kMaxDepth) {
             return wrong(i, "This takes too long to calculate");
@@ -3190,8 +3501,9 @@ class Calculation {
     std::vector<Prepared> integrands_;
     std::vector<Work> work_;
     std::vector<TableWork> tables_;
-    std::vector<TableNames> table_names_;               // what a fit has to know about each of them
-    std::set<std::string, std::less<>> defined_twice_;  // the letters and curves of two fits
+    std::vector<TableNames> table_names_;  // what a fit has to know about each of them
+    std::vector<std::vector<NamelessColumn>> nameless_;  // of each table, for lists
+    std::set<std::string, std::less<>> defined_twice_;   // the letters and curves of two fits
     Names names_;
     bool uses_angles_ = false;
     std::map<std::string, std::size_t, std::less<>> defined_in_;  // the line of each name

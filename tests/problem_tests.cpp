@@ -173,7 +173,6 @@ TEST_CASE("Problem: the sign or the word that is wrong") {
         {"y = x^2 = 4", "="},
         {"x < 3", "<"},
         {"2 ≥ x", "≥"},
-        {"1, 5", ","},
         {"°", "°"},
         {"sin'(x)", "'"},
         {"5'", "'"},
@@ -233,8 +232,9 @@ TEST_CASE("Problem: what a button can write instead") {
         // Signs
         {"3:4", "A division is written with /", "3/4"},
         {"x == 2", "An equation has one =", "x = 2"},
-        {"2[3 + 1]", "[ cannot be used yet", "2(3 + 1)"},
-        {"{2 + 3}*4", "{ cannot be used yet", "(2 + 3)*4"},
+        // Lists
+        {"1, 5", "A list is written in [ ]", "[1, 5]"},
+        {"1,2,3", "A list is written in [ ]", "[1, 2, 3]"},
         // Functions of other calculators and of textbooks
         {"log(8, 2)", "log always has the base 10", "ln(8)/ln(2)"},
         {"3log(8, a)", "log always has the base 10", "3(ln(8)/ln(a))"},
@@ -267,17 +267,16 @@ TEST_CASE("Problem: what a button can write instead") {
         texts.back() = corrected(line);
         const Line after = last_line(texts);
         CHECK(after.problem.message.empty());
-        CHECK((after.has_curve() || after.value || after.kind == LineKind::Equation));
+        CHECK((after.has_curve() || after.value || after.list || after.kind == LineKind::Equation));
     }
-    // 5 % 2 is not 0.05 · 2, and 1,2,3 are three numbers. A name that is defined is no function of
-    // another calculator.
+    // 5 % 2 is not 0.05 · 2. A name that is defined is no function of another calculator.
     CHECK(last_line({"5 % 2"}).problem.instead.empty());
-    CHECK(last_line({"1,2,3"}).problem.instead.empty());
     CHECK(last_line({"sec = 60", "2sec"}).value == 120);
     CHECK(last_line({"sec - 1"}).missing == Texts{"sec"});
     CHECK(last_line({"sec^2 - 1"}).missing == Texts{"sec"});
     CHECK(last_line({"d = 3", "d/6"}).value == 0.5);
-    CHECK(last_line({"max(x) = 2x", "max(3)"}).value == 6);
+    CHECK(last_line({"max = 2", "3max"}).value == 6);
+    CHECK(last_line({"Q1(t) = 2t", "Q1(3)"}).value == 6);
     CHECK(last_line({"lg 100"}).value == 2);  // lg is log
 }
 

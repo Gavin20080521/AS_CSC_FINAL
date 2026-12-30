@@ -826,6 +826,10 @@ class LetterFinder {
     // normalpdf(x, m, s) is e^(-((x - m)/s)²/2) / (s √(2π)). The s is not below 0, so that each
     // curve has only one.
     std::size_t special_step(const Expression& e, std::optional<std::size_t> argument) {
+        if (is_min_or_max(e)) {
+            made_.push_back(with_absolute_value(e));
+            return step(made_.back(), argument);
+        }
         if (e.special->id != SpecialId::Density ||
             distribution_kind(e) != stats::DistributionKind::Normal) {
             if (unusable_ == nullptr) unusable_ = &e;
@@ -1075,7 +1079,8 @@ class LetterFinder {
     const FitQuestion& question_;
     FitAnswer answer_;
     Contained contained_;
-    std::vector<double> numbers_;  // of one row, and then those of the letters
+    std::vector<ExpressionPtr> made_;  // expressions whose parts others point to
+    std::vector<double> numbers_;      // of one row, and then those of the letters
     std::vector<bool> left_columns_;
     std::vector<bool> right_columns_;
     std::vector<int> count_;         // how often each letter is in the formula

@@ -476,7 +476,7 @@ TEST_CASE("Fit line: why there are no numbers") {
     CHECK(found(kShort, "v = m t + v").starts_with("v is on both sides"));
     // The left side has to be a column.
     CHECK(found(kShort, "s = m t + b") == "s is not a column of a table");
-    CHECK(found(kShort, "s = 2t") == "t is a column of a table, so it has no single value");
+    CHECK(below(kShort, {"s = 2t"}).lines()[1].kind == LineKind::List);
     CHECK(found(kShort, "a v = t") == "a has no value. A letter to look for goes after the =");
     CHECK(found(kShort, "V = m t + b") == "V is not a column of a table");
     CHECK(found(kShort, "2V = m t + b") == "V is not a column of a table");
@@ -497,6 +497,19 @@ TEST_CASE("Fit line: why there are no numbers") {
 }
 
 TEST_CASE("Fit line: the graph calls the first column x") {
+    // A line with t has a value for each number of the column. A button makes it a curve.
+    const auto curve = [](const std::string& line) {
+        const Line last = below(kTrolley, {"v = u + a t", line}).lines().back();
+        INFO(line);
+        CHECK(last.kind == LineKind::List);
+        REQUIRE(last.note);
+        CHECK(last.note->message.ends_with("numbers, one for each t"));
+        CHECK(last.note->button == "Draw a Curve");
+        return last.note->written;
+    };
+    CHECK(curve("v'(t)") == "v'(x)");
+    CHECK(curve("v(t) - 2t") == "v(x) - 2x");
+    CHECK(curve("s = 2t") == "s = 2x");
     const auto instead = [](const std::string& line) {
         const Line last = below(kTrolley, {"v = u + a t", line}).lines().back();
         INFO(line);
@@ -505,13 +518,10 @@ TEST_CASE("Fit line: the graph calls the first column x") {
         CHECK(last.problem.to == (last.problem.instead.empty() ? 0 : line.size()));
         return last.problem.instead;
     };
-    CHECK(instead("v'(t)") == "v'(x)");
-    CHECK(instead("v(t) - 2t") == "v(x) - 2x");
-    CHECK(instead("s = 2t") == "s = 2x");
     CHECK(instead("y = v(t)^2") == "y = v(x)^2");
     CHECK(instead("∫(v(t), 0, t)") == "∫(v(t), 0, x)");
     // They would be no curves.
-    CHECK(instead("t") == "");
+    CHECK_FALSE(below(kTrolley, {"v = u + a t", "t"}).lines().back().note);
     CHECK(instead("(t, v(t))") == "");
     CHECK(instead("f(x) = x t") == "");
     // It draws what it says.

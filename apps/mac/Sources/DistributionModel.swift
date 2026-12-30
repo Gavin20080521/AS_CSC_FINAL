@@ -1,7 +1,8 @@
 // Random variables on the sheet (docs/07-mac-app.md, section 3, step 23), as an extension of
-// SheetModel: the one P( ) that the graph shades, where the graph shows a distribution, the lines
-// that the buttons add, and the list of distributions to choose from. How the rows and the list look
-// is in DistributionView.swift, what the graph draws in GraphDistributions.swift.
+// SheetModel: the one P( ) that the graph shades, the lines that the buttons add, and the list of
+// distributions to choose from. How the rows and the list look is in DistributionView.swift, what
+// the graph draws in GraphDistributions.swift, and where it shows a distribution in
+// GraphPlaces.swift.
 import AppKit
 import CalcSheetC
 
@@ -68,92 +69,9 @@ extension SheetModel {
         return owners
     }
 
-    /// Another line is chosen. A P( ) is shaded then, and the graph goes to its random variable
-    /// unless the user moved it. None of this is a step to undo.
-    func randomLineChosen() {
-        guard let i = selectedID.flatMap(index), let line = lines[safe: i], isRandom(i) else {
-            return
-        }
-        lastVariable = entries[line.probability?.line ?? i].id
-        if line.probability != nil && entries[i].hidden {
-            shadeOnly(i)
-            drawAgain()
-        }
-        if !viewport.moved && !dragging { standardView() }
-        findLost()
-    }
-
     /// Line `i` is X ~ N(100, 15), or a P( ).
     func isRandom(_ i: Int) -> Bool {
         lines[safe: i].map { $0.distribution != nil || $0.probability != nil } ?? false
-    }
-
-    // MARK: Where they are on the graph
-
-    /// The random variables that the graph shows, with their lines: X ~ N(100, 15), or a P( ) if
-    /// that one is hidden or not there.
-    private var shownVariables: [(i: Int, distribution: Distribution)] {
-        lines.indices.compactMap { i in
-            if let variable = drawnVariable(i) { return (i, variable.distribution) }
-            guard let probability = lines[i].probability, entries[safe: i]?.hidden == false,
-                let x = probability.line, entries[safe: x]?.hidden == true
-            else { return nil }
-            return (i, probability.distribution)
-        }
-    }
-
-    /// The parts of the plane that show them.
-    var variablesExtent: Extent? {
-        shownVariables.map(\.distribution.view).reduce(nil) { $0?.with($1) ?? $1 }
-    }
-
-    /// The part of the plane with the random variables, if the standard view shows just them. What
-    /// was there first decides: they do not take the graph away from another curve or from the
-    /// numbers of a table, and a curve such as y = P(X < x) does not take it away from them.
-    var randomInView: Extent? {
-        let all = shownVariables
-        guard let first = all.map({ entries[$0.i].id }).min() else {
-            // Nothing moves while X ~ N(100, is typed, or when X is hidden, to see the rest.
-            let isTyped = editor?.state.text.contains("~") == true
-            return isTyped || lines.indices.contains(where: isRandom) ? viewport.random : nil
-        }
-        if viewport.random == nil {
-            let curves = lines.indices.filter { lines[$0].drawsMore && !entries[$0].hidden }
-            let others = curves.map { entries[$0].id } + dots.points(of: self).map(\.source.id)
-            if others.contains(where: { $0 < first }) { return nil }
-        }
-        let views = all.map(\.distribution.view)
-        guard let together = variablesExtent else { return nil }
-        let isWell = { (view: Extent) in
-            view.width >= together.width / 5 && view.height >= together.height / 5
-        }
-        if views.allSatisfy(isWell) { return together }
-        // They are far from each other, or one is much higher than the others: the last one chosen
-        return all.last { entries[$0.i].id == lastVariable }?.distribution.view ?? views.last
-    }
-
-    /// The graph with a random variable from side to side, above the numbers along the x axis.
-    func plane(showing view: Extent) -> Plane {
-        var plane = viewport.plane
-        plane.fit(x: view.x, y: 0...view.y.upperBound * 1.1, in: graphSize)
-        return plane
-    }
-
-    /// Which lines have a random variable that cannot be seen well where the graph is now: too
-    /// flat, too narrow, or somewhere else.
-    func findLost() {
-        let ids = shownVariables.filter {
-            !viewport.plane.showsWell($0.distribution.view, in: graphSize)
-        }.map { entries[$0.i].id }
-        if lost != Set(ids) { lost = Set(ids) }
-    }
-
-    /// The button "Find on Graph" of such a line.
-    func findOnGraph(_ id: Int) {
-        guard let found = shownVariables.first(where: { entries[$0.i].id == id }) else {
-            return NSSound.beep()
-        }
-        viewport.plane = plane(showing: found.distribution.view)
     }
 
     // MARK: What the buttons of a line do
@@ -226,7 +144,7 @@ extension SheetModel {
     private func showPreview() {
         guard let view = distributions?.chosen?.start.view else { return }
         let isWell = viewport.plane.showsWell(view, in: graphSize)
-        viewport.preview = isWell ? nil : plane(showing: view)
+        viewport.preview = isWell ? nil : plane(showing: view, from: viewport.plane)
     }
 
     /// A key while the list is open. False if it is none for a list, which is closed then.
@@ -265,21 +183,5 @@ extension SheetModel {
         entries.replaceSubrange(replaces ? chosen..<chosen + 1 : chosen + 1..<chosen + 1, with: new)
         changed()
         requestFocus(new[0].id, caret: .firstNumber)
-    }
-}
-
-extension Extent {
-    var width: Double { x.upperBound - x.lowerBound }
-    var height: Double { y.upperBound - y.lowerBound }
-}
-
-extension Plane {
-    /// Whether enough of a random variable can be seen: not just a flat line on the x axis.
-    func showsWell(_ view: Extent, in size: CGSize) -> Bool {
-        let low = point(view.x.lowerBound, view.y.lowerBound, in: size)
-        let high = point(view.x.upperBound, view.y.upperBound, in: size)
-        let width = min(high.x, size.width) - max(low.x, 0)
-        let height = min(low.y, size.height) - max(high.y, 0)
-        return width >= min(60, size.width / 3) && height >= min(40, size.height / 3)
     }
 }

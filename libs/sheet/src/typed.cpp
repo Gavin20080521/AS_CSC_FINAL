@@ -54,7 +54,7 @@ class RowReader {
         bool call = false;      // the last item is the name of a function, so a ( belongs to it
         bool top = false;       // the whole line
         bool chance = false;    // in P(85 < X < 115)
-        // The second = of P(X < a = 0.95 ends it, because there is no ).
+        // The second = of P(X < a = 0.95 ends that P( ), because there is no ).
         std::size_t signs = 0;
         bool closed = true;
     };
@@ -90,7 +90,7 @@ class RowReader {
     }
 
     // Reads up to the symbol `limit`, or to one that ends what the row is in: `closing` is Close in
-    // parentheses, Bar in |x|, and else End.
+    // parentheses, CloseBracket in [ ], Bar in |x|, and else End.
     void read_items(Row& r, std::size_t limit, TokenKind closing) {
         while (next_ < limit) {
             const Token& token = symbols_[next_].token;
@@ -98,7 +98,8 @@ class RowReader {
             const std::size_t first = r.row.items.size();
             const bool right_behind =
                 first > 0 && is_open_part(r.row.items.back()) && is_right_behind(token);
-            if (starts_value(symbols_[next_]) || (token.kind == TokenKind::Open && !call)) {
+            if (starts_value(symbols_[next_]) || (token.kind == TokenKind::Open && !call) ||
+                (token.kind == TokenKind::OpenBracket && !can_be_index(symbols_, next_))) {
                 r.value = first;
             }
             switch (token.kind) {
@@ -161,8 +162,10 @@ class RowReader {
                     read_integral(r, limit);
                     break;
                 case TokenKind::Open:
+                case TokenKind::OpenBracket:
                     if (depth_ == 2 * expr::kMaxNestingDepth) {
-                        r.row.items.push_back(item_for(TypedKind::Wrong, token, "(", "("));
+                        const std::string_view sign = token.kind == TokenKind::Open ? "(" : "[";
+                        r.row.items.push_back(item_for(TypedKind::Wrong, token, sign, sign));
                         ++next_;
                         break;
                     }
@@ -189,13 +192,20 @@ class RowReader {
                     break;
                 }
                 case TokenKind::Close:
+                case TokenKind::CloseBracket:
                     if (closing != TokenKind::End) return;  // in |x) it is of a ( before the |
                     add_wrong(r, token);
                     break;
                 case TokenKind::Comma:
-                    if (closing == TokenKind::Close) return;
+                    if (closes(closing)) return;
                     r.row.items.push_back(
                         item_for(r.top ? TypedKind::Comma : TypedKind::Wrong, token, ",", ","));
+                    start_term(r);
+                    break;
+                case TokenKind::Dots:
+                    r.row.items.push_back(item_for(
+                        closing == TokenKind::CloseBracket ? TypedKind::Dots : TypedKind::Wrong,
+                        token, "…", "..."));
                     start_term(r);
                     break;
                 case TokenKind::Prime:
@@ -293,10 +303,11 @@ class RowReader {
     }
 
     void add_wrong(Row& r, const Token& token) {
-        const bool closing = token.kind == TokenKind::Close;
-        const std::string text = closing ? ")" : token.text;
+        const std::string text = token.kind == TokenKind::Close          ? ")"
+                                 : token.kind == TokenKind::CloseBracket ? "]"
+                                                                         : token.text;
         r.row.items.push_back(item_for(TypedKind::Wrong, token, text, text));
-        if (closing) return start_term(r);  // it ends what is before it
+        if (closes(token.kind)) return start_term(r);  // it ends what is before it
         ++next_;
     }
 
@@ -575,23 +586,27 @@ class RowReader {
         return true;
     }
 
-    // From ( to ), with a row for each part between commas. The end of the row closes it.
+    // From ( to ), or from [ to ], with a row for each part between commas. The end of the row
+    // closes it.
     TypedItem read_group(std::size_t limit) {
-        TypedItem group = item_for(TypedKind::Parentheses, symbols_[next_].token, "", "(");
-        const bool chance = std::exchange(chance_, false);
-        const bool closed = chance && is_closed(next_, limit);
+        const bool brackets = kind() == TokenKind::OpenBracket;
+        const TokenKind closing = brackets ? TokenKind::CloseBracket : TokenKind::Close;
+        TypedItem group = item_for(brackets ? TypedKind::Brackets : TypedKind::Parentheses,
+                                   symbols_[next_].token, "", brackets ? "[" : "(");
+        const bool chance = std::exchange(chance_, false) && !brackets;
+        const bool closed = !chance || is_closed(next_, limit);
         ++depth_;
         do {
             ++next_;  // the ( or the comma
             Row part = nested();
             part.chance = chance;
             part.closed = closed;
-            read_items(part, limit, TokenKind::Close);
+            read_items(part, limit, closing);
             part.row.to = end();
             group.rows.push_back(std::move(part.row));
         } while (next_ < limit && kind() == TokenKind::Comma);
         --depth_;
-        group.open = next_ == limit || kind() != TokenKind::Close;
+        group.open = next_ == limit || kind() != closing;
         if (!group.open) {
             group.open = std::ranges::contains(added_->closing, symbols_[next_].token.from);
             ++next_;
@@ -711,8 +726,8 @@ class RowReader {
         std::size_t end = first;
         for (; end < last; ++end) {
             const TokenKind kind = symbols_[end].token.kind;
-            if (kind == TokenKind::Open) ++depth;
-            if (kind == TokenKind::Close) --depth;
+            if (opens(kind)) ++depth;
+            if (closes(kind)) --depth;
             if (kind == TokenKind::Comma && depth == 0) break;
         }
         return symbols_.subspan(first, end - first);
@@ -723,7 +738,7 @@ class RowReader {
     bool y_;
     const AddedSigns* added_;
     std::size_t next_ = 0;   // index of the next symbol to read
-    std::size_t depth_ = 0;  // parentheses and bars that are inside each other
+    std::size_t depth_ = 0;  // parentheses, brackets and bars that are inside each other
     bool chance_ = false;    // the P of P(X < 3) was just read, so the next ( is its
 };
 

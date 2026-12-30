@@ -17,6 +17,8 @@ using expr::Wide;
 using stats::Distribution;
 using enum stats::DistributionKind;
 
+constexpr std::size_t kAny = 1000;  // more than a line has room for
+
 constexpr SpecialFunction kTyped[] = {
     {SpecialId::Combinations, "nCr", 2, 2, "nCr(10, 3)"},
     {SpecialId::Permutations, "nPr", 2, 2, "nPr(10, 3)"},
@@ -42,6 +44,30 @@ constexpr SpecialFunction kTyped[] = {
     // Not on a TI-84: these two are easy to calculate, but the slope of P(X < x) needs a name.
     {SpecialId::Density, "uniformpdf", 3, 3, "uniformpdf(3, 2, 6)", Uniform},
     {SpecialId::Density, "exponpdf", 2, 2, "exponpdf(3, 1/2)", Exponential},
+    // Of a list
+    {SpecialId::Sum, "sum", 1, kAny, "sum([3, 5, 8])"},
+    {SpecialId::Product, "prod", 1, kAny, "prod([3, 5, 8])"},
+    {SpecialId::Count, "count", 1, kAny, "count([3, 5, 8])"},
+    {SpecialId::Average, "mean", 1, kAny, "mean([3, 5, 8])"},
+    {SpecialId::Median, "median", 1, kAny, "median([3, 5, 8])"},
+    {SpecialId::Mode, "mode", 1, kAny, "mode([3, 5, 5, 8])"},
+    {SpecialId::Least, "min", 1, kAny, "min([3, 5, 8])"},
+    {SpecialId::Greatest, "max", 1, kAny, "max([3, 5, 8])"},
+    {SpecialId::LowerQuartile, "Q1", 1, kAny, "Q1([3, 5, 8])"},
+    {SpecialId::UpperQuartile, "Q3", 1, kAny, "Q3([3, 5, 8])"},
+    {SpecialId::SampleDeviation, "stdev", 1, kAny, "stdev([3, 5, 8])"},
+    {SpecialId::PopulationDeviation, "stdevp", 1, kAny, "stdevp([3, 5, 8])"},
+    {SpecialId::SampleVariance, "var", 1, kAny, "var([3, 5, 8])"},
+    {SpecialId::PopulationVariance, "varp", 1, kAny, "varp([3, 5, 8])"},
+    {SpecialId::Statistics, "stats", 1, kAny, "stats([3, 5, 8])"},
+    {SpecialId::Histogram, "histogram", 1, 3, "histogram([3, 5, 8], 2)"},
+    {SpecialId::BoxPlot, "boxplot", 1, kAny, "boxplot([3, 5, 8])"},
+};
+
+// What others call them: the names of a TI-84, and those of spreadsheets
+constexpr std::pair<std::string_view, std::string_view> kSecondNames[] = {
+    {"stdDev", "stdev"}, {"variance", "var"}, {"average", "mean"},   {"avg", "mean"},
+    {"dim", "count"},    {"product", "prod"}, {"hist", "histogram"},
 };
 
 constexpr SpecialFunction kOthers[] = {
@@ -118,7 +144,23 @@ stats::DistributionKind kind_of(const Expression& e) {
 
 std::span<const SpecialFunction> special_functions() { return kTyped; }
 
+bool takes_list(SpecialId id) { return id >= SpecialId::Sum; }
+bool is_quartile(SpecialId id) {
+    return id == SpecialId::LowerQuartile || id == SpecialId::UpperQuartile;
+}
+
+bool is_whole_line(SpecialId id) {
+    return id == SpecialId::Statistics || id == SpecialId::Histogram || id == SpecialId::BoxPlot;
+}
+
+std::string why_not_a_list(const SpecialFunction& function) {
+    return std::format("{} takes a list, as in {}", function.name, function.example);
+}
+
 const SpecialFunction* find_special(std::string_view name) {
+    for (const auto& [other, known] : kSecondNames) {
+        if (is_same_in_any_case(other, name)) name = known;
+    }
     const auto* found = std::ranges::find_if(kTyped, [name](const SpecialFunction& function) {
         return is_same_in_any_case(function.name, name);
     });
@@ -126,6 +168,7 @@ const SpecialFunction* find_special(std::string_view name) {
 }
 
 const SpecialFunction& special(SpecialId id) {
+    if (takes_list(id)) return *std::ranges::find(kTyped, id, &SpecialFunction::id);
     return *std::ranges::find(kOthers, id, &SpecialFunction::id);
 }
 
@@ -133,6 +176,29 @@ const SpecialFunction& density_function(stats::DistributionKind kind) {
     return *std::ranges::find_if(kTyped, [kind](const SpecialFunction& function) {
         return function.id == SpecialId::Density && function.distribution == kind;
     });
+}
+
+bool is_min_or_max(const Expression& e) {
+    return e.parts.size() == 2 &&
+           (e.special->id == SpecialId::Least || e.special->id == SpecialId::Greatest);
+}
+
+ExpressionPtr with_absolute_value(const Expression& e) {
+    const auto make = [&e](Expression expression) {
+        expression.from = e.from;
+        expression.to = e.to;
+        return std::make_shared<const Expression>(std::move(expression));
+    };
+    const ExpressionPtr& u = e.parts[0];
+    const ExpressionPtr& v = e.parts[1];
+    const ExpressionPtr apart = make({.kind = Kind::Builtin,
+                                      .builtin = expr::find_builtin("abs"),
+                                      .parts = {make({.kind = Kind::Subtract, .parts = {u, v}})}});
+    const Kind sign = e.special->id == SpecialId::Greatest ? Kind::Add : Kind::Subtract;
+    return make({.kind = Kind::Divide,
+                 .parts = {make({.kind = sign,
+                                 .parts = {make({.kind = Kind::Add, .parts = {u, v}}), apart}}),
+                           make({.value = 2, .name = "2"})}});
 }
 
 bool is_about_random(const Expression& e) {
@@ -234,6 +300,8 @@ std::optional<stats::Parts> probability_of(const Expression& e, std::span<const 
 
 std::optional<double> special_value(const Expression& e, std::span<const double> values) {
     const SpecialId id = e.special->id;
+    if (id == SpecialId::Least) return std::min(values[0], values[1]);
+    if (id == SpecialId::Greatest) return std::max(values[0], values[1]);
     if (id == SpecialId::Factorial) {
         const auto n = counted(values[0]);
         return n ? permutations(*n, *n) : std::nullopt;
@@ -349,7 +417,7 @@ Expression good_number(const Expression& e, std::size_t part) {
 CurveShape shape_of(const Expression& e) {
     CurveShape shape = CurveShape::Line;
     for (const ExpressionPtr& part : e.parts) shape = std::max(shape, shape_of(*part));
-    if (e.kind != Kind::Special) return shape;
+    if (e.kind != Kind::Special || takes_list(e.special->id)) return shape;
     const auto kind = distribution_kind(e);
     if (kind && !stats::is_discrete(*kind)) return shape;
     const SpecialId id = e.special->id;

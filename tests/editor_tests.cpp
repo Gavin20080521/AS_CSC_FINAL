@@ -64,6 +64,11 @@ std::string shown(const TypedItem& item) {
             for (std::size_t k = 0; k < item.rows.size(); ++k) all += (k > 0 ? "," : "") + part(k);
             return all + (item.open ? "⟩" : ")");
         }
+        case TypedKind::Brackets: {
+            std::string all = "[";
+            for (std::size_t k = 0; k < item.rows.size(); ++k) all += (k > 0 ? "," : "") + part(k);
+            return all + (item.open ? "⟩" : "]");
+        }
         case TypedKind::Bars:
             return "|" + part(0) + (item.open ? "⟩" : "|");
         case TypedKind::Integral:
@@ -285,6 +290,7 @@ TEST_CASE("Typed: a text is seen as in a textbook") {
         {"(x+1", "(x+1⟩"},
         {"sqrt(", "√{(□⟩}"},
         {"x)", "x!)"},
+        {"f(a=1=2)", "f(a!=1!=2)"},
         {"2 $ 3", "2!$3"},
         {"f(x,", "f(x,□⟩"},
         {"|x", "|x⟩"},
@@ -457,6 +463,77 @@ TEST_CASE("Typed: factorials, nCr, and random variables") {
         CHECK(shown(editor) == example.seen);
         CHECK(editor.text() == example.text);
     }
+}
+
+TEST_CASE("Typed: lists, and their functions") {
+    struct Example {
+        std::string_view keys;
+        std::string_view seen;
+        std::string_view text;
+    };
+    const Example examples[] = {
+        {"[", "[¦□⟩", "[]"},
+        {"[3,5,8]", "[3,5,8]¦", "[3,5,8]"},
+        {"L=[3,5", "L=[3,5¦⟩", "L=[3,5]"},
+        {"[3,5]⌫", "[3,5¦⟩", "[3,5]"},
+        {"[3,5⏎", "[3,5]¦", "[3,5]"},
+        {"{3,5}", "[3,5]¦", "[3,5]"},
+        {"[3,5)", "[3,5]¦", "[3,5]"},
+        {"(3,5]", "(3,5)¦", "(3,5)"},
+        {"[1/2,1/3]", "[{1/2},{1/3}]¦", "[1/2,1/3]"},
+        {"[3,5]/2+1", "{[3,5]/2}+1¦", "[3,5]/2+1"},
+        {"2[3,5]", "2[3,5]¦", "2[3,5]"},
+        {"x^[1,2]+1", "x^{[1,2]}+1¦", "x^([1,2])+1"},
+        {"3]", "3!]¦", "3]"},
+        // ... is one sign, from its second dot on
+        {"[1...10]", "[1…10]¦", "[1...10]"},
+        {"[1,..,10]", "[1,…,10]¦", "[1,...,10]"},
+        {"[1,3,…,9]", "[1,3,…,9]¦", "[1,3,...,9]"},
+        {"[1....9]", "[1…9]¦", "[1...9]"},
+        {"[1.5,.5]", "[1.5,.5]¦", "[1.5,.5]"},
+        {"[1...⌫", "[1¦⟩", "[1]"},
+        // One number of a list
+        {"L[2]", "L[2]¦", "L[2]"},
+        {"L[2]^2", "L[2]^{2¦}", "L[2]^2"},
+        {"1/L[2]+1", "{1/L[2]}+1¦", "1/(L[2])+1"},
+        {"L[2]!", "L[2]!¦", "L[2]!"},
+        // Functions of lists, also as others write them
+        {"mean([3,5", "'mean([3,5¦⟩⟩", "mean([3,5])"},
+        {"sum((L-mean(L))^2)", "'sum((L−'mean(L))^{2})¦", "sum((L-mean(L))^2)"},
+        {"2max(L)", "2'max(L)¦", "2max(L)"},
+        {"Sum(L)", "'sum(L)¦", "sum(L)"},
+        {"avg(L)", "'mean(L)¦", "mean(L)"},
+        {"average(L)", "'mean(L)¦", "mean(L)"},
+        {"dim(L)", "'count(L)¦", "count(L)"},
+        {"hist(L)", "'histogram(L)¦", "histogram(L)"},
+        // Each letter of a longer name stays, although dim, hist and max are such functions.
+        {"histogram(L", "'histogram(L¦⟩", "histogram(L)"},
+        {"dimension=2", "\"dimension=2¦", "dimension=2"},
+        {"history", "\"history¦", "history"},
+        {"Summer", "\"Summer¦", "Summer"},
+        {"maximum", "\"maximum¦", "maximum"},
+        // A button adds histogram(v, 5), and the first thing to change is the 5.
+        {"histogram(L,5)⇓2", "'histogram(L,2¦)", "histogram(L,2)"},
+        {"histogram(L,L,0.5)⇓2", "'histogram(L,L,2¦)", "histogram(L,L,2)"},
+    };
+    const Names known{.variables = {"L", "x"}};
+    for (const Example& example : examples) {
+        INFO(example.keys);
+        Editor editor("", known);
+        press(editor, example.keys);
+        CHECK(shown(editor) == example.seen);
+        CHECK(editor.text() == example.text);
+    }
+    // There is no width to change.
+    for (const std::string_view line :
+         {"histogram(L)", "histogram(L,a)", "boxplot(L)", "max(L,5)"}) {
+        INFO(line);
+        Editor editor(line, known);
+        CHECK_FALSE(editor.select_number(true));
+        CHECK_FALSE(editor.select_number(false));
+    }
+    Editor own("histogram(2,5)", Names{.functions = {"histogram"}});
+    CHECK_FALSE(own.select_number(false));
 }
 
 TEST_CASE("Typed: ⌫, ⌦ and the arrows") {
@@ -926,21 +1003,24 @@ TEST_CASE("Typed: in the middle of a line, nothing else moves") {
 
 TEST_CASE("Typed: any keys in any order") {
     const std::vector<std::string_view> keys{
-        "x", "a", "b", "2", "3", ".", "e", "p", "i", "n",   "t",    "s", "q",  "r",  "f",
-        "+", "-", "*", "/", "/", "^", "^", "(", "(", ")",   ")",    "|", ",",  "=",  "<",
-        "'", "°", "√", "∫", " ", " ", "⌫", "⌫", "⌦", "←",   "←",    "→", "⇐",  "⇒",  "⇥",
-        "⇤", "⏎", "_", "0", "$", "y", "~", "!", "C", "nCr", "nPr(", "X", "P(", "N(", "⇓"};
+        "x", "a", "b", "2", "3", ".", "e", "p", "i",  "n",     "t",         "s", "q",  "r",  "f",
+        "+", "-", "*", "/", "/", "^", "^", "(", "(",  ")",     ")",         "|", ",",  "=",  "<",
+        "'", "°", "√", "∫", " ", " ", "⌫", "⌫", "⌦",  "←",     "←",         "→", "⇐",  "⇒",  "⇥",
+        "⇤", "⏎", "_", "0", "$", "y", "~", "!", "C",  "nCr",   "nPr(",      "X", "P(", "N(", "⇓",
+        "[", "[", "]", "{", "}", "…", ".", "L", "L[", "mean(", "histogram("};
     const std::vector<std::string_view> starts{
-        "",         "(x+1)/(2x)",  "int(x^2,0,1)", "e^2x",
-        "|x|/2",    "root(8,3)",   "y=x^2,0<x<1",  "(1/2)^2",
-        "f(x,a)",   "2radius",     "nCr(10,3)^2",  "1-P(X<3)",
-        "X~N(0,1)", "2x!+nPr(n,2)"};
+        "",         "(x+1)/(2x)",   "int(x^2,0,1)",  "e^2x",
+        "|x|/2",    "root(8,3)",    "y=x^2,0<x<1",   "(1/2)^2",
+        "f(x,a)",   "2radius",      "nCr(10,3)^2",   "1-P(X<3)",
+        "X~N(0,1)", "2x!+nPr(n,2)", "[1,2/3,x]/2",   "[1...9]^2",
+        "L[2]+1",   "mean(L)",      "histogram(L,5)"};
     std::mt19937 random(test_seed(21));  // the same keys each time
     const auto one_of = [&random](const auto& all) { return all[random() % all.size()]; };
     for (int round = 0; round < 1500; ++round) {
         Names names = ::names();
         names.y = round % 2 == 1;  // whether a line says what y is
         if (round % 3 == 1) names.randoms = {"X"};
+        if (round % 5 > 1) names.variables.insert("L");
         Editor editor(one_of(starts), names);
         std::string pressed(editor.text());
         std::size_t changes = 0;
@@ -950,11 +1030,12 @@ TEST_CASE("Typed: any keys in any order") {
             pressed += key;
             const std::string before = editor.text();
             press(editor, key);
-            // A step to undo has no more changes than there were since the cursor has moved.
-            if (editor.text() == before && key != "⇓") changes = 0;
             const std::size_t signs = calc::expr::decode_utf8(key, 0).length == key.size()
                                           ? 1
                                           : key.size();  // "nCr" is typed as three keys
+            // A step to undo has no more changes than there were since the cursor has moved. An nCr
+            // that is typed over a selected one leaves the text as it was, too.
+            if (editor.text() == before && key != "⇓") changes = signs > 1 ? signs : 0;
             if (editor.same_step() > changes + signs - 1) {
                 FAIL_CHECK(pressed << ": " << editor.same_step());
             }
@@ -968,8 +1049,12 @@ TEST_CASE("Typed: any keys in any order") {
                 break;
             }
         }
+        // ⌫ deletes everything. Something can still be behind the cursor at the start of the line:
+        // without the 3 of root(8,2,3), the 2 is in the index, which comes before the 8.
         editor.move_to_end(true);
-        for (int k = 0; k < 400 && !editor.text().empty(); ++k) editor.erase();
+        for (int k = 0; k < 400 && !editor.text().empty(); ++k) {
+            if (!editor.erase()) editor.move_to_end(true);
+        }
         if (!editor.text().empty()) FAIL_CHECK(pressed << ": ⌫ ends at " << shown(editor));
     }
 }
