@@ -15,6 +15,7 @@ add_executable(calc_tests
     bounds_tests.cpp
     completion_tests.cpp
     display_tests.cpp
+    distribution_tests.cpp
     editor_tests.cpp
     expr_tests.cpp
     fit_tests.cpp
