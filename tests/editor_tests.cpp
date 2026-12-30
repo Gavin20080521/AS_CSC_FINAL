@@ -426,6 +426,12 @@ TEST_CASE("Typed: factorials, nCr, and random variables") {
         {"10 nPrice", "10\"nPrice¦", "10 nPrice"},
         {"nCk", "C[n;k¦]", "nCr(n,k)"},
         {"nCr", "C[n;r¦]", "nCr(n,r)"},
+        // A C is a letter where nothing is before it to choose from, as in Q = CV.
+        {"Q=Ck", "Q=Ck¦", "Q=Ck"},
+        {"1-Ck", "1−Ck¦", "1-Ck"},
+        {"y=/Ck", "y={Ck¦/□}", "y=Ck/()"},
+        // In a line that is wrong anyway, nCr takes nothing that is in a fraction already.
+        {"x*x*x*x/2→*!nCr", "C[{x·x·x·x/2}·!;¦□]", "nCr(x*x*x*x/2*!,)"},
         {"P(X<a=0.95", "P(X<a)=0.95¦", "P(X<a)=0.95"},
         {"P(X=3=0.25", "P(X=3)=0.25¦", "P(X=3)=0.25"},
         {"P(85<X<115", "P(85<X<115¦⟩", "P(85<X<115)"},

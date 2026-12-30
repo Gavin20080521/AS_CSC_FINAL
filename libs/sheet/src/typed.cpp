@@ -280,7 +280,7 @@ class RowReader {
 
     // After an =, a comma or a ) without a (: what comes now is a new expression.
     void start_term(Row& r) {
-        r.term = r.row.items.size();
+        r.term = r.value = r.row.items.size();
         r.operand = false;
         ++next_;
     }
@@ -454,7 +454,6 @@ class RowReader {
     // 10 nCr 3, once the 10 is read, or n nCr as long as nothing is behind it.
     void read_choice(Row& r, std::size_t limit) {
         add_with_two_rows(r, choice(symbols_[next_]), r.value, limit);
-        r.value = r.row.items.size() - 1;
     }
 
     static TypedItem choice(const Symbol& word) {
@@ -494,6 +493,9 @@ class RowReader {
         item.rows.push_back(std::move(above));
         item.rows.push_back(std::move(below.row));
         add(r, std::move(item));
+        // What comes next can take this item, but no part of it.
+        r.value = first;
+        r.term = std::min(r.term, first);
     }
 
     // nCr(10, 3) looks as 10 nCr 3 does. Returns false if it has too many values for that; then
