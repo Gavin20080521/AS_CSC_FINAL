@@ -14,6 +14,16 @@ enum Main {
                 exit(SelfTest.run(Array(arguments[(i + 1)...])) ? 0 : 1)
             }
             if arguments.contains("--snapshot") { exit(Snapshot.run(arguments) ? 0 : 1) }
+            // Anything else, such as --help, does not open the window with the user's sheet.
+            let unknown = arguments.dropFirst().first {
+                $0.hasPrefix("--") && $0 != "--data-folder"
+            }
+            if let unknown {
+                print(
+                    "Calc does not know \(unknown), only --data-folder FOLDER, --self-test [PART…]"
+                        + " and --snapshot FILE.png: see apps/mac/README.md")
+                exit(2)
+            }
             // A key that is held down repeats, as in x + xxx, and offers no accents such as é.
             UserDefaults.standard.register(defaults: ["ApplePressAndHoldEnabled": false])
             CalcApp.main()

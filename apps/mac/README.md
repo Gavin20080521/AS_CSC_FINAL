@@ -82,7 +82,8 @@ open build/debug/apps/mac/Calc.app --args --data-folder /tmp/calc-try
   of the marked point nearest to (X, Y) as a click does, `--size 1180x760`, `--dark` and
   `--degrees` are what they say. Look at the picture after every change to the window.
 - `--data-folder` keeps `Sheet.json` in another folder, so trying the app does not touch the
-  user's sheet in `~/Library/Application Support/io.github.gavin20080521.calc`.
+  user's sheet in `~/Library/Application Support/io.github.gavin20080521.calc`. Without any of
+  these options, the app opens that sheet, and saves it. An option that it does not know ends it.
 
 At the end of each step, the release version goes into Applications for the user to try:
 
