@@ -580,7 +580,7 @@ class RowReader {
     TypedItem read_group(std::size_t limit) {
         TypedItem group = item_for(TypedKind::Parentheses, symbols_[next_].token, "", "(");
         const bool chance = std::exchange(chance_, false);
-        const bool closed = chance && is_closed(next_, limit);
+        const bool closed = !chance || is_closed(next_, limit);
         ++depth_;
         do {
             ++next_;  // the ( or the comma

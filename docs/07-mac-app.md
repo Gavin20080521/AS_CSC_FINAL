@@ -658,7 +658,9 @@
 - **加一个键**：在 `rows` 或 `functions` 里加一项。`libs/sheet` 里多了一个名字、键盘上却没有时，App 的检查会失败，所以第 23 步后面几部分的新函数也要加键。
 - 按钮盖着算式表最下面的一条，所以算式表能多滚 46 点（`SheetView.covered`），光标和名字的列表也避开它。
 - 测试：`tests/editor_tests.cpp` 和 `completion_tests.cpp` 里 “names that have a key of their own”，App 检查的 `keypad`（`SelfTestKeypad.swift`，62 项，真的点击），`anything` 也随机按这些键。截图用 `--keypad numbers|letters|functions`。
-- 做的时候发现并修了一个以前就有的错（bc06ae3）：`Q = CV`、`1-Ck` 里的 C 被读成组合数 nCr；`x*y*x*y/2*!nCr` 这样的一行会让程序停下。
+- 做的时候发现并修了两个以前就有的错：
+  - `Q = CV`、`1-Ck` 里的 C 被读成组合数 nCr；`x*y*x*y/2*!nCr` 这样的一行会让程序停下（bc06ae3）。
+  - 粘贴或打开 `f(a=1=2)` 这样的一行时，第二个 `=` 结束了括号，后面多出一个红的 `)`。这是给 `P(X<a=0.95` 的规则，现在只在没有 `)` 时才用。随机按键的测试换了 1500 个种子才找到；它现在换哪个种子都通过。
 
 第 21、22 步 2026-12-28 推送，App 0.22 和 `calc` 装好了。GitHub 的 Mac 是 macOS 26，第一次在那里检查这两步，改了两处：它的 Swift 不接受的一种写法（46f2b60），和点公式列表旁边关不掉列表（11b4355）。2026-12-29 起 CI 的三项都通过（5ebf79c）。
 

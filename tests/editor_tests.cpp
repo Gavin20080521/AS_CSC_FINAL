@@ -291,6 +291,7 @@ TEST_CASE("Typed: a text is seen as in a textbook") {
         {"(x+1", "(x+1⟩"},
         {"sqrt(", "√{(□⟩}"},
         {"x)", "x!)"},
+        {"f(a=1=2)", "f(a!=1!=2)"},
         {"2 $ 3", "2!$3"},
         {"f(x,", "f(x,□⟩"},
         {"|x", "|x⟩"},
@@ -1094,11 +1095,12 @@ TEST_CASE("Typed: any keys in any order") {
             pressed += key;
             const std::string before = editor.text();
             press(editor, key);
-            // A step to undo has no more changes than there were since the cursor has moved.
-            if (editor.text() == before && key != "⇓") changes = 0;
             const std::size_t signs = calc::expr::decode_utf8(key, 0).length == key.size()
                                           ? 1
                                           : key.size();  // "nCr" is typed as three keys
+            // A step to undo has no more changes than there were since the cursor has moved. An nCr
+            // that is typed over a selected one leaves the text as it was, too.
+            if (editor.text() == before && key != "⇓") changes = signs > 1 ? signs : 0;
             if (editor.same_step() > changes + signs - 1) {
                 FAIL_CHECK(pressed << ": " << editor.same_step());
             }
@@ -1112,8 +1114,12 @@ TEST_CASE("Typed: any keys in any order") {
                 break;
             }
         }
+        // ⌫ deletes everything. Something can still be behind the cursor at the start of the line:
+        // without the 3 of root(8,2,3), the 2 is in the index, which comes before the 8.
         editor.move_to_end(true);
-        for (int k = 0; k < 400 && !editor.text().empty(); ++k) editor.erase();
+        for (int k = 0; k < 400 && !editor.text().empty(); ++k) {
+            if (!editor.erase()) editor.move_to_end(true);
+        }
         if (!editor.text().empty()) FAIL_CHECK(pressed << ": ⌫ ends at " << shown(editor));
     }
 }
