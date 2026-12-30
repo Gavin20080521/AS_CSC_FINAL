@@ -37,6 +37,7 @@ add_executable(calc_tests
     sheet_table_tests.cpp
     sheet_tests.cpp
     special_tests.cpp
+    summary_tests.cpp
     table_tests.cpp
     trig_tests.cpp
     typing_tests.cpp
