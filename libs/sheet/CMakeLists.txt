@@ -21,7 +21,8 @@
 # a of P(X < a) = 0.95 (conditions.cpp). Lists such as [3, 5, 8], and what their numbers have in
 # common, such as the mean (lists.cpp); which columns of tables are the lists in a line
 # (list_names.cpp); and the lines stats(v), histogram(v, 5) and boxplot(v) (statistics.cpp).
-# c_interface/ is the same for Swift, which can call C but not this C++.
+# c_interface/ is the same for Swift, which can call C but not this C++. A mistake in Calc that ends
+# with an exception must not end the app (guarded.cpp).
 # Depends on calc_expr for the arithmetic, and on calc_graph for the numbers from 0 in steps of 0.1,
 # so the app and the terminal program give the same results; and on calc_stats for fits,
 # distributions and what numbers have in common.
@@ -42,6 +43,7 @@ add_library(calc_sheet STATIC
     src/fit_letters.cpp
     src/fit_line.cpp
     src/formula.cpp
+    src/guarded.cpp
     src/heading.cpp
     src/identity.cpp
     src/integral.cpp
