@@ -1,7 +1,8 @@
 // The lines of the sheet and the state of the window. Every change of the lines goes through here,
 // so that each one can be undone and is saved. What is only about tables is in TableModel.swift,
 // about fitting formulas to them in FitModel.swift, about random variables in
-// DistributionModel.swift, and what the graph shows in GraphModel.swift.
+// DistributionModel.swift, about statistics in Statistics.swift, and what the graph shows in
+// GraphModel.swift and GraphPlaces.swift.
 import AppKit
 import CalcSheetC
 import Foundation
@@ -66,7 +67,7 @@ final class SheetModel: ObservableObject {
         didSet {
             guard selectedID != oldValue else { return }
             if endsHint != nil && endsHint?.id != selectedID { endsHint = nil }
-            randomLineChosen()
+            placedLineChosen()
         }
     }
     /// Under the integral that ⌘I just added: why it has these ends, and how to change them. It is
@@ -107,10 +108,11 @@ final class SheetModel: ObservableObject {
     @Published var formulas: FormulaList?
     /// The distributions to choose from, which the button above the sheet opens.
     @Published var distributions: DistributionList?
-    /// The lines whose random variables cannot be seen where the graph is (findLost).
+    /// The lines whose random variables, histograms or box plots cannot be seen where the graph is
+    /// (findLost).
     @Published var lost: Set<Int> = []
-    /// The line of the random variable that was chosen last, or a P( ) about it.
-    var lastVariable: Int?
+    /// The one of them that was chosen last.
+    var lastPlaced: Int?
     /// Where the letters begin whose list was closed with Esc: none opens for them again.
     private var declined: Int?
     @Published private(set) var undoName: String?
@@ -124,6 +126,7 @@ final class SheetModel: ObservableObject {
     let dots = DotCache()
     let shades = ShadeCache()
     let bars = BarCache()
+    let boxes = BoxCache()
     private(set) var sheet = Sheet(TypedSheet(texts: []))
     private(set) var version = 0  // counts the calculations, for CurveCache
     /// The tables as the C++ has them, by the id of their entry, and where each is in

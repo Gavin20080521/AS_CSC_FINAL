@@ -462,7 +462,9 @@ extension SelfTestRun {
         check(
             "one Undo takes it away", model.entries.count == 2 && cursorLine == id(1), "\(texts)")
         paste("1\n2\n3")
-        check("one column stays lines", texts == ["2+3", "1", "2", "3", ""], "\(texts)")
+        check(
+            "one column is a table too", texts == ["2+3", "", ""] && cells(1) == ["1 2 3"],
+            "\(texts), \(cells(1))")
         model.undo()
         settle(0.2)
         type("7")
@@ -608,9 +610,13 @@ extension SelfTestRun {
     func anything() {
         let environment = ProcessInfo.processInfo.environment
         let seed = environment["CALC_SEED"].flatMap(UInt64.init) ?? 1
-        let rounds = environment["CALC_ROUNDS"].flatMap(Int.init) ?? 2
+        let rounds = environment["CALC_ROUNDS"].flatMap(Int.init) ?? 1
         for round in 0..<rounds { anything(seed &+ UInt64(round)) }
     }
+
+    /// The same with other numbers. It is a part of its own, because on GitHub's Mac each of the two
+    /// takes longer than any other part.
+    func anythingElse() { anything(2) }
 
     func trace(_ action: String) {
         if ProcessInfo.processInfo.environment["CALC_TRACE"] != nil { print("      \(action)") }
@@ -654,6 +660,7 @@ extension SelfTestRun {
                 }
             }
             return troubleWithDots() ?? troubleWithFits() ?? troubleWithDistributions()
+                ?? troubleWithPictures()
         }
         var found: String?
         for _ in 0..<250 {
@@ -663,7 +670,7 @@ extension SelfTestRun {
             let table = model.table(id)
             let column = dice((table?.typed.columns.count ?? 1))
             let row = dice(table?.shownRows ?? 1)
-            let what = dice(5) == 0 ? 99 : dice(tables.isEmpty ? 7 : 61)
+            let what = dice(4) == 0 ? 98 + dice(2) : dice(tables.isEmpty ? 7 : 61)
             let drawing = Drawing(id: id, column: column)
             log.append("\(what) at \(i): \(column), \(row); chosen \(chosen)")
             trace(log[log.count - 1])
@@ -711,6 +718,7 @@ extension SelfTestRun {
                 settle(0.01)
                 type(dice.pick(["(a, a^2)", "P = (2, 3)", "(1, 2), (3, 40", "(50, -70)", "(1, "]))
             case 44, 45, 46, 47, 48, 49, 50, 51, 52, 53: fitAnything(id, &dice)
+            case 98: anythingStatistical(&dice)
             case 99: anythingRandom(&dice)
             default: for _ in 0...dice(4) { keys(dice.pick(typed), wait: 0) }
             }

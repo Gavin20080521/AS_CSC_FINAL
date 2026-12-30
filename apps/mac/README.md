@@ -32,9 +32,13 @@ shows things and handles the keyboard, mouse and trackpad:
 | `FitModel.swift` | Fitting formulas to a table, as an extension of `SheetModel`: which column (`fittedColumn`), "Fit a Line", the list of "Fit a Curve" (`FormulaList`) with its keys and the curve that the graph shows for the one under the pointer (`preview`), and the buttons under a line that fits something |
 | `FitView.swift` | How that looks: R², r and buttons under a line (`FitNote`), the two buttons under a table (`FitButtons`), the list (`FormulaListView`) |
 | `Distributions.swift` | Random variables as Swift sees them: `Distribution`, `RandomVariable`, the `Event` of a P( ), what the graph needs to shade one (`ProbabilityInfo`), the nine of the list (`DistributionName`), what the C++ writes for the buttons |
-| `DistributionModel.swift` | What one can do with them, as an extension of `SheetModel`: which P( ) is shaded (`shadeOne`), where the graph goes for X (`randomInView`) and when a line offers "Find on Graph" (`findLost`), the list of the button Distribution with its keys, the buttons under a line, such as "Add X ~ N(0, 1)" |
+| `DistributionModel.swift` | What one can do with them, as an extension of `SheetModel`: which P( ) is shaded (`shadeOne`), the list of the button Distribution with its keys, the buttons under a line, such as "Add X ~ N(0, 1)" |
 | `DistributionView.swift` | How that looks: the button Distribution and its list, the buttons beside X ~ …, a note with its button under a line (`NoteRow`) |
-| `GraphDistributions.swift` | The bars of X ~ B(10, 1/4) (`Bars`, `BarCache`), the shaded part of a curve or of bars, and where its edges can be dragged to |
+| `GraphDistributions.swift` | The bars of X ~ B(10, 1/4) and of histograms (`Bars`, `BarCache`), the shaded part of a curve or of bars, and where its edges can be dragged to |
+| `Statistics.swift` | What `stats(v)`, `histogram(v, 5)` and `boxplot(v)` show, as Swift sees it (`StatisticsInfo`, `HistogramInfo`, `BoxPlotInfo`), and, as an extension of `SheetModel`, what the buttons do that add such lines (`addStatistics`, `addHistogram`, `addBoxPlot`) |
+| `StatisticsView.swift` | How that looks: the numbers under `stats(v)` with the buttons Histogram and Box Plot (`StatisticsNote`), the button under a table, x̄ beside a list, what is said about chosen cells (`CellsSummary`) |
+| `GraphStatistics.swift` | Box plots on the graph, one under the other below the x axis (`BoxRows`, `BoxPicture`), and their cards |
+| `GraphPlaces.swift` | Where the graph goes for random variables, histograms and box plots, as an extension of `SheetModel` (`placesInView`), and when a line offers "Find on Graph" (`findLost`) |
 | `OpenList.swift` | What the two lists that a button opens over the window have in common: their place, their keys, and what closes them |
 | `Keypad.swift` | The keypad: which keys it has (`KeypadKey.rows`, `KeypadKey.functions`), where they are (`KeypadLayout`, `FunctionLayout`), and what they do in a line, a table or a field (`SheetModel.press`) |
 | `KeypadView.swift` | How that looks: the keys (`KeyGrid`, one `NSView` that never takes the keyboard), the list of functions, the button in the lower left corner (`KeypadToggle`) |
@@ -53,6 +57,7 @@ shows things and handles the keyboard, mouse and trackpad:
 | `SelfTestFits.swift` | The checks of fits, with clicks and keys that go through the app as real ones do (`post`) |
 | `SelfTestDistributions.swift` | The checks of distributions and of counting |
 | `SelfTestKeypad.swift` | The checks of the keypad, with real clicks on its keys |
+| `SelfTestStatistics.swift` | The checks of lists, statistics, histograms and box plots |
 | `Snapshot.swift` | `--snapshot`, a picture of the window without showing it |
 
 ## Build, look, test

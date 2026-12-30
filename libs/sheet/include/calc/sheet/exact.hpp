@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -76,6 +77,17 @@ ShownValue shown_value(double value, bool decimal, const Formula* typed = nullpt
 // if it says the decimals already, as (2, 3) does.
 std::optional<ShownValue> shown_point(double x, double y, bool decimal, const Formula& typed_x,
                                       const Formula& typed_y);
+
+// A list as a result of the sheet (step 23): "[7, 11, 17, 27]". Exact numbers come first, if all of
+// them are exact, and then decimals: in one row, "[1/2, 3/4] = [0.5, 0.75]", or if that is too long
+// in two. If there is no room for all of the decimals, they have fewer digits, "≈
+// [1.3529, 2.7647]"; and of a long list only the first numbers and the last one are shown, "[1, 2,
+// 3, …, 100]". A copy has all of it. `typed` is what the line says already.
+struct ShownList {
+    std::vector<ShownValue> rows{};
+    bool cut = false;  // whether there are numbers that are not shown
+};
+ShownList shown_list(std::span<const double> numbers, bool decimal, const Formula& typed);
 
 // The text for a coordinate of a point that the graph marks, if it should be exact: "√3", "1/3",
 // "−π/2". Nothing if there is no exact number, or if it is a fraction with at most 6 digits as a

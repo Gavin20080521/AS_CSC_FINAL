@@ -1,5 +1,7 @@
 #pragma once
 
+#include <compare>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -38,8 +40,16 @@ enum class Kind {
     // its parts, or E(X) (special.hpp).
     Special,
     // A column of a table, in the formula of another column: only after prepare() (evaluator.hpp),
-    // with the index of the column as `value`.
-    Column
+    // with the index of the column as `value`. Or one of the lists of an expression, a number of
+    // each at a time: only after without_lists() (lists.hpp).
+    Column,
+    // Lists of numbers (step 23), which without_lists() calculates
+    List,   // [3, 5, 8]; a part can also be Dots
+    Dots,   // the ... of [1, ..., 10]
+    Index,  // L[2]: the list, and which number of it; or a List of those
+    // All of a column of a table, as the v of mean(v): `value` says which one (column_code()). And
+    // after prepare(), a variable whose value is a list, as the L of 2L: then `value` is -1.
+    NamedList
 };
 
 struct SpecialFunction;
@@ -80,12 +90,27 @@ ExpressionPtr degrees_in_radians(const ExpressionPtr& u);
 // The u of such a u°, or null if the expression is something else.
 const Expression* degrees_of(const Expression& expression);
 
+// Which column a NamedList is: the `column`-th one of the `table`-th table of the sheet.
+struct ColumnCode {
+    std::size_t table = 0;
+    std::size_t column = 0;
+
+    auto operator<=>(const ColumnCode&) const = default;
+};
+inline constexpr double kColumnsOfTable = 65536;  // more than one can have
+constexpr double column_value(ColumnCode code) {
+    return static_cast<double>(code.table) * kColumnsOfTable + static_cast<double>(code.column);
+}
+bool is_column(const Expression& named_list);
+ColumnCode column_code(const Expression& named_list);
+
 // What an expression needs besides its own text. Each name is there once, in the order in which the
 // text has them.
 struct Uses {
     std::vector<std::string> variables{};
     std::vector<std::string> functions{};
     std::vector<std::string> randoms{};  // the X of P(X < 3)
+    std::vector<ColumnCode> columns{};   // the v of mean(v)
     bool parameter = false;              // not the x of an integral, which is its own
     bool ans = false;
     bool integral = false;
@@ -111,6 +136,10 @@ ExpressionPtr with_parts(const ExpressionPtr& e, std::size_t count, Change chang
 
 // "nCr(10, 3)" or "P(85 < X <= 115)", as it can be typed, with text_of() for each part.
 std::string special_text(const Expression& special, std::string (*text_of)(const Expression&));
+// "[3, 5, 8]" or "[1, ..., 10]" for a List, with text_of() for each part.
+std::string list_text(const Expression& list, std::string (*text_of)(const Expression&));
+// "[2]" for the Index L[2], and "[2, 3]" for L[2, 3].
+std::string index_text(const Expression& index, std::string (*text_of)(const Expression&));
 
 // Fully parenthesized text such as "((x ^ 3) - (a * x))". Tests use it to check how a line was
 // read.

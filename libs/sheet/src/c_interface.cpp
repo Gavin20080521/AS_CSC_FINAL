@@ -17,6 +17,7 @@
 #include "calc/sheet/pasted.hpp"
 #include "calc/sheet/sheet.hpp"
 #include "calc/sheet/special.hpp"
+#include "calc/sheet/statistics.hpp"
 #include "calc/sheet/table.hpp"
 #include "calc/sheet/typed.hpp"
 #include "calc/stats/distribution.hpp"
@@ -50,9 +51,13 @@ struct CalcSheet {
     std::deque<CalcFit> fits{};
     std::deque<CalcDistribution> distributions{};
     std::deque<CalcProbability> probabilities{};
+    std::deque<std::vector<CalcStatistic>> statistic_rows{};
+    std::deque<CalcStatistics> statistics{};
+    std::deque<CalcHistogram> histograms{};
+    std::deque<CalcBoxPlot> box_plots{};
     std::vector<CalcPoint> points{};                 // of the last curve
     std::vector<CalcSpecialPoint> special_points{};  // of the last calc_sheet_points()
-    std::string text{};  // of the last calc_sheet_derivative_text() and the two like it
+    std::string text{};  // of the last calc_sheet_derivative_text() and those like it
     std::array<std::string, 2> random_texts{};
 
     // Tables: the columns of each, and what the functions about cells returned last.
@@ -65,6 +70,8 @@ struct CalcSheet {
     sheet::CellDetail detail{};
     std::vector<const char*> detail_copies{};
     std::deque<std::vector<CalcFormula>> detail_formulas{};
+    std::vector<sheet::Statistic> summary{};  // of the last calc_sheet_cells_summary()
+    std::vector<CalcStatistic> summary_rows{};
     std::vector<std::string> headings{};
     std::vector<const char*> heading_texts{};
 };
@@ -116,6 +123,8 @@ CalcFormulaKind c_kind(sheet::FormulaKind kind) {
             return CalcFormulaChoice;
         case sheet::FormulaKind::Parentheses:
             return CalcFormulaParentheses;
+        case sheet::FormulaKind::Brackets:
+            return CalcFormulaBrackets;
         case sheet::FormulaKind::Absolute:
             return CalcFormulaAbsolute;
         case sheet::FormulaKind::Text:
@@ -148,6 +157,8 @@ CalcTypedKind c_kind(sheet::TypedKind kind) {
             return CalcTypedRelation;
         case sheet::TypedKind::Comma:
             return CalcTypedComma;
+        case sheet::TypedKind::Dots:
+            return CalcTypedDots;
         case sheet::TypedKind::Mark:
             return CalcTypedMark;
         case sheet::TypedKind::Wrong:
@@ -163,6 +174,8 @@ CalcTypedKind c_kind(sheet::TypedKind kind) {
             return CalcTypedChoice;
         case sheet::TypedKind::Parentheses:
             return CalcTypedParentheses;
+        case sheet::TypedKind::Brackets:
+            return CalcTypedBrackets;
         case sheet::TypedKind::Bars:
             return CalcTypedBars;
         case sheet::TypedKind::Integral:
@@ -317,6 +330,14 @@ CalcLineKind c_kind(sheet::LineKind kind) {
             return CalcLineFit;
         case sheet::LineKind::Distribution:
             return CalcLineDistribution;
+        case sheet::LineKind::List:
+            return CalcLineList;
+        case sheet::LineKind::Statistics:
+            return CalcLineStatistics;
+        case sheet::LineKind::Histogram:
+            return CalcLineHistogram;
+        case sheet::LineKind::BoxPlot:
+            return CalcLineBoxPlot;
     }
     return CalcLineEmpty;  // not reached
 }
@@ -415,6 +436,18 @@ CalcProbability c_probability(const sheet::LineProbability& probability) {
             .to_draggable = probability.to_draggable};
 }
 
+// The texts stay where they are.
+std::vector<CalcStatistic> c_statistics(const std::vector<sheet::Statistic>& rows) {
+    std::vector<CalcStatistic> all;
+    for (const sheet::Statistic& row : rows) {
+        all.push_back({.sign = row.sign.c_str(),
+                       .label = row.label.c_str(),
+                       .text = row.text.c_str(),
+                       .copy = row.copy.c_str()});
+    }
+    return all;
+}
+
 // The names of the distributions, and what their pointers point to.
 struct DistributionNames {
     std::deque<sheet::Formula> formulas{};
@@ -499,6 +532,7 @@ CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degree
         std::move(itself))};
     for (const sheet::Table& table : made->sheet.tables()) {
         std::vector<CalcColumn> columns;
+        const std::size_t t = made->columns.size();
         for (const sheet::Column& column : table.columns()) {
             std::vector<const char*>& missing = made->names.emplace_back();
             for (const std::string& name : column.missing) missing.push_back(name.c_str());
@@ -511,6 +545,7 @@ CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degree
                                .missing = missing.data(),
                                .missing_count = missing.size(),
                                .plotted = column.plotted,
+                               .counts = made->sheet.is_frequency(t, columns.size()),
                                .has_curve = column.curve.has_value(),
                                .curve = column.curve.value_or(0)});
         }
@@ -572,6 +607,50 @@ CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degree
         if (line.probability) {
             probability = &made->probabilities.emplace_back(c_probability(*line.probability));
         }
+        const CalcStatistics* statistics = nullptr;
+        if (line.statistics) {
+            const std::vector<CalcStatistic>& kept =
+                made->statistic_rows.emplace_back(c_statistics(line.statistics->rows));
+            statistics = &made->statistics.emplace_back(
+                CalcStatistics{.rows = kept.data(),
+                               .count = kept.size(),
+                               .first_count = sheet::kFirstStatistics,
+                               .has_table = line.statistics->table.has_value(),
+                               .table = line.statistics->table.value_or(0)});
+        }
+        const CalcHistogram* histogram = nullptr;
+        if (line.histogram) {
+            const stats::Histogram& found = line.histogram->histogram;
+            histogram = &made->histograms.emplace_back(
+                CalcHistogram{.width = found.width,
+                              .first = found.first,
+                              .bars = found.bars.data(),
+                              .bar_count = found.bars.size(),
+                              .count = line.histogram->count,
+                              .has_table = line.histogram->table.has_value(),
+                              .table = line.histogram->table.value_or(0),
+                              .label = c_formula(line.histogram->label, made->formulas)});
+        }
+        const CalcBoxPlot* box_plot = nullptr;
+        if (line.box_plot) {
+            const stats::BoxPlot& box = line.box_plot->box;
+            const std::vector<CalcStatistic>& kept =
+                made->statistic_rows.emplace_back(c_statistics(line.box_plot->rows));
+            box_plot = &made->box_plots.emplace_back(
+                CalcBoxPlot{.from = box.from,
+                            .lower = box.quartiles.lower,
+                            .median = box.quartiles.median,
+                            .upper = box.quartiles.upper,
+                            .to = box.to,
+                            .outliers = box.outliers.data(),
+                            .outlier_count = box.outliers.size(),
+                            .rows = kept.data(),
+                            .row_count = kept.size(),
+                            .count = line.box_plot->count,
+                            .has_table = line.box_plot->table.has_value(),
+                            .table = line.box_plot->table.value_or(0),
+                            .label = c_formula(line.box_plot->label, made->formulas)});
+        }
         CalcNote note{.message = "", .button = "", .written = ""};
         if (const std::optional<sheet::LineNote>& found = line.note) {
             note = {found->message.c_str(), found->button.c_str(), found->written.c_str()};
@@ -610,6 +689,9 @@ CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degree
              .fit = line.fit ? &made->fits.emplace_back(c_fit(*line.fit, *made)) : nullptr,
              .distribution = distribution,
              .probability = probability,
+             .statistics = statistics,
+             .histogram = histogram,
+             .box_plot = box_plot,
              .note = note,
              .added = line.added.c_str(),
              .uses_y = line.y_line.has_value(),
@@ -638,6 +720,33 @@ const char* calc_sheet_integrand_text(CalcSheet* sheet, size_t line) {
 
 const char* calc_sheet_probability_text(CalcSheet* sheet, size_t line) {
     sheet->text = sheet->sheet.probability_text(line);
+    return sheet->text.c_str();
+}
+
+const char* calc_sheet_statistics_text(CalcSheet* sheet, size_t table, size_t column) {
+    sheet->text = sheet->sheet.statistics_text(table, column);
+    return sheet->text.c_str();
+}
+
+const char* calc_sheet_list_statistics_text(CalcSheet* sheet, size_t line) {
+    sheet->text = sheet->sheet.statistics_text(line);
+    return sheet->text.c_str();
+}
+
+const char* calc_sheet_histogram_text(CalcSheet* sheet, size_t line) {
+    sheet->text = sheet->sheet.histogram_text(line);
+    return sheet->text.c_str();
+}
+
+const char* calc_sheet_box_plot_text(CalcSheet* sheet, size_t line) {
+    sheet->text = sheet->sheet.box_plot_text(line);
+    return sheet->text.c_str();
+}
+
+const char* calc_sheet_bar_text(CalcSheet* sheet, size_t line, size_t bar) {
+    const auto& histogram = sheet->sheet.lines()[line].histogram;
+    const bool there = histogram && bar < histogram->histogram.bars.size();
+    sheet->text = there ? sheet::bar_text(*histogram, bar) : "";
     return sheet->text.c_str();
 }
 
@@ -815,6 +924,18 @@ const char* calc_sheet_cell_input(CalcSheet* sheet, size_t table, size_t column,
 const char* calc_sheet_next_row(CalcSheet* sheet, size_t table) {
     sheet->copied_text = sheet->sheet.tables()[table].next_text();
     return sheet->copied_text.c_str();
+}
+
+CalcStatistics calc_sheet_cells_summary(CalcSheet* sheet, size_t table, size_t from_column,
+                                        size_t to_column, size_t from_row, size_t to_row) {
+    sheet->summary = sheet->sheet.tables()[table].summary(from_column, to_column, from_row, to_row);
+    sheet->summary_rows = c_statistics(sheet->summary);
+    const std::size_t count = sheet->summary_rows.size();
+    return {.rows = sheet->summary_rows.data(),
+            .count = count,
+            .first_count = count,
+            .has_table = true,
+            .table = table};
 }
 
 const char* const* calc_sheet_proper_headings(CalcSheet* sheet, const CalcNewHeading* headings,

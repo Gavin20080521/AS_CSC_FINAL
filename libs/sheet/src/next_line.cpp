@@ -1,9 +1,10 @@
-// What the app types on a new line for the derivative and the integral of a curve, and into a new
-// table of its values (docs/07-mac-app.md, section 3, steps 19, 20 and 22). The line of the curve
-// stays as it is.
+// What the app types on a new line for the derivative and the integral of a curve, into a new table
+// of its values, and for the statistics of a column (docs/07-mac-app.md, section 3, steps 19, 20,
+// 22 and 23). The line of the curve stays as it is.
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <format>
 #include <optional>
@@ -18,6 +19,7 @@
 #include "calc/sheet/heading.hpp"
 #include "calc/sheet/reader.hpp"
 #include "calc/sheet/sheet.hpp"
+#include "names.hpp"
 #include "random_line.hpp"
 
 namespace calc::sheet {
@@ -33,8 +35,8 @@ std::optional<std::size_t> primes_behind(std::string_view text) {
     if (tokens[k].kind != TokenKind::Open) return std::nullopt;
     int depth = 0;
     for (; tokens[k].kind != TokenKind::End; ++k) {
-        if (tokens[k].kind == TokenKind::Open) ++depth;
-        if (tokens[k].kind == TokenKind::Close && --depth == 0) break;
+        if (opens(tokens[k].kind)) ++depth;
+        if (closes(tokens[k].kind) && --depth == 0) break;
     }
     if (tokens[k].kind == TokenKind::End) return std::nullopt;
     std::size_t primes = 0;
@@ -141,6 +143,72 @@ Sheet::TableHeadings Sheet::table_headings(std::size_t i) const {
             .curve = curve.empty() ? body_text(i) : curve + "(" + line.parameter + ")"};
 }
 
+// What a line calls a column: "v", or "t^2" for one without a name.
+std::string Sheet::column_text(std::size_t table, std::size_t column) const {
+    const Column& found = tables_[table].columns()[column];
+    if (!found.name.empty()) return found.name;
+    const bool typed = found.kind != ColumnKind::Calculated;
+    return read_heading(found.heading, typed, {}, names_).formula;
+}
+
+bool Sheet::is_frequency(std::size_t table, std::size_t column) const {
+    const Column& found = tables_[table].columns()[column];
+    const bool called_so = std::ranges::any_of(
+        std::array{"f", "freq", "frequency"},
+        [&found](const char* name) { return is_same_in_any_case(found.name, name); });
+    if (!called_so || !found.note.empty()) return false;
+    bool any = false;
+    for (const double x : tables_[table].values(column)) {
+        if (std::isnan(x)) continue;
+        if (x < 0 || std::trunc(x) != x) return false;
+        any = true;
+    }
+    return any;
+}
+
+std::string Sheet::statistics_text(std::size_t table, std::size_t column) const {
+    const std::vector<Column>& columns = tables_[table].columns();
+    const std::string text = column_text(table, column);
+    if (text.empty() || columns[column].kind == ColumnKind::Words) return "";
+    for (std::size_t c = 0; c < columns.size(); ++c) {
+        if (c == column || !is_frequency(table, c)) continue;
+        return std::format("stats({}, {})", text, columns[c].name);
+    }
+    return std::format("stats({})", text);
+}
+
+std::string Sheet::statistics_text(std::size_t i) const {
+    if (lines_[i].kind != LineKind::List) return "";
+    const std::string list = lines_[i].name.empty() ? body_text(i) : lines_[i].name;
+    // On the next line, Ans would be the list itself.
+    const bool uses_ans = std::ranges::contains(tokenize(list).tokens, "Ans", &Token::text);
+    const std::string text = std::format("stats({})", list);
+    return uses_ans || text.size() > expr::kMaxInputLength ? "" : text;
+}
+
+// What is in the ( ) of stats(v, f), or "" for other lines.
+std::string Sheet::inside_statistics(std::size_t i) const {
+    if (!lines_[i].statistics) return "";
+    const std::string text = body_text(i);
+    const std::size_t open = text.find('(');
+    const std::size_t close = text.rfind(')');
+    if (open == std::string::npos || close == std::string::npos) return "";
+    const std::string inside = text.substr(open + 1, close - open - 1);
+    return lines_[i].statistics->of_list ? inside : "[" + inside + "]";
+}
+
+std::string Sheet::histogram_text(std::size_t i) const {
+    const std::string inside = inside_statistics(i);
+    if (inside.empty()) return "";
+    return std::format("histogram({}, {})", inside,
+                       expr::format_for_display(lines_[i].statistics->good_width));
+}
+
+std::string Sheet::box_plot_text(std::size_t i) const {
+    const std::string inside = inside_statistics(i);
+    return inside.empty() ? "" : std::format("boxplot({})", inside);
+}
+
 std::vector<std::string> Sheet::fit_texts(std::size_t table, std::size_t column) const {
     // With x for the first column of the table
     constexpr std::array<std::string_view, 11> kFormulas{"m x + b",
@@ -156,15 +224,11 @@ std::vector<std::string> Sheet::fit_texts(std::size_t table, std::size_t column)
                                                          "c/(1 + a e^(-k x))"};
     if (column == 0) return {};
     const std::vector<Column>& columns = tables_[table].columns();
-    const auto name_of = [&](std::size_t c) -> std::string {
-        if (!columns[c].name.empty()) return columns[c].name;
-        const bool typed = columns[c].kind != ColumnKind::Calculated;
-        return read_heading(columns[c].heading, typed, {}, names_).formula;
-    };
-    const std::string y = name_of(column);
+    const std::string y = column_text(table, column);
     // f(x) = … says what f is.
     if (y.empty() || (tokenize(y).tokens.size() == 5 && y.ends_with(')'))) return {};
-    const std::string x = columns[0].name.empty() ? "(" + name_of(0) + ")" : name_of(0);
+    std::string x = column_text(table, 0);
+    if (columns[0].name.empty()) x = "(" + x + ")";
 
     const auto is_free = [&](const std::string& name) {
         return !names_.variables.contains(name) && !names_.functions.contains(name) &&

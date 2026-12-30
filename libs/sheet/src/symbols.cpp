@@ -51,7 +51,8 @@ class NameFinder {
     NameFinder(const Names& names, std::string_view parameter)
         : names_(&names), parameter_(parameter) {}
 
-    std::vector<Symbol> symbols_of(std::span<const Token> tokens) const {
+    std::vector<Symbol> symbols_of(std::span<const Token> tokens) {
+        columns_are_known_ = calls_function_of_list(tokens);
         std::vector<Symbol> symbols;
         std::vector<RandomPlace> randoms;  // the X of each P(X < 3) and E(X)
         for (std::size_t i = 0; i < tokens.size(); ++i) {
@@ -117,10 +118,13 @@ class NameFinder {
         const std::vector<std::size_t> lengths = cut(word.text, called, raised);
         if (lengths.empty()) {
             symbols.push_back(whole);
-            if (const SpecialFunction* const special = find_special(word.text)) {  // NormalCDF
+            const SpecialFunction* const special = find_special(word.text);  // NormalCDF
+            if (special != nullptr &&
+                (!takes_list(special->id) || list_function(word.text, called) != nullptr)) {
                 symbols.back().meaning = Meaning::Special;
                 symbols.back().special = special;
-                symbols.back().token.text = special->name;
+                // Var stays as it is, because it can still become the one of Var(X).
+                if (word.text != "Var") symbols.back().token.text = special->name;
             }
             return;
         }
@@ -163,6 +167,7 @@ class NameFinder {
         switch (symbols.back().token.kind) {
             case TokenKind::Number:
             case TokenKind::Close:
+            case TokenKind::CloseBracket:
             case TokenKind::Factorial:
                 return true;
             case TokenKind::Word:
@@ -185,8 +190,8 @@ class NameFinder {
     static bool has_comma(std::span<const Token> tokens, std::size_t open) {
         int depth = 0;
         for (std::size_t k = open; tokens[k].kind != TokenKind::End; ++k) {
-            if (tokens[k].kind == TokenKind::Open) ++depth;
-            if (tokens[k].kind == TokenKind::Close && --depth == 0) return false;
+            if (opens(tokens[k].kind)) ++depth;
+            if (closes(tokens[k].kind) && --depth == 0) return false;
             if (depth == 1 && tokens[k].kind == TokenKind::Comma) return true;
         }
         return false;
@@ -255,7 +260,7 @@ class NameFinder {
                                    ? next.kind == TokenKind::Number ||
                                          (next.kind == TokenKind::Word && is_value(next.text))
                                    : is_digits(after) || is_value(after);
-            // Not the = of Q = CV
+            // Not in 1/C1 + 1/C2, and not behind a letter that no line defines.
             const bool has_n = before.empty() ? ends_with_value(symbols) &&
                                                     (symbols.back().token.kind != TokenKind::Word ||
                                                      symbols.back().meaning != Meaning::Unknown)
@@ -270,19 +275,60 @@ class NameFinder {
         return false;
     }
 
+    // Whether there is a function of lists in the line, as in sum(vt). Then the names of columns
+    // mean something in it.
+    bool calls_function_of_list(std::span<const Token> tokens) const {
+        if (names_->columns.empty()) return false;
+        for (std::size_t i = 0; i + 1 < tokens.size(); ++i) {
+            if (tokens[i].kind != TokenKind::Word || tokens[i + 1].kind != TokenKind::Open)
+                continue;
+            const std::string_view word = tokens[i].text;
+            for (std::size_t at = 0; at < word.size(); ++at) {  // the mean of 2amean(v) too
+                const SpecialFunction* const function = find_special(word.substr(at));
+                if (function != nullptr && takes_list(function->id)) return true;
+            }
+        }
+        return false;
+    }
+
+    // The function of a list with this name, such as mean, or null. In mean(v) it is one also where
+    // mean is a name of the sheet, as in mean = mean(v); but Q1(a + b) is a product if the sheet
+    // has a Q1. Without a (, Q1 is more likely a name that is not defined yet, and so is whatever
+    // is a column. Before the ( is typed, dim can still become dimension, and Sum Summer.
+    const SpecialFunction* list_function(std::string_view name, bool called) const {
+        const SpecialFunction* const function = find_special(name);
+        if (function == nullptr || !takes_list(function->id)) return nullptr;
+        if (!called && function->name != name) return nullptr;
+        const bool quartile = is_quartile(function->id);
+        if (called) return quartile && names_->variables.contains(name) ? nullptr : function;
+        return quartile || names_->columns.contains(name) ? nullptr : function;
+    }
+
     Symbol symbol(const Token& token, bool called) const {
         if (called && names_->functions.contains(token.text)) return {token, Meaning::Function};
+        if (called) {
+            const SpecialFunction* const function = list_function(token.text, true);
+            if (function != nullptr && function->name == token.text) {
+                return {.token = token, .meaning = Meaning::Special, .special = function};
+            }
+        }
         if (token.text == parameter_) return {token, Meaning::Parameter};
         if (called && names_->y && token.text == "y") return {token, Meaning::Function};
         if (names_->variables.contains(token.text)) return {token, Meaning::Variable};
-        if (names_->functions.contains(token.text)) return {token, Meaning::Function};
+        // The v of mean(v), and that of v - v(t) where a line fits v(t) to the column v.
+        const bool function = names_->functions.contains(token.text);
+        if ((columns_are_known_ || function) && names_->columns.contains(token.text)) {
+            return {token, Meaning::Variable};
+        }
+        if (function) return {token, Meaning::Function};
         if (names_->randoms.contains(token.text)) {
             return {.token = token, .meaning = Meaning::Random, .random = token.text};
         }
         const expr::BuiltinInfo* builtin = find_known_name(token.text);
         if (builtin == nullptr) {
             const SpecialFunction* const special = find_special(token.text);
-            if (special == nullptr || special->name != token.text) {
+            if (special == nullptr || special->name != token.text ||
+                (takes_list(special->id) && !list_function(token.text, called))) {
                 return {token, Meaning::Unknown};
             }
             return {.token = token, .meaning = Meaning::Special, .special = special};
@@ -320,7 +366,11 @@ class NameFinder {
         const std::size_t size = word.size();
         const auto meaning = [&](std::size_t begin, std::size_t length) {
             const Token part{TokenKind::Word, std::string(word.substr(begin, length))};
-            return symbol(part, called && begin + length == size).meaning;
+            const bool is_called = called && begin + length == size;
+            const Symbol found = symbol(part, is_called);
+            // xmax is most likely a name, and only xmax(…) is x times max(…).
+            const bool alone = found.special != nullptr && takes_list(found.special->id);
+            return alone && !is_called ? Meaning::Unknown : found.meaning;
         };
         std::vector<std::size_t> cost(size + 1, kNever);  // from here to the end: 1 for each name
         std::vector<std::size_t> first(size + 1, 0);      // the length of the first symbol
@@ -366,7 +416,8 @@ class NameFinder {
         }
         // A letter that is left over must make sense: in mx and in ksin(x), but not in cost, which
         // is not cos(t), and not in max(2).
-        const bool calls_function = last == Meaning::Function || last == Meaning::Builtin;
+        const bool calls_function =
+            last == Meaning::Function || last == Meaning::Builtin || last == Meaning::Special;
         if (cost[0] >= kLeftOver &&
             (lengths.size() > 3 || !(called ? calls_function : next_to_value))) {
             return {};
@@ -413,6 +464,7 @@ class NameFinder {
 
     const Names* names_;
     std::string_view parameter_;
+    bool columns_are_known_ = false;
 };
 
 // ---- The dx of an integral ----
@@ -427,8 +479,8 @@ std::size_t closing_of(const std::vector<Symbol>& symbols, std::size_t open) {
     int depth = 0;
     std::size_t k = open;
     for (; symbols[k].token.kind != TokenKind::End; ++k) {
-        if (symbols[k].token.kind == TokenKind::Open) ++depth;
-        if (symbols[k].token.kind == TokenKind::Close && --depth == 0) break;
+        if (opens(symbols[k].token.kind)) ++depth;
+        if (closes(symbols[k].token.kind) && --depth == 0) break;
     }
     return k;
 }
@@ -439,8 +491,8 @@ std::size_t first_comma(const std::vector<Symbol>& symbols, std::size_t open) {
     std::size_t k = open;
     for (; symbols[k].token.kind != TokenKind::End; ++k) {
         const TokenKind kind = symbols[k].token.kind;
-        if (kind == TokenKind::Open) ++depth;
-        if (kind == TokenKind::Close) --depth;
+        if (opens(kind)) ++depth;
+        if (closes(kind)) --depth;
         if (depth == 0 || (depth == 1 && kind == TokenKind::Comma)) break;
     }
     return k;
@@ -624,9 +676,16 @@ class EndFinder {
         ++depth_;
         const std::size_t base = next_;
         Factor factor = read_operand();
-        while (kind() == TokenKind::Degree || kind() == TokenKind::Prime ||
-               kind() == TokenKind::Factorial) {
-            ++next_;
+        while (true) {
+            if (next_ > base && can_be_index(*symbols_, next_)) {  // L[2]
+                read_inside();
+                factor.number = false;
+            } else if (kind() == TokenKind::Degree || kind() == TokenKind::Prime ||
+                       kind() == TokenKind::Factorial) {
+                ++next_;
+            } else {
+                break;
+            }
             factor.parentheses = false;
         }
         if (kind() == TokenKind::Caret) {
@@ -646,6 +705,7 @@ class EndFinder {
                 ++next_;
                 return {};
             case TokenKind::Open:
+            case TokenKind::OpenBracket:
                 return {read_inside(), true};
             case TokenKind::Bar:
                 return {read_inside()};
@@ -675,7 +735,7 @@ class EndFinder {
             case Meaning::Builtin:
                 break;
             case Meaning::Special:
-                return {kind() == TokenKind::Open && read_inside()};
+                return {opens(kind()) && read_inside()};
             case Meaning::Function:
             case Meaning::Integral:
             case Meaning::Probability:
@@ -702,17 +762,19 @@ class EndFinder {
         return {number};
     }
 
-    // What is between ( and ), or between | and |. The end of the line closes both.
+    // What is between ( and ), [ and ], or | and |. The end of the line closes all of them.
     bool read_inside() {
-        const TokenKind closing = kind() == TokenKind::Bar ? TokenKind::Bar : TokenKind::Close;
+        const TokenKind closing = kind() == TokenKind::Bar    ? TokenKind::Bar
+                                  : kind() == TokenKind::Open ? TokenKind::Close
+                                                              : TokenKind::CloseBracket;
         const bool outside = std::exchange(in_bars_, closing == TokenKind::Bar);
         ++next_;
         bool number = true;
         while (true) {
             number = read_sum() && number;
             if (kind() == TokenKind::End || kind() == closing) break;
-            if (in_bars_ && kind() == TokenKind::Close) break;  // of a ( before the |
-            ++next_;  // a comma, or a sign that cannot be here
+            if (in_bars_ && closes(kind())) break;  // a ( before the |
+            ++next_;                                // a comma, or a sign that cannot be here
         }
         if (kind() == closing) ++next_;
         in_bars_ = outside;
@@ -726,6 +788,7 @@ class EndFinder {
             case TokenKind::Word:
                 return !symbol().is_differential() && symbol().meaning != Meaning::Choice;
             case TokenKind::Open:
+            case TokenKind::OpenBracket:
             case TokenKind::Root:
             case TokenKind::Integral:
                 return true;
@@ -820,15 +883,31 @@ class EndFinder {
 
 std::vector<Symbol> symbols_of(std::span<const Token> tokens, const Names& names,
                                std::string_view parameter) {
-    const NameFinder finder(names, parameter);
+    NameFinder finder(names, parameter);
     std::vector<Symbol> symbols = finder.symbols_of(tokens);
     mark_differentials(symbols, finder);
     EndFinder(symbols).find();
     return symbols;
 }
 
-bool ends_before_number(TokenKind kind) {
-    return kind == TokenKind::Close || kind == TokenKind::Factorial;
+bool ends_before_number(TokenKind kind) { return closes(kind) || kind == TokenKind::Factorial; }
+
+bool can_be_index(std::span<const Symbol> symbols, std::size_t i) {
+    if (i == 0 || symbols[i].token.kind != TokenKind::OpenBracket || symbols[i].token.space) {
+        return false;
+    }
+    const Symbol& before = symbols[i - 1];
+    if (closes(before.token.kind)) return true;
+    if (before.token.kind != TokenKind::Word) return false;
+    switch (before.meaning) {
+        case Meaning::Unknown:
+        case Meaning::Variable:
+        case Meaning::Parameter:
+        case Meaning::Ans:
+            return true;
+        default:
+            return false;
+    }
 }
 
 bool is_drawn_as_sign(const expr::BuiltinInfo& function) {

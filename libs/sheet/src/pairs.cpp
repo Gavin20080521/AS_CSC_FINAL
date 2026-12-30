@@ -20,9 +20,9 @@ Group group_at(std::span<const Token> tokens, std::size_t open) {
     int depth = 0;
     std::size_t k = open;
     for (; tokens[k].kind != TokenKind::End; ++k) {
-        if (tokens[k].kind == TokenKind::Open) ++depth;
+        if (opens(tokens[k].kind)) ++depth;
         if (tokens[k].kind == TokenKind::Comma && depth == 1) group.commas.push_back(k);
-        if (tokens[k].kind == TokenKind::Close && --depth == 0) {
+        if (closes(tokens[k].kind) && --depth == 0) {
             group.closed = true;
             break;
         }
@@ -71,6 +71,14 @@ std::optional<Pairs> read_pairs(std::span<const Token> tokens) {
         if (group.commas.size() != 1) {
             if (group.commas.size() > 1) {
                 if (const auto problem = large_number(tokens, group)) return stop(*problem);
+                if (last && pairs.empty() && group.closed) {
+                    Pairs found = stop({.message = "A point has two numbers, as in (2, 3). "
+                                                   "A list is written in [ ]",
+                                        .from = tokens[open].from,
+                                        .to = tokens[next - 1].to});
+                    found.list = {tokens[open + 1].from, tokens[group.end - 1].to};
+                    return found;
+                }
             }
             return stop({.message = "A point has two numbers, as in (2, 3)",
                          .unfinished = group.commas.empty() && !group.closed,

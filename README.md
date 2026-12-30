@@ -299,6 +299,19 @@ a = 124.6728044, and with `X ~ N(100, s)`, `P(X < 120) = 0.9` finds s. `X ~ B(10
 N(0, 1) if no line says something else. `E(X)`, `Var(X)` and `stdev(X)` work too, and so do the
 functions of a TI-84, such as `normalcdf(85, 115, 100, 15)`. `5!`, `10 nCr 3` and `10 nPr 3` count.
 
+`L = [3, 5, 8, 13]` is a list, and `[1...10]` and `[1, 3, ..., 21]` are too. What a line does with a
+list, it does with each of its numbers: `2L + 1` is [7, 11, 17, 27]. `L[2]` is the second number.
+A column of a table is a list as well, so `mean(v)`, `v/2` and `sum(x*y)` work. There are `mean`,
+`median`, `mode`, `sum`, `prod`, `count`, `min`, `max`, `Q1` and `Q3`; `stdev` and `var` are those of
+a sample, divided by n − 1, and `stdevp` and `varp` those of a population, divided by n. A second
+list says how often each number is there, as in `mean(x, f)`.
+
+The button Statistics under a table, or x̄ beside a list, adds a line `stats(v)`, which shows all of
+these numbers. Two buttons under it draw them. `histogram(v, 5)` has bars that are 5 wide: change the
+5 and it is drawn again. `boxplot(v)` is below the x axis, with those of other columns under it to
+compare them, and numbers far away from the box are points of their own. When some cells of a
+table are chosen, their count, sum and mean are below it.
+
 On a Mac, the build commands above also build the app, as `build/debug/apps/mac/Calc.app`.
 To put the faster release version into Applications and open it:
 
@@ -345,6 +358,7 @@ open /Applications/Calc.app
 | a point of a table | the pointer on it says its coordinates and its row, and a click chooses that row |
 | a dashed line | a solution of an equation; the pointer on it says which, as x = √2 ≈ 1.414214, and a click chooses its line |
 | the curve or the bars of `X ~ …` | the pointer shows P(X < 110) and P(X > 110), or for a bar P(X = 3), P(X ≤ 3) and P(X ≥ 3) |
+| a histogram or a box plot | the pointer on a bar shows its range and how many numbers are in it, and on a box its five numbers |
 | a shaded area | an integral; the pointer in it shows the value, and the area too when a part is below the x axis, or says why there is no value. Or the P( ) of the line that was chosen last |
 | drag an edge of a shaded area | moves that end of the integral to a round number, or onto a zero, maximum, minimum or crossing nearby, written exactly, as `sqrt(3)`; an end written with a name, such as `b`, is moved by its slider |
 | a click beside the curves | chooses no line |
@@ -653,8 +667,9 @@ libs/session/  history, variables, functions, modes, window, session file, file 
 libs/sheet/    the sheet of the Mac app: lines read the way people write mathematics, names
                that lines share, formulas set as in a textbook, curves; a C interface for
                Swift (library calc_sheet)
-libs/stats/    the numbers with which a formula fits points best, and probability distributions,
-               for the Mac app (library calc_stats)
+libs/stats/    the numbers with which a formula fits points best, probability distributions, and
+               what numbers have in common, such as their mean, for the Mac app (library
+               calc_stats)
 apps/cli/      the read-evaluate-print loop, the commands for tables and graphs, the page that
                shows graphs, line editing in a terminal and the default session file's
                location (library calc_repl), and the calc program

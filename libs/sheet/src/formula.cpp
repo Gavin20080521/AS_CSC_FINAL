@@ -86,6 +86,7 @@ class Typesetter {
             case Kind::Variable:
             case Kind::Parameter:
             case Kind::Column:
+            case Kind::NamedList:
                 return name_formula(e.name);
             case Kind::Negate:
                 return row({text(FormulaKind::Number, "−"),
@@ -113,11 +114,48 @@ class Typesetter {
                     FormulaKind::Integral,
                     {formula(*e.parts[1]), formula(*e.parts[2]),
                      in_parentheses(*e.parts[0], is_sum(*e.parts[0])), name_formula(e.name)});
+            case Kind::List:
+                return brackets(with_commas(e));
+            case Kind::Dots:
+                return text(FormulaKind::Number, "…");
+            case Kind::Index: {
+                const Expression& place = *e.parts[1];
+                return row(
+                    {in_parentheses(*e.parts[0], !stands_alone(*e.parts[0])),
+                     brackets(place.kind == Kind::List ? with_commas(place) : formula(place))});
+            }
         }
         return {};  // not reached
     }
 
   private:
+    // Whether a [2] or a ! behind it belongs to all of it, without parentheses.
+    static bool stands_alone(const Expression& e) {
+        switch (e.kind) {
+            case Kind::Number:
+            case Kind::Variable:
+            case Kind::Parameter:
+            case Kind::Ans:
+            case Kind::Call:
+            case Kind::List:
+            case Kind::Index:
+            case Kind::NamedList:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    // The parts one after the other, with commas.
+    Formula with_commas(const Expression& e) const {
+        std::vector<Formula> parts;
+        for (const ExpressionPtr& part : e.parts) {
+            if (!parts.empty()) parts.push_back(text(FormulaKind::Number, ", "));
+            parts.push_back(formula(*part));
+        }
+        return row(std::move(parts));
+    }
+
     // The ' of f'(x) are set as primes.
     static Formula primes(std::size_t count) {
         std::string signs;
@@ -142,9 +180,7 @@ class Typesetter {
     Formula special(const Expression& e) const {
         if (e.special->id == SpecialId::Factorial) {
             const Expression& n = *e.parts[0];
-            const bool alone = is_number(n) || n.kind == Kind::Variable ||
-                               n.kind == Kind::Parameter || n.kind == Kind::Call;
-            return row({in_parentheses(n, !alone), text(FormulaKind::Number, "!")});
+            return row({in_parentheses(n, !stands_alone(n)), text(FormulaKind::Number, "!")});
         }
         if (!raised_ && (e.special->id == SpecialId::Combinations || is_lowered_choice(e))) {
             const Typesetter small(true);  // in the small rows of ₁₀P₃ there is no fraction
@@ -163,7 +199,10 @@ class Typesetter {
                 inside.push_back(piece.sign.empty() ? name_formula(e.name) : sign(piece.sign));
             }
         }
-        return row({chance_formula(e.special->name), parentheses(row(std::move(inside)))});
+        const bool quartile =
+            e.special->id == SpecialId::LowerQuartile || e.special->id == SpecialId::UpperQuartile;
+        return row({quartile ? name_formula(e.special->name) : chance_formula(e.special->name),
+                    parentheses(row(std::move(inside)))});
     }
 
     // ₁₀P₃, which starts and ends with small numbers.
@@ -185,14 +224,7 @@ class Typesetter {
         return needed ? parentheses(formula(e)) : formula(e);
     }
 
-    Formula arguments(const Expression& e) const {
-        std::vector<Formula> parts;
-        for (const ExpressionPtr& argument : e.parts) {
-            if (!parts.empty()) parts.push_back(text(FormulaKind::Number, ", "));
-            parts.push_back(formula(*argument));
-        }
-        return parentheses(row(std::move(parts)));
-    }
+    Formula arguments(const Expression& e) const { return parentheses(with_commas(e)); }
 
     Formula sum(const Expression& e) const {
         const bool minus = e.kind == Kind::Subtract;
@@ -210,8 +242,10 @@ class Typesetter {
         std::vector<Formula> parts{in_parentheses(left, is_sum(left))};
         // y′ · (x + 1), because y′(x + 1) is y′ at x + 1
         const bool like_call = is_bare_call(before) && (is_sum(right) || negative(e, 1));
+        // 2 · [3, 5], because a[3, 5] is some of the numbers of a list
         if (is_number(after) || after.kind == Kind::Divide || after.kind == Kind::Negate ||
-            (is_word(before) && is_word(after)) || like_call || is_lowered_choice(after)) {
+            after.kind == Kind::List || (is_word(before) && is_word(after)) || like_call ||
+            is_lowered_choice(after)) {
             parts.push_back(sign("·"));
         } else if (!is_sum(right) && (starts_with_function(after) || after.kind == Kind::Ans ||
                                       starts_with_function(before) || is_word(before) ||
@@ -249,7 +283,8 @@ class Typesetter {
         const bool alone = (is_number(base) && !is_scientific(base)) ||  // (2 × 10^5)^2
                            base.kind == Kind::Constant || base.kind == Kind::Variable ||
                            base.kind == Kind::Parameter || base.kind == Kind::Ans ||
-                           base.kind == Kind::Call ||
+                           base.kind == Kind::Call || base.kind == Kind::List ||
+                           base.kind == Kind::Index || base.kind == Kind::NamedList ||
                            (base.kind == Kind::Special && !is_lowered_choice(base) &&
                             base.special->id != SpecialId::Factorial) ||
                            (base.kind == Kind::Builtin &&
@@ -320,6 +355,11 @@ Formula parentheses(Formula inside) {
     parts.push_back(std::move(inside));
     return group(FormulaKind::Parentheses, std::move(parts));
 }
+Formula brackets(Formula inside) {
+    std::vector<Formula> parts;
+    parts.push_back(std::move(inside));
+    return group(FormulaKind::Brackets, std::move(parts));
+}
 
 Formula formula_of(const Expression& expression) { return Typesetter(false).formula(expression); }
 Formula low_formula_of(const Expression& expression) {
@@ -352,6 +392,7 @@ std::string latex(const Formula& formula) {
             return all;
         }
         case FormulaKind::Number:
+            if (formula.text == "…") return "\\ldots ";
             return formula.text == "π" ? "\\pi " : formula.text == "−" ? "-" : formula.text;
         case FormulaKind::Name: {
             const std::string_view greek = greek_word(formula.text);
@@ -381,6 +422,8 @@ std::string latex(const Formula& formula) {
             return "\\binom{" + part(0) + "}{" + part(1) + "}";
         case FormulaKind::Parentheses:
             return "(" + part(0) + ")";
+        case FormulaKind::Brackets:
+            return "[" + part(0) + "]";
         case FormulaKind::Absolute:
             return "|" + part(0) + "|";
         case FormulaKind::Text:

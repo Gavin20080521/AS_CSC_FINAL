@@ -18,6 +18,7 @@
 #include "calc/sheet/places.hpp"
 #include "calc/sheet/sheet.hpp"
 #include "expression_of_x.hpp"
+#include "seed.hpp"
 
 using calc::expr::AngleMode;
 using calc::sheet::Line;
@@ -430,7 +431,7 @@ TEST_CASE("Integral: a curve that waves many times") {
 // Bells with random centers, 10 to 10^8 times narrower than the range, and normal distributions
 // with large numbers in place of ∞.
 TEST_CASE("Integral: random narrow bells") {
-    std::mt19937 random(20261223);
+    std::mt19937 random(test_seed(20261223));
     std::uniform_real_distribution<double> center(0.05, 0.95);
     std::uniform_int_distribution<int> mean(-900, 900);
     std::uniform_int_distribution<int> deviation(1, 60);

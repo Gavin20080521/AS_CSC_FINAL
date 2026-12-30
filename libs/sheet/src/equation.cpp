@@ -219,6 +219,10 @@ class Expander {
             case Kind::Derivative:  // the sheet puts what they are in their place first
             case Kind::Integral:
             case Kind::Column:  // only in tables
+            case Kind::List:
+            case Kind::Dots:
+            case Kind::Index:
+            case Kind::NamedList:
                 return std::nullopt;
         }
         return std::nullopt;  // not reached

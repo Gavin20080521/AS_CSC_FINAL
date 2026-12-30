@@ -11,6 +11,7 @@
 #include "calc/expr/builtins.hpp"
 #include "calc/expr/display.hpp"
 #include "calc/sheet/evaluator.hpp"
+#include "calc/sheet/lists.hpp"
 #include "calc/sheet/special.hpp"
 #include "names.hpp"
 #include "rational.hpp"
@@ -108,6 +109,10 @@ bool equal(const Expression& a, const Expression& b) {
         case Kind::Integral:
             if (a.name != b.name) return false;
             break;
+        case Kind::Column:
+        case Kind::NamedList:
+            if (a.name != b.name || a.value != b.value) return false;
+            break;
         default:
             break;
     }
@@ -146,8 +151,8 @@ int rank(const Expression& e) {
 
 class Deriver {
   public:
-    Deriver(expr::AngleMode angle_mode, std::size_t max_parts)
-        : angle_mode_(angle_mode), parts_left_(max_parts) {}
+    Deriver(expr::AngleMode angle_mode, const Values* values, std::size_t max_parts)
+        : angle_mode_(angle_mode), values_(values), parts_left_(max_parts) {}
 
     bool too_large() const { return too_large_; }
 
@@ -160,6 +165,8 @@ class Deriver {
             case Kind::Ans:
             case Kind::Variable:
             case Kind::Column:
+            case Kind::NamedList:
+            case Kind::Dots:
                 return integer(0);
             case Kind::Parameter:
                 return integer(1);
@@ -185,6 +192,10 @@ class Deriver {
                 return make({.kind = Kind::Derivative, .name = e.name + "'", .parts = e.parts});
             case Kind::Integral:  // its ends cannot use x
                 return integer(0);
+            case Kind::List:
+                return list_rule(pointer);
+            case Kind::Index:
+                return depends(e) ? none_of(pointer) : integer(0);
         }
         return integer(0);  // not reached
     }
@@ -257,11 +268,90 @@ class Deriver {
         }
     }
 
-    // How fast P(X < u) grows is how high the curve of X is at u. What has no derivative, as x!, or
-    // none that this knows, stays as it is with a ' behind it, and has no value.
+    // What has no derivative, as x!, or none that this knows, stays as it is with a ' behind it,
+    // and has no value.
+    ExpressionPtr none_of(const ExpressionPtr& e) {
+        return make({.kind = Kind::Derivative, .name = "'", .parts = {e}});
+    }
+
+    // [x, x^2] has [1, 2x].
+    ExpressionPtr list_rule(const ExpressionPtr& e) {
+        if (!depends(*e)) return integer(0);
+        if (std::ranges::contains(e->parts, Kind::Dots, &Expression::kind)) return none_of(e);
+        std::vector<ExpressionPtr> parts;
+        for (const ExpressionPtr& part : e->parts) parts.push_back(d(part));
+        return make(Kind::List, std::move(parts));
+    }
+
+    // The sum of a list u has the sum of u' as its derivative; and if u' is only one number, that
+    // times how many there are. For the mean it is that number itself.
+    ExpressionPtr sum_rule(const ExpressionPtr& e) {
+        std::vector<ExpressionPtr> parts;
+        for (const ExpressionPtr& part : e->parts) parts.push_back(d(part));
+        if (parts.size() > 1) return make_like(*e, std::move(parts));  // sum(x, 2, x^2)
+        if (is_list(*parts[0], values_)) return make_like(*e, std::move(parts));
+        if (e->special->id == SpecialId::Average) return parts[0];
+        return mul(make({.kind = Kind::Special,
+                         .special = &special(SpecialId::Count),
+                         .parts = {list_in(e->parts[0])}}),
+                   parts[0]);
+    }
+    // A list that is as long as this one: v for -2(v - x).
+    ExpressionPtr list_in(const ExpressionPtr& e) const {
+        if (e->kind == Kind::Index) return e;
+        for (const ExpressionPtr& part : e->parts) {
+            if (is_list(*part, values_)) return list_in(part);
+            if (e->kind == Kind::Call) break;  // the other part of a prepared one is its function
+        }
+        return e;
+    }
+    ExpressionPtr make_like(const Expression& special, std::vector<ExpressionPtr> parts) {
+        return make({.kind = Kind::Special, .special = special.special, .parts = std::move(parts)});
+    }
+
+    // The larger one of u and v is (u + v + |u - v|)/2, and the smaller one has a minus there.
+    ExpressionPtr larger_rule(const ExpressionPtr& e) {
+        const bool list = e->parts.size() == 1 && e->parts[0]->kind == Kind::List &&
+                          !std::ranges::contains(e->parts[0]->parts, Kind::Dots, &Expression::kind);
+        const std::vector<ExpressionPtr>& numbers = list ? e->parts[0]->parts : e->parts;
+        if (numbers.size() == 1) return list ? d(numbers[0]) : none_of(e);
+        ExpressionPtr all = numbers[0];
+        for (std::size_t k = 1; k + 1 < numbers.size(); ++k) {
+            all = make_like(*e, {all, numbers[k]});
+        }
+        const ExpressionPtr& u = all;
+        const ExpressionPtr& v = numbers.back();
+        const ExpressionPtr du = d(u);
+        const ExpressionPtr dv = d(v);
+        const ExpressionPtr apart = sub(u, v);
+        const ExpressionPtr turns = div(mul(apart, sub(du, dv)), call(Builtin::Abs, {apart}));
+        const ExpressionPtr both = add(du, dv);
+        return div(e->special->id == SpecialId::Greatest ? add(both, turns) : sub(both, turns),
+                   integer(2));
+    }
+
+    ExpressionPtr list_function_rule(const ExpressionPtr& e) {
+        switch (e->special->id) {
+            case SpecialId::Sum:
+            case SpecialId::Average:
+                // The second list, of how often each number is there, is no sum.
+                return e->parts.size() == 2 && is_list(*e->parts[0], values_) ? none_of(e)
+                                                                              : sum_rule(e);
+            case SpecialId::Count:
+                return integer(0);
+            case SpecialId::Least:
+            case SpecialId::Greatest:
+                return larger_rule(e);
+            default:
+                return none_of(e);
+        }
+    }
+
+    // How fast P(X < u) grows is how high the curve of X is at u.
     ExpressionPtr special_rule(const ExpressionPtr& e) {
         if (!depends(*e)) return integer(0);
-        const ExpressionPtr none = make({.kind = Kind::Derivative, .name = "'", .parts = {e}});
+        if (takes_list(e->special->id)) return list_function_rule(e);
+        const ExpressionPtr none = none_of(e);
         const auto kind = distribution_kind(*e);
         if (!kind || stats::is_discrete(*kind)) return none;
         const NumberParts numbers = number_parts(*e);
@@ -636,6 +726,7 @@ class Deriver {
     }
 
     expr::AngleMode angle_mode_;
+    const Values* values_;
     std::size_t parts_left_;
     bool too_large_ = false;
     std::map<const Expression*, ExpressionPtr> functions_;
@@ -699,6 +790,8 @@ class Gaps {
                     case SpecialId::Between:
                     case SpecialId::Exactly:
                     case SpecialId::Cumulative:
+                    case SpecialId::Least:
+                    case SpecialId::Greatest:
                         for (const ExpressionPtr& part : e.parts) look(part);
                         return;
                     default:
@@ -783,8 +876,8 @@ DerivativeName split_derivative_name(std::string_view name) {
 }
 
 std::optional<ExpressionPtr> derivative(const ExpressionPtr& expression, expr::AngleMode angle_mode,
-                                        std::size_t max_parts) {
-    Deriver deriver(angle_mode, max_parts);
+                                        const Values* values, std::size_t max_parts) {
+    Deriver deriver(angle_mode, values, max_parts);
     ExpressionPtr result = deriver.d(expression);
     if (deriver.too_large()) return std::nullopt;
     return result;
@@ -808,6 +901,12 @@ std::optional<ExpressionPtr> derivative_in_domain(const ExpressionPtr& expressio
     // A formula of thousands of numbers and signs keeps the derivative that it can have.
     const Prepared whole = measure(result);
     return whole.steps <= kMaxSteps && whole.depth <= kMaxDepth ? result : slope;
+}
+
+bool has_derivative(const Expression& e) {
+    return e.kind == Kind::Derivative ||
+           std::ranges::any_of(e.parts,
+                               [](const ExpressionPtr& part) { return has_derivative(*part); });
 }
 
 ExpressionPtr with_parameter(const ExpressionPtr& expression, std::string_view parameter) {
@@ -840,7 +939,14 @@ std::string input_text(const Expression& e) {
         case Kind::Variable:
         case Kind::Parameter:
         case Kind::Column:
+        case Kind::NamedList:
             return e.name;
+        case Kind::List:
+            return list_text(e, input_text);
+        case Kind::Dots:
+            return "...";
+        case Kind::Index:
+            return wrapped(*e.parts[0], precedence(*e.parts[0]) < 5) + index_text(e, input_text);
         case Kind::Call:
             return (is_curve_of_y(e.name) ? shown_function(e.name) : e.name) + "(" +
                    input_text(*e.parts[0]) + ")";

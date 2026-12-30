@@ -478,6 +478,29 @@ std::string Table::next_text() const {
     return expr::format_for_display(next);
 }
 
+std::vector<Statistic> Table::summary(std::size_t from_column, std::size_t to_column,
+                                      std::size_t from_row, std::size_t to_row) const {
+    ListData chosen;
+    for (std::size_t c = from_column; c <= to_column; ++c) {
+        const std::span<const double> numbers = values(c);
+        const bool typed = columns_[c].kind == ColumnKind::Typed;
+        for (std::size_t r = from_row; r <= to_row && r < rows_; ++r) {
+            if (!std::isfinite(numbers[r])) continue;
+            chosen.numbers.push_back(numbers[r]);
+            if (std::trunc(numbers[r]) == numbers[r]) continue;  // exact
+            // A number that is typed becomes the double next to it. One that is calculated, as what
+            // a fit leaves over, is rounded as much as the numbers that it comes from.
+            double size = std::fabs(numbers[r]);
+            for (const std::size_t used : sources_[c].uses) {
+                if (kind_of(used, r) != CellKind::Number) continue;
+                size = std::max(size, std::fabs(values(used)[r]));
+            }
+            chosen.rounding += size * (typed ? 0x1p-53 : 1e-14);
+        }
+    }
+    return summary_of(chosen);
+}
+
 // ---- Texts ----
 
 std::string table_number(double value, int places) {
@@ -620,6 +643,8 @@ std::string text_on_one_row(const Formula& formula) {
             return (formula.text == "P" ? "nPr(" : "nCr(") + part(0) + ", " + part(1) + ")";
         case FormulaKind::Parentheses:
             return "(" + part(0) + ")";
+        case FormulaKind::Brackets:
+            return "[" + part(0) + "]";
         case FormulaKind::Absolute:
             return "|" + part(0) + "|";
         case FormulaKind::Integral:

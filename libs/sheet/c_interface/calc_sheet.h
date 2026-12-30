@@ -60,6 +60,7 @@ typedef enum CalcFormulaKind {
                            // and ). Or with the text "P" those of nPr(10, 3), lowered on both
                            // sides of a P
     CalcFormulaParentheses,  // 1 part, between ( and )
+    CalcFormulaBrackets,     // 1 part, between [ and ]
     CalcFormulaAbsolute,     // 1 part, between | and |
     CalcFormulaText,         // words, as in "No solution"
     CalcFormulaIntegral      // 4 parts: the lower end, the upper end, what is integrated, and the
@@ -87,6 +88,7 @@ typedef enum CalcTypedKind {
     CalcTypedSign,          // the − of −2
     CalcTypedRelation,      // = < ≤ > ≥, also those of P(85 < X < 115)
     CalcTypedComma,
+    CalcTypedDots,         // the … of [1, …, 10]
     CalcTypedMark,         // the ′ of f′(x), ° and !
     CalcTypedWrong,        // a sign without a meaning where it is, such as a ) without a (
     CalcTypedFraction,     // 2 rows: above and below the line
@@ -95,6 +97,7 @@ typedef enum CalcTypedKind {
     CalcTypedChoice,       // 2 rows: the 10 and the 3 of 10 nCr 3, one above the other in
                            // parentheses; or of 10 nPr 3, lowered on both sides of a P
     CalcTypedParentheses,  // a row for each part between commas
+    CalcTypedBrackets,     // the same between [ and ]
     CalcTypedBars,         // 1 row, between | and |
     CalcTypedIntegral      // 3 rows: the lower end, the upper end, what is integrated
 } CalcTypedKind;
@@ -116,7 +119,7 @@ typedef struct CalcTypedItem {
     const char* text;
     bool space;   // the user has typed a space before it
     bool joined;  // it goes on with the name or the number of the item before it
-    bool open;    // Parentheses and Bars: the ) is not typed yet, so it is gray
+    bool open;    // Parentheses, Brackets and Bars: the ) is not typed yet, so it is gray
     bool added;   // a · that nobody typed, which keeps two numbers apart
     const CalcTypedRow* rows;
     size_t row_count;
@@ -174,14 +177,18 @@ typedef enum CalcLineKind {
     CalcLineEmpty,
     CalcLineUnfinished,  // there is no result yet, but nothing is wrong either
     CalcLineWrong,
-    CalcLineNumber,       // 2 + 3
-    CalcLineVariable,     // a = 3
-    CalcLineFunction,     // f(x) = x^2
-    CalcLineCurve,        // y = x^2 or x^2
-    CalcLineEquation,     // x^2 = 2 or 2^10 = 1024
-    CalcLinePoints,       // (2, 3), P = (2, 3) or (1, 2), (3, 4)
-    CalcLineFit,          // v = u + a t, where v and t are columns of a table, without a curve
-    CalcLineDistribution  // X ~ N(100, 15)
+    CalcLineNumber,        // 2 + 3
+    CalcLineVariable,      // a = 3
+    CalcLineFunction,      // f(x) = x^2
+    CalcLineCurve,         // y = x^2 or x^2
+    CalcLineEquation,      // x^2 = 2 or 2^10 = 1024
+    CalcLinePoints,        // (2, 3), P = (2, 3) or (1, 2), (3, 4)
+    CalcLineFit,           // v = u + a t, where v and t are columns of a table, without a curve
+    CalcLineDistribution,  // X ~ N(100, 15)
+    CalcLineList,          // [3, 5, 8] or L = 2v + 1, where v is a column of a table
+    CalcLineStatistics,    // stats(v)
+    CalcLineHistogram,     // histogram(v, 5)
+    CalcLineBoxPlot        // boxplot(v)
 } CalcLineKind;
 
 typedef struct CalcPoint {
@@ -279,6 +286,55 @@ typedef struct CalcProbability {
     bool to_draggable;
 } CalcProbability;
 
+// One of the numbers that stats(v) shows, or of those about some chosen cells: "x̄", "mean" and
+// "72.91666667".
+typedef struct CalcStatistic {
+    const char* sign;   // "n", "x̄", or "" for min and the like
+    const char* label;  // "mean", "SD (sample)", or "" for n
+    const char* text;   // "72.91666667", with − for minus; "—" if there is none
+    const char* copy;   // the same as it can be typed, or ""
+} CalcStatistic;
+typedef struct CalcStatistics {
+    const CalcStatistic* rows;
+    size_t count;
+    size_t first_count;  // so many are in the first of the two columns: n, x̄, s, σ and Σx
+    // The table that all the numbers come from, if there is one.
+    bool has_table;
+    size_t table;
+} CalcStatistics;
+
+// The bars of histogram(v, 5). Bar i goes from (first + i) · width to (first + i + 1) · width,
+// where `first` is a whole number, and it has the numbers that are greater than its left end or
+// equal.
+typedef struct CalcHistogram {
+    double width;
+    double first;
+    const double* bars;  // how many numbers are in each of them
+    size_t bar_count;
+    double count;  // all the numbers
+    bool has_table;
+    size_t table;              // the one that they come from
+    const CalcFormula* label;  // what they are: v, or v/2; NULL for [3, 5, 8]
+} CalcHistogram;
+
+// The box of boxplot(v): from Q1 to Q3, with a line at the median, and lines beside it from `from`
+// to `to`. The numbers that are farther away are points of their own.
+typedef struct CalcBoxPlot {
+    double from;
+    double lower;
+    double median;
+    double upper;
+    double to;
+    const double* outliers;  // from small to large, each once
+    size_t outlier_count;
+    const CalcStatistic* rows;  // min, Q1, median, Q3 and max, as texts
+    size_t row_count;
+    double count;  // all the numbers
+    bool has_table;
+    size_t table;
+    const CalcFormula* label;  // what they are, as for a histogram
+} CalcBoxPlot;
+
 // What is written below a line in gray, although it has a result: "mean 100, standard deviation
 // 15". All of it is "" if there is nothing to say.
 typedef struct CalcNote {
@@ -339,7 +395,7 @@ typedef struct CalcLine {
     bool decimal;  // the line uses a number such as 2.5: its values are only decimals
     // An equation: the rows that it shows instead of `result`, its solutions, sorted, and what it
     // solves for: "x", another name, or "" if it has no unknown and the row says whether it is
-    // true.
+    // true. A list has rows too: its numbers, "[1/3, 2/3]" and "≈ [0.3333333333, 0.6666666667]".
     const CalcRow* rows;
     size_t row_count;
     const CalcSolution* solutions;
@@ -353,6 +409,9 @@ typedef struct CalcLine {
     const CalcFit* fit;                    // NULL if the line fits nothing
     const CalcDistribution* distribution;  // of X ~ N(100, 15); NULL for other lines
     const CalcProbability* probability;    // NULL if the line is not just a P( )
+    const CalcStatistics* statistics;      // of stats(v); NULL for other lines, as the next two
+    const CalcHistogram* histogram;
+    const CalcBoxPlot* box_plot;
     CalcNote note;
     // A line that this one needs, as P(X < 3) without a line for X: "X ~ N(0, 1)". Or "".
     const char* added;
@@ -379,6 +438,18 @@ const char* calc_sheet_integrand_text(CalcSheet* sheet, size_t line);
 // What to type below X ~ N(100, 15) for a first probability: "P(85 < X < 115)". "" for other lines.
 // Valid as those above.
 const char* calc_sheet_probability_text(CalcSheet* sheet, size_t line);
+
+// What to type for the statistics of a column of a table: "stats(v)", or "stats(v, f)" if a column
+// f, freq or frequency says how often each number is there. "" for a column with words. And for
+// those of a list, below its line: "stats(L)"; "" for other lines. Valid as those above.
+const char* calc_sheet_statistics_text(CalcSheet* sheet, size_t table, size_t column);
+const char* calc_sheet_list_statistics_text(CalcSheet* sheet, size_t line);
+// What to type below stats(v) for a picture of the numbers: "histogram(v, 5)", with bars of a good
+// width, and "boxplot(v)"; "" for other lines. Valid as those above.
+const char* calc_sheet_histogram_text(CalcSheet* sheet, size_t line);
+const char* calc_sheet_box_plot_text(CalcSheet* sheet, size_t line);
+// The range of a bar of a histogram: "5 ≤ v < 10". Valid as those above.
+const char* calc_sheet_bar_text(CalcSheet* sheet, size_t line, size_t bar);
 
 // The headings of a table with the values of the curve of line `line`: "x" and "f(x)", "t" and
 // "f(t)" for f(t) = t^2, "x" and "y(x)" for y = x^2; and for X ~ B(10, 1/4) "x", "P(X=x)" and
@@ -492,6 +563,7 @@ typedef struct CalcColumn {
     const char* const* missing;  // names in it that only need a line such as a = 1
     size_t missing_count;
     bool plotted;  // whether the graph shows it as points if nobody says something else
+    bool counts;   // it is called f, freq or frequency: how often the other numbers are there
     // f(x): `has_curve` is true, and `curve` is the line of the sheet whose curve has its values.
     bool has_curve;
     size_t curve;
@@ -555,6 +627,11 @@ const char* calc_sheet_copied_cell(CalcSheet* sheet, size_t table, size_t column
 const char* calc_sheet_cell_input(CalcSheet* sheet, size_t table, size_t column, size_t row);
 const char* calc_sheet_next_row(CalcSheet* sheet, size_t table);
 
+// Of the numbers in the cells from one corner of a block to the other: how many there are, their
+// sum and their mean. Nothing if there are none. Valid until the next call with the same sheet.
+CalcStatistics calc_sheet_cells_summary(CalcSheet* sheet, size_t table, size_t from_column,
+                                        size_t to_column, size_t from_row, size_t to_row);
+
 typedef struct CalcNewHeading {
     const char* text;
     bool typed;   // the column has cells, or steps
@@ -573,7 +650,7 @@ typedef struct CalcPasted {
     size_t rows_left_out;  // after the most rows that a table can have
 } CalcPasted;
 // A new table, or NULL if the text is none: it needs two rows and two columns, most of them
-// numbers.
+// numbers, or one column with at least three numbers and nothing else.
 const CalcPasted* calc_pasted_table(const char* text);
 // The cells to paste into a table that is there, from the chosen one on: at least one.
 const CalcPasted* calc_pasted_cells(const char* text);

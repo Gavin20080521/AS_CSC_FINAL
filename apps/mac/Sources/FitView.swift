@@ -146,13 +146,13 @@ struct FitButtons: View {
             Chip(help: "Add the straight line that is closest to the points", theme: theme) {
                 model.fitLine(id)
             } label: {
-                title("Fit a Line")
+                ChipTitle(text: "Fit a Line", joined: "to", name: content.name, theme: theme)
             }
             Chip(help: "Choose a parabola, an exponential, a wave…", theme: theme) {
                 model.showFormulas(id)
             } label: {
                 HStack(spacing: 5) {
-                    title("Fit a Curve")
+                    ChipTitle(text: "Fit a Curve", joined: "to", name: content.name, theme: theme)
                     Image(systemName: "chevron.down").font(.system(size: 8.5, weight: .semibold))
                         .opacity(content.isSlow ? 0 : 1)
                         .overlay {
@@ -162,17 +162,6 @@ struct FitButtons: View {
             }
             .anchorPreference(key: OpenListPlace.self, value: .bounds) {
                 content.isOpen ? $0 : nil
-            }
-        }
-    }
-
-    /// "Fit a Line", or "Fit a Line to v" where there is also w.
-    private func title(_ text: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
-            Text(content.name == nil ? text : "\(text) to")
-            if let name = content.name {
-                BoxView(
-                    box: FormulaLayout.box(name, size: 13.5, color: theme.inkCG), maxWidth: 90)
             }
         }
     }

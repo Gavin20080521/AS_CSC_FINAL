@@ -619,20 +619,25 @@ extension SheetModel {
     }
 
     /// ⌘V in a table: the cells go to the right and down from the chosen one. An empty table
-    /// becomes the one that is pasted.
+    /// becomes the one that is pasted, but a single column goes into the chosen one, with its
+    /// heading: the other one is there to be filled too.
     func pasteCells(_ text: String) {
         guard let cells = chosenCells, let table = table(cells.table) else { return }
         let id = cells.table
         if table.typed.steps == nil && table.typed.columns.allSatisfy(\.cells.isEmpty)
             && !table.info.columns.contains(where: { $0.kind == .calculated }),
-            let pasted = PastedColumns.table(text)
+            let pasted = PastedColumns.table(text),
+            pasted.columns.count > 1 || table.typed.columns.count == 1
         {
             change(id, to: named(TypedTable(columns: pasted.columns)), step: "Paste")
             return say(pasted.rowsLeftOut, in: id)
         }
-        let pasted = PastedColumns.cells(text)
+        var pasted = PastedColumns.cells(text)
         guard !pasted.columns.isEmpty else { return }
         let top = max(0, cells.rows.lowerBound)
+        if top == 0, let column = PastedColumns.table(text), column.columns.count == 1 {
+            pasted = column
+        }
         var typed = table.typed
         var chosen = ChosenCells(id, cells.columns.lowerBound, top)
         if pasted.columns.count == 1 && pasted.columns[0].cells.count == 1 && !cells.isOne {

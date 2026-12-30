@@ -7,7 +7,7 @@ import Foundation
 struct Formula: Equatable {
     enum Kind: Equatable {
         case row, number, name, function, operatorSign, space, fraction, power, subscripted, root,
-            choice, parentheses, absolute, text, integral
+            choice, parentheses, brackets, absolute, text, integral
     }
 
     var kind: Kind
@@ -29,14 +29,15 @@ struct TypedRow: Equatable {
 struct TypedItem: Equatable {
     enum Kind: Equatable {
         case digit, letter, word, upright, lowered, differential, operatorSign, sign, relation,
-            comma, mark, wrong, fraction, power, root, choice, parentheses, bars, integral
+            comma, dots, mark, wrong, fraction, power, root, choice, parentheses, brackets, bars,
+            integral
     }
 
     var kind: Kind
     var text = ""
     var space = false  // the user typed a space before it
     var joined = false  // it goes on with the name or the number of the item before it
-    var open = false  // parentheses and bars: the ) is not typed yet, so it is gray
+    var open = false  // parentheses, brackets, bars: the ) is not typed yet, so it is gray
     var added = false  // a · that nobody typed
     var rows: [TypedRow] = []
     var place = 0
@@ -47,6 +48,8 @@ enum LineKind: Equatable {
     case empty, unfinished, wrong, number, variable, function, curve, equation, points
     case fit  // of a formula with more columns of a table than the graph can show
     case distribution  // X ~ N(100, 15)
+    case list  // [3, 5, 8], or 2v + 1 for a column v of a table
+    case statistics, histogram, boxPlot  // stats(v), histogram(v, 5), boxplot(v)
 }
 
 /// A point of the plane.
@@ -56,7 +59,7 @@ struct XY: Equatable {
 }
 
 /// A row of what an equation shows, one under the other (CalcRow): "x = −√2 ≈ −1.414213562",
-/// "k ∈ ℤ", "No solution", "true"; or of what points show, "(2, 4)" for (a, a^2).
+/// "k ∈ ℤ", "No solution", "true"; or of what points show, "(2, 4)" for (a, a^2); or a list.
 struct ResultRow: Equatable {
     var formula: Formula
     var text: String
@@ -182,6 +185,9 @@ struct LineInfo: Equatable {
     var fit: FitInfo?
     var distribution: Distribution?  // of X ~ N(100, 15)
     var probability: ProbabilityInfo?
+    var statistics: StatisticsInfo?  // of stats(v)
+    var histogram: HistogramInfo?
+    var boxPlot: BoxPlotInfo?
     var note: LineNote?
     var added = ""  // a line that this one needs: "X ~ N(0, 1)", or ""
     var yLine: Int?  // the line of its y: of y = x^2 for the lines y' and ∫(y, 0, 1) below it
@@ -194,18 +200,20 @@ struct LineInfo: Equatable {
     var hasSolutionLines: Bool { kind == .equation && unknown == "x" && !solutions.isEmpty }
     /// The line draws on the graph in a color of its own: a curve, an equation for x, which keeps
     /// its color while a slider takes its solutions away for a moment, a fit, which keeps it while
-    /// a cell is changed, points, an integral, whose area the graph shades, or a random variable.
-    /// A P(X < 3) has the color of the line of X.
+    /// a cell is changed, points, an integral, whose area the graph shades, a random variable, a
+    /// histogram or a box plot. A P(X < 3) has the color of the line of X.
     var hasColor: Bool {
         hasCurve || (kind == .equation && unknown == "x") || hasPoints || integral != nil
-            || fit?.column != nil || distribution != nil
+            || fit?.column != nil || distribution != nil || histogram != nil || boxPlot != nil
             || (probability != nil && probability?.line == nil)
     }
     /// Also those of a line such as (1, 2), (3, 4), ( that is not finished.
     var hasPoints: Bool { kind == .points || !points.isEmpty }
     /// The graph has something of this line, unless it is hidden.
-    var isDrawn: Bool { drawsMore || distribution != nil || probability != nil }
-    /// Something else than a random variable and its probabilities.
+    var isDrawn: Bool {
+        drawsMore || distribution != nil || probability != nil || histogram != nil || boxPlot != nil
+    }
+    /// Something else than a random variable with its probabilities, or a picture of a list.
     var drawsMore: Bool {
         (hasCurve && distribution == nil) || hasSolutionLines || hasPoints || integral != nil
     }
@@ -227,6 +235,7 @@ struct LineInfo: Equatable {
             && a.points == b.points
             && a.integral == b.integral && a.fit == b.fit && a.yLine == b.yLine
             && a.distribution == b.distribution && a.probability == b.probability
+            && a.statistics == b.statistics && a.histogram == b.histogram && a.boxPlot == b.boxPlot
             && a.note == b.note && a.added == b.added
             && a.curveName == b.curveName
             && a.angleHint == b.angleHint && a.wave == b.wave && a.shape == b.shape
@@ -257,7 +266,8 @@ final class Sheet {
     let tables: [TableInfo]
     /// A line has sin, asin or such, or a °: whether angles are in radians or degrees matters.
     let usesAngles: Bool
-    let pointer: OpaquePointer  // only for the functions in TableData.swift and Distributions.swift
+    /// Only for the functions in TableData.swift, Distributions.swift and Statistics.swift
+    let pointer: OpaquePointer
 
     init(_ typed: TypedSheet) {
         let copies = typed.texts.map { strdup($0) }
@@ -394,6 +404,9 @@ final class Sheet {
         info.fit = line.fit.map { Sheet.info($0.pointee) }
         info.distribution = line.distribution.map { Distribution($0.pointee) }
         info.probability = line.probability.map { ProbabilityInfo($0.pointee) }
+        info.statistics = line.statistics.map { StatisticsInfo($0.pointee) }
+        info.histogram = line.histogram.map { HistogramInfo($0.pointee) }
+        info.boxPlot = line.box_plot.map { BoxPlotInfo($0.pointee) }
         let note = LineNote(
             message: String(cString: line.note.message), button: String(cString: line.note.button),
             written: String(cString: line.note.written))
@@ -460,6 +473,10 @@ final class Sheet {
         case CalcLinePoints: return .points
         case CalcLineFit: return .fit
         case CalcLineDistribution: return .distribution
+        case CalcLineList: return .list
+        case CalcLineStatistics: return .statistics
+        case CalcLineHistogram: return .histogram
+        case CalcLineBoxPlot: return .boxPlot
         default: return .empty
         }
     }
@@ -499,12 +516,14 @@ final class Sheet {
         case CalcTypedSign: return .sign
         case CalcTypedRelation: return .relation
         case CalcTypedComma: return .comma
+        case CalcTypedDots: return .dots
         case CalcTypedMark: return .mark
         case CalcTypedFraction: return .fraction
         case CalcTypedPower: return .power
         case CalcTypedRoot: return .root
         case CalcTypedChoice: return .choice
         case CalcTypedParentheses: return .parentheses
+        case CalcTypedBrackets: return .brackets
         case CalcTypedBars: return .bars
         case CalcTypedIntegral: return .integral
         default: return .wrong
@@ -530,6 +549,7 @@ final class Sheet {
         case CalcFormulaRoot: return .root
         case CalcFormulaChoice: return .choice
         case CalcFormulaParentheses: return .parentheses
+        case CalcFormulaBrackets: return .brackets
         case CalcFormulaAbsolute: return .absolute
         case CalcFormulaText: return .text
         case CalcFormulaIntegral: return .integral

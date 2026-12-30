@@ -118,8 +118,8 @@ bool is_two_rows(const TypedItem& item) {
     return item.kind == TypedKind::Fraction || item.kind == TypedKind::Choice;
 }
 
-// Where the number, the name, the f(x) or the (x+1) starts that ends before items[end], with its
-// exponents: 0 for sin²(x)³.
+// Where the number, the name, the f(x), the L[2] or the (x+1) starts that ends before items[end],
+// with its exponents: 0 for sin²(x)³.
 std::size_t start_of_value(const Items& items, std::size_t end) {
     const auto before_marks = [&](std::size_t i) {
         while (i > 0 &&
@@ -132,6 +132,9 @@ std::size_t start_of_value(const Items& items, std::size_t end) {
     if (i == 0) return 0;
     i = start_of_item(items, i - 1);
     if (!is_group(items[i])) return i;
+    const bool index = items[i].kind == TypedKind::Brackets && !items[i].space && i > 0 &&
+                       (is_in_name(items[i - 1]) || is_group(items[i - 1]));
+    if (index) return start_of_value(items, i);
     const std::size_t name = before_marks(i);
     const bool called = name > 0 && items[name - 1].kind == TypedKind::Upright;
     return called ? start_of_item(items, name - 1) : i;
@@ -237,6 +240,13 @@ bool is_relation(TokenKind kind) {
         default:
             return false;
     }
+}
+
+// Whether this sign closes the ( [ or | of a group.
+bool closes_group(TokenKind sign, const TypedItem& group) {
+    return sign == TokenKind::Close          ? group.kind != TypedKind::Brackets
+           : sign == TokenKind::CloseBracket ? group.kind == TypedKind::Brackets
+                                             : group.kind == TypedKind::Bars;
 }
 
 // The sign of a key; End for a space, and Unknown for several signs, such as a pasted text or ².
@@ -402,12 +412,23 @@ void Editor::type_key(std::string_view key, bool whole) {
             }
             break;
         case TokenKind::Close:
-            return type_closing();
+        case TokenKind::CloseBracket:
+            return type_closing(sign);
         case TokenKind::Comma:
             if (type_comma()) return;
             break;
         case TokenKind::Bar:
-            if (closes_bars()) return type_closing();
+            if (closes_bars()) return type_closing(sign);
+            break;
+        case TokenKind::Unknown:
+            // Two points are already the … of [1...10], and the third one belongs to it.
+            if (key == "." && caret_.at > 0 &&
+                caret_row().items[caret_.at - 1].kind == TypedKind::Dots) {
+                return;
+            }
+            if (is_raised(key) && (closed || home_ == levels() || is_behind_power())) {
+                return type_behind(key, sign, closed);
+            }
             break;
         case TokenKind::Caret:
         case TokenKind::Degree:
@@ -416,9 +437,6 @@ void Editor::type_key(std::string_view key, bool whole) {
             if (closed || home_ == levels()) return type_behind(key, sign, closed);
             break;
         default:
-            if (is_raised(key) && (closed || home_ == levels() || is_behind_power())) {
-                return type_behind(key, sign, closed);
-            }
             if (fresh && !whole && make_name_of_integral(key, sign)) return;
             if (is_relation(sign)) leave_for_relation(sign);
             break;
@@ -616,12 +634,18 @@ void Editor::type_behind(std::string_view key, TokenKind sign, bool closed) {
     show(std::move(line), caret);
 }
 
-// A ) or a second |.
-void Editor::type_closing() {
+// A ), a ] or a second |.
+void Editor::type_closing(TokenKind sign) {
     space_ = false;
+    // In mean([3, 5) the ) also closes what is open inside of its parentheses. But one without its
+    // ( closes a [.
+    bool found = false;
+    for (std::size_t level = levels(); level > 0 && !found; --level) {
+        found = is_group(item_around(level)) && closes_group(sign, item_around(level));
+    }
     for (std::size_t level = levels(); level > 0; --level) {
         const TypedItem& around = item_around(level);
-        if (is_group(around)) return close_group(level);
+        if (is_group(around) && (!found || closes_group(sign, around))) return close_group(level);
         if (around.kind == TypedKind::Integral) {
             const Way way = first_levels(caret_.way, level);
             for (const std::size_t next : {(way.back() + 1) % 3, (way.back() + 2) % 3}) {
@@ -641,7 +665,7 @@ void Editor::type_closing() {
             return find_home();
         }
     }
-    if (levels() == 0) return type_sign(")");  // it closes nothing
+    if (levels() == 0) return type_sign(sign == TokenKind::Close ? ")" : "]");  // of nothing
     leave(levels());
     by_hand_ = std::min(by_hand_, levels());
     find_home();
@@ -656,6 +680,11 @@ void Editor::close_group(std::size_t level) {
     if (way.back() + 1 == row.items[caret.at - 1].rows.size()) {
         // What is behind the cursor is not in the parentheses any more.
         insert(row, caret.at, take_from(row.items[caret.at - 1].rows.back(), after_caret(level)));
+    }
+    for (std::size_t inner = level + 1; inner <= levels(); ++inner) {  // the ] of mean([3, 5)
+        TypedItem& around =
+            row_at(line, first_levels(caret_.way, inner - 1)).items[caret_.way[2 * (inner - 1)]];
+        if (is_group(around)) around.open = false;
     }
     // All of a denominator, an exponent or a root: the parentheses only said how far it goes.
     TypedItem& group = row.items[caret.at - 1];
@@ -686,7 +715,7 @@ bool Editor::type_comma() {
         const std::size_t part = next.way.back();
         if (around.kind == TypedKind::Bars) {
             around.open = false;
-        } else if (around.kind == TypedKind::Parentheses) {
+        } else if (is_group(around)) {
             next.way.back() = part + 1;
             Items rest = take_from(around.rows[part], after_caret(level));
             if (!rest.empty() || part + 1 == around.rows.size()) {
@@ -908,8 +937,11 @@ bool Editor::type_over_selection(std::string_view key, TokenKind sign) {
     const bool square = is_raised(key);
     switch (square ? TokenKind::Caret : sign) {
         case TokenKind::Open:
+        case TokenKind::OpenBracket:
         case TokenKind::Bar:
-            item.kind = sign == TokenKind::Bar ? TypedKind::Bars : TypedKind::Parentheses;
+            item.kind = sign == TokenKind::Bar    ? TypedKind::Bars
+                        : sign == TokenKind::Open ? TypedKind::Parentheses
+                                                  : TypedKind::Brackets;
             item.typed = key;
             item.rows = {{.items = std::move(items)}};
             break;
@@ -1398,7 +1430,7 @@ std::optional<Way> Editor::other_end(bool upper) const {
 }
 
 // The numbers that a distribution and a P( ) in the line are about: 100 and 15 in X ~ N(100, 15),
-// and 85 and 115 in P(85 < X < 115).
+// and 85 and 115 in P(85 < X < 115). And the width of the bars in histogram(v, 5).
 std::vector<Selection> Editor::numbers() const {
     std::vector<Selection> all;
     Place place;
@@ -1410,6 +1442,10 @@ std::vector<Selection> Editor::numbers() const {
             for (std::size_t r = 0; r < group.rows.size(); ++r) {
                 all.push_back({inside(here.way, here.at, r), 0, group.rows[r].items.size()});
             }
+        }
+        if (has_width(row.items, here.at)) {
+            const std::size_t last = group.rows.size() - 1;
+            all.push_back({inside(here.way, here.at, last), 0, group.rows[last].items.size()});
         }
         if (!is_chance(row.items, here.at)) return;
         const Items& items = group.rows[0].items;
@@ -1428,7 +1464,7 @@ std::vector<Selection> Editor::numbers() const {
 }
 
 // Whether items[at] are the parentheses of N(100, 15) in a line X ~ N(100, 15), or those of a P( )
-// with a random variable in it.
+// with a random variable in it, or of a histogram whose bars have a width.
 bool Editor::is_distribution(const Items& items, std::size_t at) const {
     if (at == 0) return false;
     const std::size_t name = start_of_item(items, at - 1);
@@ -1442,6 +1478,16 @@ bool Editor::is_chance(const Items& items, std::size_t at) const {
     std::string name;
     for (std::size_t i = start_of_item(items, at - 1); i < at; ++i) name += items[i].typed;
     return (name == "P" || name == "Pr" || name == "p") && !names_.functions.contains(name);
+}
+bool Editor::has_width(const Items& items, std::size_t at) const {
+    if (at == 0 || items[at].kind != TypedKind::Parentheses || items[at].rows.size() < 2) {
+        return false;
+    }
+    std::string name;
+    for (std::size_t i = start_of_item(items, at - 1); i < at; ++i) name += items[i].typed;
+    const Items& last = items[at].rows.back().items;
+    return name == "histogram" && !names_.functions.contains(name) && !last.empty() &&
+           last[0].kind == TypedKind::Digit;
 }
 
 std::optional<Selection> Editor::next_number(bool forward) const {
@@ -1524,8 +1570,8 @@ void Editor::select_all() { select({}, {.at = row_.items.size()}); }
 
 namespace {
 
-// Closes all parentheses that nobody has closed. Around all of a denominator, an exponent or a
-// root they are not shown any more. Returns whether there were any.
+// Closes all parentheses and brackets that nobody has closed. Around all of a denominator, an
+// exponent or a root, parentheses are not shown any more. Returns whether there were any.
 bool close_all(TypedRow& row) {
     bool found = false;
     for (TypedItem& item : row.items) {

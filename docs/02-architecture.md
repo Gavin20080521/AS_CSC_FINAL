@@ -1,9 +1,10 @@
 # 02 · 软件架构与技术选型
 
-> 状态：v0.33 · 2026-12-30
+> 状态：v0.34 · 2026-12-30
 > 标签（[已验证] / [公认] / [待核实] / [估计]）和阶段名（首个闭环、阶段 1–8）的含义见 [01 文档 §0](01-requirements.md#0-信息可信度标注)。
 >
 > **修订记录**
+> - 2026-12-30 v0.34：§2 里 `calc_stats` 加上一组数的统计，`calc_sheet` 加上列表（第 23 步）。
 > - 2026-12-30 v0.33：§2 里 `calc_stats` 加上概率分布（第 23 步）。
 > - 2026-12-28 v0.32：§2 里 `calc_app` 加上第 22 步的表格、散点图和拟合。
 > - 2026-12-26 v0.31：`calc_stats` 从“只会直线”改成能拟合任何公式（第 22 步），原来的 `linear_fit()` 由它代替；`calc_sheet` 用它给式子里没有值的字母找数；30 位数字的 `wide.hpp` 从 `calc_sheet` 移到 `calc_expr`，两边都用。
@@ -89,8 +90,8 @@
 | `calc_session` | `libs/session` | `Session`：提交一行输入 → 按需补上 `Ans` 和缺少的 `)` → 求值 → 按需存进变量 → 记入历史 → 自动保存；保存当前的角度模式、显示模式、变量和函数；`Ans` 取自历史记录最新的一条；读取存档并严格检查；存档损坏时的 `:recover` / `:reset`；`FileLock`：保证一份存档同时只有一个程序写入（D15）；保存绘图的窗口（第 17 步加入）；`write_whole_file()` 一步替换整个文件，存档和图都用它 | `calc_expr`、`calc_graph`（只用到 `Window`） |
 | `calc_graph` | `libs/graph` | 函数在许多个 x 上的值（第 16 步加入）：`x_values()` 从起点、终点和步长得出每一行的 x（D24），`make_table()` 算出每一格。图像（第 17 步加入）：窗口 `Window`，`make_graph()` 算出窗口里的曲线（D12），`svg_text()` 把它们写成 SVG 图片的文字。只做计算、生成文字，不读命令、不打印、不碰文件 | `calc_expr` |
 | `calc_repl` | `apps/cli` | 读取一行（长度受限）、分派 `:` 命令和定义函数的行（`Y1=…`）、`:table` 的解析和打印（`table_command`，第 16 步加入）、`:graph`、`:window` 和 `:open`（`graph_command`）、显示图的网页（`graph_page`）和打开它（`open_file`，第 17 步加入，D25）、打印结果或错误（带位置标记，错在函数里时标在函数的定义上）；默认存档的位置，提示里把主目录写成 `~`（D16）；在终端里的行编辑（D17）：`line_editor` 只把按键的字节变成这一行和要送给终端的字节（空行上打运算符、打出 `->`、打 `>` 或打 `×` 这类符号时先插入 `Ans`），不读写终端，`terminal` 读写终端（只支持 POSIX） | `calc_session`、`calc_graph` |
-| `calc_sheet` | `libs/sheet` | Mac App 的一页纸（第 18 步，规则在 [07 文档 §3](07-mac-app.md#3-规则一行能写什么)）：按课本写法读一行（`reader.hpp`：省略的乘号、不写括号的函数、全角符号、任意长的名字）、代入名字的值后求值（`evaluator.hpp`，算术用 `calc_expr` 的，所以结果和终端版一样）、把结果排成课本上的样子（`formula.hpp`）、打字时的式子、每个键的作用和能补全的名字（`typed.hpp`、`editor.hpp`、`completion.hpp`，第 21 步）、曲线在断开和跳变处的点（`curve.hpp`）、整页的行互相引用、次序不限（`sheet.hpp`）、夹在行之间的表、列名和粘贴（`table.hpp`、`heading.hpp`、`pasted.hpp`，第 22 步）、把公式拟合到表里的点（`src/fit_line.hpp`、`fit_letters.hpp`、`fit_curve.hpp`，第 22 步）；`c_interface/calc_sheet.h` 给 Swift 调用 | `calc_expr`、`calc_graph`（只用到 `x_values.hpp`）、`calc_stats` |
-| `calc_stats` | `libs/stats` | 拟合（最小二乘，`fit.hpp`，第 22 步）：给一个公式（写成一步步的 `Model`）和一些点，找出里面没有值的数，不用给起点。只出现一次方的数用 QR 分解一步解出来，不用正规方程（[01 文档](01-requirements.md) 的要求）；其余的从很多起点找，最后几步用 30 位数字算。定不出来时说是哪几个数、为什么。还有 9 种概率分布（`distribution.hpp`，第 23 步） | `calc_expr`（只用到 `wide.hpp`） |
+| `calc_sheet` | `libs/sheet` | Mac App 的一页纸（第 18 步，规则在 [07 文档 §3](07-mac-app.md#3-规则一行能写什么)）：按课本写法读一行（`reader.hpp`：省略的乘号、不写括号的函数、全角符号、任意长的名字）、代入名字的值后求值（`evaluator.hpp`，算术用 `calc_expr` 的，所以结果和终端版一样）、把结果排成课本上的样子（`formula.hpp`）、打字时的式子、每个键的作用和能补全的名字（`typed.hpp`、`editor.hpp`、`completion.hpp`，第 21 步）、曲线在断开和跳变处的点（`curve.hpp`）、整页的行互相引用、次序不限（`sheet.hpp`）、夹在行之间的表、列名和粘贴（`table.hpp`、`heading.hpp`、`pasted.hpp`，第 22 步）、把公式拟合到表里的点（`src/fit_line.hpp`、`fit_letters.hpp`、`fit_curve.hpp`，第 22 步）、随机变量和概率（`special.hpp`）、列表（`lists.hpp`）和它们的统计（`statistics.hpp`，第 23 步）；`c_interface/calc_sheet.h` 给 Swift 调用 | `calc_expr`、`calc_graph`（只用到 `x_values.hpp`）、`calc_stats` |
+| `calc_stats` | `libs/stats` | 拟合（最小二乘，`fit.hpp`，第 22 步）：给一个公式（写成一步步的 `Model`）和一些点，找出里面没有值的数，不用给起点。只出现一次方的数用 QR 分解一步解出来，不用正规方程（[01 文档](01-requirements.md) 的要求）；其余的从很多起点找，最后几步用 30 位数字算。定不出来时说是哪几个数、为什么。还有 9 种概率分布（`distribution.hpp`），和一组数的统计：总和、方差、四分位数、直方图、箱线图（`summary.hpp`，都是第 23 步） | `calc_expr`（只用到 `wide.hpp`） |
 | `calc` | `apps/cli` | 可执行文件：解析 `--session` 等命令行参数；没有 `--session` 时找出默认存档、创建它的文件夹（D16）；然后运行 REPL，标准输入和输出都是终端时带行编辑（D17） | `calc_repl` |
 | `calc_app` | `apps/mac` | Mac App `Calc.app`（第 18 步，[07 文档](07-mac-app.md)）：窗口、一页纸的编辑（在课本样式的式子里打字、Return、↑↓、粘贴多行、撤销；每个键在式子里做什么由 `calc_sheet` 决定，第 21 步）、滑块、表格、散点图和拟合的按钮（第 22 步）、图的拖动和缩放、自动保存（`Sheet.json`）；`--self-test` 在不显示的窗口里自己检查，`--snapshot` 把窗口画成图片。SwiftUI 和 AppKit 写，`swiftc` 由 CMake 的 custom command 调用（Makefile 生成器不会编译 Swift） | `calc_sheet`、`calc_graph`、`calc_expr` |
 

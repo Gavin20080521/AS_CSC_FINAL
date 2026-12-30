@@ -78,7 +78,8 @@ bool starts_term(const Items& items, std::size_t i) {
     const TypedItem& previous = left.back();
     if (previous.kind == TypedKind::Operator) return previous.typed != "*";
     return previous.kind == TypedKind::Relation || previous.kind == TypedKind::Comma ||
-           (previous.kind == TypedKind::Wrong && previous.text == ")");
+           previous.kind == TypedKind::Dots ||
+           (previous.kind == TypedKind::Wrong && (previous.text == ")" || previous.text == "]"));
 }
 
 // Whether spaces have to keep the names around items[i] apart. θ and π are typed as words, and
@@ -180,6 +181,9 @@ class Writer {
             item.kind == TypedKind::Mark ||
             (item.kind == TypedKind::Parentheses && previous.kind == TypedKind::Power);  // sin^2(x)
         if (open_end_ && is_operand(item) && !never_in_part) return true;
+        // x^(2y)[3] is not the third one of 2y, and 1....5 is not 1, … and 5
+        if (item.kind == TypedKind::Brackets && ends_with_part(previous)) return true;
+        if (item.kind == TypedKind::Dots && previous.text == ".") return true;
         if (is_open_part(previous) && !item.right_behind && is_in_name(item)) return true;
         if (previous.typed == "*" && item.typed == "*") return true;  // ** is ^
         // While a line is typed, `wholes` says where such a name begins.
@@ -202,6 +206,12 @@ class Writer {
             default:
                 return false;
         }
+    }
+
+    // Whether the text of an item can end with a denominator, an exponent or a root.
+    static bool ends_with_part(const TypedItem& item) {
+        return item.kind == TypedKind::Fraction || item.kind == TypedKind::Power ||
+               item.kind == TypedKind::Root;
     }
 
     // Whether items[i] is an e that would make one number with a number before it: 2 e-3 is 2 times
@@ -230,6 +240,9 @@ class Writer {
                 return write_choice(items, i);
             case TypedKind::Parentheses:
                 put("(");
+                return write_group(item, item.open);
+            case TypedKind::Brackets:
+                put("[");
                 return write_group(item, item.open);
             case TypedKind::Bars:
                 put("abs(");
@@ -374,7 +387,8 @@ class Writer {
         open_end_ = true;
     }
 
-    // The rows of a group with commas between them, and the ). `added` says that nobody typed it.
+    // The rows of a group with commas between them, and the ) or ]. `added` says that nobody typed
+    // that.
     void write_group(const TypedItem& group, bool added) {
         for (std::size_t k = 0; k < group.rows.size(); ++k) {
             if (k > 0) put(",");
@@ -382,7 +396,7 @@ class Writer {
             if (stopped()) return;
         }
         if (added) text_.added.closing.push_back(text_.text.size());
-        put(")");
+        put(group.kind == TypedKind::Brackets ? "]" : ")");
     }
 
     void write_integral(const TypedItem& item) {
@@ -452,7 +466,8 @@ bool is_in_name(const TypedItem& item) {
 }
 
 bool is_group(const TypedItem& item) {
-    return item.kind == TypedKind::Parentheses || item.kind == TypedKind::Bars;
+    return item.kind == TypedKind::Parentheses || item.kind == TypedKind::Brackets ||
+           item.kind == TypedKind::Bars;
 }
 
 bool is_open_part(const TypedItem& item) {
@@ -471,6 +486,7 @@ bool is_operand(const TypedItem& item) {
         case TypedKind::Sign:
         case TypedKind::Relation:
         case TypedKind::Comma:
+        case TypedKind::Dots:
         case TypedKind::Wrong:
             return false;
         default:

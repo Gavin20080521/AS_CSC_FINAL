@@ -76,7 +76,9 @@ TEST_CASE("Points of a line: how they are written") {
         // Wrong
         {"(1, 2), 3", "wrong: After the comma goes another point, as in (1, 2), (3, 4)"},
         {"(1, 2), (3)", "wrong: A point has two numbers, as in (2, 3)"},
-        {"(1, 2, 3)", "wrong: A point has two numbers, as in (2, 3)"},
+        {"(1, 2, 3)", "wrong: A point has two numbers, as in (2, 3). A list is written in [ ]"},
+        {"P = (1, 2, 3)", "wrong: A point has two numbers, as in (2, 3). A list is written in [ ]"},
+        {"(1, 2), (1, 2, 3)", "wrong: A point has two numbers, as in (2, 3)"},
         {"(1, 2)(3, 4)", "wrong: Write a comma between two points, as in (1, 2), (3, 4)"},
         {"(1, 2) (3, 4", "wrong: Write a comma between two points, as in (1, 2), (3, 4)"},
         {"(1, 2) (", "wrong: Write a comma between two points, as in (1, 2), (3, 4)"},

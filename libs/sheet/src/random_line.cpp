@@ -66,8 +66,8 @@ std::optional<RandomLine> read_random_line(std::span<const Token> tokens, const 
     std::size_t k = 3;
     for (; tokens[k].kind != TokenKind::End; ++k) {
         const Token& token = tokens[k];
-        if (token.kind == TokenKind::Open && depth++ == 0) continue;
-        if (token.kind == TokenKind::Close && --depth == 0) break;
+        if (opens(token.kind) && depth++ == 0) continue;
+        if (closes(token.kind) && --depth == 0) break;
         if (token.kind == TokenKind::Comma && depth == 1) {
             line.numbers.push_back(std::exchange(number, {}));
         } else {

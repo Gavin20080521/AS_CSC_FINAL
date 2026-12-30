@@ -18,6 +18,7 @@
 #include "calc/stats/fit.hpp"
 #include "calc/stats/model.hpp"
 #include "evaluation.hpp"
+#include "seed.hpp"
 #include "wide_functions.hpp"
 
 using calc::stats::Evaluation;
@@ -801,7 +802,7 @@ TEST_CASE("Fit: rounding must not look like a better fit") {
     // For a very large b, a (1 - e^(-x/b)) has steps, because 1 - e^(-x/b) has few digits left. By
     // chance they fit points with errors better than the curve that is meant.
     const Model rising = model<2>([](Term x, Term a, Term b) { return a * (1 - exp(-x / b)); });
-    std::mt19937_64 random(3);
+    std::mt19937_64 random(test_seed(3));
     std::normal_distribution<> error(0, 1.2);
     int found_it = 0;
     for (int time = 0; time < 20; ++time) {
@@ -877,7 +878,7 @@ TEST_CASE("Fit: points with errors, for many formulas") {
          {1, 0.5, -3, -9},
          {9, 2, 3, 9}},
     };
-    std::mt19937_64 random(1);
+    std::mt19937_64 random(test_seed(1));
     for (const Example& example : examples) {
         for (int time = 0; time < 12; ++time) {
             INFO(example.name << ", time " << time);

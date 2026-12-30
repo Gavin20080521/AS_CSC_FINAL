@@ -64,8 +64,26 @@ TEST_CASE("Table: headings, units and tables that lie on their side") {
     CHECK(pasted("t\tv\n0\t0.31\n0.5\tabout 1\n1\tn/a") == "t: 0 0.5 1 | v: 0.31 about 1 n/a");
 }
 
+TEST_CASE("Table: one column of numbers") {
+    CHECK(pasted("1\n2\n3") == ": 1 2 3");
+    CHECK(pasted("score\n72\n85\n64") == "score: 72 85 64");
+    CHECK(pasted("v\nm/s\n1\n2.5\n-3") == "v (m/s): 1 2.5 -3");
+    CHECK(pasted("1\t\n2\t\n3\t") == ": 1 2 3");  // another column of the spreadsheet is empty
+    CHECK(pasted("72\nn/a\n85\n64") == ": 72 n/a 85 64");
+    CHECK(pasted("1,000\n2,000\n3,000") == ": 1000 2000 3000");
+    CHECK(pasted("score\n1,250\n2,500\n12,000") == "score: 1250 2500 12000");
+    // Two columns, as in 1,2 and 3,4
+    CHECK(pasted("1,234\n2,345\n3,456") == ": 1 2 3 | : 234 345 456");
+    // These are lines of the sheet.
+    CHECK(pasted("1\n2") == "no table");
+    CHECK(pasted("1/2\n1/3\n1/4") == "no table");
+    CHECK(pasted("y = 2x\n1\n2\n3") == "no table");
+    CHECK(pasted("1\n2\n3\n4 + 5") == "no table");
+    CHECK(pasted("score\n72\n85") == "no table");
+    CHECK(pasted("1\n\n2") == "no table");
+}
+
 TEST_CASE("Table: what is pasted as lines") {
-    CHECK(pasted("1\n2\n3") == "no table");
     CHECK(pasted("0,5\n1,25\n") == ": 0 1 | : 5 25");  // as in 1,2 and 3,4
     CHECK(pasted("1.5\t2.5") == "no table");
     CHECK(pasted("2 + 3\n4 + 5") == "no table");

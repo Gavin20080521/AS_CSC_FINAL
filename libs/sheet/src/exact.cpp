@@ -336,6 +336,151 @@ std::optional<ShownValue> shown_point(double x, double y, bool decimal, const Fo
     return shown;
 }
 
+namespace {
+
+std::size_t count_letters(std::string_view text) {
+    return static_cast<std::size_t>(std::ranges::count_if(
+        text, [](char c) { return (static_cast<unsigned char>(c) & 0xC0U) != 0x80U; }));
+}
+
+// "[7, 11, 17, 27]"
+std::string list_of(std::span<const std::string> texts) {
+    std::string list = "[";
+    for (const std::string& text : texts) {
+        if (list.size() > 1) list += ", ";
+        list += text;
+    }
+    return list + "]";
+}
+Formula list_of(std::span<const Formula> numbers) {
+    std::vector<Formula> parts;
+    for (const Formula& number : numbers) {
+        if (!parts.empty()) parts.push_back({.kind = FormulaKind::Number, .text = ", "});
+        parts.push_back(number);
+    }
+    return brackets(row(std::move(parts)));
+}
+
+// The most characters of a list that have room in one row of the sheet.
+constexpr std::size_t kWidestList = 44;
+
+// The decimals of a list, as many and with as many digits as there is room for.
+struct ShownDecimals {
+    std::vector<Formula> parts{};
+    std::vector<std::string> texts{};
+    std::size_t width = 2;  // in characters, with [ and ]
+    bool rounded = false;
+    bool cut = false;
+
+    // Adds a number with so many digits, if there is room for it and for `more` characters. A whole
+    // number keeps all of its digits up to a million.
+    bool add(double number, int digits, std::size_t more = 0) {
+        const bool whole = std::trunc(number) == number && std::abs(number) < 1e6;
+        const double shown =
+            whole ? number : std::strtod(std::format("{:.{}g}", number, digits).c_str(), nullptr);
+        std::string text = expr::format_for_display(shown);
+        const std::size_t added = count_letters(text) + (texts.empty() ? 0 : 2);
+        if (width + added + more > kWidestList) return false;
+        width += added;
+        rounded = rounded || text != expr::format_for_display(number);
+        parts.push_back(number_formula(shown));
+        texts.push_back(std::move(text));
+        return true;
+    }
+};
+
+// The first numbers, …, and the last one.
+ShownDecimals first_and_last(std::span<const double> numbers, int digits) {
+    ShownDecimals last;
+    last.add(numbers.back(), digits);
+    ShownDecimals shown{.cut = true};
+    shown.rounded = last.rounded;
+    for (const double number : numbers.first(numbers.size() - 2)) {
+        if (!shown.add(number, digits, last.width + 3)) break;  // "…, " and the last one
+    }
+    shown.parts.push_back({.kind = FormulaKind::Number, .text = "…"});
+    shown.parts.push_back(std::move(last.parts.front()));
+    shown.texts.push_back("…");
+    shown.texts.push_back(std::move(last.texts.front()));
+    return shown;
+}
+
+ShownDecimals shown_decimals(std::span<const double> numbers) {
+    for (const int digits : {17, 6, 4}) {
+        ShownDecimals shown;
+        if (std::ranges::all_of(numbers, [&](double x) { return shown.add(x, digits); })) {
+            return shown;
+        }
+    }
+    if (numbers.size() < 3) {  // two very long numbers have room in no list
+        ShownDecimals shown;
+        for (const double number : numbers) shown.add(number, 4);
+        return shown;
+    }
+    constexpr std::size_t kFew = 6;  // with the … and the last one
+    ShownDecimals shown = first_and_last(numbers, 6);
+    return shown.parts.size() < kFew ? first_and_last(numbers, 4) : shown;
+}
+
+}  // namespace
+
+ShownList shown_list(std::span<const double> numbers, bool decimal, const Formula& typed) {
+    std::vector<std::string> texts;
+    for (const double number : numbers) texts.push_back(expr::format_for_display(number));
+    const std::string copy = list_of(texts);
+    const ShownDecimals found = shown_decimals(numbers);
+    ShownValue decimals{.formula = list_of(found.parts), .text = list_of(found.texts)};
+    ShownList list{.cut = found.cut};
+
+    // The exact numbers, if there are some that are no whole numbers, and if all have room.
+    std::vector<ExactNumber> exact;
+    if (!decimal && numbers.size() <= kWidestList / 3 + 1) {
+        for (const double number : numbers) {
+            const std::optional<ExactNumber> same = find_exact(number);
+            if (!same) break;
+            exact.push_back(*same);
+        }
+    }
+    const bool whole = std::ranges::all_of(exact, [](const ExactNumber& number) {
+        return number.form == Form::Fraction && number.below == 1;
+    });
+    if (exact.size() == numbers.size() && !whole) {
+        std::vector<Formula> formulas;
+        texts.clear();
+        for (const ExactNumber& number : exact) {
+            formulas.push_back(exact_formula(number));
+            texts.push_back(exact_text(number));
+        }
+        ShownValue shown{.formula = list_of(formulas), .text = list_of(texts)};
+        shown.copies = {shown.text};
+        const std::size_t width = count_letters(shown.text);
+        if (width <= kWidestList && !same_formula(shown.formula, typed)) {
+            const bool equal =
+                !found.rounded && !found.cut && std::ranges::all_of(exact, shows_exactly);
+            const std::string_view sign_between = equal ? "=" : "≈";
+            const bool one_row = width + 3 + count_letters(decimals.text) <= kWidestList;
+            Formula second = row({sign(sign_between), std::move(decimals.formula)});
+            const std::string second_text = std::format("{} {}", sign_between, decimals.text);
+            if (one_row) {
+                shown.formula = row({std::move(shown.formula), std::move(second)});
+                shown.text += " " + second_text;
+                shown.copies.push_back(copy);
+                list.rows = {std::move(shown)};
+            } else {
+                list.rows = {std::move(shown), {std::move(second), second_text, {copy}}};
+            }
+            return list;
+        }
+    }
+    if (found.rounded) {
+        decimals.formula = row({sign("≈"), std::move(decimals.formula)});
+        decimals.text = "≈ " + decimals.text;
+    }
+    decimals.copies = {copy};
+    list.rows = {std::move(decimals)};
+    return list;
+}
+
 std::optional<std::string> exact_label(double value) {
     const std::optional<ExactNumber> exact = find_exact(value);
     if (!exact) return std::nullopt;

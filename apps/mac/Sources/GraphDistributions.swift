@@ -1,6 +1,7 @@
 // What the graph shows of random variables (docs/07-mac-app.md, section 3, step 23): the bars of
-// X ~ B(10, 1/4), and the part of a curve or of the bars that a P( ) is about, with edges to drag.
-// The curve of X ~ N(100, 15) is one of the curves in Graph.swift. GraphView.swift draws them.
+// X ~ B(10, 1/4), which those of a histogram look like, and the part of a curve or of the bars that
+// a P( ) is about, with edges to drag. The curve of X ~ N(100, 15) is one of the curves in
+// Graph.swift. GraphView.swift draws them.
 import CalcSheetC
 import CoreGraphics
 import Foundation
@@ -24,17 +25,18 @@ extension SheetModel {
 }
 
 /// The bars of a random variable that has only whole numbers: one for each, as high as its
-/// probability.
+/// probability. Or those of a histogram.
 struct Bars {
     struct Bar {
-        var k: Double
+        var k: Double  // its number; in a histogram, which one it is
         var frame: CGRect
     }
 
     var id: Int  // of the line
     var line: Int  // where it is in the sheet
     var color: Int
-    var variable: RandomVariable
+    var variable: RandomVariable?  // or it is a histogram:
+    private(set) var histogram: HistogramInfo?
     /// The P( ) that is shaded, if it is about this variable: the bars outside of it are pale.
     var part: ProbabilityInfo?
     private(set) var bars: [Bar]  // that can be seen, from left to right
@@ -51,17 +53,10 @@ struct Bars {
         (self.variable, self.part) = (variable, part)
         areNarrow = plane.scaleX < 4
         let distribution = variable.distribution
-        let axis = plane.point(0, 0, in: size).y
-        // Far outside of the graph they are cut off: Core Graphics draws badly with huge numbers.
-        let shown = { (y: CGFloat) in min(max(y, -20), size.height + 20) }
         func bar(_ k: Double, from left: CGFloat, to right: CGFloat) -> Bar? {
             if onlyPart && part?.contains(k) != true { return nil }
-            let height = distribution.density(at: k) * plane.scaleY
-            guard height >= 0.25 else { return nil }
-            let (top, bottom) = (shown(axis - max(1, height)), shown(axis))
-            guard top < bottom else { return nil }
-            return Bar(
-                k: k, frame: CGRect(x: left, y: top, width: right - left, height: bottom - top))
+            return Bars.bar(
+                k, as: distribution.density(at: k), from: left, to: right, plane: plane, size: size)
         }
         let xs = plane.xRange(in: size)
         if areNarrow {
@@ -79,6 +74,38 @@ struct Bars {
         }
     }
 
+    init(
+        id: Int, line: Int, color: Int, histogram: HistogramInfo, plane: Plane, size: CGSize
+    ) {
+        (self.id, self.line, self.color, self.histogram) = (id, line, color, histogram)
+        let width = histogram.width * plane.scaleX
+        areNarrow = width < 4
+        let gap = areNarrow ? 0 : min(1.5, width * 0.08)
+        let start = { (k: Int) in plane.point(histogram.start(of: k), 0, in: size).x }
+        bars = histogram.bars.indices.compactMap { k in
+            let (left, right) = (start(k) + gap, start(k + 1) - gap)
+            guard right > 0, left < size.width else { return nil }
+            return Bars.bar(
+                Double(k), as: histogram.bars[k], from: max(left, -20),
+                to: min(right, size.width + 20), plane: plane, size: size)
+        }
+    }
+
+    /// Nil for one that cannot be seen.
+    private static func bar(
+        _ k: Double, as value: Double, from left: CGFloat, to right: CGFloat, plane: Plane,
+        size: CGSize
+    ) -> Bar? {
+        let axis = plane.point(0, 0, in: size).y
+        // Far outside of the graph they are cut off: Core Graphics draws badly with huge numbers.
+        let shown = { (y: CGFloat) in min(max(y, -20), size.height + 20) }
+        let height = value * plane.scaleY
+        guard height >= 0.25 else { return nil }
+        let (top, bottom) = (shown(axis - max(1, height)), shown(axis))
+        guard top < bottom else { return nil }
+        return Bar(k: k, frame: CGRect(x: left, y: top, width: right - left, height: bottom - top))
+    }
+
     /// Whether the P( ) that is shaded is about this bar; without one, all bars are the same.
     func isInPart(_ bar: Bar) -> Bool { part?.contains(bar.k) ?? true }
 
@@ -92,10 +119,20 @@ struct Bars {
         }
     }
 
-    /// "P(X = 3) = 0.2502822876", "P(X ≤ 3) = …", "P(X ≥ 3) = …"
-    func card(of bar: Bar) -> [String] {
-        [.equal(bar.k), .below(bar.k, orEqual: true), .above(bar.k, orEqual: true)]
-            .map { variable.text($0) }
+    /// "P(X = 3) = 0.2502822876", "P(X ≤ 3) = …", "P(X ≥ 3) = …"; or "5 ≤ v < 10" and
+    /// "3 of 24 numbers".
+    func card(of bar: Bar, in sheet: Sheet) -> [String] {
+        if let histogram, let count = histogram.bars[safe: Int(bar.k)] {
+            let (some, all) = (
+                NumberText.short(count, digits: 10), NumberText.short(histogram.count, digits: 10)
+            )
+            return [
+                sheet.barText(line, Int(bar.k)),
+                "\(some) of \(all) number" + (histogram.count == 1 ? "" : "s"),
+            ]
+        }
+        return [.equal(bar.k), .below(bar.k, orEqual: true), .above(bar.k, orEqual: true)]
+            .compactMap { variable?.text($0) }
     }
 }
 
@@ -118,6 +155,11 @@ final class BarCache {
                 return Bars(
                     id: entry.id, line: i, color: entry.color ?? 0, variable: variable,
                     part: part?.line == i ? part : nil, plane: plane, size: size)
+            }
+            if let histogram = model.lines[i].histogram, !entry.hidden {
+                return Bars(
+                    id: entry.id, line: i, color: entry.color ?? 0, histogram: histogram,
+                    plane: plane, size: size)
             }
             // The line of X is hidden, but not the P( ) about it.
             guard i == shaded, let part, part.distribution.isDiscrete, let x = part.line,

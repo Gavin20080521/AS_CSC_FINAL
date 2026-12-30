@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <expected>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -17,7 +18,8 @@ struct Expression;
 // Functions that only this app has, not the terminal program (calc/expr/builtins.hpp): counting,
 // as in 5! and 10 nCr 3, and those of a TI-84 for distributions, such as
 // normalcdf(85, 115, 100, 15). What is asked about a random variable X, as in P(85 < X < 115), is
-// calculated here too (docs/07-mac-app.md, section 3, step 23).
+// calculated here too (docs/07-mac-app.md, section 3, step 23). And what a list of numbers has,
+// such as its mean (lists.hpp).
 enum class SpecialId {
     Factorial,
     Combinations,
@@ -32,7 +34,26 @@ enum class SpecialId {
     // Functions of a TI-84, each with a distribution
     Density,     // normalpdf(x, 0, 1), binompdf(10, 1/4, 3)
     Cumulative,  // normalcdf(85, 115, 100, 15), binomcdf(10, 1/4, 3)
-    Inverse      // invNorm(0.95, 100, 15)
+    Inverse,     // invNorm(0.95, 100, 15)
+    // Of a list, as in mean(L), or of several numbers, as in mean(3, 5, 8)
+    Sum,
+    Product,
+    Count,
+    Average,
+    Median,
+    Mode,
+    Least,
+    Greatest,
+    LowerQuartile,
+    UpperQuartile,
+    SampleDeviation,
+    PopulationDeviation,
+    SampleVariance,
+    PopulationVariance,
+    // All of a line: many results at once, or something to draw
+    Statistics,  // stats(L)
+    Histogram,   // histogram(L, 5)
+    BoxPlot      // boxplot(L)
 };
 
 struct SpecialFunction {
@@ -46,14 +67,26 @@ struct SpecialFunction {
 
 // Those with a name that can be typed. Not E, Var and stdev, which need a random variable.
 std::span<const SpecialFunction> special_functions();
-// The one with this name, in any upper and lower case, or null.
+// The one with this name, in any upper and lower case, or null. Some have a second name: stdDev,
+// as on a TI-84, is stdev.
 const SpecialFunction* find_special(std::string_view name);
-// Those that are typed another way: Factorial, Between, Exactly, Mean, Variance, Deviation. And for
-// a distribution its Density.
+
+// Whether it takes a list, as mean and histogram do.
+bool takes_list(SpecialId id);
+// Q1 and Q3, which are names of charges and such too.
+bool is_quartile(SpecialId id);
+// Whether it is all of a line, as stats(L) is.
+bool is_whole_line(SpecialId id);
+// What to say to mean(5): "mean takes a list, as in mean([3, 5, 8])".
+std::string why_not_a_list(const SpecialFunction& function);
+// Those that take a list, and those that are typed another way: Factorial, Between, Exactly, Mean,
+// Variance, Deviation. And for a distribution its Density.
 const SpecialFunction& special(SpecialId id);
 const SpecialFunction& density_function(stats::DistributionKind kind);
 
-// The most parts that a Special has, with the numbers of a distribution.
+// The most parts that a Special has when it is calculated, with the numbers of a distribution.
+// Lists are calculated before that; of those that take one, only the larger and the smaller of two
+// numbers are left (lists.hpp).
 inline constexpr std::size_t kMostSpecialParts = 4;
 
 // The parts of a Special that are typed, without the numbers of the distribution of its X.
@@ -71,6 +104,12 @@ std::vector<WrittenPart> written_parts(const Expression& special);
 // The distribution that a Special is about; nothing for 5! and nCr, and for an X whose distribution
 // is not filled in.
 std::optional<stats::DistributionKind> distribution_kind(const Expression& special);
+
+// Whether it is the smaller or the larger one of two numbers, as max(x, 2) is.
+bool is_min_or_max(const Expression& special);
+// The same with |x|: (u + v + |u - v|)/2 for max(u, v), and a minus there for min(u, v). It has the
+// same corners, but not always the same last digit.
+std::shared_ptr<const Expression> with_absolute_value(const Expression& min_or_max);
 
 // Whether it asks about a random variable, as P(85 < X < 115) and E(X) do.
 bool is_about_random(const Expression& special);

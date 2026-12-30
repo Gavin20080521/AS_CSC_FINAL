@@ -37,18 +37,18 @@ enum SelfTest {
         let test = SelfTestRun(folder: folder, pasteboard: pasteboard)
         // CTest runs every ninth of them in one process: in this order, all take about as long.
         let parts: [(name: String, run: () -> Void)] = [
-            ("keys", test.keys), ("mouse", test.mouseInFormulas), ("saving", test.saving),
-            ("formulas", test.formulas), ("keypad", test.keypad),
-            ("derivatives", test.derivatives), ("functions", test.functions),
-            ("data", test.tableData), ("changes", test.changes), ("angles", test.angles),
-            ("messages", test.messages), ("integrals", test.integrals), ("columns", test.columns),
-            ("names", test.offeredNames), ("undo", test.undo), ("sliders", test.sliders),
-            ("fits", test.fits), ("equations", test.equations), ("hiding", test.hiding),
-            ("buttons", test.curveButtons), ("graph", test.graph),
-            ("distributions", test.distributions), ("exact", test.exact), ("points", test.points),
-            ("chances", test.chances), ("list", test.choosingDistributions),
-            ("anything", test.anything), ("layout", test.layout),
-            ("choosing", test.choosingFormulas), ("tables", test.tables), ("rows", test.calmRows),
+            ("anything", test.anything), ("again", test.anythingElse), ("keypad", test.keypad),
+            ("choosing", test.choosingFormulas), ("fits", test.fits), ("sliders", test.sliders),
+            ("points", test.points), ("columns", test.columns), ("names", test.offeredNames),
+            ("functions", test.functions), ("mouse", test.mouseInFormulas), ("graph", test.graph),
+            ("hiding", test.hiding), ("distributions", test.distributions),
+            ("statistics", test.statistics), ("lists", test.lists), ("angles", test.angles),
+            ("integrals", test.integrals), ("saving", test.saving), ("exact", test.exact),
+            ("layout", test.layout), ("list", test.choosingDistributions),
+            ("chances", test.chances), ("tables", test.tables), ("undo", test.undo),
+            ("data", test.tableData), ("messages", test.messages), ("equations", test.equations),
+            ("changes", test.changes), ("rows", test.calmRows), ("buttons", test.curveButtons),
+            ("formulas", test.formulas), ("derivatives", test.derivatives), ("keys", test.keys),
         ]
         let known = Set(parts.map(\.name))
         var wanted = names.isEmpty ? known : Set(names)

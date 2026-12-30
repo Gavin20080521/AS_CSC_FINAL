@@ -61,6 +61,9 @@ constexpr std::pair<char32_t, char32_t> kSameMeaning[] = {
     {0x301C, U'~'},
     {0x2A7D, 0x2264},  // ⩽ and ⩾, slanted ≤ and ≥
     {0x2A7E, 0x2265},
+    {0x22EF, 0x2026},  // ⋯
+    {0x3010, U'['},    // 【 and 】
+    {0x3011, U']'},
     {0x00BA, 0x00B0},  // º and ˚, which look like ° and are next to it on a Mac's keyboard
     {0x02DA, 0x00B0},
 };
@@ -109,6 +112,8 @@ std::vector<Character> characters_of(std::string_view line) {
     return characters;
 }
 
+constexpr char32_t kDots = 0x2026;  // …
+
 std::optional<TokenKind> sign_kind(char32_t c) {
     switch (c) {
         case U'+':
@@ -137,6 +142,14 @@ std::optional<TokenKind> sign_kind(char32_t c) {
             return TokenKind::Tilde;
         case U'!':
             return TokenKind::Factorial;
+        case U'[':
+        case U'{':
+            return TokenKind::OpenBracket;
+        case U']':
+        case U'}':
+            return TokenKind::CloseBracket;
+        case kDots:
+            return TokenKind::Dots;
         default:
             return std::nullopt;
     }
@@ -151,7 +164,7 @@ constexpr char32_t kIntegral = 0x222B;      // ∫
 constexpr char32_t kDegree = 0x00B0;        // °
 
 // What later steps of docs/07-mac-app.md will give a meaning.
-constexpr std::u32string_view kLater = U"%≠[]{}∞∑∏";
+constexpr std::u32string_view kLater = U"%≠∞∑∏";
 
 class Tokenizer {
   public:
@@ -214,6 +227,11 @@ class Tokenizer {
     std::optional<Problem> read_token() {
         const char32_t c = peek();
         if (raised()) return read_raised();
+        if (const std::size_t points = dots()) {
+            next_ += points;
+            add(TokenKind::Dots);
+            return std::nullopt;
+        }
         if (is_digit(c) || (c == U'.' && is_digit(peek(1)))) return read_number();
         if (is_letter(c)) {
             read_word();
@@ -221,8 +239,11 @@ class Tokenizer {
         }
         const std::string_view typed = characters_[next_].typed;
         const std::size_t first = next_++;
-        if (c == 0) return std::nullopt;    // a space
-        if (c == U'*' && peek() == U'*') {  // 2**3, as in Python
+        if (c == 0) return std::nullopt;  // a space
+        if (c == U'[' || c == U'{') ++brackets_;
+        if ((c == U']' || c == U'}') && brackets_ > 0) --brackets_;
+        while (c == kDots && peek() == kDots) ++next_;  // ……, as input methods for Chinese type it
+        if (c == U'*' && peek() == U'*') {              // 2**3, as in Python
             ++next_;
             add(TokenKind::Caret);
         } else if ((c == U'<' || c == U'>') && peek() == U'=') {  // <= and >=
@@ -251,6 +272,14 @@ class Tokenizer {
         return std::nullopt;
     }
 
+    // How many points are next that mean "and so on", as in [1...10]. Two of them also do in a
+    // list, but 1..5 is otherwise a number with a point too many.
+    std::size_t dots() const {
+        std::size_t points = 0;
+        while (points < 3 && peek(points) == U'.' && !characters_[next_ + points].raised) ++points;
+        return points == 3 || (points == 2 && brackets_ > 0) ? points : 0;
+    }
+
     // Whether a number, a name or a ( is next. Spaces do not count.
     bool operand_is_next() const {
         std::size_t k = next_;
@@ -270,7 +299,6 @@ class Tokenizer {
         if (c == U':' && !tokens_.empty() && operand_is_next()) {  // 3:4
             return problem_from(first, "A division is written with /", "/");
         }
-        if (c == U'[' || c == U'{') return problem_with_bracket(first);
         const std::string_view typed = characters_[first].typed;
         std::string message = std::format(
             "{} {}", typed, kLater.contains(c) ? "cannot be used yet" : "has no meaning here");
@@ -281,26 +309,6 @@ class Tokenizer {
         if (percent) {  // 15% is 0.15, but 5 % 2 is something else
             problem.from = tokens_.back().from;
             problem.instead = hundredth(tokens_.back().text);
-        }
-        return problem;
-    }
-
-    // [2 + 3] and {2 + 3}, whose first bracket is the character `first`.
-    Problem problem_with_bracket(std::size_t first) const {
-        Problem problem =
-            problem_from(first, std::format("{} cannot be used yet", characters_[first].typed));
-        std::string inside;
-        int open = 1;
-        for (std::size_t k = first + 1; k < characters_.size(); ++k) {
-            const char32_t c = characters_[k].code;
-            if (c == U',') break;  // a list, or a point
-            if (c == U'[' || c == U'{') ++open;
-            if ((c == U']' || c == U'}') && --open == 0) {
-                problem.to = characters_[k].at + characters_[k].typed.size();
-                problem.instead = "(" + inside + ")";
-                break;
-            }
-            inside += characters_[k].typed;
         }
         return problem;
     }
@@ -329,7 +337,7 @@ class Tokenizer {
         };
         take_digits();
         int points = 0;
-        while (peek() == U'.') {
+        while (peek() == U'.' && dots() == 0) {
             ++points;
             take();
             take_digits();
@@ -436,7 +444,8 @@ class Tokenizer {
     std::size_t size_;  // of the line, in bytes
     bool to_the_end_;
     std::span<const std::size_t> cuts_;
-    std::size_t next_ = 0;  // index of the next character to read
+    std::size_t next_ = 0;      // index of the next character to read
+    std::size_t brackets_ = 0;  // the [ that are open
     std::vector<Token> tokens_;
 };
 

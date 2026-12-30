@@ -25,18 +25,29 @@ runs the tests at the same time, which takes about half as long.
 GitHub Actions runs the same tests on every push: on Ubuntu and macOS, and on Ubuntu also
 with AddressSanitizer and UBSan.
 
+Tests with random lines, keys or numbers use the same ones each time, but the standard libraries of
+macOS and Linux make different ones. `CALC_TEST_SEED=5` adds 5 to the seeds
+([seed.hpp](../tests/seed.hpp)), and any other number has to pass too:
+
+```bash
+CALC_TEST_SEED=5 build/debug/tests/calc_tests "Typed: any keys in any order"
+```
+
+After a change to how lines are read or typed, try some 50 of them.
+
 On a Mac, `ctest` also runs `mac_app.1` to `mac_app.9`: the Mac app's own check (`Calc
 --self-test`, in [SelfTest.swift](../apps/mac/Sources/SelfTest.swift)) in nine shares,
 so that they can run at the same time (`ctest --preset debug -j 14` takes about 40
 seconds: these tests mostly wait). It opens the app's window without showing it and
 works it with key, mouse and trackpad events: typing in formulas and the keys of the
-sheet, the keypad, the names that are offered while typing, functions in functions, both angle modes
-and the hints about them, sliders with their ends, steps and ▶, tables and what is pasted
-into them, points and scatter plots, fits and the list of formulas to choose from,
-distributions with their curves, bars and shaded probabilities, undo, the
-graph's dragging, zooming and pointer, hiding curves, messages with the part of a line that is
-wrong, saving and reopening, a sheet that cannot be saved, hundreds of random keys and clicks,
-and the layout of long lines and narrow windows, 756 checks in all on 2026-12-30.
+sheet, the keypad, the names that are offered while typing, functions in functions, both
+angle modes and the hints about them, sliders with their ends, steps and ▶, tables and what
+is pasted into them, points and scatter plots, fits and the list of formulas to choose from,
+distributions with their curves, bars and shaded probabilities, lists, statistics,
+histograms and box plots, undo, the graph's dragging, zooming and pointer, hiding curves,
+messages with the part of a line that is wrong, saving and reopening, a sheet that cannot be
+saved, hundreds of random keys and clicks, and the layout of long lines and narrow windows,
+812 checks in all on 2026-12-30.
 `Calc --self-test undo` runs one part of them.
 The app's system log is printed too, and SwiftUI's warnings about the window, such as "Cycle
 detected", fail the test. How the app feels to use (the trackpad, the look, a Chinese input

@@ -18,10 +18,13 @@
 # (table_names.cpp), what their letters are (fit_letters.cpp), and the curve (fit_curve.cpp).
 # Counting and probability: 5!, nCr, P( ) and the functions of a TI-84 (special.cpp), where a P( )
 # and its X are in a line (probability.cpp), lines such as X ~ N(100, 15) (random_line.cpp), and the
-# a of P(X < a) = 0.95 (conditions.cpp).
+# a of P(X < a) = 0.95 (conditions.cpp). Lists such as [3, 5, 8], and what their numbers have in
+# common, such as the mean (lists.cpp); which columns of tables are the lists in a line
+# (list_names.cpp); and the lines stats(v), histogram(v, 5) and boxplot(v) (statistics.cpp).
 # c_interface/ is the same for Swift, which can call C but not this C++.
 # Depends on calc_expr for the arithmetic, and on calc_graph for the numbers from 0 in steps of 0.1,
-# so the app and the terminal program give the same results; and on calc_stats for fits.
+# so the app and the terminal program give the same results; and on calc_stats for fits,
+# distributions and what numbers have in common.
 add_library(calc_sheet STATIC
     src/angles.cpp
     src/bounds.cpp
@@ -42,6 +45,8 @@ add_library(calc_sheet STATIC
     src/heading.cpp
     src/identity.cpp
     src/integral.cpp
+    src/list_names.cpp
+    src/lists.cpp
     src/names.cpp
     src/near.cpp
     src/next_line.cpp
@@ -54,6 +59,7 @@ add_library(calc_sheet STATIC
     src/reader.cpp
     src/sheet.cpp
     src/special.cpp
+    src/statistics.cpp
     src/symbols.cpp
     src/table.cpp
     src/table_names.cpp

@@ -16,6 +16,7 @@
 #include "calc/sheet/expression.hpp"
 #include "calc/sheet/formula.hpp"
 #include "calc/sheet/problem.hpp"
+#include "calc/sheet/statistics.hpp"
 
 namespace calc::sheet {
 
@@ -150,6 +151,10 @@ class Table {
     // What to type into the first column of the next row if it goes on as the last rows do: "4"
     // after 1, 2 and 3, "pi/2" after pi/6 and pi/3. "" if their steps are not the same.
     std::string next_text() const;
+    // Of the numbers in a block of cells: how many there are, their sum and their mean. Empty if
+    // there are none.
+    std::vector<Statistic> summary(std::size_t from_column, std::size_t to_column,
+                                   std::size_t from_row, std::size_t to_row) const;
 
   private:
     friend class TableMaker;

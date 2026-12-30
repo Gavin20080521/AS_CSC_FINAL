@@ -150,6 +150,7 @@ extension KeypadKey {
     private static let sin = known("sin")
     private static let cos = known("cos")
     private static let tan = known("tan")
+    private static let deviation = function("stdev", "Standard deviation of a sample, or of X")
 
     /// Rows of groups of keys. All rows of a page are as wide as each other.
     static func rows(_ page: Keypad.Page, shift: Bool) -> [[[KeypadKey]]] {
@@ -265,10 +266,24 @@ extension KeypadKey {
                     help: "The result above"),
             ]),
         Section(
+            title: "Lists",
+            keys: [
+                sign("[", "List", "A list, as in [3, 5, 8] or [1...10]", face: .sign("[ ]")),
+                known("sum"), known("prod"), known("count"), known("min"), known("max"),
+            ]),
+        Section(
+            title: "Statistics",
+            keys: [
+                known("mean"), known("median"), known("mode"),
+                deviation, known("stdevp"), function("Q1", "Lower quartile"),
+                known("var"), known("varp"), function("Q3", "Upper quartile"),
+                known("stats"), known("histogram"), known("boxplot"),
+            ]),
+        Section(
             title: "Random Variables",
             keys: [
                 function("P", "Probability, as in P(X < 3)", face: "P( )"),
-                function("E", "Mean, as in E(X)", face: "E( )"), known("Var"), known("stdev"),
+                function("E", "Mean, as in E(X)", face: "E( )"), known("Var"), deviation,
                 sign(
                     "~", "Is distributed as", "As in X ~ N(100, 15)", face: .line("X~N")),
             ]),

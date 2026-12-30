@@ -25,6 +25,7 @@ add_executable(calc_tests
     heading_tests.cpp
     integral_tests.cpp
     line_editor_tests.cpp
+    list_tests.cpp
     near_tests.cpp
     pasted_tests.cpp
     problem_tests.cpp
@@ -37,6 +38,7 @@ add_executable(calc_tests
     sheet_table_tests.cpp
     sheet_tests.cpp
     special_tests.cpp
+    summary_tests.cpp
     table_tests.cpp
     trig_tests.cpp
     typing_tests.cpp
@@ -47,14 +49,19 @@ target_link_libraries(calc_tests PRIVATE
 target_include_directories(calc_tests PRIVATE ${PROJECT_SOURCE_DIR}/libs/stats/src)
 calc_enable_warnings(calc_tests)
 
-# The Catch2 program is three CTest tests, which can run at the same time (ctest --parallel 8): the
-# test cases for equations and for integrals take the longest. On failure CTest shows Catch2's
-# report of each failed check. (Catch2's catch_discover_tests would run the program during the build
-# to list its test cases, with no time limit; on this Mac an AddressSanitizer build of the
-# program did not finish, which would hang the build. See docs/04-first-loop.md.)
+# The Catch2 program is five CTest tests, which can run at the same time (ctest --parallel 8): the
+# test cases for equations, integrals, typing and fits take the longest. Each part has to stay well
+# below the 300 seconds that CTest gives a test, also with AddressSanitizer on GitHub, where it
+# takes about five times as long as with UBSan on a Mac. On failure CTest shows Catch2's report of
+# each failed check. (Catch2's catch_discover_tests would run the program during the build to list
+# its test cases, with no time limit; on this Mac an AddressSanitizer build of the program did not
+# finish, which would hang the build. See docs/04-first-loop.md.)
 add_test(NAME unit_tests.equations COMMAND calc_tests "Equation: *")
 add_test(NAME unit_tests.integrals COMMAND calc_tests "Integral: *")
-add_test(NAME unit_tests.others COMMAND calc_tests "~Equation: *" "~Integral: *")
+add_test(NAME unit_tests.typing COMMAND calc_tests "Typed: *,Completion: *")
+add_test(NAME unit_tests.fits COMMAND calc_tests "Fit*")
+add_test(NAME unit_tests.others
+    COMMAND calc_tests "~Equation: *" "~Integral: *" "~Typed: *" "~Completion: *" "~Fit*")
 
 # Two calc programs on one session file at the same time, as in two terminal windows.
 # POSIX only: it keeps one program running with popen() while the other one runs.

@@ -19,7 +19,8 @@ extension SheetModel {
     // MARK: Colors
 
     /// What has a color of its own, the oldest first: each curve, each equation for x, each line
-    /// with points, each integral, each random variable and each column of numbers.
+    /// with points, each integral, each random variable, each picture of a list and each column of
+    /// numbers.
     private static func colorOwners(_ entries: [Entry], _ sheet: Sheet, _ places: [Int: Int])
         -> [(i: Int, column: Int?)]
     {
@@ -106,8 +107,8 @@ extension SheetModel {
     }
 
     func standardView() {
-        viewport.random = randomInView
-        viewport.data = viewport.random == nil ? dataInView : nil
+        viewport.places = placesInView
+        viewport.data = viewport.places == nil ? dataInView : nil
         viewport.showStandard(standardPlane)
     }
 
@@ -135,7 +136,7 @@ extension SheetModel {
 
     /// What the graph shows until it is moved.
     private var standardPlane: Plane {
-        if let random = viewport.random { return plane(showing: random) }
+        if let places = viewport.places { return plane(showing: places, from: Plane()) }
         // A point such as (20, 30) is there too; (a, f(a)) goes with its slider where one wants.
         let typed = Extent(
             dots.points(of: self).filter {
@@ -162,12 +163,12 @@ extension SheetModel {
         return plane
     }
 
-    /// Shows all points and random variables, and the curves from top to bottom. x stays as it is if
-    /// it shows the points well already.
+    /// Shows all points, random variables, histograms and box plots, and the curves from top to
+    /// bottom. x stays as it is if it shows the points well already.
     func zoomToFit() {
         var plane = viewport.plane
         var points = Extent(dots.points(of: self))
-        if let variables = variablesExtent { points = points?.with(variables) ?? variables }
+        if let places = placesExtent { points = points?.with(places) ?? places }
         if let points {
             let xs = plane.xRange(in: graphSize)
             let isSeen = xs.contains(points.x.lowerBound) && xs.contains(points.x.upperBound)
@@ -191,7 +192,7 @@ extension SheetModel {
             return
         }
         if points != nil {
-            plane.fit(y: Extent.neat(low...high), in: graphSize)
+            plane.fit(y: Extent.neat(low...high), in: graphSize, below: boxRoom)
         } else {
             if high - low < 1e-9 * max(1, abs(low)) {  // a flat line
                 low -= 1
@@ -250,7 +251,7 @@ extension SheetModel {
         changed()
     }
 
-    private func show(_ column: Int, ofTable i: Int, _ shown: Bool) {
+    func show(_ column: Int, ofTable i: Int, _ shown: Bool) {
         let info = table(entries[i].id)?.info.columns[safe: column]
         entries[i].table?.columns[column].shown = shown == info?.plotted ? nil : shown
     }
@@ -324,9 +325,10 @@ extension SheetModel {
 
 extension Plane {
     /// Shows these parts of the axes with room around them: the numbers along the axes are there,
-    /// and the zoom buttons.
+    /// and the zoom buttons. `below`: the least room under the x axis, for box plots.
     mutating func fit(
-        x: ClosedRange<Double>? = nil, y: ClosedRange<Double>? = nil, in size: CGSize
+        x: ClosedRange<Double>? = nil, y: ClosedRange<Double>? = nil, in size: CGSize,
+        below: CGFloat = 0
     ) {
         let (left, right) = (min(56, size.width * 0.2), min(30, size.width * 0.1))
         let (top, bottom) = (min(36, size.height * 0.1), min(84, size.height * 0.2))
@@ -337,6 +339,10 @@ extension Plane {
         if let y, y.lowerBound < y.upperBound, size.height > 0 {
             scaleY = (size.height - top - bottom) / (y.upperBound - y.lowerBound)
             centerY = y.lowerBound + (size.height / 2 - bottom) / scaleY
+            if size.height / 2 - centerY * scaleY < below, y.upperBound > 0 {
+                scaleY = (size.height - top - below) / y.upperBound
+                centerY = (size.height / 2 - below) / scaleY
+            }
         }
         clamp()
     }

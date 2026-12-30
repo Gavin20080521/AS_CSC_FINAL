@@ -16,6 +16,9 @@ namespace {
 using Row = std::vector<std::string>;
 using Rows = std::vector<Row>;
 
+// So many numbers below each other are a table with one column, and not lines of the sheet.
+constexpr std::size_t kFewestNumbers = 3;
+
 bool is_digit(char c) { return c >= '0' && c <= '9'; }
 
 bool is_empty(const Row& row) {
@@ -124,10 +127,13 @@ bool has_operator_between_spaces(std::string_view text) {
     });
 }
 
+bool is_column_with_commas(const Rows& lines);
+
 Rows cells_of(std::string_view text) {
     if (text.find('\t') != std::string_view::npos) return cut(text, '\t');
     for (const char separator : {';', '|', ',', ' '}) {
         if (text.find(separator) == std::string_view::npos) continue;
+        if (separator == ',' && is_column_with_commas(cut(text, '\n'))) break;
         if (separator == ' ' && has_operator_between_spaces(text)) continue;
         Rows rows = cut(text, separator);
         const bool wrong = separator == ',' && std::ranges::any_of(rows, [](const Row& row) {
@@ -206,6 +212,31 @@ bool in_groups(std::string_view digits, char mark, char end) {
         if ((at == std::string_view::npos ? digits.size() : at) != 3) return false;
     }
     return true;
+}
+
+// Whether every line is a number such as 1,250, perhaps below a name, and not two numbers with a
+// comma between them. 1,250 and 2,500 could be both, but 1,000 and 2,000 are one column, as no
+// table has 000 in it; and so are numbers whose thousands do not go up by equal steps.
+bool is_column_with_commas(const Rows& lines) {
+    std::vector<double> thousands;
+    bool zero_first = false;
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        const std::string& cell = lines[i].front();
+        const std::optional<Written> number = written_number(cell);
+        if (!number || !in_groups(number->digits, ',', '.')) {
+            if (i == 0 && !number && cell.find(',') == std::string::npos) continue;
+            return false;
+        }
+        const std::size_t comma = number->digits.find(',');
+        thousands.push_back(plain_number(number->sign + number->digits.substr(0, comma)).value());
+        zero_first = zero_first || number->digits[comma + 1] == '0';
+    }
+    if (thousands.size() < kFewestNumbers) return false;
+    bool even = true;
+    for (std::size_t i = 2; i < thousands.size(); ++i) {
+        even = even && thousands[i] - thousands[i - 1] == thousands[1] - thousands[0];
+    }
+    return zero_first || !even || thousands[1] == thousands[0];
 }
 
 enum class Comma { Thousands, Decimal };
@@ -312,6 +343,43 @@ bool is_sideways(const Rows& rows) {
            });
 }
 
+// Takes the headings away from the top of the rows, with a row of units below them: s, m/s. They
+// are empty if there are none.
+Row take_headings(Rows& rows) {
+    Row headings(rows.front().size());
+    if (!has_headings(rows)) return headings;
+    headings = rows.front();
+    rows.erase(rows.begin());
+    const auto is_unit_cell = [](const std::string& cell) { return cell.empty() || is_unit(cell); };
+    if (rows.size() > 1 && std::ranges::all_of(rows.front(), is_unit_cell) &&
+        std::ranges::none_of(rows.front(), is_number)) {
+        for (std::size_t c = 0; c < headings.size(); ++c) {
+            const std::string& unit = rows.front()[c];
+            if (unit.empty()) continue;
+            headings[c] +=
+                unit.starts_with('(') || unit.starts_with('[') ? " " + unit : " (" + unit + ")";
+        }
+        rows.erase(rows.begin());
+    }
+    return headings;
+}
+
+// Only one column is a table if it is nothing but numbers, perhaps below a name: 2 + 3 and 4 + 5
+// below each other are two lines of the sheet, and so are y = 2x and 3.
+bool is_column_of_numbers(const std::string& heading, const Rows& rows) {
+    std::size_t numbers = 0;
+    for (const Row& row : rows) {
+        if (plain_number(row.front())) {
+            ++numbers;
+        } else if (!is_missing_mark(row.front())) {
+            return false;
+        }
+    }
+    const Heading read = read_heading(heading, true, {}, {});
+    return numbers >= kFewestNumbers && read.formula.empty() &&
+           heading.find('=') == std::string::npos;
+}
+
 }  // namespace
 
 std::vector<std::vector<std::string>> read_pasted_cells(std::string_view text) {
@@ -334,28 +402,17 @@ std::optional<PastedTable> read_pasted_table(std::string_view text) {
            is_label(rows[0][0]) && std::ranges::any_of(rows[1], is_label) && !only_one(rows[1])) {
         rows.erase(rows.begin());
     }
-    if (rows.size() < 2 || rows.front().size() < 2) return std::nullopt;
-    if (!has_headings(rows) && is_sideways(rows)) rows = turned(rows);
-
-    Row headings(rows.front().size());
-    if (has_headings(rows)) {
-        headings = rows.front();
-        rows.erase(rows.begin());
-        // A row of units: s, m/s
-        const auto is_unit_cell = [](const std::string& cell) {
-            return cell.empty() || is_unit(cell);
-        };
-        if (rows.size() > 1 && std::ranges::all_of(rows.front(), is_unit_cell) &&
-            std::ranges::none_of(rows.front(), is_number)) {
-            for (std::size_t c = 0; c < headings.size(); ++c) {
-                const std::string& unit = rows.front()[c];
-                if (unit.empty()) continue;
-                headings[c] +=
-                    unit.starts_with('(') || unit.starts_with('[') ? " " + unit : " (" + unit + ")";
-            }
-            rows.erase(rows.begin());
-        }
+    if (rows.size() < 2) return std::nullopt;
+    for (std::size_t c = rows.front().size(); c-- > 0 && rows.front().size() > 1;) {
+        const bool empty =
+            std::ranges::all_of(rows, [c](const Row& row) { return row[c].empty(); });
+        if (!empty) continue;
+        for (Row& row : rows) row.erase(row.begin() + static_cast<std::ptrdiff_t>(c));
     }
+    const bool one_column = rows.front().size() == 1;
+    if (!one_column && !has_headings(rows) && is_sideways(rows)) rows = turned(rows);
+    const Row headings = take_headings(rows);
+    if (one_column && !is_column_of_numbers(headings.front(), rows)) return std::nullopt;
 
     std::size_t numbers = 0;
     std::size_t filled = 0;
@@ -373,10 +430,9 @@ std::optional<PastedTable> read_pasted_table(std::string_view text) {
     for (std::size_t c = 0; c < headings.size() && table.columns.size() < kMaxTableColumns; ++c) {
         TypedColumn column{.heading = headings[c]};
         for (const Row& row : rows) column.cells.push_back(row[c]);
-        const bool empty = std::ranges::all_of(column.cells, &std::string::empty);
-        if (!empty || !column.heading.empty()) table.columns.push_back(std::move(column));
+        table.columns.push_back(std::move(column));
     }
-    return table.columns.size() < 2 ? std::nullopt : std::optional(std::move(table));
+    return table;
 }
 
 }  // namespace calc::sheet

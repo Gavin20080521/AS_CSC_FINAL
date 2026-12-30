@@ -139,6 +139,8 @@ struct FormulaLayout {
             return choice(formula.text, size) { box(parts[$0], $1) }
         case .parentheses where !parts.isEmpty:
             return parentheses(box(parts[0], size), size, closing: style.ink)
+        case .brackets where !parts.isEmpty:
+            return brackets(box(parts[0], size), size, closing: style.ink)
         case .absolute where !parts.isEmpty:
             return bars(box(parts[0], size), size, closing: style.ink)
         case .integral where parts.count == 4:
@@ -226,14 +228,17 @@ struct FormulaLayout {
             return root(row(rows[0], size), index: index, size)
         case .choice where rows.count == 2:
             return choice(item.text, size, inParentheses: inParentheses) { row(rows[$0], $1) }
-        case .parentheses where !rows.isEmpty:
+        case .parentheses where !rows.isEmpty, .brackets where !rows.isEmpty:
             var inside: [Box] = []
             for (k, part) in rows.enumerated() {
                 if k > 0 { inside.append(padded(upright(",", size), 0, size * 0.22)) }
                 // f() has nothing between its parentheses, so there is a box for it.
                 inside.append(row(part, size, inParentheses: rows.count == 1))
             }
-            return parentheses(join(inside), size, closing: item.open ? style.quiet : style.ink)
+            let closing = item.open ? style.quiet : style.ink
+            return item.kind == .brackets
+                ? brackets(join(inside), size, closing: closing)
+                : parentheses(join(inside), size, closing: closing)
         case .bars where !rows.isEmpty:
             return bars(row(rows[0], size), size, closing: item.open ? style.quiet : style.ink)
         case .integral where rows.count == 3:
@@ -259,6 +264,8 @@ struct FormulaLayout {
             return (size * 0.28, size * 0.28)
         case .comma:
             return (0, size * 0.35)
+        case .dots:  // of [1…10]; in [1, …, 10] nothing else is between the commas
+            return (previous == nil ? 0 : thin, i == items.count - 1 ? 0 : thin)
         case .differential:
             return (thin, 0)
         case .wrong:
@@ -267,7 +274,8 @@ struct FormulaLayout {
             return (size * 0.3, 0)
         case .power:
             return (size * 0.03, size * 0.03)
-        case .parentheses, .bars:  // an italic f leans over to the (, more so to a tall one
+        // An italic f leans over to the (, more so to a tall one.
+        case .parentheses, .brackets, .bars:
             guard let previous, previous.kind == .letter || previous.kind == .word else {
                 return (0, 0)
             }
@@ -281,8 +289,8 @@ struct FormulaLayout {
                 switch previous.kind {
                 case .word, .upright, .mark:
                     before = thin
-                case .letter, .digit, .lowered, .parentheses, .bars, .fraction, .root, .choice,
-                    .integral:
+                case .letter, .digit, .lowered, .parentheses, .brackets, .bars, .fraction, .root,
+                    .choice, .integral:
                     if item.kind == .word || item.kind == .upright { before = thin }
                 case .power:  // sin²x, and x² sin x
                     let function = i > 1 && items[i - 2].kind == .upright
@@ -408,15 +416,23 @@ struct FormulaLayout {
             }, stops: (index?.stops(at: indexAt) ?? []) + inside.stops(at: insideAt))
     }
 
-    private func parentheses(_ inside: Box, _ size: CGFloat, closing: CGColor) -> Box {
+    /// [ ] around a list
+    private func brackets(_ inside: Box, _ size: CGFloat, closing: CGColor) -> Box {
+        let pad = size * 0.05
+        return parentheses(padded(inside, pad, pad), size, closing: closing, signs: ("[", "]"))
+    }
+
+    private func parentheses(
+        _ inside: Box, _ size: CGFloat, closing: CGColor, signs: (String, String) = ("(", ")")
+    ) -> Box {
         // Taller parentheses for a fraction inside: the font is made larger and lowered. They may
         // be a little shorter than what is inside, as in (x²).
         let axis = axis(size)
         let tall = max(inside.ascent - axis, inside.descent + axis) / (size * 0.5)
         let big = size * max(1, tall * 0.92)
         let shift = big > size ? (big - size) * 0.25 : 0
-        let open = upright("(", big)
-        let close = upright(")", big, color: closing)
+        let open = upright(signs.0, big)
+        let close = upright(signs.1, big, color: closing)
         let end = open.width + inside.width + size * 0.04  // the cursor fits before the )
         return Box(
             width: end + close.width, ascent: max(inside.ascent, open.ascent - shift),
@@ -550,6 +566,24 @@ struct FormulaLayout {
         return layout.join([
             layout.italic("P", size), layout.parentheses(inside, size, closing: color),
         ])
+    }
+
+    /// The sign of one of the numbers of stats(v) (Statistic.sign): n, x̄, s, σ or Σx.
+    static func statisticSign(_ sign: String, size: CGFloat, color: CGColor) -> Box {
+        let layout = FormulaLayout(base: size, style: FormulaStyle(ink: color))
+        if sign == "Σx" {
+            return layout.join([layout.upright("Σ", size), layout.italic("x", size)])
+        }
+        guard sign == "x\u{0304}" else { return layout.italic(sign, size) }
+        let x = layout.italic("x", size)
+        return Box(width: x.width, ascent: x.ascent, descent: x.descent) { cg, p in
+            x.draw(cg, p)
+            cg.setFillColor(color)
+            cg.fill(
+                CGRect(
+                    x: p.x + size * 0.09, y: p.y - size * 0.65, width: size * 0.44,
+                    height: layout.rule(size)))
+        }
     }
 
     private func join(_ boxes: [Box]) -> Box {

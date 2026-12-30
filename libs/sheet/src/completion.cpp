@@ -67,6 +67,24 @@ constexpr KnownName kMoments[] = {
     {"Var", "Var", "Variance, as in Var(X)", true},
     {"stdev", "stdev", "Standard deviation, as in stdev(X)", true},
 };
+// Of a list, or of a column of a table. Q1 and Q3 have only two letters.
+constexpr KnownName kOfLists[] = {
+    {"sum", "sum", "Sum of a list", true},
+    {"mean", "mean", "Mean of a list", true},
+    {"median", "median", "Median of a list", true},
+    {"mode", "mode", "What is there most often", true},
+    {"stdev", "stdev", "Standard deviation, sample", true},
+    {"stdevp", "stdevp", "Standard deviation, population", true},
+    {"var", "var", "Variance, sample", true},
+    {"varp", "varp", "Variance, population", true},
+    {"min", "min", "Smallest, as in min(2, 3)", true},
+    {"max", "max", "Largest, as in max(2, 3)", true},
+    {"count", "count", "How many numbers there are", true},
+    {"prod", "prod", "Product of a list", true},
+    {"stats", "stats", "Mean, deviations, quartiles", true},
+    {"histogram", "histogram", "Bars, as in histogram(v, 5)", true},
+    {"boxplot", "boxplot", "Box plot of a list", true},
+};
 // Between two numbers, or in front of parentheses with both
 constexpr KnownName kChoices[] = {
     {"nCr", "nCr", "Ways to choose, as in 10 nCr 3", true},
@@ -150,7 +168,7 @@ bool is_part_of_name(const TypedItem& item) {
 // Whether a 30 could be before the word, so that the word can be the ° of 30°, or the nCr of
 // 30 nCr 2.
 bool can_have_degrees(TokenKind before) {
-    return before == TokenKind::Number || before == TokenKind::Word || before == TokenKind::Close ||
+    return before == TokenKind::Number || before == TokenKind::Word || closes(before) ||
            before == TokenKind::Factorial;
 }
 
@@ -263,6 +281,7 @@ class Finder {
             for (const KnownName& known : kMoments) add(word, known);
         }
         for (const KnownName& known : kKnownNames) add(word, known);
+        for (const KnownName& known : kOfLists) add(word, known);
         if (word.size() > 2) {
             for (const KnownName& known : kOfDistributions) add(word, known);
         }
@@ -274,9 +293,14 @@ class Finder {
         return !found_.empty();
     }
 
-    // One that every sheet knows.
+    // One that every sheet knows. mean and Var can be there already, for a random variable.
     void add(std::string_view word, const KnownName& known) {
         if (!starts_with_any_case(known.typed, word)) return;
+        if (std::ranges::any_of(found_, [&known](const Completion& other) {
+                return std::ranges::equal(other.name, known.shown, {}, lower, lower);
+            })) {
+            return;
+        }
         add(word, known.typed, known.takes_parentheses,
             {.name = std::string(known.shown), .detail = std::string(known.detail)});
     }
@@ -327,11 +351,11 @@ class Finder {
         found_.push_back(std::move(found));
     }
 
-    // What a line defines: the value of a variable, exact if it is known, or what a function is, as
-    // it is typed.
+    // What a line defines: the value of a variable, exact if it is known, or what a function or a
+    // list is, as it is typed.
     std::string detail(std::size_t line) const {
         const Line& defined = sheet_->lines()[line];
-        if (!defined.value && !defined.has_curve()) return "";
+        if (!defined.value && !defined.has_curve() && !defined.list) return "";
         if (defined.value && !defined.copies.empty()) return defined.copies[0];
         std::string_view text = defined.text;
         const std::size_t equals = text.find('=');
@@ -385,7 +409,8 @@ bool fits_in(std::string_view name, const Editor& editor, const Selection& chose
     const std::span<const TypedItem> items = row_of(editor, {.way = chosen.way}).items;
     return std::ranges::none_of(
         items.subspan(chosen.first, chosen.last - chosen.first), [&](const TypedItem& item) {
-            return item.kind == TypedKind::Comma || item.kind == TypedKind::Wrong ||
+            return item.kind == TypedKind::Comma || item.kind == TypedKind::Dots ||
+                   item.kind == TypedKind::Wrong ||
                    (item.kind == TypedKind::Relation && name != "P(");
         });
 }
@@ -441,9 +466,16 @@ bool type_name(Editor& editor, std::string_view name) {
 std::span<const KnownName> known_names() {
     static const std::vector<KnownName> all = [] {
         std::vector<KnownName> names;
-        const std::span<const KnownName> parts[] = {kKnownNames, kChoices, kMarks, kMoments,
-                                                    kOfDistributions};
-        for (const auto& part : parts) names.insert(names.end(), part.begin(), part.end());
+        const std::span<const KnownName> parts[] = {kKnownNames, kChoices, kMarks,
+                                                    kOfLists,    kMoments, kOfDistributions};
+        for (const auto& part : parts) {
+            for (const KnownName& name : part) {
+                // mean and stdev are those of a list and those of a random variable.
+                if (!std::ranges::contains(names, name.typed, &KnownName::typed)) {
+                    names.push_back(name);
+                }
+            }
+        }
         return names;
     }();
     return all;

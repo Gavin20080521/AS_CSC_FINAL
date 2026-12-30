@@ -264,7 +264,7 @@ extension SelfTestRun {
         let typed = Set(keys.flatMap(\.typed))
         let others = [
             "sqrt": "√", "cbrt": "∛", "abs": "|", "int": "∫", "degrees": "°", "factorial": "!",
-            "asin": "arcsin(", "acos": "arccos(", "atan": "arctan(", "exp": "^", "mean": "E(",
+            "asin": "arcsin(", "acos": "arccos(", "atan": "arctan(", "exp": "^",
         ]
         let missing = (0..<calc_known_name_count()).map {
             String(cString: calc_known_name($0).typed)
@@ -333,6 +333,16 @@ extension SelfTestRun {
         check(
             "or closing the keypad", !model.keypad.showsFunctions && grids.isEmpty,
             "\(grids.count)")
+
+        openWithKeypad([""])
+        tap(.functions)
+        tap("mean(")
+        tap(.functions)
+        tap("[ 1 . . 9 )")
+        check(
+            "[ ] is a key for lists, and two points are the dots in one",
+            text(0) == "mean([1...9])" && model.lines[safe: 0]?.resultText == "5",
+            "\(text(0)) is \(model.lines[safe: 0]?.resultText ?? "")")
     }
 
     private func keypadInFields() {

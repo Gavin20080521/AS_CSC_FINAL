@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "calc/expr/display.hpp"
+#include "seed.hpp"
 
 using namespace calc::expr;
 
@@ -283,7 +284,7 @@ TEST_CASE("Display: FLOAT is the same as printf's rounding, except on a 5 (A1)")
     // must look exactly as before step 10, and SCI FLOAT as printf's %.9e, except where A1
     // means to differ: the 11th digit of the shortest decimal is its last and a 5, or the
     // double is subnormal.
-    std::mt19937_64 random(20261211);
+    std::mt19937_64 random(test_seed(20261211));
     std::uniform_int_distribution<std::int64_t> mantissa(1, 9'999'999'999'999);
     std::uniform_int_distribution<int> power(-20, 20);
     std::vector<std::string> different;  // the first few differences, for the report
@@ -314,7 +315,7 @@ TEST_CASE("Display: FLOAT is the same as printf's rounding, except on a 5 (A1)")
 
 TEST_CASE("Display: FIX 2 is the same as printf's %.2f, except on a 5 (A1)") {
     // Numbers from 0.001 to 10 million, which FIX 2 shows the usual way with 2 decimals.
-    std::mt19937_64 random(20261211);
+    std::mt19937_64 random(test_seed(20261211));
     std::uniform_real_distribution<double> real(0.01, 1e7);
     std::uniform_int_distribution<std::int64_t> cents(1, 1'000'000'000);  // 0.001 to 1 million
     std::vector<std::string> different;

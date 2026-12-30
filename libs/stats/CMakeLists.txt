@@ -7,7 +7,8 @@
 # good. Step 22 of the Mac app uses it (docs/07-mac-app.md, section 3).
 # For step 23, the normal, binomial and seven other distributions: their probabilities, with all
 # their digits also where they are very small, and back from a probability to x (distribution.cpp),
-# from the gamma and beta functions (gamma_beta.cpp).
+# from the gamma and beta functions (gamma_beta.cpp). And what a list of numbers has: its mean,
+# standard deviation and quartiles, with the bars of its histogram and its box plot (summary.cpp).
 # Depends on calc_expr for the numbers with 30 digits (wide.hpp).
 add_library(calc_stats STATIC
     src/centered.cpp
@@ -21,6 +22,7 @@ add_library(calc_stats STATIC
     src/result.cpp
     src/search.cpp
     src/squares.cpp
+    src/summary.cpp
 )
 target_include_directories(calc_stats PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(calc_stats PRIVATE calc_expr)

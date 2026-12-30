@@ -24,6 +24,8 @@ inline constexpr std::string_view kNamedPoint = "A point with a name has a line 
 struct Pairs {
     std::vector<Pair> pairs{};  // if there is a problem, those before it
     std::optional<Problem> problem{};
+    // (3, 5, 8) is most likely a list: where its numbers are in the line, in bytes.
+    std::optional<std::pair<std::size_t, std::size_t>> list{};
 };
 
 // Nothing if the tokens, which end with End, are no points: then they are read as an expression. A
