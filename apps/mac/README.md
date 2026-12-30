@@ -199,6 +199,9 @@ ditto build/release/apps/mac/Calc.app /Applications/Calc.app
 - A hidden window does not take mouse events that go through `NSWindow.sendEvent`. For those, the
   self-test opens its window far outside the screen (`showFarAway`). The window then gives the
   keyboard to the first line: ask for the cursor after it (`requestFocus`).
+- An `NSAccessibilityElement` says where it is with y going up (`accessibilityFrameInParentSpace`),
+  also in a view that is flipped: until 0.23.2, VoiceOver looked for the cells of a table upside
+  down. `NSView.placeForVoiceOver` turns a place around.
 - What `.contentMargins` leaves free in a `ScrollView`, for the button of the keypad, is in
   `contentInsets` of the `NSScrollView`. Its `visibleRect` still has that part, so a line behind the
   button counted as seen: `LineView.seen` takes it off.

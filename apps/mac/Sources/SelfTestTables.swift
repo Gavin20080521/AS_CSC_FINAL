@@ -124,6 +124,16 @@ extension SelfTestRun {
         check(
             "numbers are typed in with Tab and Return, row by row",
             cells(1) == ["0 0.5", "0.31 1.22"] && chosen == "0, 2", "\(cells(1)), \(chosen)")
+        let cell = grid(1)?.accessibilityChildren()?.compactMap { $0 as? TableGrid.CellElement }
+            .first { ($0.column, $0.row) == (1, 0) }
+        let place = grid(1).map { window.convertToScreen($0.convert($0.rect(1, 0), to: nil)) }
+        check(
+            "VoiceOver reads a cell where it is",
+            cell?.accessibilityLabel() == "y, row 1"
+                && cell?.accessibilityValue() as? String == "0.31"
+                && cell?.accessibilityFrame() == place,
+            "\(cell?.accessibilityLabel() ?? ""), \(cell?.accessibilityValue() ?? ""), "
+                + "\(cell?.accessibilityFrame() ?? .zero), \(place ?? .zero)")
         check(
             "the next x is offered in gray", grid(1)?.content?.nextX == "1",
             grid(1)?.content?.nextX)

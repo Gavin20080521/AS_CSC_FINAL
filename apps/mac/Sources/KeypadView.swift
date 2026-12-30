@@ -368,11 +368,7 @@ final class KeyGrid: NSView, NSViewToolTipOwner {
         }
 
         override func accessibilityFrameInParentSpace() -> NSRect {
-            // y goes up there.
-            guard let grid else { return .zero }
-            var frame = place.frame
-            frame.origin.y = grid.bounds.height - frame.maxY
-            return frame
+            grid?.placeForVoiceOver(place.frame) ?? .zero
         }
         override func accessibilityPerformPress() -> Bool {
             guard let grid else { return false }
