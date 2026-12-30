@@ -404,13 +404,15 @@ bool is_behind_value(const Editor& editor) {
 }
 
 // Whether what is selected can go into the parentheses of a function: one value, or for P( ) a
-// condition too.
+// condition too, and for mean( ) and the like several values.
 bool fits_in(std::string_view name, const Editor& editor, const Selection& chosen) {
+    const SpecialFunction* const function = find_special(name.substr(0, name.find('(')));
+    const bool several = function != nullptr && takes_list(function->id);
     const std::span<const TypedItem> items = row_of(editor, {.way = chosen.way}).items;
     return std::ranges::none_of(
         items.subspan(chosen.first, chosen.last - chosen.first), [&](const TypedItem& item) {
-            return item.kind == TypedKind::Comma || item.kind == TypedKind::Dots ||
-                   item.kind == TypedKind::Wrong ||
+            return item.kind == TypedKind::Dots || item.kind == TypedKind::Wrong ||
+                   (item.kind == TypedKind::Comma && !several) ||
                    (item.kind == TypedKind::Relation && name != "P(");
         });
 }

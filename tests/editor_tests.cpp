@@ -800,6 +800,7 @@ TEST_CASE("Typed: names that have a key of their own") {
         {"y=x⇐⇐⇐⟦sin(⟧", "'sin(¦□⟩", "sin()"},
         {"3,5⇐⇐⇐⟦sin(⟧", "'sin(¦□⟩", "sin()"},
         {"X<3⇐⇐⇐⟦P(⟧", "P(X<3)¦", "P(X<3)"},
+        {"3,5,8⇐⇐⇐⇐⇐⟦mean(⟧", "'mean(3,5,8)¦", "mean(3,5,8)"},
         {"[3,5]⇐⟦sum(⟧", "'sum([3,5])¦", "sum([3,5])"},
     };
     for (const Example& example : selected) {
