@@ -15,6 +15,9 @@ struct SheetView: View {
             if let reason = model.saveFailure {
                 SaveFailureNote(model: model, reason: reason, theme: theme)
             }
+            if let file = model.asideSheet {
+                AsideNote(model: model, file: file, theme: theme)
+            }
             theme.rule.frame(height: 1)
             ScrollViewReader { reader in
                 ScrollView(.vertical) {
@@ -217,19 +220,50 @@ struct SaveFailureNote: View {
     let theme: Theme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Label("Calc cannot save this sheet", systemImage: "exclamationmark.triangle.fill")
-                .font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.bad)
-            Text(reason).font(.system(size: 12)).foregroundStyle(theme.ink)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 6) {
-                Chip(title: "Try Again", help: "Save now", theme: theme) { model.saveNow() }
-                Chip(
-                    title: "Copy All Lines",
-                    help: "To keep them somewhere else, or paste them back",
-                    theme: theme
-                ) { model.copyAllLines() }
+        FileNote(title: "Calc cannot save this sheet", text: reason, theme: theme) {
+            Chip(title: "Try Again", help: "Save now", theme: theme) { model.saveNow() }
+            Chip(
+                title: "Copy All Lines",
+                help: "To keep them somewhere else, or paste them back",
+                theme: theme
+            ) { model.copyAllLines() }
+        }
+    }
+}
+
+/// Under the top bar when Calc could not open the last sheet, and starts with a new one.
+struct AsideNote: View {
+    let model: SheetModel
+    let file: URL
+    let theme: Theme
+
+    var body: some View {
+        FileNote(
+            title: "Calc could not open your last sheet",
+            text: "It is not lost: it has another name now, in the same folder.", theme: theme
+        ) {
+            Chip(title: "Show in Finder", help: file.lastPathComponent, theme: theme) {
+                NSWorkspace.shared.activateFileViewerSelecting([file])
             }
+            Chip(title: "Close", help: "Close this note", theme: theme) { model.closeAsideNote() }
+        }
+    }
+}
+
+/// Something about the file of the sheet that the user has to know, and what helps.
+private struct FileNote<Buttons: View>: View {
+    let title: String
+    let text: String
+    let theme: Theme
+    @ViewBuilder let buttons: () -> Buttons
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label(title, systemImage: "exclamationmark.triangle.fill")
+                .font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.bad)
+            Text(text).font(.system(size: 12)).foregroundStyle(theme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 6) { buttons() }
         }
         .padding(.horizontal, 14)
         .padding(.bottom, 12)

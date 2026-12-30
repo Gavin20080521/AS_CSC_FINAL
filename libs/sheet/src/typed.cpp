@@ -1,6 +1,7 @@
 #include "calc/sheet/typed.hpp"
 
 #include <algorithm>
+#include <exception>
 #include <iterator>
 #include <ranges>
 #include <span>
@@ -764,7 +765,7 @@ TypedRow sign_by_sign(std::string_view text) {
 }  // namespace
 
 TypedRow read_typed(std::string_view text, const Names& names, std::string_view parameter,
-                    bool line, const AddedSigns& added) {
+                    bool line, const AddedSigns& added) try {
     if (text.size() > kLongestRead) return sign_by_sign(text);
     const std::vector<Token> tokens = all_tokens(text, added.wholes);
     const std::vector<Symbol> symbols = symbols_of(tokens, names, parameter);
@@ -776,6 +777,8 @@ TypedRow read_typed(std::string_view text, const Names& names, std::string_view 
         tokens[first_sign(tokens, TokenKind::Equals)].kind == TokenKind::End &&
         tokens[first_sign(tokens, TokenKind::Tilde)].kind == TokenKind::End;
     return RowReader(symbols, parameter, names.y, added).read(after_result);
+} catch (const std::exception&) {  // a mistake in Calc: the line can still be seen and deleted
+    return sign_by_sign(text);
 }
 
 bool look_same(const TypedRow& one, const TypedRow& other) {

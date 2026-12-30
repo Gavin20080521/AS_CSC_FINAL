@@ -101,8 +101,14 @@ final class SelfTestRun {
     }
 
     func open(_ texts: [String]?, width: CGFloat = 1180, height: CGFloat = 760) {
+        show(
+            SheetModel(storage: Storage(folder: folder), texts: texts), width: width,
+            height: height)
+    }
+
+    private func show(_ sheet: SheetModel, width: CGFloat = 1180, height: CGFloat = 760) {
         window?.close()
-        model = SheetModel(storage: Storage(folder: folder), texts: texts)
+        model = sheet
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: width, height: height),
             styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered,
@@ -2866,6 +2872,7 @@ final class SelfTestRun {
             older.entries.map(\.text) == ["x+", ""] && !older.degrees,
             "\(older.entries.map(\.text))")
         unreadable()
+        endsCalc()
         notSaved()
         locked()
     }
@@ -2874,7 +2881,7 @@ final class SelfTestRun {
     private func aside() -> [URL] {
         let all = try? FileManager.default.contentsOfDirectory(
             at: folder, includingPropertiesForKeys: nil)
-        return (all ?? []).filter { $0.lastPathComponent.hasPrefix("Sheet (could not be read") }
+        return (all ?? []).filter { $0.lastPathComponent.hasPrefix("Sheet (could not be opened") }
     }
 
     func text(_ url: URL?) -> String? {
@@ -2914,6 +2921,45 @@ final class SelfTestRun {
             text(aside().first?.appendingPathComponent("a file")) == "mine" && fresh.saveNow(),
             "\(aside())")
         for old in aside() { try? files.removeItem(at: old) }
+    }
+
+    /// A sheet that ends Calc while it is opened, because of a mistake in Calc.
+    private func endsCalc() {
+        let files = FileManager.default
+        let counted = folder.appendingPathComponent("Opening.txt")
+        open(["r = 5"])
+        model.saveNow()
+        let old = text(file)
+        func start() -> SheetModel { SheetModel(storage: Storage(folder: folder).starting()) }
+        var starts: [[String]] = []
+        for _ in 0..<2 { starts.append(start().entries.map(\.text)) }  // each ends at once
+        check(
+            "after a start that has ended too early, the sheet opens as before",
+            starts == [["r = 5", ""], ["r = 5", ""]] && text(counted) == "2", "\(starts)")
+        show(start())
+        check(
+            "after two of them, Calc starts with the first sheet, and keeps the other one",
+            Array(texts.prefix(SheetModel.welcome.count)) == SheetModel.welcome
+                && old != nil && text(aside().first) == old
+                && !files.fileExists(atPath: counted.path), "\(texts), \(aside())")
+        func top() -> CGFloat { field(0).map { $0.convert($0.bounds, to: host).minY } ?? 0 }
+        let low = top()
+        let said = model.asideSheet?.lastPathComponent
+        model.closeAsideNote()
+        settle()
+        check(
+            "a note above the lines says so, until one closes it",
+            said != nil && said == aside().first?.lastPathComponent && top() < low - 40,
+            "\(said ?? "nothing"), \(low) → \(top())")
+        for old in aside() { try? files.removeItem(at: old) }
+
+        model.saveNow()
+        model = start()
+        let count = text(counted)
+        NotificationCenter.default.post(name: NSApplication.willTerminateNotification, object: nil)
+        check(
+            "a start that the user ends does not count",
+            count == "1" && !files.fileExists(atPath: counted.path), count)
     }
 
     /// Takes away the right to use the folder, or gives it back.

@@ -34,7 +34,7 @@ enum Main {
 struct CalcApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var model = SheetModel(
-        storage: Storage(folder: Storage.folder(for: CommandLine.arguments)))
+        storage: Storage(folder: Storage.folder(for: CommandLine.arguments)).starting())
 
     var body: some Scene {
         Window("Calc", id: "sheet") {

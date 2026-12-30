@@ -114,6 +114,8 @@ final class Storage {
     /// Set when a file that could not be read could not be moved aside either: why not. Then
     /// nothing is saved, so that the file is never overwritten.
     private(set) var blocked: Error?
+    /// Where the last sheet is, if it had to be moved aside.
+    private(set) var aside: URL?
 
     init(folder: URL) { self.folder = folder }
 
@@ -130,6 +132,32 @@ final class Storage {
             return URL(fileURLWithPath: arguments[i + 1], isDirectory: true)
         }
         return standardFolder
+    }
+
+    // A mistake in Calc that ends it while it opens the sheet would end it at each start. So a file
+    // counts the starts in a row that were not finished, and after two of them the sheet is moved
+    // aside.
+
+    private var openingFile: URL { folder.appendingPathComponent("Opening.txt") }
+    private var isStarting = false
+
+    /// For the app when it starts, before the sheet is loaded.
+    func starting() -> Storage {
+        isStarting = true
+        let ended = (try? String(contentsOf: openingFile, encoding: .utf8)).flatMap { Int($0) } ?? 0
+        if ended < 2 {
+            try? String(ended + 1).write(to: openingFile, atomically: true, encoding: .utf8)
+        } else {
+            try? moveAside()
+            opened()
+        }
+        return self
+    }
+
+    /// The sheet is calculated and on the screen, or the user quits.
+    func opened() {
+        if isStarting { try? FileManager.default.removeItem(at: openingFile) }
+        isStarting = false
     }
 
     /// The saved sheet; nil if there is none, or if it could not be read. A file that could not be
@@ -162,7 +190,7 @@ final class Storage {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
-        let name = "Sheet (could not be read \(formatter.string(from: Date()))"
+        let name = "Sheet (could not be opened \(formatter.string(from: Date()))"
         var target = folder.appendingPathComponent("\(name)).json")
         var n = 1
         while FileManager.default.fileExists(atPath: target.path) {
@@ -171,12 +199,13 @@ final class Storage {
         }
         do {
             try FileManager.default.moveItem(at: file, to: target)
-            NSLog("Calc could not read %@ and kept it as %@", file.path, target.path)
+            NSLog("Calc could not open %@ and kept it as %@", file.path, target.path)
             blocked = nil
+            aside = target
         } catch {
             blocked = Storage.saysMissing(error) ? nil : error
             guard let blocked else { return }
-            NSLog("Calc could not read %@ and will not save over it", file.path)
+            NSLog("Calc could not open %@ and will not save over it", file.path)
             throw blocked
         }
     }

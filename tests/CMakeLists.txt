@@ -22,6 +22,7 @@ add_executable(calc_tests
     fraction_tests.cpp
     functions_tests.cpp
     graph_tests.cpp
+    guarded_tests.cpp
     heading_tests.cpp
     integral_tests.cpp
     line_editor_tests.cpp

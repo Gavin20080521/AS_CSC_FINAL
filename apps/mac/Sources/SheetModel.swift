@@ -149,6 +149,8 @@ final class SheetModel: ObservableObject {
     @Published private(set) var closedHints: Set<Int> = []
     /// Why the sheet cannot be saved; nil while it can.
     @Published private(set) var saveFailure: String?
+    /// Where the last sheet is that Calc could not open, until the user closes the note about it.
+    @Published private(set) var asideSheet: URL?
 
     private let storage: Storage?
     private var nextID = 1
@@ -209,7 +211,13 @@ final class SheetModel: ObservableObject {
         kept = self.saved
         guard let storage else { return }
         saveFailure = storage.blocked?.localizedDescription
-        observe(NSApplication.willTerminateNotification) { $0.saveNow() }
+        asideSheet = storage.aside
+        // The window is drawn for the first time before the main thread comes to this.
+        onMain(after: 3) { [weak self] in self?.storage?.opened() }
+        observe(NSApplication.willTerminateNotification) {
+            $0.saveNow()
+            $0.storage?.opened()
+        }
         // The user comes back, maybe from making room on the disk.
         observe(NSApplication.didBecomeActiveNotification) {
             if $0.saveFailure != nil { $0.saveNow() }
@@ -1151,9 +1159,11 @@ final class SheetModel: ObservableObject {
         guard let storage else { return true }
         let now = saved
         do {
+            let aside = storage.aside
             try storage.save(now)
             kept = now
             if saveFailure != nil { saveFailure = nil }
+            if storage.aside != aside { asideSheet = storage.aside }
             return true
         } catch {
             let reason = error.localizedDescription
@@ -1164,6 +1174,8 @@ final class SheetModel: ObservableObject {
             return false
         }
     }
+
+    func closeAsideNote() { asideSheet = nil }
 
     /// Saves on the way out. Returns false if that does not work and lines would be lost: where the
     /// graph was does not count.

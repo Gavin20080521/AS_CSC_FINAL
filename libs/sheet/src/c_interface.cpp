@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <deque>
@@ -13,6 +14,7 @@
 #include "calc/sheet/editor.hpp"
 #include "calc/sheet/exact.hpp"
 #include "calc/sheet/formula.hpp"
+#include "calc/sheet/guarded.hpp"
 #include "calc/sheet/heading.hpp"
 #include "calc/sheet/pasted.hpp"
 #include "calc/sheet/sheet.hpp"
@@ -25,6 +27,8 @@
 
 namespace sheet = calc::sheet;
 namespace stats = calc::stats;
+using calc::sheet::change_guarded;
+using calc::sheet::guarded;
 
 namespace {
 
@@ -81,6 +85,8 @@ struct CalcTable {
 };
 
 namespace {
+
+constexpr double kNoValue = std::numeric_limits<double>::quiet_NaN();
 
 // What calc_pasted_table() returns, and what its pointers point to.
 struct Pasted : CalcPasted {
@@ -527,27 +533,33 @@ CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degree
     for (std::size_t t = 0; t < table_count; ++t) {
         placed.push_back({.line = tables[t].line, .typed = tables[t].table->typed});
     }
-    auto* made = new CalcSheet{sheet::Sheet(
-        lines, degrees ? calc::expr::AngleMode::Degrees : calc::expr::AngleMode::Radians, placed,
-        std::move(itself))};
+    const auto mode = degrees ? calc::expr::AngleMode::Degrees : calc::expr::AngleMode::Radians;
+    sheet::GuardedSheet calculated =
+        sheet::guarded_sheet(lines, placed, [&](const auto& some_lines, const auto& some_tables) {
+            return sheet::Sheet(some_lines, mode, some_tables, itself);
+        });
+    auto* made = new CalcSheet{.sheet = std::move(calculated.sheet)};
     for (const sheet::Table& table : made->sheet.tables()) {
         std::vector<CalcColumn> columns;
         const std::size_t t = made->columns.size();
+        const bool is_left_out = std::ranges::contains(calculated.tables, t);
         for (const sheet::Column& column : table.columns()) {
             std::vector<const char*>& missing = made->names.emplace_back();
             for (const std::string& name : column.missing) missing.push_back(name.c_str());
-            columns.push_back({.kind = c_kind(column.kind),
-                               .heading = column.heading.c_str(),
-                               .name = column.name.c_str(),
-                               .formula = c_formula_kept(column.formula, made->formulas),
-                               .note = column.note.c_str(),
-                               .problem = column.problem.message.c_str(),
-                               .missing = missing.data(),
-                               .missing_count = missing.size(),
-                               .plotted = column.plotted,
-                               .counts = made->sheet.is_frequency(t, columns.size()),
-                               .has_curve = column.curve.has_value(),
-                               .curve = column.curve.value_or(0)});
+            columns.push_back(
+                {.kind = c_kind(column.kind),
+                 .heading = column.heading.c_str(),
+                 .name = column.name.c_str(),
+                 .formula = c_formula_kept(column.formula, made->formulas),
+                 .note = column.note.c_str(),
+                 .problem = is_left_out ? "Calc cannot calculate this table (a mistake in the app)"
+                                        : column.problem.message.c_str(),
+                 .missing = missing.data(),
+                 .missing_count = missing.size(),
+                 .plotted = column.plotted,
+                 .counts = made->sheet.is_frequency(t, columns.size()),
+                 .has_curve = column.curve.has_value(),
+                 .curve = column.curve.value_or(0)});
         }
         made->columns.push_back(std::move(columns));
     }
@@ -655,12 +667,16 @@ CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degree
         if (const std::optional<sheet::LineNote>& found = line.note) {
             note = {found->message.c_str(), found->button.c_str(), found->written.c_str()};
         }
-        const sheet::TypedRow& typed = made->typed.emplace_back(
-            sheet::read_typed(line.text, made->sheet.names(made->typed.size()), line.parameter));
+        const std::size_t i = made->lines.size();
+        const bool is_left_out = std::ranges::contains(calculated.lines, i);
+        const sheet::TypedRow& typed = made->typed.emplace_back(sheet::read_typed(
+            is_left_out ? lines[i] : line.text, made->sheet.names(i), line.parameter));
         made->lines.push_back(
-            {.kind = c_kind(line.kind),
+            {.kind = is_left_out ? CalcLineWrong : c_kind(line.kind),
              .name = line.name.c_str(),
-             .problem = {.message = line.problem.message.c_str(),
+             .problem = {.message = is_left_out
+                                        ? "Calc cannot calculate this line (a mistake in the app)"
+                                        : line.problem.message.c_str(),
                          .can_wait = line.problem.can_wait,
                          .from = line.problem.from,
                          .to = line.problem.to,
@@ -709,37 +725,37 @@ void calc_sheet_destroy(CalcSheet* sheet) { delete sheet; }
 CalcLine calc_sheet_line(const CalcSheet* sheet, size_t line) { return sheet->lines[line]; }
 
 const char* calc_sheet_derivative_text(CalcSheet* sheet, size_t line) {
-    sheet->text = sheet->sheet.derivative_text(line);
+    sheet->text = guarded([&] { return sheet->sheet.derivative_text(line); });
     return sheet->text.c_str();
 }
 
 const char* calc_sheet_integrand_text(CalcSheet* sheet, size_t line) {
-    sheet->text = sheet->sheet.integrand_text(line);
+    sheet->text = guarded([&] { return sheet->sheet.integrand_text(line); });
     return sheet->text.c_str();
 }
 
 const char* calc_sheet_probability_text(CalcSheet* sheet, size_t line) {
-    sheet->text = sheet->sheet.probability_text(line);
+    sheet->text = guarded([&] { return sheet->sheet.probability_text(line); });
     return sheet->text.c_str();
 }
 
 const char* calc_sheet_statistics_text(CalcSheet* sheet, size_t table, size_t column) {
-    sheet->text = sheet->sheet.statistics_text(table, column);
+    sheet->text = guarded([&] { return sheet->sheet.statistics_text(table, column); });
     return sheet->text.c_str();
 }
 
 const char* calc_sheet_list_statistics_text(CalcSheet* sheet, size_t line) {
-    sheet->text = sheet->sheet.statistics_text(line);
+    sheet->text = guarded([&] { return sheet->sheet.statistics_text(line); });
     return sheet->text.c_str();
 }
 
 const char* calc_sheet_histogram_text(CalcSheet* sheet, size_t line) {
-    sheet->text = sheet->sheet.histogram_text(line);
+    sheet->text = guarded([&] { return sheet->sheet.histogram_text(line); });
     return sheet->text.c_str();
 }
 
 const char* calc_sheet_box_plot_text(CalcSheet* sheet, size_t line) {
-    sheet->text = sheet->sheet.box_plot_text(line);
+    sheet->text = guarded([&] { return sheet->sheet.box_plot_text(line); });
     return sheet->text.c_str();
 }
 
@@ -751,7 +767,7 @@ const char* calc_sheet_bar_text(CalcSheet* sheet, size_t line, size_t bar) {
 }
 
 CalcTableHeadings calc_sheet_table_headings(CalcSheet* sheet, size_t line) {
-    sheet->table_headings = sheet->sheet.table_headings(line);
+    sheet->table_headings = guarded([&] { return sheet->sheet.table_headings(line); });
     const sheet::Sheet::TableHeadings& all = sheet->table_headings;
     CalcTableHeadings headings{.x = all.x.c_str(),
                                .curve = all.curve.c_str(),
@@ -774,7 +790,7 @@ const CalcDistributionName* calc_distribution_names(size_t* count) {
 }
 
 CalcRandomTexts calc_sheet_random_texts(CalcSheet* sheet, CalcDistributionKind kind) {
-    sheet->random_texts = sheet->sheet.random_texts(cpp_kind(kind));
+    sheet->random_texts = guarded([&] { return sheet->sheet.random_texts(cpp_kind(kind)); });
     return {sheet->random_texts[0].c_str(), sheet->random_texts[1].c_str()};
 }
 
@@ -800,7 +816,7 @@ double calc_distribution_probability(CalcDistribution distribution, CalcProbabil
 
 const char* const* calc_sheet_fit_texts(CalcSheet* sheet, size_t table, size_t column,
                                         size_t* count) {
-    sheet->fit_lines = sheet->sheet.fit_texts(table, column);
+    sheet->fit_lines = guarded([&] { return sheet->sheet.fit_texts(table, column); });
     sheet->fit_texts.clear();
     for (const std::string& line : sheet->fit_lines) sheet->fit_texts.push_back(line.c_str());
     *count = sheet->fit_texts.size();
@@ -810,17 +826,18 @@ const char* const* calc_sheet_fit_texts(CalcSheet* sheet, size_t table, size_t c
 bool calc_sheet_uses_angles(const CalcSheet* sheet) { return sheet->sheet.uses_angles(); }
 
 double calc_sheet_value(const CalcSheet* sheet, size_t line, double x) {
-    return sheet->sheet.value_at(line, x);
+    return guarded([&] { return sheet->sheet.value_at(line, x); }, kNoValue);
 }
 
 double calc_sheet_slope(const CalcSheet* sheet, size_t line, double x) {
-    return sheet->sheet.slope_at(line, x);
+    return guarded([&] { return sheet->sheet.slope_at(line, x); }, kNoValue);
 }
 
 const CalcPoint* calc_sheet_curve(CalcSheet* sheet, size_t line, double from, double to,
                                   size_t count, double smallest_jump, size_t* point_count) {
     sheet->points.clear();
-    for (const sheet::Point& point : sheet->sheet.curve(line, from, to, count, smallest_jump)) {
+    for (const sheet::Point& point :
+         guarded([&] { return sheet->sheet.curve(line, from, to, count, smallest_jump); })) {
         sheet->points.push_back({point.x, point.y});
     }
     *point_count = sheet->points.size();
@@ -829,7 +846,8 @@ const CalcPoint* calc_sheet_curve(CalcSheet* sheet, size_t line, double from, do
 
 bool calc_sheet_good_range(const CalcSheet* sheet, size_t line, double from, double to, double* low,
                            double* high) {
-    const std::optional<sheet::Range> range = sheet->sheet.good_range(line, from, to);
+    const std::optional<sheet::Range> range =
+        guarded([&] { return sheet->sheet.good_range(line, from, to); });
     if (!range) return false;
     *low = range->low;
     *high = range->high;
@@ -842,8 +860,9 @@ const CalcSpecialPoint* calc_sheet_points(CalcSheet* sheet, const size_t* lines,
                                           size_t* point_count) {
     const sheet::Search search{.from = from, .to = to, .count = count, .y_scale = y_scale};
     sheet->special_points.clear();
-    for (const sheet::SpecialPoint& point :
-         sheet->sheet.points({lines, line_count}, {others, other_count}, search)) {
+    for (const sheet::SpecialPoint& point : guarded([&] {
+             return sheet->sheet.points({lines, line_count}, {others, other_count}, search);
+         })) {
         sheet->special_points.push_back({.x = point.x,
                                          .y = point.y,
                                          .kind = c_kind(point.kind),
@@ -855,15 +874,15 @@ const CalcSpecialPoint* calc_sheet_points(CalcSheet* sheet, const size_t* lines,
 }
 
 double calc_sheet_integrand_value(const CalcSheet* sheet, size_t line, double x) {
-    return sheet->sheet.integrand_at(line, x);
+    return guarded([&] { return sheet->sheet.integrand_at(line, x); }, kNoValue);
 }
 
 const CalcPoint* calc_sheet_integrand_curve(CalcSheet* sheet, size_t line, double from, double to,
                                             size_t count, double smallest_jump,
                                             size_t* point_count) {
     sheet->points.clear();
-    for (const sheet::Point& point :
-         sheet->sheet.integrand_curve(line, from, to, count, smallest_jump)) {
+    for (const sheet::Point& point : guarded(
+             [&] { return sheet->sheet.integrand_curve(line, from, to, count, smallest_jump); })) {
         sheet->points.push_back({point.x, point.y});
     }
     *point_count = sheet->points.size();
@@ -889,7 +908,7 @@ CalcExtent calc_sheet_column_extent(const CalcSheet* sheet, size_t table, size_t
 }
 
 CalcCell calc_sheet_cell(CalcSheet* sheet, size_t table, size_t column, size_t row) {
-    sheet::Cell cell = sheet->sheet.tables()[table].cell(column, row);
+    sheet::Cell cell = guarded([&] { return sheet->sheet.tables()[table].cell(column, row); });
     sheet->cell_text = std::move(cell.text);
     return {.kind = c_kind(cell.kind),
             .value = cell.value,
@@ -898,7 +917,7 @@ CalcCell calc_sheet_cell(CalcSheet* sheet, size_t table, size_t column, size_t r
 }
 
 CalcCellDetail calc_sheet_cell_detail(CalcSheet* sheet, size_t table, size_t column, size_t row) {
-    sheet->detail = sheet->sheet.tables()[table].detail(column, row);
+    sheet->detail = guarded([&] { return sheet->sheet.tables()[table].detail(column, row); });
     const sheet::CellDetail& detail = sheet->detail;
     sheet->detail_formulas.clear();
     sheet->detail_copies.clear();
@@ -912,23 +931,25 @@ CalcCellDetail calc_sheet_cell_detail(CalcSheet* sheet, size_t table, size_t col
 }
 
 const char* calc_sheet_copied_cell(CalcSheet* sheet, size_t table, size_t column, size_t row) {
-    sheet->copied_text = sheet->sheet.tables()[table].copied(column, row);
+    sheet->copied_text = guarded([&] { return sheet->sheet.tables()[table].copied(column, row); });
     return sheet->copied_text.c_str();
 }
 
 const char* calc_sheet_cell_input(CalcSheet* sheet, size_t table, size_t column, size_t row) {
-    sheet->copied_text = sheet->sheet.tables()[table].input(column, row);
+    sheet->copied_text = guarded([&] { return sheet->sheet.tables()[table].input(column, row); });
     return sheet->copied_text.c_str();
 }
 
 const char* calc_sheet_next_row(CalcSheet* sheet, size_t table) {
-    sheet->copied_text = sheet->sheet.tables()[table].next_text();
+    sheet->copied_text = guarded([&] { return sheet->sheet.tables()[table].next_text(); });
     return sheet->copied_text.c_str();
 }
 
 CalcStatistics calc_sheet_cells_summary(CalcSheet* sheet, size_t table, size_t from_column,
                                         size_t to_column, size_t from_row, size_t to_row) {
-    sheet->summary = sheet->sheet.tables()[table].summary(from_column, to_column, from_row, to_row);
+    sheet->summary = guarded([&] {
+        return sheet->sheet.tables()[table].summary(from_column, to_column, from_row, to_row);
+    });
     sheet->summary_rows = c_statistics(sheet->summary);
     const std::size_t count = sheet->summary_rows.size();
     return {.rows = sheet->summary_rows.data(),
@@ -947,7 +968,10 @@ const char* const* calc_sheet_proper_headings(CalcSheet* sheet, const CalcNewHea
     }
     sheet->headings.clear();
     sheet->heading_texts.clear();
-    for (sheet::ProperHeading& proper : sheet::proper_headings(all, sheet->sheet.names())) {
+    std::vector<sheet::ProperHeading> as_typed;
+    for (const sheet::NewHeading& heading : all) as_typed.push_back({.text = heading.text});
+    for (sheet::ProperHeading& proper :
+         guarded([&] { return sheet::proper_headings(all, sheet->sheet.names()); }, as_typed)) {
         sheet->headings.push_back(std::move(proper.text));
     }
     for (const std::string& text : sheet->headings) sheet->heading_texts.push_back(text.c_str());
@@ -955,12 +979,14 @@ const char* const* calc_sheet_proper_headings(CalcSheet* sheet, const CalcNewHea
 }
 
 const CalcPasted* calc_pasted_table(const char* text) {
-    std::optional<sheet::PastedTable> table = sheet::read_pasted_table(text);
+    std::optional<sheet::PastedTable> table =
+        guarded([&] { return sheet::read_pasted_table(text); });
     return table ? c_pasted(std::move(table->columns), table->rows_left_out) : nullptr;
 }
 
 const CalcPasted* calc_pasted_cells(const char* text) {
-    const std::vector<std::vector<std::string>> rows = sheet::read_pasted_cells(text);
+    const std::vector<std::vector<std::string>> rows =
+        guarded([&] { return sheet::read_pasted_cells(text); }, {std::vector<std::string>{text}});
     std::vector<sheet::TypedColumn> columns(rows.front().size());
     for (const std::vector<std::string>& row : rows) {
         for (std::size_t c = 0; c < row.size(); ++c) columns[c].cells.push_back(row[c]);
@@ -979,62 +1005,9 @@ struct CalcEditor {
     std::vector<CalcCompletion> names{};
 };
 
-CalcEditor* calc_editor_create(const char* text) {
-    return new CalcEditor{.editor = sheet::Editor(text)};
-}
+namespace {
 
-CalcEditor* calc_editor_copy(const CalcEditor* editor) {
-    auto* copy = new CalcEditor{.editor = editor->editor};
-    copy->editor.forget_names();
-    return copy;
-}
-
-void calc_editor_destroy(CalcEditor* editor) { delete editor; }
-
-void calc_editor_set_names(CalcEditor* editor, const CalcSheet* sheet, size_t line) {
-    editor->editor.set_names(sheet->sheet.names(line), sheet->sheet.lines()[line].parameter);
-}
-
-CalcEditorState calc_editor_state(CalcEditor* editor) {
-    const sheet::Editor& e = editor->editor;
-    editor->storage = {};
-    editor->selected = e.copy();
-    CalcEditorState state{.text = e.text().c_str(),
-                          .row = c_line(e.row(), editor->storage),
-                          .caret = e.number_of(e.caret()),
-                          .selection_from = e.number_of(e.caret()),
-                          .selection_to = e.number_of(e.caret()),
-                          .selected_text = editor->selected.c_str(),
-                          .after_space = e.after_space(),
-                          .same_step = e.same_step()};
-    if (const std::optional<sheet::Selection> selection = e.selection()) {
-        state.selection_from = e.number_of({.way = selection->way, .at = selection->first});
-        state.selection_to = e.number_of({.way = selection->way, .at = selection->last});
-    }
-    return state;
-}
-
-bool calc_editor_type(CalcEditor* editor, const char* key) { return editor->editor.type(key); }
-
-bool calc_editor_type_name(CalcEditor* editor, const char* name) {
-    return sheet::type_name(editor->editor, name);
-}
-
-bool calc_editor_paste(CalcEditor* editor, const char* text, bool caret_behind) {
-    return editor->editor.paste(text, caret_behind);
-}
-
-bool calc_editor_split(CalcEditor* editor, const char** before, const char** behind) {
-    std::optional<std::pair<std::string, std::string>> halves = editor->editor.split();
-    if (!halves) return false;
-    editor->halves = std::move(*halves);
-    *before = editor->halves.first.c_str();
-    *behind = editor->halves.second.c_str();
-    return true;
-}
-
-bool calc_editor_do(CalcEditor* editor, CalcEditorCommand command) {
-    sheet::Editor& e = editor->editor;
+bool do_command(sheet::Editor& e, CalcEditorCommand command) {
     switch (command) {
         case CalcEditorErase:
             return e.erase();
@@ -1078,20 +1051,98 @@ bool calc_editor_do(CalcEditor* editor, CalcEditorCommand command) {
     return false;  // not reached
 }
 
+}  // namespace
+
+CalcEditor* calc_editor_create(const char* text) {
+    return new CalcEditor{.editor = sheet::Editor(text)};
+}
+
+CalcEditor* calc_editor_copy(const CalcEditor* editor) {
+    auto* copy = new CalcEditor{.editor = editor->editor};
+    copy->editor.forget_names();
+    return copy;
+}
+
+void calc_editor_destroy(CalcEditor* editor) { delete editor; }
+
+void calc_editor_set_names(CalcEditor* editor, const CalcSheet* sheet, size_t line) {
+    change_guarded(editor->editor, [&](sheet::Editor& e) {
+        e.set_names(sheet->sheet.names(line), sheet->sheet.lines()[line].parameter);
+        return true;
+    });
+}
+
+CalcEditorState calc_editor_state(CalcEditor* editor) {
+    const sheet::Editor& e = editor->editor;
+    editor->storage = {};
+    editor->selected = guarded([&] { return e.copy(); });
+    CalcEditorState state{.text = e.text().c_str(),
+                          .row = c_line(e.row(), editor->storage),
+                          .caret = e.number_of(e.caret()),
+                          .selection_from = e.number_of(e.caret()),
+                          .selection_to = e.number_of(e.caret()),
+                          .selected_text = editor->selected.c_str(),
+                          .after_space = e.after_space(),
+                          .same_step = e.same_step()};
+    if (const std::optional<sheet::Selection> selection = e.selection()) {
+        state.selection_from = e.number_of({.way = selection->way, .at = selection->first});
+        state.selection_to = e.number_of({.way = selection->way, .at = selection->last});
+    }
+    return state;
+}
+
+bool calc_editor_type(CalcEditor* editor, const char* key) {
+    return change_guarded(editor->editor, [&](sheet::Editor& e) { return e.type(key); });
+}
+
+bool calc_editor_type_name(CalcEditor* editor, const char* name) {
+    return change_guarded(editor->editor,
+                          [&](sheet::Editor& e) { return sheet::type_name(e, name); });
+}
+
+bool calc_editor_paste(CalcEditor* editor, const char* text, bool caret_behind) {
+    return change_guarded(editor->editor,
+                          [&](sheet::Editor& e) { return e.paste(text, caret_behind); });
+}
+
+bool calc_editor_split(CalcEditor* editor, const char** before, const char** behind) {
+    std::optional<std::pair<std::string, std::string>> halves =
+        guarded([&] { return editor->editor.split(); });
+    if (!halves) return false;
+    editor->halves = std::move(*halves);
+    *before = editor->halves.first.c_str();
+    *behind = editor->halves.second.c_str();
+    return true;
+}
+
+bool calc_editor_do(CalcEditor* editor, CalcEditorCommand command) {
+    return change_guarded(editor->editor, [&](sheet::Editor& e) { return do_command(e, command); });
+}
+
 void calc_editor_put_caret(CalcEditor* editor, size_t place) {
-    editor->editor.put_caret(editor->editor.place(place));
+    change_guarded(editor->editor, [&](sheet::Editor& e) {
+        e.put_caret(e.place(place));
+        return true;
+    });
 }
 
 void calc_editor_select(CalcEditor* editor, size_t from, size_t to) {
-    editor->editor.select(editor->editor.place(from), editor->editor.place(to));
+    change_guarded(editor->editor, [&](sheet::Editor& e) {
+        e.select(e.place(from), e.place(to));
+        return true;
+    });
 }
 
 void calc_editor_select_item(CalcEditor* editor, size_t place) {
-    editor->editor.select_word(editor->editor.place(place));
+    change_guarded(editor->editor, [&](sheet::Editor& e) {
+        e.select_word(e.place(place));
+        return true;
+    });
 }
 
 CalcCompletions calc_editor_completions(CalcEditor* editor, const CalcSheet* sheet, size_t line) {
-    sheet::Completions found = sheet::completions(sheet->sheet, line, editor->editor);
+    sheet::Completions found =
+        guarded([&] { return sheet::completions(sheet->sheet, line, editor->editor); });
     editor->completions = std::move(found.names);
     editor->names.clear();
     for (const sheet::Completion& completion : editor->completions) {
@@ -1107,11 +1158,13 @@ CalcCompletions calc_editor_completions(CalcEditor* editor, const CalcSheet* she
 
 bool calc_editor_complete(CalcEditor* editor, size_t name) {
     return name < editor->completions.size() &&
-           sheet::complete(editor->editor, editor->completions[name]);
+           change_guarded(
+               editor->editor,
+               [&](sheet::Editor& e) { return sheet::complete(e, editor->completions[name]); });
 }
 
 bool calc_editor_row_beside(const CalcEditor* editor, bool above, size_t* place) {
-    const auto way = editor->editor.row_beside(above);
+    const auto way = guarded([&] { return editor->editor.row_beside(above); });
     if (way) *place = editor->editor.number_of({.way = *way});
     return way.has_value();
 }
@@ -1127,12 +1180,13 @@ CalcKnownName calc_known_name(size_t i) {
 }
 
 bool calc_exact_input(double value, char* text, size_t size) {
-    const std::optional<sheet::ExactNumber> exact = sheet::find_exact(value);
+    const std::optional<sheet::ExactNumber> exact =
+        guarded([&] { return sheet::find_exact(value); });
     return exact && copy_text(sheet::exact_input(*exact), text, size);
 }
 
 bool calc_exact_label(double value, char* text, size_t size) {
-    const std::optional<std::string> label = sheet::exact_label(value);
+    const std::optional<std::string> label = guarded([&] { return sheet::exact_label(value); });
     return label && copy_text(*label, text, size);
 }
 
