@@ -642,6 +642,13 @@ extension SelfTestRun {
             if let request = model.focusRequest {
                 return "nobody takes the keyboard for \(request)"
             }
+            // An exception in the C++ part no longer ends the app (guarded.cpp), so it is looked for.
+            let columns = model.sheet.tables.flatMap(\.columns)
+            if (model.lines.map(\.message) + columns.map(\.problem)).contains(where: {
+                $0.contains("a mistake in the app")
+            }) {
+                return "a line or a table ended with an exception"
+            }
             let tables = model.entries.filter { $0.table != nil }
             if model.sheet.tables.count != tables.count { return "a table has no values" }
             if model.entries.last?.isBlank != true { return "no empty line at the end" }
