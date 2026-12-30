@@ -167,6 +167,71 @@ TEST_CASE("Completion: the names for the letters before the cursor") {
     }
 }
 
+TEST_CASE("Completion: counting and probability") {
+    struct Example {
+        std::string_view keys;
+        std::string_view list;
+        std::string_view typed;  // the line after the first of them
+    };
+    const Example examples[] = {
+        {"nor", "normalcdf P(a < X < b), normal, normalpdf Height of the normal curve",
+         "normalcdf()"},
+        {"norm", "normalcdf P(a < X < b), normal, normalpdf Height of the normal curve",
+         "normalcdf()"},
+        {"inv",
+         "invNorm Its a in P(X < a) = 0.95, invBinom Its k in P(X ≤ k) = 0.9, invT Its a in P(T < "
+         "a) = 0.95, invChi2 Its a in P(X < a) = 0.95, invF Its a in P(X < a) = 0.95",
+         "invNorm()"},
+        {"invN", "invNorm Its a in P(X < a) = 0.95", "invNorm()"},
+        {"binom", "binompdf P(X = k), binomial, binomcdf P(X ≤ k), binomial", "binompdf()"},
+        {"binomp", "binompdf P(X = k), binomial", "binompdf()"},
+        {"geomet", "geometpdf P(X = k), geometric, geometcdf P(X ≤ k), geometric", "geometpdf()"},
+        {"poiss", "poissonpdf P(X = k), Poisson, poissoncdf P(X ≤ k), Poisson", "poissonpdf()"},
+        {"chi", "chi2cdf P(a < X < b), chi-squared, chi2pdf Height of the χ² curve", "chi2cdf()"},
+        {"tcd", "tcdf P(a < T < b), Student’s t", "tcdf()"},
+        {"Fcd", "Fcdf P(a < X < b), F", "Fcdf()"},
+        {"nC", "nCr Ways to choose, as in 10 nCr 3", "nCr(,)"},
+        {"nCr", "", "nCr"},
+        {"10nC", "nCr Ways to choose, as in 10 nCr 3", "nCr(10,)"},
+        {"10 nC", "nCr Ways to choose, as in 10 nCr 3", "nCr(10,)"},
+        {"10 nP", "nPr Ways to choose in order, as in 10 nPr 3", "nPr(10,)"},
+        {"10 nPr", "", "nPr(10,)"},
+        {"5fa", "! Factorial, as in 5!", "5!"},
+        {"x fac", "! Factorial, as in 5!", "x!"},
+        {"fact", "", "fact"},
+        {"me", "mean Mean, also E(X)", "mean()"},
+        {"Va", "Var Variance, as in Var(X)", "Var()"},
+        {"st", "stdev Standard deviation, as in stdev(X)", "stdev()"},
+        {"std", "stdev Standard deviation, as in stdev(X)", "stdev()"},
+        {"1-no", "", "1-no"},
+        {"Y~No", "N(μ, σ) Normal", "Y~N()"},
+        {"Y~N", "", "Y~N"},
+        {"Y~Bin", "B(n, p) Binomial", "Y~B()"},
+        {"Y~Ge", "Geo(p) Geometric", "Y~Geo()"},
+        {"Y~Po", "", "Y~Po"},
+        {"Y~ch", "χ²(ν) Chi-squared", "Y~chi2()"},
+        {"Y~ex", "Exp(λ) Exponential", "Y~Exp()"},
+        {"Y~un", "U(a, b) Uniform", "Y~U()"},
+        {"Y~stu", "t(ν) Student’s t", "Y~t()"},
+        {"Y~poi", "Po(λ) Poisson", "Y~Po()"},
+        {"Y~normal", "N(μ, σ) Normal", "Y~N()"},
+        {"di", "", "di"},
+        {"norma2", "", "norma2"},
+    };
+    std::vector<std::string> above = definitions();
+    above.emplace_back("X ~ N(100, 15)");
+    for (const Example& example : examples) {
+        INFO(example.keys);
+        Typing line(example.keys, above);
+        const std::vector<Completion> names = line.names();
+        CHECK(list(names) == example.list);
+        if (!names.empty()) CHECK(complete(line.editor, names[0]));
+        CHECK(line.editor.text() == example.typed);
+    }
+    // E(X), Var(X) and stdev(X) need an X.
+    CHECK(list(Typing("Va").names()).empty());
+}
+
 TEST_CASE("Completion: a name is typed as by hand") {
     struct Example {
         std::string_view keys;

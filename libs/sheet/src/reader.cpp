@@ -3,11 +3,13 @@
 #include <algorithm>
 #include <cstddef>
 #include <format>
+#include <limits>
 #include <optional>
 #include <utility>
 
 #include "calc/expr/limits.hpp"
 #include "calc/sheet/derivative.hpp"
+#include "calc/sheet/special.hpp"
 #include "names.hpp"
 #include "symbols.hpp"
 
@@ -42,9 +44,9 @@ constexpr std::pair<std::string_view, std::string_view> kWrittenAs[] = {
 
 // Functions of other calculators that this one does not have yet.
 constexpr std::string_view kNotYet[] = {
-    "floor", "ceil", "round", "trunc",  "frac",  "sign", "sgn",  "mod",   "gcd",
-    "lcm",   "min",  "max",   "sinh",   "cosh",  "tanh", "nCr",  "nPr",   "lim",
-    "sum",   "prod", "mean",  "median", "stdev", "rand", "fact", "limit",
+    "floor", "ceil", "round", "trunc", "frac", "sign", "sgn",  "mod",    "gcd",
+    "lcm",   "min",  "max",   "sinh",  "cosh", "tanh", "lim",  "sum",    "prod",
+    "mean",  "var",  "Var",   "stdev", "rand", "fact", "mode", "median", "limit",
 };
 
 // ---- Expressions ----
@@ -59,6 +61,7 @@ struct Power {
 constexpr Power kSum{10, 11};
 constexpr Power kProduct{20, 21};  // also where the sign is left out: 2x
 constexpr int kUnaryMinus = 30;    // -2^2 is -(2^2), and -2x is (-2)x
+constexpr Power kChoose{35, 36};   // 2·10 nCr 3 is 2·(10 nCr 3)
 constexpr Power kExponent{40, 39};
 
 struct Operator {
@@ -203,25 +206,34 @@ class Parser {
         Reading left = read_operand();
         while (left) {
             const bool together = starts_factor();  // 2x: the * is left out
-            const std::optional<Operator> op =
-                together ? Operator{Kind::Multiply, kProduct} : operator_of(peek().kind);
+            const std::optional<Operator> op = together      ? Operator{Kind::Multiply, kProduct}
+                                               : is_choice() ? Operator{Kind::Special, kChoose}
+                                                             : operator_of(peek().kind);
             if (!op || op->power.left < least) break;
             if (peek().kind == TokenKind::Times && symbols_[next_ + 1].is_differential()) break;
             const std::size_t end = next().end;
+            const SpecialFunction* const special = next().special;
             if (!together) advance();
             if (too_many_operators()) return too_complicated();
-            Reading right = op->kind == Kind::Divide || op->kind == Kind::Power
-                                ? read_together(end)
-                                : read_expression(op->power.right);
+            Reading right = op->kind == Kind::Divide  ? read_together(end)
+                            : op->kind == Kind::Power ? read_together(end, kExponent.right)
+                                                      : read_expression(op->power.right);
             if (!right) return right;
-            left = make(op->kind, {*left, *right}, first);
+            left = op->kind == Kind::Special ? make_special(*special, {*left, *right}, first)
+                                             : make(op->kind, {*left, *right}, first);
         }
         return left;
     }
 
+    // Whether the next symbol is the nCr of 10 nCr 3.
+    bool is_choice() const {
+        return peek().kind == TokenKind::Word && next().meaning == Meaning::Choice;
+    }
+
     // What a / or a ^ takes, or a root or a function without parentheses: one factor, and those
-    // that belong to it as well, up to the symbol `end` (symbols.hpp).
-    Reading read_together(std::size_t end) {
+    // that belong to it as well, up to the symbol `end` (symbols.hpp). A factor can be 10 nCr 3,
+    // but not in an exponent.
+    Reading read_together(std::size_t end, int least = kChoose.left) {
         const std::size_t first = next_;
         const bool minus = peek().kind == TokenKind::Minus;
         if (minus) {
@@ -229,10 +241,10 @@ class Parser {
             if (too_many_operators()) return too_complicated();
         }
         const std::size_t first_factor = next_;
-        Reading product = read_expression(kExponent.right);
+        Reading product = read_expression(least);
         while (product && next_ < end) {
             if (too_many_operators()) return too_complicated();
-            const Reading factor = read_expression(kExponent.right);
+            const Reading factor = read_expression(least);
             if (!factor) return factor;
             product = make(Kind::Multiply, {*product, *factor}, first_factor);
         }
@@ -245,14 +257,15 @@ class Parser {
     bool starts_factor() const {
         switch (peek().kind) {
             case TokenKind::Word:
-                return !next().is_differential();
+                return !next().is_differential() && next().meaning != Meaning::Choice;
             case TokenKind::Open:
             case TokenKind::Root:
             case TokenKind::Integral:
                 return true;
             case TokenKind::Number:
-                return next_ > 0 && symbols_[next_ - 1].token.kind == TokenKind::Close;
+                return next_ > 0 && ends_before_number(symbols_[next_ - 1].token.kind);
             case TokenKind::Bar:  // it closes the | before it, if that is still open
+                if (in_probability_ && open_.back() == TokenKind::Open) return false;  // P(A | B)
                 return open_.empty() || open_.back() != TokenKind::Bar;
             default:
                 return false;
@@ -270,6 +283,15 @@ class Parser {
                 operand = degrees(*operand, first);
             } else if (peek().kind == TokenKind::Prime && is_after_closing()) {
                 operand = read_derivative(*operand, first);
+            } else if (peek().kind == TokenKind::Factorial) {
+                if (symbols_[next_ - 1].token.kind == TokenKind::Factorial) {  // 3!!
+                    operand = wrong_at(next_ - 1, next_ + 1,
+                                       "For the factorial of a factorial, write (3!)!");
+                    break;
+                }
+                advance();
+                if (too_many_operators()) return too_complicated();
+                operand = make_special(special(SpecialId::Factorial), {*operand}, first);
             } else {
                 break;
             }
@@ -360,6 +382,8 @@ class Parser {
                 return next_is_wrong(std::string(kOnlyForFits));
             case TokenKind::Degree:
                 return next_is_wrong("A ° goes after a number, as in sin(30°)");
+            case TokenKind::Factorial:
+                return next_is_wrong("A ! goes after a number, as in 5!");
             case TokenKind::Prime:
                 return misplaced_prime();
             default:
@@ -445,11 +469,30 @@ class Parser {
                 return name.token.text == "y" ? read_y(first) : read_call(name.token.text, first);
             case Meaning::Integral:
                 return read_integral(first);
+            case Meaning::Special:
+                return name.special->id == SpecialId::Mean ||
+                               name.special->id == SpecialId::Variance ||
+                               name.special->id == SpecialId::Deviation
+                           ? read_moment(*name.special, first)
+                           : read_special(*name.special, first);
+            case Meaning::Probability:
+                return read_probability(first);
+            case Meaning::Random:
+                return random_as_number(first);
+            case Meaning::Choice:  // nothing is before it
+                return next_is_wrong("Something is missing here");
+            case Meaning::Distribution:
+                return wrong_from(first, std::string(kOnlyAfterTilde));
             case Meaning::Differential:  // not reached
                 break;
             case Meaning::Unknown:
                 if (std::optional<Problem> advice = other_calculator(first)) {
                     return std::unexpected(std::move(*advice));
+                }
+                if (peek().kind == TokenKind::Open && is_random_alone(next_ + 1) &&
+                    (name.token.text == "P" || name.token.text == "Pr")) {
+                    return unfinished(std::format("Compare {0} with a number, as in P({0} < 3)",
+                                                  symbols_[next_ + 1].random));
                 }
                 if (peek().kind == TokenKind::Open || peek().kind == TokenKind::Prime) {
                     return read_unknown_call(name.token.text, first);
@@ -624,6 +667,182 @@ class Parser {
         const Reading operand = read_operand();
         if (!operand) return operand;
         return make(Kind::Negate, {*operand}, first);
+    }
+
+    // ---- Counting and probability (step 23) ----
+
+    ExpressionPtr make_special(const SpecialFunction& function, std::vector<ExpressionPtr> parts,
+                               std::size_t first) const {
+        return make(
+            Expression{.kind = Kind::Special, .special = &function, .parts = std::move(parts)},
+            first);
+    }
+
+    // nCr(10, 3) or normalcdf(85, 115, 100, 15). Its name is the symbol `first`.
+    Reading read_special(const SpecialFunction& function, std::size_t first) {
+        const std::string count = function.least == function.most
+                                      ? std::to_string(function.least)
+                                      : std::format("{} to {}", function.least, function.most);
+        const std::string needs =
+            std::format("{} takes {} values, as in {}", function.name, count, function.example);
+        if (peek().kind != TokenKind::Open) {
+            if (peek().kind == TokenKind::End) return unfinished(needs);
+            return wrong_from(first, needs);
+        }
+        Parts values = read_inside(TokenKind::Close);
+        if (!values) return std::unexpected(values.error());
+        if (values->size() > function.most) return too_many_values(first, needs);
+        if (values->size() < function.least) {
+            if (symbols_[next_ - 1].token.kind != TokenKind::Close) return unfinished(needs);
+            return wrong_from(first, needs);
+        }
+        return make_special(function, std::move(*values), first);
+    }
+
+    // The (X) of E(X)
+    Reading read_moment(const SpecialFunction& function, std::size_t first) {
+        advance();
+        const std::string x = advance().random;
+        advance();
+        return make(Expression{.kind = Kind::Special, .name = x, .special = &function}, first);
+    }
+
+    // P(85 < X < 115), whose P is the symbol `first`. The symbols say which name in it is X.
+    Reading read_probability(std::size_t first) {
+        static constexpr std::string_view kExample = "P(85 < X < 115)";
+        open_.push_back(advance().token.kind);
+        const bool outside = std::exchange(in_probability_, true);
+        std::vector<ExpressionPtr> sides;  // null for X
+        std::vector<TokenKind> signs;
+        std::string x;
+        bool in_bars = false;  // |X|
+        while (true) {
+            if (x.empty() && is_random_alone(next_)) {
+                x = advance().random;
+                sides.push_back(nullptr);
+            } else if (const std::size_t place = random_in_bars(next_); x.empty() && place > 0) {
+                x = symbols_[place].random;
+                next_ = place + 2;
+                sides.push_back(nullptr);
+                in_bars = true;
+            } else {
+                const Reading side = read_expression(0);
+                if (!side) return side;
+                sides.push_back(*side);
+            }
+            if (!is_comparison(peek().kind) && peek().kind != TokenKind::Equals) break;
+            signs.push_back(advance().token.kind);
+        }
+        in_probability_ = outside;
+        if (peek().kind == TokenKind::Bar) {
+            return next_is_wrong("P( ) with a | in it cannot be calculated yet");
+        }
+        if (peek().kind != TokenKind::Close && peek().kind != TokenKind::End) {
+            return unexpected_after_operand();
+        }
+        advance();
+        open_.pop_back();
+        if (x.empty()) {
+            return wrong_from(first, "One side has to be a random variable, as in P(X < 3)");
+        }
+        const std::size_t at =
+            static_cast<std::size_t>(std::ranges::find(sides, nullptr) - sides.begin());
+        const auto rises = [](TokenKind sign) {
+            return sign == TokenKind::Less || sign == TokenKind::LessEqual;
+        };
+        Expression result{.kind = Kind::Special, .name = x};
+        if (in_bars) {
+            if (signs.size() != 1 || signs[0] == TokenKind::Equals) {
+                return wrong_from(
+                    first, std::format("Compare |{0}| with one number, as in P(|{0}| < 2)", x));
+            }
+            // P(|X| < 2) is P(-2 < X < 2), and P(|X| > 2) is 1 - P(-2 <= X <= 2).
+            if (too_many_operators() || too_many_operators()) return too_complicated();
+            const ExpressionPtr& number = sides[1 - at];
+            const bool inside = rises(signs[0]) == (at == 0);
+            const bool counts =
+                signs[0] == TokenKind::LessEqual || signs[0] == TokenKind::GreaterEqual;
+            result.special = &special(SpecialId::Between);
+            result.with_from = result.with_to = inside == counts;
+            result.parts = {make(Kind::Negate, {number}, first), number};
+            ExpressionPtr between = make(std::move(result), first);
+            if (inside) return between;
+            const auto one =
+                std::make_shared<const Expression>(Expression{.value = 1, .name = "1"});
+            return make(Kind::Subtract, {one, std::move(between)}, first);
+        }
+        if (signs == std::vector{TokenKind::Equals}) {  // P(X = 3)
+            result.special = &special(SpecialId::Exactly);
+            result.parts = {sides[1 - at]};
+            return make(std::move(result), first);
+        }
+        if (signs.size() > 2 || std::ranges::contains(signs, TokenKind::Equals) ||
+            (signs.size() == 2 && at != 1)) {
+            return wrong_from(first, std::format("Write X once, as in P(X = 3) or {}", kExample));
+        }
+        if (signs.size() == 2 && rises(signs[0]) != rises(signs[1])) {
+            return wrong_from(
+                first, std::format("Both signs have to point the same way, as in {}", kExample));
+        }
+        // From left to right, the numbers rise with <. The one before X is `from` then.
+        const auto no_end = [](double value) {
+            return std::make_shared<const Expression>(Expression{.value = value});
+        };
+        constexpr double kInfinity = std::numeric_limits<double>::infinity();
+        ExpressionPtr from = no_end(-kInfinity);
+        ExpressionPtr to = no_end(kInfinity);
+        for (std::size_t i = 0; i < signs.size(); ++i) {
+            const bool before = i < at;  // the number is before X
+            const bool counts =
+                signs[i] == TokenKind::LessEqual || signs[i] == TokenKind::GreaterEqual;
+            const ExpressionPtr& number = sides[before ? i : i + 1];
+            if (before == rises(signs[i])) {
+                from = number;
+                result.with_from = counts;
+            } else {
+                to = number;
+                result.with_to = counts;
+            }
+        }
+        result.special = &special(SpecialId::Between);
+        result.parts = {from, to};
+        return make(std::move(result), first);
+    }
+
+    // Whether the symbol `i` is the X of a P( ), with a sign, a | or the ) behind it.
+    bool is_random_alone(std::size_t i) const {
+        if (symbols_[i].token.kind != TokenKind::Word || symbols_[i].meaning != Meaning::Random) {
+            return false;
+        }
+        const TokenKind behind = symbols_[i + 1].token.kind;
+        return is_comparison(behind) || behind == TokenKind::Equals || behind == TokenKind::Bar ||
+               behind == TokenKind::Close || behind == TokenKind::End;
+    }
+
+    // The X of |X| or abs(X), which starts at the symbol `i`; or 0.
+    std::size_t random_in_bars(std::size_t i) const {
+        const bool bar = symbols_[i].token.kind == TokenKind::Bar;
+        const bool abs = symbols_[i].token.kind == TokenKind::Word &&
+                         symbols_[i].meaning == Meaning::Builtin &&
+                         symbols_[i].builtin->id == expr::Builtin::Abs &&
+                         symbols_[i + 1].token.kind == TokenKind::Open;
+        const std::size_t x = i + (bar ? 1 : 2);
+        const bool found = (bar || abs) && is_random_alone(x) &&
+                           symbols_[x + 1].token.kind == (bar ? TokenKind::Bar : TokenKind::Close);
+        return found ? x : 0;
+    }
+
+    // X in a formula: it is no number.
+    std::unexpected<Problem> random_as_number(std::size_t first) const {
+        const std::string& x = symbols_[first].random;
+        if (in_probability_) {
+            return wrong_from(
+                first,
+                std::format("Write {0} alone between the signs, as in P(85 < {0} < 115)", x));
+        }
+        return wrong_from(
+            first,
+            std::format("{0} is a random variable: write P({0} < 3), E({0}) or stdev({0})", x));
     }
 
     // ---- Integrals (step 20) ----
@@ -918,10 +1137,6 @@ class Parser {
         }
     }
 
-    static bool is_comparison(TokenKind kind) {
-        return kind == TokenKind::Less || kind == TokenKind::LessEqual ||
-               kind == TokenKind::Greater || kind == TokenKind::GreaterEqual;
-    }
     std::unexpected<Problem> inequality() const {
         return next_is_wrong(
             "Inequalities cannot be drawn yet. < and > give the range of an equation, as in "
@@ -957,6 +1172,8 @@ class Parser {
     static constexpr std::string_view kOnlyOneEquals = "A line can have only one =";
     static constexpr std::string_view kOnlyForFits =
         "~ goes between a column of a table and a formula for it, as in y ~ m x + b";
+    static constexpr std::string_view kOnlyAfterTilde =
+        "A distribution has a line of its own, as in X ~ N(100, 15)";
     static constexpr std::string_view kDerivative = "A derivative is written with a '";
     static constexpr std::string_view kAsDerivative = ", as in (x^2)'";
     static constexpr std::string_view kBaseOfLog = "log always has the base 10";
@@ -966,6 +1183,7 @@ class Parser {
     const Names* names_;
     std::string_view parameter_;
     bool in_integral_ = false;
+    bool in_probability_ = false;  // between the ( and ) of P( )
     std::size_t next_ = 0;         // index of the next symbol to read
     std::size_t comma_ = 0;        // the first comma of the last ( … ) that was read
     std::vector<TokenKind> open_;  // the ( and | that are not closed yet, the last one at the end

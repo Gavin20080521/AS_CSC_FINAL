@@ -15,6 +15,7 @@
 #include "calc/expr/arithmetic.hpp"
 #include "calc/sheet/derivative.hpp"
 #include "calc/sheet/exact.hpp"
+#include "calc/sheet/special.hpp"
 #include "names.hpp"
 #include "root_exponent.hpp"
 
@@ -67,7 +68,13 @@ class Evaluator {
                 return call_function(e, parameter);
             case Kind::Power:
                 return power(e, parameter);
-            case Kind::Derivative:  // the sheet calculates them first
+            case Kind::Special:
+                return call_special(e, parameter);
+            case Kind::Derivative:  // the sheet calculates them first, but there is none of x!
+                if (e.parts[0]->kind == Kind::Special) {
+                    return expr::fail(ErrorKind::Domain, why_no_derivative(*e.parts[0]), {});
+                }
+                [[fallthrough]];
             case Kind::Integral:
                 return expr::fail(ErrorKind::Domain, "This cannot be calculated here yet", {});
             default: {
@@ -87,7 +94,8 @@ class Evaluator {
     // message is only made when somebody wants to read it: in why_no_value().
     struct Failure {
         const Expression* operation = nullptr;  // the one without a value
-        std::array<double, 2> operands{};       // of a root such as x^(3/2): x and 2
+        // of a root such as x^(3/2): x and 2
+        std::array<double, kMostSpecialParts> operands{};
         // If that is in a function of the sheet: the innermost call around it, and the x of its
         // function; and the outermost call, which is in the line itself.
         const Expression* function = nullptr;
@@ -174,6 +182,21 @@ class Evaluator {
         return result;
     }
 
+    // 5! or P(85 < X < 115)
+    Result<double> call_special(const Expression& call, double parameter) {
+        std::array<double, kMostSpecialParts> values{};
+        for (std::size_t i = 0; i < call.parts.size(); ++i) {
+            const Result<double> value = value_of(*call.parts[i], parameter);
+            if (!value) return value;
+            values[i] = *value;
+        }
+        const auto result = special_value(call, {values.data(), call.parts.size()});
+        if (result) return *result == 0 ? 0.0 : *result;  // never -0
+        failure_.operation = &call;
+        failure_.operands = values;
+        return expr::fail(ErrorKind::Domain, "", {});
+    }
+
     static bool takes_angle(Builtin id) {
         return id == Builtin::Sin || id == Builtin::Cos || id == Builtin::Tan;
     }
@@ -252,9 +275,21 @@ struct Reason {
     const Expression* part = nullptr;
 };
 
+Reason reason_of_special(const Expression& e, std::span<const double> operands) {
+    const SpecialReason reason = why_no_special_value(e, operands.first(e.parts.size()));
+    if (reason.part >= e.parts.size()) return {reason.message, &e};
+    const Expression& part = *e.parts[reason.part];
+    std::string message = reason.message + part_is(", but ", part, operands[reason.part]);
+    // The numbers of a distribution are in the line of its X.
+    if (reason.part >= own_parts(e)) return {shown_name(e.name) + ": " + message, &e};
+    return {std::move(message), &part};
+}
+
 Reason reason_of(const Evaluator::Failure& failure, ErrorKind kind, expr::AngleMode angle_mode) {
     const Expression& e = *failure.operation;
-    const auto [left, right] = failure.operands;
+    if (e.kind == Kind::Special) return reason_of_special(e, failure.operands);
+    const double left = failure.operands[0];
+    const double right = failure.operands[1];
     if (kind == ErrorKind::Overflow) {
         return {"This is too large. Numbers go up to about 1.8·10^308", &e};
     }
@@ -359,10 +394,20 @@ bool changes_with_x(const Part& part, std::vector<Part>& constants) {
     // and root(1, 1.5).
     const bool second_decides =
         e.kind == Kind::Divide || (e.kind == Kind::Builtin && e.builtin->id == Builtin::Root);
-    if (second_decides && !unchanged.empty() &&
-        unchanged.back().expression == e.parts.back().get()) {
+    // So has nCr(x, 2.5), and P(X < x) if the standard deviation of X is -1.
+    if ((second_decides && !unchanged.empty() &&
+         unchanged.back().expression == e.parts.back().get()) ||
+        (e.kind == Kind::Special && !unchanged.empty())) {
         Expression of_one = e;
-        of_one.parts[0] = std::make_shared<const Expression>(Expression{.value = 1, .name = "1"});
+        for (std::size_t i = 0; i < e.parts.size(); ++i) {
+            const auto is_same = [&](const Part& other) {
+                return other.expression == e.parts[i].get();
+            };
+            if (std::ranges::any_of(unchanged, is_same)) continue;
+            const Expression one =
+                e.kind == Kind::Special ? good_number(e, i) : Expression{.value = 1, .name = "1"};
+            of_one.parts[i] = std::make_shared<const Expression>(one);
+        }
         Part whole{.function = part.function, .call = part.call};
         whole.kept = std::make_shared<const Expression>(std::move(of_one));
         whole.expression = whole.kept.get();
@@ -399,6 +444,14 @@ Prepared prepare(const Expression& expression, const Values& values, const Colum
         const Prepared& function = values.functions.find(expression.name)->second;
         count(function);
         filled_in.parts.push_back(function.expression);
+    }
+    if (expression.kind == Kind::Special && !expression.name.empty()) {
+        const RandomVariable& x = values.randoms.find(expression.name)->second;
+        filled_in.distribution = x.kind;
+        for (const Prepared& number : x.numbers) {
+            count(number);
+            filled_in.parts.push_back(number.expression);
+        }
     }
     ++prepared.depth;
     prepared.expression = std::make_shared<const Expression>(std::move(filled_in));

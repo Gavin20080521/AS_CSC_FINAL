@@ -72,11 +72,10 @@ std::size_t characters(std::string_view text) {
         std::ranges::count_if(text, [](char c) { return (c & 0xC0) != 0x80; }));
 }
 
-// How many characters are from the decimal point on.
+// How many characters are from the decimal point on, or from the × of 1×10⁵ on.
 std::size_t from_point_on(std::string_view text) {
-    if (text.find("×") != std::string_view::npos) return 0;
-    const std::size_t point = text.find('.');
-    return point == std::string_view::npos ? 0 : text.size() - point;
+    const std::size_t end = std::min(text.find('.'), text.find("×"));
+    return end == std::string_view::npos ? 0 : characters(text.substr(end));
 }
 
 // Whether a decimal with at most 10 digits is the number, but for what a double cannot hold.
@@ -617,6 +616,8 @@ std::string text_on_one_row(const Formula& formula) {
                                         : index + "√") +
                    inside;
         }
+        case FormulaKind::Choice:
+            return (formula.text == "P" ? "nPr(" : "nCr(") + part(0) + ", " + part(1) + ")";
         case FormulaKind::Parentheses:
             return "(" + part(0) + ")";
         case FormulaKind::Absolute:

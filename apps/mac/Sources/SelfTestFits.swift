@@ -46,7 +46,7 @@ extension SelfTestRun {
 
     /// Hands events on as they come from the keyboard and the mouse: first to those who look at all
     /// events of the app, such as an open list.
-    private func post(_ events: [NSEvent]) {
+    func post(_ events: [NSEvent]) {
         for event in events { NSApp.postEvent(event, atStart: false) }
         // On a busy Mac, they come back a little later.
         let types = Set(events.map(\.type))
@@ -64,7 +64,7 @@ extension SelfTestRun {
         if count < events.count { print("      \(events.count - count) events were lost") }
         if !window.isVisible { print("      the window is hidden, so SwiftUI takes no clicks") }
     }
-    private func click(_ p: CGPoint, clicks: Int = 1) {
+    func click(_ p: CGPoint, clicks: Int = 1) {
         for n in 1...clicks {
             post([
                 mouse(.leftMouseDown, at: p, in: host, clicks: n),
@@ -74,7 +74,8 @@ extension SelfTestRun {
         }
         settle(0.2)
     }
-    private func press(_ keyCode: UInt16, _ text: String) {
+    /// A key for an open list, which takes it before the view that has the keyboard.
+    func pressKey(_ keyCode: UInt16, _ text: String) {
         guard
             let event = NSEvent.keyEvent(
                 with: .keyDown, location: .zero, modifierFlags: [],
@@ -138,10 +139,10 @@ extension SelfTestRun {
             settle(0.01)
             for _ in 0..<dice(4) {
                 let isDown = dice(2) == 0
-                press(isDown ? 125 : 126, isDown ? "\u{F701}" : "\u{F700}")
+                pressKey(isDown ? 125 : 126, isDown ? "\u{F701}" : "\u{F700}")
             }
-            if what == 2 { press(36, "\r") }
-            if what == 3 { press(53, "\u{1B}") }
+            if what == 2 { pressKey(36, "\r") }
+            if what == 3 { pressKey(53, "\u{1B}") }
             if what == 4 { model.takeFormula(dice(11)) }
         case 5: model.fit(line, itself: dice(2) == 0)
         case 6: model.addResiduals(line)
@@ -420,29 +421,29 @@ extension SelfTestRun {
         waitForFormulas()
         let down: (UInt16, String) = (125, "\u{F701}")
         let up: (UInt16, String) = (126, "\u{F700}")
-        press(down.0, down.1)
-        press(down.0, down.1)
+        pressKey(down.0, down.1)
+        pressKey(down.0, down.1)
         check("↓ goes through the list", model.formulas?.selection == 1)
-        press(up.0, up.1)
-        press(up.0, up.1)
+        pressKey(up.0, up.1)
+        pressKey(up.0, up.1)
         check("and ↑ back, to the first one", model.formulas?.selection == 0)
-        for _ in 0..<20 { press(down.0, down.1) }
+        for _ in 0..<20 { pressKey(down.0, down.1) }
         let last = model.formulas?.selection
         check(
             "it leaves out those that do not fit", last == 6,
             "\(String(describing: last)): \(model.formulas?.texts[safe: last ?? 0] ?? "")")
-        press(36, "\r")
+        pressKey(36, "\r")
         check(
             "Return takes the chosen one",
             texts == ["", "T = a e^(k t) + c", ""] && model.formulas == nil && cursorLine == id(1),
             "\(texts)")
         click(place(.curve, 0))
         waitForFormulas()
-        press(53, "\u{1B}")
+        pressKey(53, "\u{1B}")
         check("Esc closes the list", model.formulas == nil && texts.count == 3, "\(texts)")
         click(place(.curve, 0))
         waitForFormulas()
-        press(0, "a")
+        pressKey(0, "a")
         check("and so does any other key", model.formulas == nil)
         click(place(.curve, 0))
         waitForFormulas()

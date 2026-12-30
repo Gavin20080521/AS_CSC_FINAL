@@ -7,6 +7,7 @@
 
 #include "calc/expr/builtins.hpp"
 #include "calc/expr/utf8.hpp"
+#include "calc/sheet/special.hpp"
 #include "names.hpp"
 #include "symbols.hpp"
 
@@ -42,7 +43,36 @@ constexpr KnownName kKnownNames[] = {
     {"int", "∫", "Integral", false},
     {"Ans", "Ans", "The result above", false},
 };
+// Those of a TI-84 for distributions, from three letters on: tc is more likely t times c.
+constexpr KnownName kOfDistributions[] = {
+    {"normalcdf", "normalcdf", "P(a < X < b), normal", true},
+    {"normalpdf", "normalpdf", "Height of the normal curve", true},
+    {"invNorm", "invNorm", "Its a in P(X < a) = 0.95", true},
+    {"binompdf", "binompdf", "P(X = k), binomial", true},
+    {"binomcdf", "binomcdf", "P(X ≤ k), binomial", true},
+    {"invBinom", "invBinom", "Its k in P(X ≤ k) = 0.9", true},
+    {"geometpdf", "geometpdf", "P(X = k), geometric", true},
+    {"geometcdf", "geometcdf", "P(X ≤ k), geometric", true},
+    {"poissonpdf", "poissonpdf", "P(X = k), Poisson", true},
+    {"poissoncdf", "poissoncdf", "P(X ≤ k), Poisson", true},
+    {"tcdf", "tcdf", "P(a < T < b), Student’s t", true},
+    {"tpdf", "tpdf", "Height of the t curve", true},
+    {"invT", "invT", "Its a in P(T < a) = 0.95", true},
+    {"chi2cdf", "chi2cdf", "P(a < X < b), chi-squared", true},
+    {"chi2pdf", "chi2pdf", "Height of the χ² curve", true},
+    {"invChi2", "invChi2", "Its a in P(X < a) = 0.95", true},
+    {"Fcdf", "Fcdf", "P(a < X < b), F", true},
+    {"Fpdf", "Fpdf", "Height of the F curve", true},
+    {"invF", "invF", "Its a in P(X < a) = 0.95", true},
+};
+// For a random variable X that the sheet has
+constexpr KnownName kMoments[] = {
+    {"mean", "mean", "Mean, also E(X)", true},
+    {"Var", "Var", "Variance, as in Var(X)", true},
+    {"stdev", "stdev", "Standard deviation, as in stdev(X)", true},
+};
 constexpr std::string_view kDegrees = "degrees";
+constexpr std::string_view kFactorial = "factorial";
 
 char lower(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
 
@@ -81,7 +111,8 @@ Place start_of(std::string_view letters, const Editor& editor) {
         if (item.rows.empty()) {
             left -= std::min(left, count(item.typed));
         } else {
-            const std::size_t last = item.kind == TypedKind::Fraction ? 1 : 0;
+            const bool two = item.kind == TypedKind::Fraction || item.kind == TypedKind::Choice;
+            const std::size_t last = two ? 1 : 0;
             place.way.insert(place.way.end(), {place.at, last});
             place.at = item.rows[last].items.size();
         }
@@ -112,9 +143,11 @@ bool is_part_of_name(const TypedItem& item) {
            item.kind == TypedKind::Digit;
 }
 
-// Whether a 30 could be before the word, so that the word can be the ° of 30°.
+// Whether a 30 could be before the word, so that the word can be the ° of 30°, or the nCr of
+// 30 nCr 2.
 bool can_have_degrees(TokenKind before) {
-    return before == TokenKind::Number || before == TokenKind::Word || before == TokenKind::Close;
+    return before == TokenKind::Number || before == TokenKind::Word || before == TokenKind::Close ||
+           before == TokenKind::Factorial;
 }
 
 class Finder {
@@ -154,12 +187,15 @@ class Finder {
         if (word.kind != TokenKind::Word || word.to != text.size()) return {};
         // The name that the line itself defines is a new one.
         if (defines && tokens.size() == 2) return {};
+        if (tokens.size() == 4 && tokens[1].kind == TokenKind::Tilde) {  // X ~ Bin
+            add_distributions(word.text);
+            if (!found_.empty()) return {std::move(found_), start_of(word.text, editor)};
+        }
         after_operand_ = tokens.size() > 2 && can_have_degrees(tokens[tokens.size() - 3].kind);
         after_space_ = word.space;
         // 1/v can become 1/v = 1/f - 1/u, which looks for the f.
-        const bool is_left = std::ranges::none_of(tokens, [](const Token& token) {
-            return token.kind == TokenKind::Equals || token.kind == TokenKind::Tilde;
-        });
+        const bool is_left = tokens[first_sign(tokens, TokenKind::Equals)].kind == TokenKind::End &&
+                             tokens[first_sign(tokens, TokenKind::Tilde)].kind == TokenKind::End;
         if (is_left) {
             for (const Table& table : sheet_->tables()) {
                 for (const Column& column : table.columns()) columns_.push_back(column.name);
@@ -215,16 +251,42 @@ class Finder {
                 }
             }
         }
-        for (const KnownName& known : kKnownNames) {
-            if (starts_with_any_case(known.typed, word)) {
-                add(word, known.typed, known.takes_parentheses,
-                    {.name = std::string(known.shown), .detail = std::string(known.detail)});
-            }
+        // Between two numbers, or in front of parentheses with both
+        add(word, {"nCr", "nCr", "Ways to choose, as in 10 nCr 3", !after_operand_});
+        add(word, {"nPr", "nPr", "Ways to choose in order, as in 10 nPr 3", !after_operand_});
+        if (!names_.randoms.empty()) {
+            for (const KnownName& known : kMoments) add(word, known);
+        }
+        for (const KnownName& known : kKnownNames) add(word, known);
+        if (word.size() > 2) {
+            for (const KnownName& known : kOfDistributions) add(word, known);
         }
         if (after_operand_ && starts_with_any_case(kDegrees, word)) {
             add(word, "°", false, {.name = "°", .detail = "Degrees, as in 30°"});
         }
+        if (after_operand_ && starts_with_any_case(kFactorial, word)) {
+            add(word, "!", false, {.name = "!", .detail = "Factorial, as in 5!"});
+        }
         return !found_.empty();
+    }
+
+    // One that every sheet knows.
+    void add(std::string_view word, const KnownName& known) {
+        if (!starts_with_any_case(known.typed, word)) return;
+        add(word, known.typed, known.takes_parentheses,
+            {.name = std::string(known.shown), .detail = std::string(known.detail)});
+    }
+
+    // N( for the Nor of X ~ Nor, which is not the start of N.
+    void add_distributions(std::string_view word) {
+        if (!has_two_letters(word)) return;
+        for (const DistributionName& known : distribution_names()) {
+            if (known.name == word) return;  // Geo is typed already
+            if (starts_with_any_case(known.title, word) || starts_with_any_case(known.name, word)) {
+                add(word, known.name, true,
+                    {.name = std::string(known.shown), .detail = std::string(known.title)});
+            }
+        }
     }
 
     bool defines_function(const std::string& name) const {
@@ -249,7 +311,8 @@ class Finder {
         } else {
             found.erase = keys_of(word).size();
             found.keys = keys_of(typed);
-            if (after_space_ && typed != "°") found.keys.insert(found.keys.begin(), " ");
+            const bool mark = typed == "°" || typed == "!";
+            if (after_space_ && !mark) found.keys.insert(found.keys.begin(), " ");
         }
         if (is_function && !called_) {
             found.keys.emplace_back("(");

@@ -143,17 +143,13 @@ extension SheetModel {
     /// A key while the list is open. False if it is none for a list, which is closed then.
     func pressInFormulas(_ key: NSEvent) -> Bool {
         guard let list = formulas else { return false }
-        let up: UInt16 = 126
-        let down: UInt16 = 125
-        let taking: Set<UInt16> = [36, 76, 48]  // Return, Enter, Tab
-        let escape: UInt16 = 53
-        switch key.keyCode {
-        case up: formulas?.move(-1)
-        case down: formulas?.move(1)
-        case _ where taking.contains(key.keyCode):
+        switch ListKey(key) {
+        case .up: formulas?.move(-1)
+        case .down: formulas?.move(1)
+        case .take:
             if let selection = list.selection { takeFormula(selection) } else { closeFormulas() }
-        case escape: closeFormulas()
-        default:
+        case .close: closeFormulas()
+        case nil:
             closeFormulas()
             return false
         }

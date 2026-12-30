@@ -12,6 +12,7 @@
 
 #include "calc/expr/builtins.hpp"
 #include "calc/sheet/near.hpp"
+#include "calc/sheet/special.hpp"
 
 namespace calc::sheet {
 namespace {
@@ -143,6 +144,7 @@ class Search {
                                 start});
         }
         if (!size.changes) return size;
+        if (e->kind == Kind::Special) collect_centers(*e, operands, argument, before);
         const bool is_wave = e->kind == Kind::Builtin && (e->builtin->id == expr::Builtin::Sin ||
                                                           e->builtin->id == expr::Builtin::Cos ||
                                                           e->builtin->id == expr::Builtin::Tan);
@@ -168,6 +170,43 @@ class Search {
             }
         }
         return size;
+    }
+
+    // The curve of a distribution can be a narrow hill, and has its own beginning or edges: there
+    // what is compared with X is as large as the mean, or as the smallest or largest X.
+    void collect_centers(const Expression& e, const std::vector<Operand>& operands,
+                         const ExpressionPtr& argument, std::size_t before) {
+        const auto kind = distribution_kind(e);
+        if (!kind) return;
+        const NumberParts numbers = number_parts(e);
+        double values[2] = {0, 1};
+        for (std::size_t i = 0; i < numbers.count; ++i) {
+            const Operand& number = operands[numbers.first + i];
+            if (number.size.changes) return;
+            values[i] = value(number.expression, 0);
+        }
+        const auto distribution = stats::make_distribution(*kind, values[0], values[1]);
+        if (!distribution) return;
+        std::vector<double> centers{stats::mean(*distribution).value_or(0)};
+        if (*kind == stats::DistributionKind::Uniform) {
+            centers = {values[0], values[1]};
+        } else if (*kind != stats::DistributionKind::Normal &&
+                   *kind != stats::DistributionKind::Student) {
+            centers.push_back(0);
+        }
+        for (std::size_t i = 0; i < operands.size(); ++i) {
+            const bool is_number = i >= numbers.first && i < numbers.first + numbers.count;
+            if (is_number || !operands[i].size.changes) continue;
+            for (const double center : centers) {
+                const auto number =
+                    std::make_shared<const Expression>(Expression{.value = center, .name = ""});
+                const auto distance = std::make_shared<const Expression>(
+                    Expression{.kind = Kind::Subtract, .parts = {e.parts[i], number}});
+                parts_.push_back({{.expression = in_x(distance, argument),
+                                   .steps = before + operands[i].size.steps + 2},
+                                  true});
+            }
+        }
     }
 
     void want(std::size_t from, std::size_t to) {
@@ -206,6 +245,8 @@ class Search {
                     default:  // √g, |g|, ln(g)
                         return narrow(0) || comes_near_zero(operands[0], 1);
                 }
+            case Kind::Special:
+                return true;
             default:
                 return false;
         }

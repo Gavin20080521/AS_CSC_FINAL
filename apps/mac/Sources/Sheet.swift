@@ -7,7 +7,7 @@ import Foundation
 struct Formula: Equatable {
     enum Kind: Equatable {
         case row, number, name, function, operatorSign, space, fraction, power, subscripted, root,
-            parentheses, absolute, text, integral
+            choice, parentheses, absolute, text, integral
     }
 
     var kind: Kind
@@ -29,7 +29,7 @@ struct TypedRow: Equatable {
 struct TypedItem: Equatable {
     enum Kind: Equatable {
         case digit, letter, word, upright, lowered, differential, operatorSign, sign, relation,
-            comma, mark, wrong, fraction, power, root, parentheses, bars, integral
+            comma, mark, wrong, fraction, power, root, choice, parentheses, bars, integral
     }
 
     var kind: Kind
@@ -46,6 +46,7 @@ struct TypedItem: Equatable {
 enum LineKind: Equatable {
     case empty, unfinished, wrong, number, variable, function, curve, equation, points
     case fit  // of a formula with more columns of a table than the graph can show
+    case distribution  // X ~ N(100, 15)
 }
 
 /// A point of the plane.
@@ -136,6 +137,14 @@ struct AngleHint: Equatable {
     var useButton = ""  // "Use Degrees"; "" if another unit for the whole sheet would not help
 }
 
+/// What is under a line in gray, although it has a result: "mean 100, standard deviation 15"
+/// (CalcNote).
+struct LineNote: Equatable {
+    var message = ""
+    var button = ""  // "15 Is the Variance"; "" if there is none
+    var written = ""  // the line after a click on it
+}
+
 /// Why a line has no result, or a curve no value at all (CalcProblem).
 struct LineProblem: Equatable {
     var message = ""  // "" if there is nothing to say
@@ -171,24 +180,40 @@ struct LineInfo: Equatable {
     var points: [XY] = []  // (2, 3), or (1, 2), (3, 4)
     var integral: IntegralInfo?
     var fit: FitInfo?
+    var distribution: Distribution?  // of X ~ N(100, 15)
+    var probability: ProbabilityInfo?
+    var note: LineNote?
+    var added = ""  // a line that this one needs: "X ~ N(0, 1)", or ""
     var yLine: Int?  // the line of its y: of y = x^2 for the lines y' and ∫(y, 0, 1) below it
     var curveName = ""  // "f" for f(x) = x^2, "f'", "y'"; "" for a curve without a name
     var angleHint: AngleHint?
     var wave = false  // what the line draws or solves has sin, cos or tan of something with x
+    var shape = CalcCurveLine  // of the curve
 
     /// An equation for x with solutions: the graph draws a dashed vertical line at each.
     var hasSolutionLines: Bool { kind == .equation && unknown == "x" && !solutions.isEmpty }
     /// The line draws on the graph in a color of its own: a curve, an equation for x, which keeps
     /// its color while a slider takes its solutions away for a moment, a fit, which keeps it while
-    /// a cell is changed, points, or an integral, whose area the graph shades.
+    /// a cell is changed, points, an integral, whose area the graph shades, or a random variable.
+    /// A P(X < 3) has the color of the line of X.
     var hasColor: Bool {
         hasCurve || (kind == .equation && unknown == "x") || hasPoints || integral != nil
-            || fit?.column != nil
+            || fit?.column != nil || distribution != nil
+            || (probability != nil && probability?.line == nil)
     }
     /// Also those of a line such as (1, 2), (3, 4), ( that is not finished.
     var hasPoints: Bool { kind == .points || !points.isEmpty }
     /// The graph has something of this line, unless it is hidden.
-    var isDrawn: Bool { hasCurve || hasSolutionLines || hasPoints || integral != nil }
+    var isDrawn: Bool { drawsMore || distribution != nil || probability != nil }
+    /// Something else than a random variable and its probabilities.
+    var drawsMore: Bool {
+        (hasCurve && distribution == nil) || hasSolutionLines || hasPoints || integral != nil
+    }
+    /// The curve is that of a function, and not that of a random variable.
+    var hasFunction: Bool { hasCurve && distribution == nil }
+    /// It has a derivative, and an integral. The dots of y = x! and the steps of y = P(X <= x) for
+    /// whole numbers X do not.
+    var hasDerivative: Bool { hasFunction && shape == CalcCurveLine }
 
     // NaN is not equal to itself, but two lines without a value are the same.
     static func == (a: LineInfo, b: LineInfo) -> Bool {
@@ -201,8 +226,10 @@ struct LineInfo: Equatable {
             && a.rows == b.rows && a.solutions == b.solutions && a.unknown == b.unknown
             && a.points == b.points
             && a.integral == b.integral && a.fit == b.fit && a.yLine == b.yLine
+            && a.distribution == b.distribution && a.probability == b.probability
+            && a.note == b.note && a.added == b.added
             && a.curveName == b.curveName
-            && a.angleHint == b.angleHint && a.wave == b.wave
+            && a.angleHint == b.angleHint && a.wave == b.wave && a.shape == b.shape
     }
 }
 
@@ -230,7 +257,7 @@ final class Sheet {
     let tables: [TableInfo]
     /// A line has sin, asin or such, or a °: whether angles are in radians or degrees matters.
     let usesAngles: Bool
-    let pointer: OpaquePointer  // only for the functions about tables, in TableData.swift
+    let pointer: OpaquePointer  // only for the functions in TableData.swift and Distributions.swift
 
     init(_ typed: TypedSheet) {
         let copies = typed.texts.map { strdup($0) }
@@ -365,6 +392,13 @@ final class Sheet {
                 fromDraggable: found.from_draggable, toDraggable: found.to_draggable)
         }
         info.fit = line.fit.map { Sheet.info($0.pointee) }
+        info.distribution = line.distribution.map { Distribution($0.pointee) }
+        info.probability = line.probability.map { ProbabilityInfo($0.pointee) }
+        let note = LineNote(
+            message: String(cString: line.note.message), button: String(cString: line.note.button),
+            written: String(cString: line.note.written))
+        if note != LineNote() { info.note = note }
+        info.added = String(cString: line.added)
         info.yLine = line.uses_y ? line.y_line : nil
         info.curveName = String(cString: line.curve_name)
         let hint = AngleHint(
@@ -374,6 +408,7 @@ final class Sheet {
             useButton: String(cString: line.hint.use_button))
         if !hint.message.isEmpty { info.angleHint = hint }
         info.wave = line.wave
+        info.shape = line.shape
         return info
     }
 
@@ -424,6 +459,7 @@ final class Sheet {
         case CalcLineEquation: return .equation
         case CalcLinePoints: return .points
         case CalcLineFit: return .fit
+        case CalcLineDistribution: return .distribution
         default: return .empty
         }
     }
@@ -467,6 +503,7 @@ final class Sheet {
         case CalcTypedFraction: return .fraction
         case CalcTypedPower: return .power
         case CalcTypedRoot: return .root
+        case CalcTypedChoice: return .choice
         case CalcTypedParentheses: return .parentheses
         case CalcTypedBars: return .bars
         case CalcTypedIntegral: return .integral
@@ -491,6 +528,7 @@ final class Sheet {
         case CalcFormulaPower: return .power
         case CalcFormulaSubscript: return .subscripted
         case CalcFormulaRoot: return .root
+        case CalcFormulaChoice: return .choice
         case CalcFormulaParentheses: return .parentheses
         case CalcFormulaAbsolute: return .absolute
         case CalcFormulaText: return .text

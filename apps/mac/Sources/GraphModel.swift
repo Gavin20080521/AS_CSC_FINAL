@@ -19,14 +19,17 @@ extension SheetModel {
     // MARK: Colors
 
     /// What has a color of its own, the oldest first: each curve, each equation for x, each line
-    /// with points, each integral and each column of numbers.
+    /// with points, each integral, each random variable and each column of numbers.
     private static func colorOwners(_ entries: [Entry], _ sheet: Sheet, _ places: [Int: Int])
         -> [(i: Int, column: Int?)]
     {
         var owners: [(i: Int, column: Int?)] = []
+        let variables = variableOwners(entries, sheet.lines)
         for i in entries.indices.sorted(by: { entries[$0].id < entries[$1].id }) {
             guard let table = entries[i].table else {
-                if sheet.lines[i].hasColor { owners.append((i, nil)) }
+                if sheet.lines[i].hasColor && variables[i, default: i] == i {
+                    owners.append((i, nil))
+                }
                 continue
             }
             let info = places[entries[i].id].flatMap { sheet.tables[safe: $0] }
@@ -76,6 +79,11 @@ extension SheetModel {
             }
             used[color] += 1
         }
+        // A P( ) has the color of the random variable that it is about.
+        for (i, x) in variableOwners(entries, sheet.lines)
+        where entries[i].color != entries[x].color {
+            entries[i].color = entries[x].color
+        }
     }
 
     /// The dots at the top of the columns: none for the first one, which is the horizontal axis,
@@ -98,7 +106,8 @@ extension SheetModel {
     }
 
     func standardView() {
-        viewport.data = dataInView
+        viewport.random = randomInView
+        viewport.data = viewport.random == nil ? dataInView : nil
         viewport.showStandard(standardPlane)
     }
 
@@ -126,6 +135,7 @@ extension SheetModel {
 
     /// What the graph shows until it is moved.
     private var standardPlane: Plane {
+        if let random = viewport.random { return plane(showing: random) }
         // A point such as (20, 30) is there too; (a, f(a)) goes with its slider where one wants.
         let typed = Extent(
             dots.points(of: self).filter {
@@ -152,11 +162,12 @@ extension SheetModel {
         return plane
     }
 
-    /// Shows all points, and the curves from top to bottom. x stays as it is if it shows the points
-    /// well already.
+    /// Shows all points and random variables, and the curves from top to bottom. x stays as it is if
+    /// it shows the points well already.
     func zoomToFit() {
         var plane = viewport.plane
-        let points = Extent(dots.points(of: self))
+        var points = Extent(dots.points(of: self))
+        if let variables = variablesExtent { points = points?.with(variables) ?? variables }
         if let points {
             let xs = plane.xRange(in: graphSize)
             let isSeen = xs.contains(points.x.lowerBound) && xs.contains(points.x.upperBound)
@@ -194,7 +205,7 @@ extension SheetModel {
 
     /// The line whose curve is chosen, if the graph draws it: it marks its points then.
     var chosenCurve: Int? {
-        guard let id = selectedID, let i = index(of: id), i < lines.count, lines[i].hasCurve,
+        guard let id = selectedID, let i = index(of: id), i < lines.count, lines[i].hasFunction,
             !entries[i].hidden
         else { return nil }
         return id
@@ -234,6 +245,7 @@ extension SheetModel {
         } else {
             remember(entries[i].hidden ? "Show on Graph" : "Hide on Graph")
             entries[i].hidden.toggle()
+            if lines[safe: i]?.probability != nil && !entries[i].hidden { shadeOnly(i) }
         }
         changed()
     }
@@ -261,13 +273,17 @@ extension SheetModel {
     }
 
     func showAll() {
-        let hides = { (entry: Entry) in
-            entry.hidden || entry.table?.columns.contains { $0.shown == false } == true
+        // Of several P( ), one is shaded, and the others are not hidden.
+        let shaded = shadedLine
+        let stays = { [lines] (i: Int) in shaded != nil && lines[safe: i]?.probability != nil }
+        let hides = { [entries] (i: Int) in
+            (entries[i].hidden && !stays(i))
+                || entries[i].table?.columns.contains { $0.shown == false } == true
         }
-        guard entries.contains(where: hides) else { return }
+        guard entries.indices.contains(where: hides) else { return }
         remember("Show All on Graph")
         for i in entries.indices {
-            entries[i].hidden = false
+            if !stays(i) { entries[i].hidden = false }
             for c in entries[i].table?.columns.indices ?? 0..<0
             where entries[i].table?.columns[c].shown == false {
                 entries[i].table?.columns[c].shown = nil

@@ -188,6 +188,44 @@ TEST_CASE("Fit line: what a TI-84 finds") {
     CHECK(copied(kGrowth, "y = a x^n") == "y = 4.290851967x^0.9255347556");
 }
 
+TEST_CASE("Fit line: with the functions for counting and for distributions") {
+    const auto bell = [](const std::string& sign) {
+        std::string cells;
+        for (const char* const y :
+             {"0.1", "0.9", "4.3", "12.4", "18.6", "15.2", "6.9", "1.8", "0.2"}) {
+            cells += sign + y + " ";
+        }
+        return Columns{{"x", "1 2 3 4 5 6 7 8 9"}, {"y", cells}};
+    };
+    const Columns peas = bell("");
+    const std::string numbers = "a = 60.38865469; m = 5.178462206; s = 1.284473059; R² 0.9999";
+    CHECK(found(peas, "y ~ a normalpdf(x, m, s)") == numbers);
+    CHECK(found(peas, "y ~ a e^(-((x - m)/s)^2/2)/(s sqrt(2pi))") == numbers);
+    CHECK(found(bell("-"), "y ~ a normalpdf(x, m, s)") == "a = -" + numbers.substr(4));
+    CHECK(found({{"height", "150 155 160 165 170 175 180 185 190"},
+                 {"girls", "2 6 13 27 31 24 11 5 1"}},
+                "girls ~ a normalpdf(height, m, s)") ==
+          "a = 593.5616558; m = 169.4448958; s = 7.598599255; R² 0.994");
+    // A function of the sheet with one of them in it
+    CHECK(found(below(peas, {"y ~ a f(x - m)", "f(x) = normalpdf(x, 0, s)", "s = 2"}).lines()[1]) ==
+          "a = 71.95866109; m = 5.186541573; R² 0.8191");
+
+    // Without a letter in them, all of them are numbers for the fit: 3 n! + 1 and 5 nCr(4, n).
+    CHECK(found({{"n", "1 2 3 4"}, {"w", "4 7 19 73"}}, "w ~ a n! + b") == "a = 3; b = 1; R² 1");
+    CHECK(found({{"n", "0 1 2 3 4"}, {"w", "5 20 30 20 5"}}, "w ~ a nCr(4, n)") == "a = 5; R² 1");
+    // And with one, the line says which of them.
+    CHECK(found(peas, "y ~ a tpdf(x, n)") == "A fit cannot look for n in tpdf(x, n)");
+    CHECK(found(peas, "y ~ a normalcdf(0, x, m, s)") ==
+          "A fit cannot look for m and s in normalcdf(0, x, m, s)");
+    CHECK(found(peas, "y ~ (a x)! + b") == "A fit cannot look for a in (ax)!");
+    CHECK(found(below(peas, {"y ~ a f(b x) + c", "f(x) = x!"}).lines()[1]) ==
+          "A fit cannot look for b in f(bx)");
+    CHECK(found(below(peas, {"y ~ a ln(f(x)) + b", "f(x) = x - 3"}).lines()[1]) ==
+          "a = -8.201953547; b = 18.1771188; R² 0.5358");
+    CHECK(below(peas, {"y ~ a ln(f(x)) + b", "f(x) = x - 3"}).lines()[1].fit->notes ==
+          Texts{"3 rows are left out, because ln(f(x)) has no value there"});
+}
+
 TEST_CASE("Fit line: ln y or y itself") {
     const PlacedTable placed{.line = 0, .typed = table(kGrowth)};
     const Texts lines = {"", "y = a b^x"};
@@ -314,7 +352,7 @@ TEST_CASE("Fit line: two fits with the same letters") {
     const Sheet sheet = below(kShort, {"v = m t + b", "v = m t", "2m", "v(3)", "b", "v = c t^2"});
     CHECK(found(sheet.lines()[1]) == "m = 2.04; b = 0.99; R² 0.998; r 0.999");
     CHECK(found(sheet.lines()[2]) == "m = 2.464285714; R² 0.9308");
-    CHECK(found(sheet.lines()[3]) == "m has two values, because two fits look for it");
+    CHECK(found(sheet.lines()[3]) == "m has two values, because two lines look for it");
     CHECK(found(sheet.lines()[4]) == "v has two curves, because two lines fit v");
     CHECK(sheet.lines()[5].result_text == "0.99");
     CHECK(sheet.lines()[1].has_curve());

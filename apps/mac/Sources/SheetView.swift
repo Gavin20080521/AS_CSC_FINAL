@@ -90,6 +90,7 @@ struct SheetView: View {
             }
             row.slider = model.slider(of: i)
             row.playing = model.playingID == id
+            row.isLost = model.lost.contains(id)
             return .line(row)
         }
     }
@@ -120,29 +121,35 @@ struct SheetView: View {
     }
 }
 
-/// Above the lines: a new table, and how angles are read.
+/// Above the lines: what can be added besides lines, and how angles are read.
 struct TopBar: View {
     @ObservedObject var model: SheetModel
     let theme: Theme
-    @LocalState private var hovering = false
+    static let closeButtons: CGFloat = 64  // the room of the window's own ones
 
     var body: some View {
+        // Without words if there is no room for them
+        ViewThatFits(in: .horizontal) {
+            content(hasWords: true)
+            content(hasWords: false)
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 40)
+    }
+
+    private func content(hasWords: Bool) -> some View {
         HStack(spacing: 14) {
-            Spacer()
-            Button {
+            Spacer(minLength: TopBar.closeButtons)
+            DistributionButton(
+                model: model, isOpen: model.distributions != nil, hasWord: hasWords, theme: theme)
+            TopButton(
+                title: "Table", hasWord: hasWords, theme: theme,
+                help: "A table for numbers. Copied columns can also be pasted into a line"
+            ) {
                 model.addEmptyTable()
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "tablecells").font(.system(size: 12))
-                    Text("Table").font(.system(size: 12))
-                }
-                .foregroundStyle(hovering ? theme.ink : theme.quiet)
-                .frame(height: 24)
-                .contentShape(Rectangle())
+            } sign: {
+                Image(systemName: "tablecells").font(.system(size: 12))
             }
-            .buttonStyle(.plain)
-            .onHover { hovering = $0 }
-            .help("A table for numbers. Copied columns can also be pasted into a line")
             Menu {
                 Picker(
                     "Angles",
@@ -164,8 +171,35 @@ struct TopBar: View {
             .fixedSize()
             .help("How sin, cos and tan read angles")
         }
-        .padding(.horizontal, 14)
-        .frame(height: 40)
+    }
+}
+
+/// A sign and a word above the sheet, which add something or open a list.
+struct TopButton<Sign: View>: View {
+    let title: String
+    let hasWord: Bool
+    var isLit = false  // its list is open
+    let theme: Theme
+    let help: String
+    let action: () -> Void
+    @ViewBuilder let sign: () -> Sign
+    @LocalState private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                sign()
+                if hasWord { Text(title).font(.system(size: 12)) }
+            }
+            .foregroundStyle(hovering || isLit ? theme.ink : theme.quiet)
+            .fixedSize()
+            .frame(minWidth: 24, minHeight: 24)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(hasWord ? help : "\(title): \(help)")
+        .accessibilityLabel(title)
     }
 }
 
@@ -266,72 +300,100 @@ struct ColorDot: View {
 }
 
 /// At the right end of every line with a curve: d/dx adds its derivative below, ∫ its integral, and
-/// the table its values, as ⌘D, ⌘I and ⌘T do.
+/// the table its values, as ⌘D, ⌘I and ⌘T do. For y = x!, whose curve is dots, there is only the
+/// table.
 struct CurveButtons: View {
     let model: SheetModel  // only for what a click does
     let id: Int
+    var hasDerivative = true
     let chosen: Bool
     let theme: Theme
 
-    static let button = CGSize(width: 34, height: 28)
-    static let width = 3 * button.width + 2
+    static let width = 3 * SignButtonSize.width + 2
 
     var body: some View {
-        HStack(spacing: 0) {
-            SignButton(
-                name: "Add Derivative", help: "Add the derivative below (⌘D)", chosen: chosen,
-                theme: theme
-            ) {
-                model.addDerivative(of: id)
-            } sign: {
-                BoxView(box: FormulaLayout.derivativeSign(size: 12.5, color: $0))
+        ButtonBox(theme: theme) {
+            if hasDerivative {
+                SignButton(
+                    name: "Add Derivative", help: "Add the derivative below (⌘D)", chosen: chosen,
+                    theme: theme
+                ) {
+                    model.addDerivative(of: id)
+                } sign: {
+                    BoxView(box: FormulaLayout.derivativeSign(size: 12.5, color: $0))
+                }
+                theme.majorGrid.frame(width: 1)
+                SignButton(
+                    name: "Add Integral", help: "Add an integral below (⌘I)", chosen: chosen,
+                    theme: theme
+                ) {
+                    model.addIntegral(of: id)
+                } sign: {
+                    BoxView(box: FormulaLayout.integralSign(size: 23, color: $0))
+                }
+                theme.majorGrid.frame(width: 1)
             }
-            theme.majorGrid.frame(width: 1)
-            SignButton(
-                name: "Add Integral", help: "Add an integral below (⌘I)", chosen: chosen,
-                theme: theme
-            ) {
-                model.addIntegral(of: id)
-            } sign: {
-                BoxView(box: FormulaLayout.integralSign(size: 23, color: $0))
-            }
-            theme.majorGrid.frame(width: 1)
-            SignButton(
-                name: "Add Table", help: "Add a table of its values below (⌘T)", chosen: chosen,
-                theme: theme
-            ) {
-                model.addValues(of: id)
-            } sign: {
-                Image(systemName: "tablecells").font(.system(size: 13)).foregroundStyle(
-                    Color(cgColor: $0))
-            }
+            TableSignButton(
+                help: "Add a table of its values below (⌘T)", chosen: chosen, theme: theme
+            ) { model.addValues(of: id) }
         }
-        .frame(height: CurveButtons.button.height)
-        .background(theme.sheet)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(theme.majorGrid))
     }
+}
 
-    private struct SignButton<Sign: View>: View {
-        let name: String
-        let help: String
-        let chosen: Bool
-        let theme: Theme
-        let action: () -> Void
-        @ViewBuilder let sign: (CGColor) -> Sign
-        @LocalState private var hovering = false
+/// Buttons beside each other in one frame, at the right end of a line.
+struct ButtonBox<Content: View>: View {
+    let theme: Theme
+    @ViewBuilder let content: () -> Content
 
-        var body: some View {
-            Button(action: action) {
-                sign(chosen || hovering ? theme.inkCG : theme.quietCG)
-                    .frame(width: CurveButtons.button.width, height: CurveButtons.button.height)
-                    .background(hovering ? theme.minorGrid : .clear)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .onHover { hovering = $0 }
-            .help(help)
-            .accessibilityLabel(name)
+    var body: some View {
+        HStack(spacing: 0) { content() }
+            .frame(height: SignButtonSize.height)
+            .background(theme.sheet)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(theme.majorGrid))
+    }
+}
+
+enum SignButtonSize {
+    static let width: CGFloat = 34
+    static let height: CGFloat = 28
+}
+
+/// One of them, with a sign that is darker under the pointer and in the chosen line.
+struct SignButton<Sign: View>: View {
+    let name: String
+    let help: String
+    let chosen: Bool
+    let theme: Theme
+    var width = SignButtonSize.width
+    let action: () -> Void
+    @ViewBuilder let sign: (CGColor) -> Sign
+    @LocalState private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            sign(chosen || hovering ? theme.inkCG : theme.quietCG)
+                .frame(width: width, height: SignButtonSize.height)
+                .background(hovering ? theme.minorGrid : .clear)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(help)
+        .accessibilityLabel(name)
+    }
+}
+
+struct TableSignButton: View {
+    let help: String
+    let chosen: Bool
+    let theme: Theme
+    let action: () -> Void
+
+    var body: some View {
+        SignButton(name: "Add Table", help: help, chosen: chosen, theme: theme, action: action) {
+            Image(systemName: "tablecells").font(.system(size: 13)).foregroundStyle(
+                Color(cgColor: $0))
         }
     }
 }
@@ -378,6 +440,7 @@ struct RowView: View, Equatable {
         var angleHint: AngleHint?  // unless the user closed it
         var endsHint: String?  // of a new integral: where its ends come from
         var names: NameList?  // offered for the letters before the cursor
+        var isLost = false  // a random variable that cannot be seen where the graph is
         var id: Int { entry.id }
     }
     let model: SheetModel  // only for what a click does
@@ -401,9 +464,26 @@ struct RowView: View, Equatable {
     /// with each key that makes the line complete or not, the lines below would jump.
     private struct Rest: Equatable {
         var slider = false
-        var buttons = false  // of a curve
+        var buttons: Buttons?
         var words = false  // a message or a hint
         var fit = false  // how well a formula fits a table
+        var note = false  // "mean 100, standard deviation 15"
+    }
+    /// Those at the right end of the line
+    private enum Buttons {
+        case curve, table, distribution
+
+        init?(_ line: LineInfo) {
+            guard line.hasFunction || line.distribution != nil else { return nil }
+            self = line.hasDerivative ? .curve : line.hasFunction ? .table : .distribution
+        }
+        var width: CGFloat {
+            switch self {
+            case .curve: return CurveButtons.width
+            case .table: return SignButtonSize.width
+            case .distribution: return DistributionButtons.width
+            }
+        }
     }
     private var still: Bool { row.typing || row.dragging }
     @LocalState private var rest = Rest()
@@ -443,9 +523,9 @@ struct RowView: View, Equatable {
             of: still
                 ? nil
                 : Rest(
-                    slider: row.slider != nil, buttons: line.hasCurve,
+                    slider: row.slider != nil, buttons: Buttons(line),
                     words: problem != nil || row.angleHint != nil || row.endsHint != nil,
-                    fit: line.fit != nil),
+                    fit: line.fit != nil, note: hasNote),
             initial: true
         ) {
             if let now = $1 { rest = now }
@@ -553,7 +633,8 @@ struct RowView: View, Equatable {
         var box: Box
         var beside: Shown?
         var others: [Shown]  // under it
-        var buttons: ButtonPlace?
+        var buttons: Buttons?
+        var place = ButtonPlace.beside
         var ascent: CGFloat  // of the line and what is beside it, which share a baseline
     }
     /// `.room`: they come when one stops typing, and their place beside the line is free already,
@@ -571,12 +652,16 @@ struct RowView: View, Equatable {
         }
         let box = FormulaLayout.box(line.typed, size: RowView.mathSize, style: style)
         var room = width - box.width - LineView.margin - RowView.gap
-        var buttons: ButtonPlace?
-        let seen = row.typing || row.dragging ? rest.buttons : line.hasCurve
-        if seen || line.hasCurve {
-            let fit = room >= CurveButtons.width
-            buttons = fit ? (seen ? .beside : .room) : (seen ? .under : nil)
-            if fit { room -= CurveButtons.width + RowView.gap }
+        let seen = still ? rest.buttons : Buttons(line)
+        var buttons = seen ?? Buttons(line)
+        var place = seen == nil ? ButtonPlace.room : .beside
+        if let width = buttons?.width {
+            if room >= width {
+                room -= width + RowView.gap
+            } else {
+                place = .under
+                if seen == nil { buttons = nil }
+            }
         }
         let widest = shown.map(\.box.width).max() ?? 0
         // The numbers of a fit are under its line, one below the other: they do not jump beside it
@@ -585,7 +670,8 @@ struct RowView: View, Equatable {
         let first = fits ? shown.removeFirst() : nil
         let ascent = max(LineView.ascent, box.ascent, first?.box.ascent ?? 0)
         return SetLine(
-            box: box, beside: first, others: shown, buttons: buttons, ascent: ascent)
+            box: box, beside: first, others: shown, buttons: buttons, place: place, ascent: ascent
+        )
     }
 
     /// The line is at the same place of the view tree in all cases: otherwise SwiftUI would make a
@@ -593,8 +679,6 @@ struct RowView: View, Equatable {
     private func main(_ set: SetLine, _ width: CGFloat) -> some View {
         // A hint is above the many solutions that a wrong angle can have.
         let hint = saysMore ? row.angleHint : nil
-        let buttons = CurveButtons(
-            model: model, id: entry.id, chosen: row.selected, theme: theme)
         return VStack(alignment: .trailing, spacing: 4) {
             HStack(alignment: .top, spacing: RowView.gap) {
                 field(set.box, ascent: set.ascent)
@@ -604,17 +688,28 @@ struct RowView: View, Equatable {
                         if hint == nil { results(set.others, maxWidth: width) }
                     }
                 }
-                if set.buttons == .beside {
-                    buttons.padding(.top, middle(set, width))
-                } else if set.buttons == .room {
-                    Color.clear.frame(width: CurveButtons.width, height: 0)
+                if let buttons = set.buttons, set.place == .beside {
+                    view(of: buttons).padding(.top, middle(set, width))
+                } else if let buttons = set.buttons, set.place == .room {
+                    Color.clear.frame(width: buttons.width, height: 0)
                 }
             }
-            if set.buttons == .under { buttons }
+            if let buttons = set.buttons, set.place == .under { view(of: buttons) }
             if let hint {
                 angles(hint).padding(.vertical, 2).frame(width: width, alignment: .leading)
             }
             if set.beside == nil || hint != nil { results(set.others, maxWidth: width) }
+        }
+    }
+
+    @ViewBuilder private func view(of buttons: Buttons) -> some View {
+        switch buttons {
+        case .curve, .table:
+            CurveButtons(
+                model: model, id: entry.id, hasDerivative: buttons == .curve,
+                chosen: row.selected, theme: theme)
+        case .distribution:
+            DistributionButtons(model: model, id: entry.id, chosen: row.selected, theme: theme)
         }
     }
 
@@ -654,12 +749,21 @@ struct RowView: View, Equatable {
                 .font(.system(size: 12))
                 .foregroundStyle(line.kind == .unfinished ? theme.quiet : theme.bad)
                 .fixedSize(horizontal: false, vertical: true)
-            if problem.instead.isEmpty {
+            if !line.added.isEmpty {
+                RowView.beside(message) {
+                    chip("Add \(line.added)", help: "Add this line above") {
+                        model.addMissing(before: entry.id)
+                    }
+                }
+            } else if problem.instead.isEmpty {
                 message
             } else {
                 RowView.beside(message) { correction(problem.instead) }
             }
             if !line.missing.isEmpty { addButtons }
+        }
+        if hasNote, !still || rest.note {
+            NoteRow(model: model, id: entry.id, note: line.note, isLost: row.isLost, theme: theme)
         }
         if let hint = row.endsHint, saysMore {
             Text(hint)
@@ -675,6 +779,8 @@ struct RowView: View, Equatable {
                 playing: row.playing, active: row.selected || hovering, theme: theme)
         }
     }
+
+    private var hasNote: Bool { line.note != nil || row.isLost }
 
     /// "30 radians, not 30°", with buttons that put it right, and a × for good.
     private func angles(_ hint: AngleHint) -> some View {

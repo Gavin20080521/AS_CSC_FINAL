@@ -74,11 +74,11 @@ extension SheetModel {
 
     // MARK: Adding a table
 
-    /// ⌘T: a table with the values of the curve that is chosen; in an empty line, or where there is
-    /// no curve, an empty table.
+    /// ⌘T: a table with the values of the curve that is chosen, or the probabilities of
+    /// X ~ B(10, 1/4); in an empty line, or where there is no curve, an empty table.
     func addTable() {
-        if let id = editor?.id ?? selectedID, let i = index(of: id),
-            lines[safe: i]?.hasCurve == true
+        if let id = editor?.id ?? selectedID, let i = index(of: id), let line = lines[safe: i],
+            line.hasFunction || line.distribution != nil
         {
             addValues(of: id)
         } else {
@@ -86,18 +86,18 @@ extension SheetModel {
         }
     }
 
-    /// The button beside a curve: a table with its values, below its line. If there is one already,
-    /// the keyboard goes there.
+    /// The button beside a curve or a distribution: a table with its values, below its line. If
+    /// there is one already, the keyboard goes there.
     func addValues(of id: Int) {
         guard let i = index(of: id), let headings = sheet.tableHeadings(i) else {
             return NSSound.beep()
         }
-        if let (there, column) = values(headings.curve, ofLine: i) {
+        if let (there, column) = values(headings.values[0], ofLine: i) {
             return requestFocus(there, caret: .cells(ChosenCells(there, column, 0)))
         }
         let table = TypedTable(
-            columns: [headings.x, headings.curve].map { TypedTable.Column(heading: $0) },
-            steps: firstSteps(ofLine: i))
+            columns: ([headings.x] + headings.values).map { TypedTable.Column(heading: $0) },
+            steps: headings.steps ?? firstSteps(ofLine: i))
         if let new = insert(table, at: i + 1, step: "Add Table") {
             requestFocus(new, caret: .cells(ChosenCells(new, 1, 0)))
         }
@@ -144,7 +144,8 @@ extension SheetModel {
         let wanted = SheetModel.compact(heading)
         // Which y is meant in a table depends on where the table is.
         let isY = heading.hasPrefix("y(") || heading.hasPrefix("y'")
-        let curves = isY ? lines.indices.filter { sheet.tableHeadings($0)?.curve == "y(x)" } : []
+        let curves =
+            isY ? lines.indices.filter { sheet.tableHeadings($0)?.values == ["y(x)"] } : []
         for (k, entry) in entries.enumerated() {
             guard let table = entry.table,
                 let column = table.columns.indices.dropFirst().first(where: {

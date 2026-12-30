@@ -46,13 +46,13 @@ extension SelfTestRun {
             if key == "⌘" { modifiers.insert(.command) }
             if "⇧⌘".contains(key) { continue }
             let known = SelfTestRun.keys[key]
-            let characters = known?.text == "\t" && modifiers == .shift ? "\u{19}" : known?.text
+            let isBackTab = known?.text == "\t" && modifiers == .shift
+            let characters = isBackTab ? "\u{19}" : known?.text ?? String(key)
             if let event = NSEvent.keyEvent(
                 with: .keyDown, location: .zero, modifierFlags: modifiers,
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                context: nil, characters: characters ?? String(key),
-                charactersIgnoringModifiers: known?.text ?? String(key), isARepeat: false,
-                keyCode: known?.code ?? 0)
+                context: nil, characters: characters, charactersIgnoringModifiers: characters,
+                isARepeat: false, keyCode: known?.code ?? 0)
             {
                 if modifiers == .command && known == nil {
                     // There is no menu here that would hand them on.
@@ -593,12 +593,17 @@ extension SelfTestRun {
     }
 
     /// Random keys, clicks, pastes and commands: the sheet stays whole, and Undo gives back all of
-    /// it. `CALC_SEED` and `CALC_ROUNDS` in the environment try others, and more of them.
+    /// it. `CALC_SEED` and `CALC_ROUNDS` in the environment try others, and more of them, and
+    /// `CALC_TRACE` prints what is done, to see which of it brings a warning of SwiftUI.
     func anything() {
         let environment = ProcessInfo.processInfo.environment
         let seed = environment["CALC_SEED"].flatMap(UInt64.init) ?? 1
         let rounds = environment["CALC_ROUNDS"].flatMap(Int.init) ?? 2
         for round in 0..<rounds { anything(seed &+ UInt64(round)) }
+    }
+
+    func trace(_ action: String) {
+        if ProcessInfo.processInfo.environment["CALC_TRACE"] != nil { print("      \(action)") }
     }
 
     private func anything(_ seed: UInt64) {
@@ -638,7 +643,7 @@ extension SelfTestRun {
                     return "cells \(chosen) are outside of the table"
                 }
             }
-            return troubleWithDots() ?? troubleWithFits()
+            return troubleWithDots() ?? troubleWithFits() ?? troubleWithDistributions()
         }
         var found: String?
         for _ in 0..<250 {
@@ -648,9 +653,10 @@ extension SelfTestRun {
             let table = model.table(id)
             let column = dice((table?.typed.columns.count ?? 1))
             let row = dice(table?.shownRows ?? 1)
-            let what = dice(tables.isEmpty ? 6 : 57)
+            let what = dice(5) == 0 ? 99 : dice(tables.isEmpty ? 6 : 57)
             let drawing = Drawing(id: id, column: column)
             log.append("\(what) at \(i): \(column), \(row); chosen \(chosen)")
+            trace(log[log.count - 1])
             switch what {
             case 0: model.addTable()
             case 1:
@@ -694,6 +700,7 @@ extension SelfTestRun {
                 settle(0.01)
                 type(dice.pick(["(a, a^2)", "P = (2, 3)", "(1, 2), (3, 40", "(50, -70)", "(1, "]))
             case 44, 45, 46, 47, 48, 49, 50, 51, 52, 53: fitAnything(id, &dice)
+            case 99: anythingRandom(&dice)
             default: for _ in 0...dice(4) { keys(dice.pick(typed), wait: 0) }
             }
             settle(0.01)

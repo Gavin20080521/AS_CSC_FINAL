@@ -19,6 +19,8 @@ enum class FormulaKind {
     Power,        // two parts: the base, and what is raised
     Subscript,    // two parts: the name, and what is lowered
     Root,         // one part; or two, and the second is the 3 of a cube root
+    Choice,       // two parts, the 10 and the 3 of nCr(10, 3): one above the other in parentheses,
+                  // or for nPr with the text "P", lowered on both sides of a P
     Parentheses,  // one part, between ( and )
     Absolute,     // one part, between | and |
     Text,         // words, as in "No solution": upright, in the font of the window (step 20)
@@ -30,7 +32,7 @@ enum class FormulaKind {
 // A formula the way a textbook sets it. The window draws it; here it is only a description.
 struct Formula {
     FormulaKind kind = FormulaKind::Row;
-    std::string text{};            // Number, Name, Function, Operator and Text
+    std::string text{};            // Number, Name, Function, Operator, Text; "C" or "P" of a Choice
     std::vector<Formula> parts{};  // the other kinds
 
     bool operator==(const Formula&) const = default;
@@ -43,6 +45,9 @@ Formula low_formula_of(const Expression& expression);
 
 // A name: radius, v₀ for v0 and v_0, θ for theta.
 Formula name_formula(std::string_view name);
+// What asks about a random variable or says how it is distributed: P and N as a name is set, stdev
+// and Geo as sin is.
+Formula chance_formula(std::string_view name);
 
 // A result, with at most 10 digits: 2.25, or 1.5 × 10^20 for 1.5e20.
 Formula number_formula(double value);

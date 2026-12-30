@@ -118,16 +118,31 @@ struct ContentView: View {
         let theme = Theme(dark: dark ?? (colorScheme == .dark))
         GeometryReader { geometry in
             panes(geometry.size, theme)
-                .overlayPreferenceValue(FormulaListPlace.self) { place in
-                    if let place, let list = model.formulas, list.sheet != nil {
-                        FormulaListOverlay(
-                            model: model, list: list, button: geometry[place],
-                            size: geometry.size, theme: theme)
-                    }
+                .overlayPreferenceValue(OpenListPlace.self) { place in
+                    if let place { openList(geometry[place], in: geometry.size, theme) }
                 }
         }
         .ignoresSafeArea()
         .background(shortcuts)
+    }
+
+    /// The list that a button opened: there is one at most.
+    @ViewBuilder private func openList(_ button: CGRect, in size: CGSize, _ theme: Theme)
+        -> some View
+    {
+        if let list = model.formulas, list.sheet != nil {
+            OpenList(button: button, press: model.pressInFormulas, close: model.closeFormulas) {
+                FormulaListView(
+                    model: model, list: list, theme: theme,
+                    width: size.width - 2 * OpenListPlace.margin)
+            }
+        } else if let list = model.distributions {
+            OpenList(
+                button: button, press: model.pressInDistributions, close: model.closeDistributions
+            ) {
+                DistributionListView(model: model, list: list, theme: theme)
+            }
+        }
     }
 
     private func panes(_ size: CGSize, _ theme: Theme) -> some View {
@@ -186,11 +201,17 @@ struct CalcCommands: Commands {
             Button("Add Derivative") { model.addDerivative() }
                 .keyboardShortcut("d", modifiers: .command)
                 .disabled(model.curveSource == nil)
-            Button("Add Integral") { model.addIntegral() }
+            Button(model.areaIsProbability ? "Add Probability" : "Add Integral") { model.addArea() }
                 .keyboardShortcut("i", modifiers: .command)
-                .disabled(model.curveSource == nil)
+                .disabled(model.areaSource == nil)
             Button("Add Table") { model.addTable() }
                 .keyboardShortcut("t", modifiers: .command)
+            Divider()
+            Menu("Add Distribution") {
+                ForEach(DistributionName.all, id: \.title) { name in
+                    Button(name.title) { model.addDistribution(name.kind) }
+                }
+            }
         }
         CommandGroup(before: .toolbar) {
             Button("Zoom In") { model.zoom(by: 1.5) }.keyboardShortcut("+", modifiers: .command)

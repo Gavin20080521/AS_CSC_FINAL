@@ -48,10 +48,15 @@ class RowReader {
     // A row, while it is read.
     struct Row {
         TypedRow row{};
-        std::size_t term = 0;  // the item that a / takes as the start of its numerator
-        bool operand = false;  // the last item is a number, a name, a ) ...: a − is between two
-        bool call = false;     // the last item is the name of a function, so a ( belongs to it
-        bool top = false;      // the whole line
+        std::size_t term = 0;   // the item that a / takes as the start of its numerator
+        std::size_t value = 0;  // the item that an nCr takes as the start of its 10
+        bool operand = false;   // the last item is a number, a name, a ) ...: a − is between two
+        bool call = false;      // the last item is the name of a function, so a ( belongs to it
+        bool top = false;       // the whole line
+        bool chance = false;    // in P(85 < X < 115)
+        // The second = of P(X < a = 0.95 ends it, because there is no ).
+        std::size_t signs = 0;
+        bool closed = true;
     };
     // A denominator, an exponent, or what is under a root.
     struct Part {
@@ -93,12 +98,15 @@ class RowReader {
             const std::size_t first = r.row.items.size();
             const bool right_behind =
                 first > 0 && is_open_part(r.row.items.back()) && is_right_behind(token);
+            if (starts_value(symbols_[next_]) || (token.kind == TokenKind::Open && !call)) {
+                r.value = first;
+            }
             switch (token.kind) {
                 case TokenKind::Number: {
                     // 2 1/2, where nothing is between the numbers: only the 1 is above the 2.
-                    const bool after_closing =
-                        next_ > 0 && symbols_[next_ - 1].token.kind == TokenKind::Close;
-                    if (r.operand && !after_closing) r.term = r.row.items.size();
+                    const bool multiplies =
+                        next_ > 0 && ends_before_number(symbols_[next_ - 1].token.kind);
+                    if (r.operand && !multiplies) r.term = r.row.items.size();
                     add_letters(r, token, 0, token.text.size(), TypedKind::Digit);
                     r.operand = true;
                     ++next_;
@@ -189,10 +197,10 @@ class RowReader {
                     start_term(r);
                     break;
                 case TokenKind::Prime:
-                case TokenKind::Degree: {
-                    const bool prime = token.kind == TokenKind::Prime;
-                    r.row.items.push_back(
-                        item_for(TypedKind::Mark, token, prime ? "′" : "°", prime ? "'" : "°"));
+                case TokenKind::Degree:
+                case TokenKind::Factorial: {
+                    const auto [text, typed] = mark(token.kind);
+                    r.row.items.push_back(item_for(TypedKind::Mark, token, text, typed));
                     r.call = call;  // f'(x)
                     ++next_;
                     break;
@@ -203,9 +211,12 @@ class RowReader {
                 case TokenKind::LessEqual:
                 case TokenKind::Greater:
                 case TokenKind::GreaterEqual: {
+                    if (token.kind == TokenKind::Equals && r.signs > 0 && !r.closed) return;
                     const auto [text, typed] = relation(token.kind);
-                    r.row.items.push_back(item_for(r.top ? TypedKind::Relation : TypedKind::Wrong,
+                    const bool good = r.top || (r.chance && token.kind != TokenKind::Tilde);
+                    r.row.items.push_back(item_for(good ? TypedKind::Relation : TypedKind::Wrong,
                                                    token, text, typed));
+                    ++r.signs;
                     start_term(r);
                     break;
                 }
@@ -222,6 +233,21 @@ class RowReader {
         }
     }
 
+    // Whether an nCr behind it takes it, and not what is before it: the 10 of 2·10 nCr 3.
+    static bool starts_value(const Symbol& symbol) {
+        switch (symbol.token.kind) {
+            case TokenKind::Number:
+            case TokenKind::Root:
+            case TokenKind::Integral:
+            case TokenKind::Bar:
+                return true;
+            case TokenKind::Word:
+                return symbol.meaning != Meaning::Choice;
+            default:
+                return false;
+        }
+    }
+
     // Whether the items end with a function that takes what comes next: sin, sin^2 or sin −.
     static bool ends_with_function(std::span<const TypedItem> items) {
         while (!items.empty() && items.back().kind == TypedKind::Sign) {
@@ -230,6 +256,11 @@ class RowReader {
         return ends_with_builtin(items);
     }
 
+    // What is seen and what is typed.
+    static std::pair<std::string_view, std::string_view> mark(TokenKind kind) {
+        if (kind == TokenKind::Factorial) return {"!", "!"};
+        return kind == TokenKind::Prime ? std::pair("′", "'") : std::pair("°", "°");
+    }
     static std::pair<std::string_view, std::string_view> relation(TokenKind kind) {
         switch (kind) {
             case TokenKind::Tilde:
@@ -352,6 +383,26 @@ class RowReader {
                 add_name(r, token);
                 r.call = true;
                 break;
+            case Meaning::Choice:
+                return read_choice(r, limit);
+            case Meaning::Special:
+                if (is_choice(*word.special) && before_open && read_choice_of_two(r, limit)) return;
+                add_letters(r, token, 0, token.text.size(), kind_of_function(token.text));
+                r.operand = false;
+                r.call = true;
+                break;
+            case Meaning::Probability:
+                add_letters(r, token, 0, token.text.size(), kind_of_function(token.text));
+                r.call = chance_ = true;
+                break;
+            case Meaning::Distribution:
+                if (token.text == "chi2") {
+                    add(r, item_for(TypedKind::Letter, token, "χ²", token.text));
+                } else {
+                    add_letters(r, token, 0, token.text.size(), kind_of_function(token.text));
+                }
+                r.call = true;
+                break;
             case Meaning::Unknown:
                 add_name(r, token);
                 r.call = before_open || symbols_[next_ + 1].token.kind == TokenKind::Prime;
@@ -363,7 +414,16 @@ class RowReader {
         ++next_;
     }
 
-    // The symbol after the last one that belongs to the / or ^ or root that is next.
+    // P and E are letters as in a textbook, but stdev and Geo are upright as sin is.
+    static TypedKind kind_of_function(std::string_view name) {
+        return name.size() == 1 ? TypedKind::Letter : TypedKind::Upright;
+    }
+
+    static bool is_choice(const SpecialFunction& function) {
+        return function.id == SpecialId::Combinations || function.id == SpecialId::Permutations;
+    }
+
+    // The symbol after the last one that belongs to the / or ^ or root or nCr that is next.
     std::size_t end_of_part(std::size_t limit) const {
         return std::clamp(symbols_[next_].end, next_ + 1, limit);
     }
@@ -387,19 +447,41 @@ class RowReader {
     }
 
     void read_fraction(Row& r, std::size_t limit) {
-        const Token& line = symbols_[next_].token;
-        TypedRow above{.from = line.from, .to = line.from};
-        const auto first = r.row.items.begin() + static_cast<std::ptrdiff_t>(r.term);
-        above.items.assign(std::make_move_iterator(first),
+        add_with_two_rows(r, item_for(TypedKind::Fraction, symbols_[next_].token, "", "/"), r.term,
+                          limit);
+    }
+
+    // 10 nCr 3, once the 10 is read, or n nCr as long as nothing is behind it.
+    void read_choice(Row& r, std::size_t limit) {
+        add_with_two_rows(r, choice(symbols_[next_]), r.value, limit);
+        r.value = r.row.items.size() - 1;
+    }
+
+    static TypedItem choice(const Symbol& word) {
+        return {.kind = TypedKind::Choice,
+                .text = word.special->id == SpecialId::Combinations ? "C" : "P",
+                .typed = std::string(word.special->name),
+                .space = false,
+                .from = word.token.from,
+                .to = word.token.to};
+    }
+
+    // Adds a fraction or 10 nCr 3, whose upper row are the items from `first` on, and whose lower
+    // one comes after the / or nCr that is next.
+    void add_with_two_rows(Row& r, TypedItem item, std::size_t first, std::size_t limit) {
+        TypedRow above{.from = item.from, .to = item.from};
+        const auto begin = r.row.items.begin() + static_cast<std::ptrdiff_t>(first);
+        above.items.assign(std::make_move_iterator(begin),
                            std::make_move_iterator(r.row.items.end()));
-        r.row.items.erase(first, r.row.items.end());
-        TypedItem fraction = item_for(TypedKind::Fraction, line, "", "/");
+        r.row.items.erase(begin, r.row.items.end());
         if (!above.items.empty()) {
             above.from = above.items.front().from;
-            fraction.space = std::exchange(above.items.front().space, false);
+            item.space = std::exchange(above.items.front().space, false);
         }
-        fraction.from = above.from;
-        if (r.term == 0) above.after_result = std::exchange(r.row.after_result, false);
+        item.from = above.from;
+        if (first == 0 && item.kind == TypedKind::Fraction) {
+            above.after_result = std::exchange(r.row.after_result, false);
+        }
         if (above.items.size() == 1 && only_say_where(above.items[0]) && !above.after_result) {
             TypedRow inside = std::move(above.items[0].rows[0]);
             above = std::move(inside);
@@ -407,11 +489,34 @@ class RowReader {
         const std::size_t part_end = end_of_part(limit);
         ++next_;
         Part below = read_part(part_end);
-        fraction.open = !below.closed;
-        fraction.to = end();
-        fraction.rows.push_back(std::move(above));
-        fraction.rows.push_back(std::move(below.row));
-        add(r, std::move(fraction));
+        item.open = !below.closed;
+        item.to = end();
+        item.rows.push_back(std::move(above));
+        item.rows.push_back(std::move(below.row));
+        add(r, std::move(item));
+    }
+
+    // nCr(10, 3) looks as 10 nCr 3 does. Returns false if it has too many values for that; then
+    // nothing is read.
+    bool read_choice_of_two(Row& r, std::size_t limit) {
+        const std::size_t start = next_++;
+        TypedItem group = read_group(limit);
+        if (group.rows.size() > 2) {
+            next_ = start;
+            return false;
+        }
+        TypedItem item = choice(symbols_[start]);
+        item.space = is_after_space(symbols_[start].token);
+        if (group.open) item.typed += "(";
+        item.open = group.open || is_added(group);
+        item.to = end();
+        item.rows = std::move(group.rows);
+        if (item.rows.size() == 1) {
+            const std::size_t at = item.rows[0].to;
+            item.rows.push_back({.from = at, .to = at});
+        }
+        add(r, std::move(item));
+        return true;
     }
 
     // √2x, √(x+1), sqrt(x+1).
@@ -470,10 +575,14 @@ class RowReader {
     // From ( to ), with a row for each part between commas. The end of the row closes it.
     TypedItem read_group(std::size_t limit) {
         TypedItem group = item_for(TypedKind::Parentheses, symbols_[next_].token, "", "(");
+        const bool chance = std::exchange(chance_, false);
+        const bool closed = chance && is_closed(next_, limit);
         ++depth_;
         do {
             ++next_;  // the ( or the comma
             Row part = nested();
+            part.chance = chance;
+            part.closed = closed;
             read_items(part, limit, TokenKind::Close);
             part.row.to = end();
             group.rows.push_back(std::move(part.row));
@@ -488,6 +597,16 @@ class RowReader {
         return group;
     }
 
+    // Whether there is a ) for the symbol `open` before the symbol `limit`.
+    bool is_closed(std::size_t open, std::size_t limit) const {
+        int depth = 0;
+        for (std::size_t k = open; k < limit; ++k) {
+            if (symbols_[k].token.kind == TokenKind::Open) ++depth;
+            if (symbols_[k].token.kind == TokenKind::Close && --depth == 0) return true;
+        }
+        return false;
+    }
+
     // Parentheses around only a fraction are not shown either: x(1/2) is x½. But 2(1/2) keeps them,
     // because 2½ looks like 5/2, and so do (1/2)^2 and sin(x/2).
     void add_group(Row& r, TypedItem group, bool call, std::size_t limit) {
@@ -495,7 +614,7 @@ class RowReader {
             !r.row.items.empty() && r.row.items.back().kind == TypedKind::Digit;
         const bool raised =
             next_ < limit && (kind() == TokenKind::Caret || kind() == TokenKind::Degree ||
-                              kind() == TokenKind::Prime);
+                              kind() == TokenKind::Prime || kind() == TokenKind::Factorial);
         if (!call && !after_digit && !raised && only_say_where(group) &&
             is_lone(group.rows[0], TypedKind::Fraction)) {
             TypedItem fraction = std::move(group.rows[0].items[0]);
@@ -602,6 +721,7 @@ class RowReader {
     const AddedSigns* added_;
     std::size_t next_ = 0;   // index of the next symbol to read
     std::size_t depth_ = 0;  // parentheses and bars that are inside each other
+    bool chance_ = false;    // the P of P(X < 3) was just read, so the next ( is its
 };
 
 // A text that is much too long for a line, sign by sign: it can still be seen and deleted.
@@ -627,11 +747,12 @@ TypedRow read_typed(std::string_view text, const Names& names, std::string_view 
     const std::vector<Token> tokens = all_tokens(text);
     const std::vector<Symbol> symbols = symbols_of(tokens, names, parameter);
     const TokenKind first = tokens.front().kind;
-    const bool after_result = line &&
-                              (first == TokenKind::Plus || first == TokenKind::Times ||
-                               first == TokenKind::Divide || first == TokenKind::Caret) &&
-                              !std::ranges::contains(tokens, TokenKind::Equals, &Token::kind) &&
-                              !std::ranges::contains(tokens, TokenKind::Tilde, &Token::kind);
+    const bool after_result =
+        line &&
+        (first == TokenKind::Plus || first == TokenKind::Times || first == TokenKind::Divide ||
+         first == TokenKind::Caret) &&
+        tokens[first_sign(tokens, TokenKind::Equals)].kind == TokenKind::End &&
+        tokens[first_sign(tokens, TokenKind::Tilde)].kind == TokenKind::End;
     return RowReader(symbols, parameter, names.y, added).read(after_result);
 }
 
@@ -639,8 +760,8 @@ bool look_same(const TypedRow& one, const TypedRow& other) {
     return std::ranges::equal(one.items, other.items, [](const TypedItem& a, const TypedItem& b) {
         if (a.rows.empty() != b.rows.empty()) return false;
         if (a.rows.empty()) return a.text == b.text;
-        const bool index = a.kind == TypedKind::Root;
-        return a.kind == b.kind && (!index || a.text == b.text) &&
+        const bool sign = a.kind == TypedKind::Root || a.kind == TypedKind::Choice;
+        return a.kind == b.kind && (!sign || a.text == b.text) &&
                std::ranges::equal(a.rows, b.rows, look_same);
     });
 }

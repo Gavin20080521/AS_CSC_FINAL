@@ -11,6 +11,7 @@
 #include "calc/expr/builtins.hpp"
 #include "calc/expr/display.hpp"
 #include "calc/sheet/evaluator.hpp"
+#include "calc/sheet/special.hpp"
 #include "names.hpp"
 #include "rational.hpp"
 
@@ -94,6 +95,12 @@ bool equal(const Expression& a, const Expression& b) {
         case Kind::Builtin:
             if (a.builtin != b.builtin) return false;
             break;
+        case Kind::Special:
+            if (a.special != b.special || a.name != b.name || a.with_from != b.with_from ||
+                a.with_to != b.with_to || a.distribution != b.distribution) {
+                return false;
+            }
+            break;
         case Kind::Variable:
         case Kind::Parameter:
         case Kind::Call:
@@ -172,6 +179,8 @@ class Deriver {
                 return builtin_rule(pointer);
             case Kind::Call:
                 return chain_rule(e);
+            case Kind::Special:
+                return special_rule(pointer);
             case Kind::Derivative:  // (x^2)'' for (x^2)'
                 return make({.kind = Kind::Derivative, .name = e.name + "'", .parts = e.parts});
             case Kind::Integral:  // its ends cannot use x
@@ -244,6 +253,81 @@ class Deriver {
             case Builtin::Atan:
                 return mul(inverse_factor(), div(d(u), add(integer(1), pow(u, integer(2)))));
             default:  // Pi, E and Ans are not functions
+                return integer(0);
+        }
+    }
+
+    // How fast P(X < u) grows is how high the curve of X is at u. What has no derivative, as x!, or
+    // none that this knows, stays as it is with a ' behind it, and has no value.
+    ExpressionPtr special_rule(const ExpressionPtr& e) {
+        if (!depends(*e)) return integer(0);
+        const ExpressionPtr none = make({.kind = Kind::Derivative, .name = "'", .parts = {e}});
+        const auto kind = distribution_kind(*e);
+        if (!kind || stats::is_discrete(*kind)) return none;
+        const NumberParts numbers = number_parts(*e);
+        for (std::size_t i = 0; i < numbers.count; ++i) {
+            if (depends(*e->parts[numbers.first + i])) return none;
+        }
+        const auto grows = [&](std::size_t part) {
+            const ExpressionPtr& u = e->parts[part];
+            return depends(*u) ? mul(curve_at(*e, u), d(u)) : integer(0);
+        };
+        switch (e->special->id) {
+            case SpecialId::Between:
+            case SpecialId::Cumulative:
+                return sub(grows(1), grows(0));
+            case SpecialId::Exactly:
+                return integer(0);
+            case SpecialId::Inverse:
+                return div(d(e->parts[0]), curve_at(*e, e));
+            default:
+                return mul(slope_of_curve(e, *kind), d(e->parts[0]));
+        }
+    }
+
+    // How high the curve of the distribution that `e` is about is at u: normalpdf(u, 100, 15).
+    ExpressionPtr curve_at(const Expression& e, const ExpressionPtr& u) {
+        const NumberParts numbers = number_parts(e);
+        const stats::DistributionKind kind = *distribution_kind(e);
+        std::vector<ExpressionPtr> parts{u};
+        for (std::size_t i = 0; i < numbers.count; ++i) {
+            parts.push_back(e.parts[numbers.first + i]);
+        }
+        if (kind == stats::DistributionKind::Normal && parts.size() == 3 && is_zero(*parts[1])) {
+            const auto deviation = exact(*parts[2]);
+            if (deviation && is_one(*deviation)) parts.resize(1);  // normalpdf(u) is of N(0, 1)
+        }
+        return make(
+            {.kind = Kind::Special, .special = &density_function(kind), .parts = std::move(parts)});
+    }
+
+    // The slope of a curve such as normalpdf(x, 100, 15), for its x.
+    ExpressionPtr slope_of_curve(const ExpressionPtr& e, stats::DistributionKind kind) {
+        const ExpressionPtr& x = e->parts[0];
+        const NumberParts numbers = number_parts(*e);
+        const auto number = [&](std::size_t i) {
+            return i < numbers.count ? e->parts[numbers.first + i]
+                                     : integer(static_cast<std::int64_t>(i));  // N(0, 1)
+        };
+        const ExpressionPtr first = number(0);
+        const ExpressionPtr second = number(1);
+        const ExpressionPtr one = integer(1);
+        const ExpressionPtr two = integer(2);
+        switch (kind) {
+            case stats::DistributionKind::Normal:
+                return neg(mul(div(sub(x, first), pow(second, two)), e));
+            case stats::DistributionKind::Student:
+                return neg(mul(div(mul(add(first, one), x), add(first, pow(x, two))), e));
+            case stats::DistributionKind::ChiSquared:
+                return mul(sub(div(sub(first, two), mul(two, x)), div(one, two)), e);
+            case stats::DistributionKind::Fisher: {
+                const ExpressionPtr both =
+                    div(mul(first, add(first, second)), mul(two, add(second, mul(first, x))));
+                return mul(sub(div(sub(first, two), mul(two, x)), both), e);
+            }
+            case stats::DistributionKind::Exponential:
+                return neg(mul(first, e));
+            default:  // Uniform
                 return integer(0);
         }
     }
@@ -610,6 +694,16 @@ class Gaps {
                     default:
                         return look(e.parts[0]);
                 }
+            case Kind::Special:
+                switch (e.special->id) {
+                    case SpecialId::Between:
+                    case SpecialId::Exactly:
+                    case SpecialId::Cumulative:
+                        for (const ExpressionPtr& part : e.parts) look(part);
+                        return;
+                    default:
+                        return add(pointer);
+                }
             case Kind::Call: {
                 const std::vector<ExpressionPtr> inside = Gaps(angle_mode_).parts_of(e.parts[1]);
                 if (inside.empty()) return look(e.parts[0]);
@@ -794,6 +888,13 @@ std::string input_text(const Expression& e) {
             return wrapped(base, precedence(base) <= 4) + "^" +
                    wrapped(exponent, precedence(exponent) < 5);
         }
+        case Kind::Special:
+            if (e.special->id == SpecialId::Factorial) {
+                return wrapped(*e.parts[0],
+                               precedence(*e.parts[0]) < 5 || e.parts[0]->kind == Kind::Special) +
+                       "!";
+            }
+            return special_text(e, input_text);
         case Kind::Integral:  // ∫(x^2, 0, 1), or ∫(4.9t^2 dt, 0, 2)
             return "∫(" + input_text(*e.parts[0]) + (e.name == "x" ? "" : " d" + e.name) + ", " +
                    input_text(*e.parts[1]) + ", " + input_text(*e.parts[2]) + ")";

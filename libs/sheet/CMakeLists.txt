@@ -16,6 +16,9 @@
 # what is pasted from a spreadsheet (pasted.cpp). Lines that fit a formula to a table, such as
 # v = u + a t: which lines those are (fit_line.cpp) and what they can call its columns
 # (table_names.cpp), what their letters are (fit_letters.cpp), and the curve (fit_curve.cpp).
+# Counting and probability: 5!, nCr, P( ) and the functions of a TI-84 (special.cpp), where a P( )
+# and its X are in a line (probability.cpp), lines such as X ~ N(100, 15) (random_line.cpp), and the
+# a of P(X < a) = 0.95 (conditions.cpp).
 # c_interface/ is the same for Swift, which can call C but not this C++.
 # Depends on calc_expr for the arithmetic, and on calc_graph for the numbers from 0 in steps of 0.1,
 # so the app and the terminal program give the same results; and on calc_stats for fits.
@@ -24,6 +27,7 @@ add_library(calc_sheet STATIC
     src/bounds.cpp
     src/c_interface.cpp
     src/completion.cpp
+    src/conditions.cpp
     src/curve.cpp
     src/derivative.cpp
     src/editor.cpp
@@ -45,8 +49,11 @@ add_library(calc_sheet STATIC
     src/pasted.cpp
     src/places.cpp
     src/points.cpp
+    src/probability.cpp
+    src/random_line.cpp
     src/reader.cpp
     src/sheet.cpp
+    src/special.cpp
     src/symbols.cpp
     src/table.cpp
     src/table_names.cpp
@@ -57,5 +64,5 @@ add_library(calc_sheet STATIC
 )
 target_include_directories(calc_sheet PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/c_interface)
-target_link_libraries(calc_sheet PUBLIC calc_expr PRIVATE calc_graph calc_stats)
+target_link_libraries(calc_sheet PUBLIC calc_expr calc_stats PRIVATE calc_graph)
 calc_enable_warnings(calc_sheet)

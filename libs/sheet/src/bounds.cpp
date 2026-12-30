@@ -4,11 +4,14 @@
 #include <cmath>
 #include <initializer_list>
 #include <limits>
+#include <memory>
 #include <numbers>
 #include <optional>
+#include <span>
 #include <utility>
 
 #include "calc/expr/builtins.hpp"
+#include "calc/sheet/special.hpp"
 #include "root_exponent.hpp"
 
 namespace calc::sheet {
@@ -163,6 +166,8 @@ class BoundsFinder {
                 return Bounds{e.value, e.value};
             case Kind::Parameter:
                 return x;
+            case Kind::Special:
+                return special(e, x);
             case Kind::Derivative:  // the sheet calculates them first
             case Kind::Integral:
                 return kAnything;
@@ -197,6 +202,26 @@ class BoundsFinder {
                 if (std::fmod(b->low, 2) == 0 && a->low < 0) gap_ = true;
                 return power(*a, 1 / b->low, std::fmod(b->low, 2) == 0 ? kNoValue : -1);
         }
+    }
+
+    // 5! or P(X < x), which is a probability whatever x is.
+    MaybeBounds special(const Expression& e, Bounds x) const {
+        const auto changes = [](const ExpressionPtr& part) { return uses_of(*part).parameter; };
+        const ExpressionPtr all = std::make_shared<const Expression>(e);
+        const auto value = evaluate({.expression = all}, angle_mode_, x.low);
+        if (std::ranges::none_of(e.parts, changes)) {
+            return value ? MaybeBounds(Bounds{*value, *value}) : std::nullopt;
+        }
+        for (const ExpressionPtr& part : e.parts) {
+            const bool no_end = part->kind == Kind::Number && std::isinf(part->value);
+            if (!no_end && !of(*part, x)) return std::nullopt;
+        }
+        const bool probability =
+            e.special->id == SpecialId::Between || e.special->id == SpecialId::Exactly;
+        const std::span<const ExpressionPtr> numbers = std::span(e.parts).subspan(own_parts(e));
+        if (!probability || std::ranges::any_of(numbers, changes)) return kAnything;
+        if (!value) gap_ = true;  // a standard deviation of -1
+        return Bounds{0, 1};
     }
 
     MaybeBounds raised(const Expression& e, Bounds base, Bounds exponent, Bounds x) const {

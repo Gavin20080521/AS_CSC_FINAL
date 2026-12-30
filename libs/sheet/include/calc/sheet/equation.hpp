@@ -68,7 +68,8 @@ Solutions solve(const Prepared& left, const Prepared& right, expr::AngleMode ang
 
 // For an equation without an unknown, such as 2^10 = 1024, whose sides have values: "true", or
 // "false" and those values, as in "false: 1024 ≠ 1000". The sides are equal if they differ by less
-// than 10^-14 times the numbers that make them, so sin(π/6) − 1/2 = 0 is true.
+// than 10^-14 times the numbers that make them, so sin(π/6) − 1/2 = 0 is true. If only the 10
+// digits that are shown are the same, as for 1/3 = 0.3333333333, it is "true, but for rounding".
 ShownValue check(const Prepared& left, const Prepared& right, expr::AngleMode angle_mode);
 
 // The rows that show the solutions: "x = −√2 ≈ −1.414213562", or "x = π/6 + 2kπ" and at the end

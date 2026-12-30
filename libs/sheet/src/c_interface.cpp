@@ -1,3 +1,4 @@
+#include <array>
 #include <cstddef>
 #include <deque>
 #include <limits>
@@ -15,11 +16,14 @@
 #include "calc/sheet/heading.hpp"
 #include "calc/sheet/pasted.hpp"
 #include "calc/sheet/sheet.hpp"
+#include "calc/sheet/special.hpp"
 #include "calc/sheet/table.hpp"
 #include "calc/sheet/typed.hpp"
+#include "calc/stats/distribution.hpp"
 #include "calc_sheet.h"
 
 namespace sheet = calc::sheet;
+namespace stats = calc::stats;
 
 namespace {
 
@@ -44,9 +48,12 @@ struct CalcSheet {
     std::deque<std::vector<CalcPoint>> line_points{};
     std::deque<CalcIntegral> integrals{};
     std::deque<CalcFit> fits{};
+    std::deque<CalcDistribution> distributions{};
+    std::deque<CalcProbability> probabilities{};
     std::vector<CalcPoint> points{};                 // of the last curve
     std::vector<CalcSpecialPoint> special_points{};  // of the last calc_sheet_points()
-    std::string text{};  // of the last calc_sheet_derivative_text() or calc_sheet_integrand_text()
+    std::string text{};  // of the last calc_sheet_derivative_text() and the two like it
+    std::array<std::string, 2> random_texts{};
 
     // Tables: the columns of each, and what the functions about cells returned last.
     std::vector<std::vector<CalcColumn>> columns{};
@@ -105,6 +112,8 @@ CalcFormulaKind c_kind(sheet::FormulaKind kind) {
             return CalcFormulaSubscript;
         case sheet::FormulaKind::Root:
             return CalcFormulaRoot;
+        case sheet::FormulaKind::Choice:
+            return CalcFormulaChoice;
         case sheet::FormulaKind::Parentheses:
             return CalcFormulaParentheses;
         case sheet::FormulaKind::Absolute:
@@ -150,6 +159,8 @@ CalcTypedKind c_kind(sheet::TypedKind kind) {
             return CalcTypedPower;
         case sheet::TypedKind::Root:
             return CalcTypedRoot;
+        case sheet::TypedKind::Choice:
+            return CalcTypedChoice;
         case sheet::TypedKind::Parentheses:
             return CalcTypedParentheses;
         case sheet::TypedKind::Bars:
@@ -223,6 +234,18 @@ CalcColumnKind c_kind(sheet::ColumnKind kind) {
     return CalcColumnTyped;  // not reached
 }
 
+CalcCurveShape c_shape(sheet::CurveShape shape) {
+    switch (shape) {
+        case sheet::CurveShape::Line:
+            return CalcCurveLine;
+        case sheet::CurveShape::Steps:
+            return CalcCurveSteps;
+        case sheet::CurveShape::Dots:
+            return CalcCurveDots;
+    }
+    return CalcCurveLine;  // not reached
+}
+
 CalcCellKind c_kind(sheet::CellKind kind) {
     switch (kind) {
         case sheet::CellKind::Empty:
@@ -292,6 +315,8 @@ CalcLineKind c_kind(sheet::LineKind kind) {
             return CalcLinePoints;
         case sheet::LineKind::Fit:
             return CalcLineFit;
+        case sheet::LineKind::Distribution:
+            return CalcLineDistribution;
     }
     return CalcLineEmpty;  // not reached
 }
@@ -315,6 +340,106 @@ const CalcFormula* c_formula_kept(const sheet::Formula& formula,
 const CalcFormula* c_formula(const std::optional<sheet::Formula>& formula,
                              std::deque<std::vector<CalcFormula>>& storage) {
     return formula ? c_formula_kept(*formula, storage) : nullptr;
+}
+
+stats::DistributionKind cpp_kind(CalcDistributionKind kind) {
+    switch (kind) {
+        case CalcNormal:
+            return stats::DistributionKind::Normal;
+        case CalcBinomial:
+            return stats::DistributionKind::Binomial;
+        case CalcGeometric:
+            return stats::DistributionKind::Geometric;
+        case CalcPoisson:
+            return stats::DistributionKind::Poisson;
+        case CalcStudent:
+            return stats::DistributionKind::Student;
+        case CalcChiSquared:
+            return stats::DistributionKind::ChiSquared;
+        case CalcFisher:
+            return stats::DistributionKind::Fisher;
+        case CalcUniform:
+            return stats::DistributionKind::Uniform;
+        case CalcExponential:
+            return stats::DistributionKind::Exponential;
+    }
+    return stats::DistributionKind::Normal;  // not reached
+}
+
+CalcDistributionKind c_kind(stats::DistributionKind kind) {
+    switch (kind) {
+        case stats::DistributionKind::Normal:
+            return CalcNormal;
+        case stats::DistributionKind::Binomial:
+            return CalcBinomial;
+        case stats::DistributionKind::Geometric:
+            return CalcGeometric;
+        case stats::DistributionKind::Poisson:
+            return CalcPoisson;
+        case stats::DistributionKind::Student:
+            return CalcStudent;
+        case stats::DistributionKind::ChiSquared:
+            return CalcChiSquared;
+        case stats::DistributionKind::Fisher:
+            return CalcFisher;
+        case stats::DistributionKind::Uniform:
+            return CalcUniform;
+        case stats::DistributionKind::Exponential:
+            return CalcExponential;
+    }
+    return CalcNormal;  // not reached
+}
+
+CalcDistribution c_distribution(const stats::Distribution& distribution) {
+    return {c_kind(distribution.kind), distribution.first, distribution.second};
+}
+
+stats::Distribution cpp_distribution(const CalcDistribution& distribution) {
+    return {cpp_kind(distribution.kind), distribution.first, distribution.second};
+}
+
+CalcProbability c_probability(const sheet::LineProbability& probability) {
+    const stats::Range& range = probability.range;
+    return {.distribution = c_distribution(probability.distribution),
+            .variable = probability.variable.c_str(),
+            .has_line = probability.line.has_value(),
+            .line = probability.line.value_or(0),
+            .range = {range.from, range.to, range.with_from, range.with_to},
+            .outside = probability.outside,
+            .exactly = probability.exactly,
+            .from_start = probability.from_start,
+            .from_end = probability.from_end,
+            .to_start = probability.to_start,
+            .to_end = probability.to_end,
+            .from_draggable = probability.from_draggable,
+            .to_draggable = probability.to_draggable};
+}
+
+// The names of the distributions, and what their pointers point to.
+struct DistributionNames {
+    std::deque<sheet::Formula> formulas{};
+    std::deque<std::vector<CalcFormula>> storage{};
+    std::vector<CalcDistributionName> names{};
+};
+
+DistributionNames made_names() {
+    DistributionNames made;
+    for (const sheet::DistributionName& name : sheet::distribution_names()) {
+        const std::string start = "X ~ " + std::string(name.start);
+        const bool student = name.kind == stats::DistributionKind::Student;
+        const std::string shown = (student ? "T ~ " : "X ~ ") + std::string(name.shown);
+        const auto line = [](const std::string& text) {
+            return sheet::Sheet({text}, calc::expr::AngleMode::Radians).lines().front();
+        };
+        made.formulas.push_back(line(shown).formula.value_or(sheet::Formula{}));
+        made.names.push_back(
+            {.kind = c_kind(name.kind),
+             .title = name.title.data(),
+             .about = name.about.data(),
+             .formula = c_formula_kept(made.formulas.back(), made.storage),
+             .start = c_distribution(line(start).distribution.value_or(stats::Distribution{}))});
+    }
+    return made;
 }
 
 CalcFit c_fit(const sheet::LineFit& fit, CalcSheet& made) {
@@ -439,6 +564,18 @@ CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degree
                     .write_button = found->write_button.c_str(),
                     .use_button = found->use_button.c_str()};
         }
+        const CalcDistribution* distribution = nullptr;
+        if (line.distribution) {
+            distribution = &made->distributions.emplace_back(c_distribution(*line.distribution));
+        }
+        const CalcProbability* probability = nullptr;
+        if (line.probability) {
+            probability = &made->probabilities.emplace_back(c_probability(*line.probability));
+        }
+        CalcNote note{.message = "", .button = "", .written = ""};
+        if (const std::optional<sheet::LineNote>& found = line.note) {
+            note = {found->message.c_str(), found->button.c_str(), found->written.c_str()};
+        }
         const sheet::TypedRow& typed = made->typed.emplace_back(
             sheet::read_typed(line.text, made->sheet.names(made->typed.size()), line.parameter));
         made->lines.push_back(
@@ -471,11 +608,16 @@ CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degree
              .point_count = points.size(),
              .integral = integral,
              .fit = line.fit ? &made->fits.emplace_back(c_fit(*line.fit, *made)) : nullptr,
+             .distribution = distribution,
+             .probability = probability,
+             .note = note,
+             .added = line.added.c_str(),
              .uses_y = line.y_line.has_value(),
              .y_line = line.y_line.value_or(0),
              .curve_name = line.curve_name.c_str(),
              .hint = hint,
-             .wave = line.wave});
+             .wave = line.wave,
+             .shape = line.has_curve() ? c_shape(line.shape) : CalcCurveLine});
     }
     return made;
 }
@@ -494,9 +636,57 @@ const char* calc_sheet_integrand_text(CalcSheet* sheet, size_t line) {
     return sheet->text.c_str();
 }
 
+const char* calc_sheet_probability_text(CalcSheet* sheet, size_t line) {
+    sheet->text = sheet->sheet.probability_text(line);
+    return sheet->text.c_str();
+}
+
 CalcTableHeadings calc_sheet_table_headings(CalcSheet* sheet, size_t line) {
     sheet->table_headings = sheet->sheet.table_headings(line);
-    return {.x = sheet->table_headings.x.c_str(), .curve = sheet->table_headings.curve.c_str()};
+    const sheet::Sheet::TableHeadings& all = sheet->table_headings;
+    CalcTableHeadings headings{.x = all.x.c_str(),
+                               .curve = all.curve.c_str(),
+                               .second = all.second.c_str(),
+                               .from = "",
+                               .to = "",
+                               .step = ""};
+    if (all.steps) {
+        headings.from = all.steps->from.c_str();
+        headings.to = all.steps->to.c_str();
+        headings.step = all.steps->step.c_str();
+    }
+    return headings;
+}
+
+const CalcDistributionName* calc_distribution_names(size_t* count) {
+    static const DistributionNames kNames = made_names();
+    *count = kNames.names.size();
+    return kNames.names.data();
+}
+
+CalcRandomTexts calc_sheet_random_texts(CalcSheet* sheet, CalcDistributionKind kind) {
+    sheet->random_texts = sheet->sheet.random_texts(cpp_kind(kind));
+    return {sheet->random_texts[0].c_str(), sheet->random_texts[1].c_str()};
+}
+
+bool calc_distribution_is_discrete(CalcDistribution distribution) {
+    return stats::is_discrete(cpp_kind(distribution.kind));
+}
+
+double calc_distribution_density(CalcDistribution distribution, double x) {
+    return stats::density(cpp_distribution(distribution), x);
+}
+
+CalcDistributionView calc_distribution_view(CalcDistribution distribution) {
+    const stats::View view = stats::good_view(cpp_distribution(distribution));
+    return {view.from, view.to, view.top};
+}
+
+double calc_distribution_probability(CalcDistribution distribution, CalcProbabilityRange range,
+                                     bool outside) {
+    const stats::Parts parts = stats::probability(
+        cpp_distribution(distribution), {range.from, range.to, range.with_from, range.with_to});
+    return outside ? parts.outside : parts.inside;
 }
 
 const char* const* calc_sheet_fit_texts(CalcSheet* sheet, size_t table, size_t column,
@@ -753,6 +943,9 @@ bool calc_editor_do(CalcEditor* editor, CalcEditorCommand command) {
             return e.move_to_box(command == CalcEditorNextBox);
         case CalcEditorSelectLowerEnd:
             return e.select_lower_end();
+        case CalcEditorSelectFirstNumber:
+        case CalcEditorSelectLastNumber:
+            return e.select_number(command == CalcEditorSelectFirstNumber);
         case CalcEditorFinish:
             e.finish();
             return true;

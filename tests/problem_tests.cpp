@@ -166,7 +166,7 @@ TEST_CASE("Problem: the sign or the word that is wrong") {
     };
     const Example examples[] = {
         {"2 + 3)", ")"},
-        {"5!", "!"},
+        {"!5", "!"},
         {"1 ; 2", ";"},
         {"1.2.3 + 4", "1.2.3"},
         {"2 + 1e999", "1e999"},

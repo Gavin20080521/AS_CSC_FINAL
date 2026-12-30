@@ -13,6 +13,8 @@ enum CaretTarget: Equatable {
     case nearTop(CGFloat)  // from the line above: the nearest to an x
     case nearBottom(CGFloat)
     case lowerEnd  // of an integral: all of it is selected
+    case firstNumber  // of X ~ N(100, 15) or P(85 < X < 115), selected
+    case lastNumber
     case cells(ChosenCells)  // of a table
     case heading(Int)  // of a column of a table, to type it
 }
@@ -457,10 +459,10 @@ final class LineView: NSView, NSTextInputClient, NSMenuItemValidation {
         case #selector(moveToBeginningOfDocument(_:)): return model.moveToEdge(first: true)
         case #selector(moveToEndOfDocument(_:)): return model.moveToEdge(first: false)
         case #selector(insertTab(_:)), #selector(insertTabIgnoringFieldEditor(_:)):
-            if !model.perform(CalcEditorNextBox) { _ = model.moveFocus(by: 1, caret: .end) }
+            if !model.perform(CalcEditorNextBox) { model.moveFocusByTab(back: false) }
             return showCaret()
         case #selector(insertBacktab(_:)):
-            if !model.perform(CalcEditorPreviousBox) { _ = model.moveFocus(by: -1, caret: .end) }
+            if !model.perform(CalcEditorPreviousBox) { model.moveFocusByTab(back: true) }
             return showCaret()
         case #selector(insertNewline(_:)), #selector(insertLineBreak(_:)),
             #selector(insertNewlineIgnoringFieldEditor(_:)):

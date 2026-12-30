@@ -74,11 +74,15 @@ class Editor {
     bool move(bool forward, bool by_item = false, bool selecting = false);  // ← →, with ⌥ and ⇧
 
     void move_to_end(bool forward, bool selecting = false);  // ⌘← ⌘→
-    // Tab and ⇧Tab: to the next empty box; from one end of an integral to the other, selecting what
-    // is there, so that typing replaces it. False if there is neither.
+    // Tab and ⇧Tab: to the next empty box; or from one end of an integral, or from one number of
+    // N(100, 15) or P(85 < X < 115), to the other, selecting what is there, so that typing replaces
+    // it. False if there is none.
     bool move_to_box(bool forward);
     // The lower end of the first integral in the line. False if it has none.
     bool select_lower_end();
+    // The first number, or the last one, of the distributions and P( ) in the line. False if there
+    // is none.
+    bool select_number(bool first);
     // The row above or below the cursor, for ↑ and ↓: from a numerator to its denominator.
     std::optional<std::vector<std::size_t>> row_beside(bool above) const;
 
@@ -118,6 +122,11 @@ class Editor {
     void stop_typing();
     void select_row(std::vector<std::size_t> way);
     std::optional<std::vector<std::size_t>> other_end(bool upper) const;
+    std::vector<Selection> numbers() const;
+    bool is_distribution(const std::vector<TypedItem>& items, std::size_t at) const;
+    bool is_chance(const std::vector<TypedItem>& items, std::size_t at) const;
+    std::optional<Selection> next_number(bool forward) const;
+    void select_items(const Selection& items);
     void count_typed(std::string_view key);
     void count_deleted(const std::vector<TypedItem>& items, std::size_t i, bool forward);
     std::size_t length_of_typed(TokenKind sign) const;
@@ -139,8 +148,10 @@ class Editor {
     void type_closing();
     void close_group(std::size_t level);
     bool type_comma();
+    bool make_choice_of_two();
     bool closes_bars() const;
-    void leave_for_relation();
+    void leave_for_relation(TokenKind sign);
+    bool takes_relation(std::size_t level, TokenKind sign) const;
     bool make_name_of_integral(std::string_view key, TokenKind sign);
     bool type_over_selection(std::string_view key, TokenKind sign);
 

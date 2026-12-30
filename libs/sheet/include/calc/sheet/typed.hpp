@@ -23,14 +23,16 @@ enum class TypedKind {
     Differential,  // the d of dx
     Operator,      // + − · between two things
     Sign,          // the − of −2
-    Relation,      // = < ≤ > ≥
+    Relation,      // = < ≤ > ≥, also those of P(85 < X < 115)
     Comma,         // not between parentheses: before the range of an equation
-    Mark,          // the ′ of f′(x), and °
+    Mark,          // the ′ of f′(x), ° and !
     Wrong,         // a sign without a meaning where it is, such as a ) without a (
     // With rows inside
     Fraction,     // above the line, below it
     Power,        // the exponent. Its base is what comes before it
     Root,         // what is under it; and the 3 of root(8, 3)
+    Choice,       // the 10 and the 3 of 10 nCr 3, which are one above the other in parentheses, or
+                  // of 10 nPr 3, which are lowered on both sides of a P
     Parentheses,  // one row for each part between commas
     Bars,         // |x|
     Integral,     // the lower end, the upper end, what is integrated
@@ -41,20 +43,23 @@ struct TypedRow;
 
 struct TypedItem {
     TypedKind kind = TypedKind::Digit;
-    // What is seen: "x", "−", "π". Root: "3" for a cube root. Integral: the x of its dx, or "" if
-    // the dx is typed.
+    // What is seen: "x", "−", "π". Root: "3" for a cube root. Choice: "C" or "P". Integral: the x
+    // of its dx, or "" if the dx is typed.
     std::string text{};
-    std::string typed{};  // how it is typed: "x", "-", "pi"; for a Root "√" or "sqrt"
+    // How it is typed: "x", "-", "pi"; for a Root "√" or "sqrt"; for a Choice "nCr", or "nCr(" as
+    // long as there is a ( but no ).
+    std::string typed{};
     bool space = false;   // whether the user has typed a space before it
     bool joined = false;  // it goes on with the name or the number of the item before it
     // Nothing in the text says where it ends. Parentheses and Bars: the ) is not typed yet, so it
-    // is gray. Fraction, Power and Root: there are no parentheses, as in 1/2, so what is typed next
-    // can still belong to it.
+    // is gray. Fraction, Power, Root and Choice: there are no parentheses, as in 1/2, so what is
+    // typed next can still belong to it.
     bool open = false;
     // Nobody typed it: a · that keeps two numbers apart, as in x²·3 for a 3 typed after x².
     bool added = false;
-    // It was typed right behind a denominator, an exponent or a root, without a space, and is not
-    // part of it: the a of x^ra. With more letters it can still become part of it, as in x^radius.
+    // It was typed right behind a denominator, an exponent, a root or the k of n nCr k, without a
+    // space, and is not part of it: the a of x^ra. With more letters it can still become part of
+    // it, as in x^radius.
     bool right_behind = false;
     std::vector<TypedRow> rows{};
     std::size_t from = 0;  // where it is in the text, in bytes: from `from` up to `to`
@@ -75,7 +80,8 @@ struct AddedSigns {
     std::vector<std::size_t> dots{};     // *
     std::vector<std::size_t> spaces{};
     std::vector<std::size_t> spaces_right_behind{};  // those before a TypedItem::right_behind
-    // ( of those around a denominator, an exponent, a root or a fraction
+    // ( of those around a denominator, an exponent, a root or a fraction, and of the nCr(10,3) for
+    // 10 nCr 3
     std::vector<std::size_t> around{};
 };
 
@@ -91,8 +97,8 @@ TypedRow read_typed(std::string_view text, const Names& names = {},
                     std::string_view parameter = "x", bool line = true,
                     const AddedSigns& added = {});
 
-// The text of a row, which reads back as the same row: "(x+1)/(2a)". It has parentheses wherever
-// another program could read it differently without them.
+// The text of a row, which reads back as the same row: "(x+1)/(2a)", and "nCr(10,3)" for 10 nCr 3.
+// It has parentheses wherever another program could read it differently without them.
 struct TypedText {
     std::string text{};
     AddedSigns added{};

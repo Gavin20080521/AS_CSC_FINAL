@@ -10,6 +10,7 @@
 #include "calc/expr/number.hpp"
 #include "calc/expr/utf8.hpp"
 #include "names.hpp"
+#include "probability.hpp"
 
 namespace calc::sheet {
 namespace {
@@ -52,11 +53,37 @@ class NameFinder {
 
     std::vector<Symbol> symbols_of(std::span<const Token> tokens) const {
         std::vector<Symbol> symbols;
+        std::vector<RandomPlace> randoms;  // the X of each P(X < 3) and E(X)
         for (std::size_t i = 0; i < tokens.size(); ++i) {
             const Token& token = tokens[i];
             const std::size_t first = symbols.size();
+            const auto random = std::ranges::find(randoms, i, &RandomPlace::token);
+            RandomPlace x;
             if (token.kind != TokenKind::Word) {
                 symbols.push_back({token});
+            } else if (random != randoms.end()) {
+                symbols.push_back({token, Meaning::Random});
+                symbols.back().random = random->name;
+            } else if (const auto probability = probability_at(tokens, i)) {
+                const std::size_t before =
+                    token.text.size() - probability->letters;  // n of nP(X<3)
+                if (before > 0) add_word(part_of(token, 0, before), false, symbols);
+                symbols.push_back(
+                    {part_of(token, before, probability->letters), Meaning::Probability});
+                if (auto found = random_in(tokens, *probability, *names_)) {
+                    randoms.push_back(std::move(*found));
+                }
+            } else if (const auto moment = moment_at(tokens, i, *names_, x)) {
+                symbols.push_back(
+                    {.token = token, .meaning = Meaning::Special, .special = &special(*moment)});
+                randoms.push_back(std::move(x));
+            } else if (const auto* const distribution = distribution_at(tokens, i, *names_)) {
+                symbols.push_back({token, Meaning::Distribution});
+                if (is_same_in_any_case(token.text, distribution->name)) {  // Exp for exp
+                    symbols.back().token.text = distribution->name;
+                }
+            } else if (add_choice(tokens, i, symbols)) {
+                // 10 nCr 3
             } else if (token.text == "int") {  // ∫, which no line can define
                 symbols.push_back({token, Meaning::Integral});
             } else {
@@ -90,6 +117,11 @@ class NameFinder {
         const std::vector<std::size_t> lengths = cut(word.text, called, raised);
         if (lengths.empty()) {
             symbols.push_back(whole);
+            if (const SpecialFunction* const special = find_special(word.text)) {  // NormalCDF
+                symbols.back().meaning = Meaning::Special;
+                symbols.back().special = special;
+                symbols.back().token.text = special->name;
+            }
             return;
         }
         std::size_t begin = 0;
@@ -107,14 +139,154 @@ class NameFinder {
     }
 
   private:
+    // ---- 10 nCr 3 ----
+
+    // Whether a word is a number: x, π, or the k of a function f(k), but no function.
+    bool is_value(std::string_view word) const {
+        switch (symbol({TokenKind::Word, std::string(word)}, false).meaning) {
+            case Meaning::Variable:
+            case Meaning::Parameter:
+            case Meaning::Constant:
+            case Meaning::Ans:
+                return true;
+            default:
+                return false;
+        }
+    }
+    static bool is_digits(std::string_view word) {
+        return !word.empty() && std::ranges::all_of(word, is_digit);
+    }
+
+    // Whether the symbols end with something that can be the 10 of 10 nCr 3.
+    static bool ends_with_value(const std::vector<Symbol>& symbols) {
+        if (symbols.empty()) return false;
+        switch (symbols.back().token.kind) {
+            case TokenKind::Number:
+            case TokenKind::Close:
+            case TokenKind::Factorial:
+                return true;
+            case TokenKind::Word:
+                switch (symbols.back().meaning) {
+                    case Meaning::Unknown:
+                    case Meaning::Variable:
+                    case Meaning::Parameter:
+                    case Meaning::Constant:
+                    case Meaning::Ans:
+                        return true;
+                    default:
+                        return false;
+                }
+            default:
+                return false;
+        }
+    }
+
+    // Whether the ( at tokens[open] has a comma right inside it, as that of nCr(10, 3) has.
+    static bool has_comma(std::span<const Token> tokens, std::size_t open) {
+        int depth = 0;
+        for (std::size_t k = open; tokens[k].kind != TokenKind::End; ++k) {
+            if (tokens[k].kind == TokenKind::Open) ++depth;
+            if (tokens[k].kind == TokenKind::Close && --depth == 0) return false;
+            if (depth == 1 && tokens[k].kind == TokenKind::Comma) return true;
+        }
+        return false;
+    }
+
+    // Adds the symbols of a word with an nCr or nPr in it: that of 10 nCr 3 or nCr(10, 3), and also
+    // 10C3, 10 C 3 and nCk, if nothing in the sheet is called C or C3. Returns false for others.
+    bool add_choice(std::span<const Token> tokens, std::size_t i,
+                    std::vector<Symbol>& symbols) const {
+        const Token& word = tokens[i];
+        const std::string_view text = word.text;
+        if (symbol(word, false).meaning != Meaning::Unknown &&
+            symbol(word, false).meaning != Meaning::Special) {
+            return false;
+        }
+        const auto add = [&](std::size_t begin, std::size_t length, SpecialId id, Meaning meaning) {
+            Symbol choice{part_of(word, begin, length), meaning};
+            choice.special = find_special(id == SpecialId::Combinations ? "nCr" : "nPr");
+            choice.token.text = choice.special->name;
+            symbols.push_back(std::move(choice));
+        };
+        const auto add_rest = [&](std::size_t begin) {  // the 3 of nCr3, or the k of nCk
+            if (begin == text.size()) return;
+            const Token rest = part_of(word, begin, text.size() - begin);
+            if (is_digits(rest.text)) {
+                symbols.push_back({rest});
+                symbols.back().token.kind = TokenKind::Number;
+                symbols.back().token.value = expr::parse_exact(rest.text).value_or(0);
+            } else {
+                add_word(rest, false, symbols);
+            }
+        };
+        const TokenKind behind = tokens[i + 1].kind;
+        // nCr, also in a word such as nCr3
+        const SpecialFunction* const whole = find_special(text);
+        const bool is_choice = whole != nullptr && (whole->id == SpecialId::Combinations ||
+                                                    whole->id == SpecialId::Permutations);
+        if (is_choice || text.starts_with("nCr") || text.starts_with("nPr")) {
+            const SpecialId id = is_choice                ? whole->id
+                                 : text.starts_with("nC") ? SpecialId::Combinations
+                                                          : SpecialId::Permutations;
+            if (is_choice && text != whole->name && !cut(text, false, false).empty()) return false;
+            const std::string_view rest = text.substr(3);
+            if (!rest.empty() && !is_digits(rest) && !is_value(rest)) return false;
+            const bool called = rest.empty() && behind == TokenKind::Open;
+            const bool between = ends_with_value(symbols) && !(called && has_comma(tokens, i + 1));
+            // n C r, if both are numbers of the sheet
+            if (!between && !called && rest.empty() && is_value(text.substr(0, 1)) &&
+                is_value(text.substr(2))) {
+                symbols.push_back(symbol(part_of(word, 0, 1), false));
+                add(1, 1, id, Meaning::Choice);
+                add_rest(2);
+                return true;
+            }
+            add(0, 3, id, between ? Meaning::Choice : Meaning::Special);
+            add_rest(3);
+            return true;
+        }
+        // 10C3 and nCk
+        for (std::size_t c = 0; c < text.size(); ++c) {
+            if ((text[c] != 'C' && text[c] != 'P') || is_value(text.substr(c, 1))) continue;
+            const std::string_view before = text.substr(0, c);
+            const std::string_view after = text.substr(c + 1);
+            const Token& next = tokens[i + 1];
+            const bool has_k = after.empty()
+                                   ? next.kind == TokenKind::Number ||
+                                         (next.kind == TokenKind::Word && is_value(next.text))
+                                   : is_digits(after) || is_value(after);
+            const bool has_n = before.empty() ? ends_with_value(symbols) &&
+                                                    symbols.back().meaning != Meaning::Unknown
+                                              : is_value(before);
+            const bool number =
+                before.empty() && !symbols.empty() && symbols.back().token.kind != TokenKind::Word;
+            if (!has_k || !(has_n || number)) continue;
+            if (!before.empty()) symbols.push_back(symbol(part_of(word, 0, c), false));
+            add(c, 1, text[c] == 'C' ? SpecialId::Combinations : SpecialId::Permutations,
+                Meaning::Choice);
+            add_rest(c + 1);
+            return true;
+        }
+        return false;
+    }
+
     Symbol symbol(const Token& token, bool called) const {
         if (called && names_->functions.contains(token.text)) return {token, Meaning::Function};
         if (token.text == parameter_) return {token, Meaning::Parameter};
         if (called && names_->y && token.text == "y") return {token, Meaning::Function};
         if (names_->variables.contains(token.text)) return {token, Meaning::Variable};
         if (names_->functions.contains(token.text)) return {token, Meaning::Function};
+        if (names_->randoms.contains(token.text)) {
+            return {.token = token, .meaning = Meaning::Random, .random = token.text};
+        }
         const expr::BuiltinInfo* builtin = find_known_name(token.text);
-        if (builtin == nullptr) return {token, Meaning::Unknown};
+        if (builtin == nullptr) {
+            const SpecialFunction* const special = find_special(token.text);
+            if (special == nullptr || special->name != token.text) {
+                return {token, Meaning::Unknown};
+            }
+            return {.token = token, .meaning = Meaning::Special, .special = special};
+        }
         if (builtin->id == Builtin::Ans) return {token, Meaning::Ans, builtin};
         return {token, builtin->arguments == 0 ? Meaning::Constant : Meaning::Builtin, builtin};
     }
@@ -372,32 +544,43 @@ class EndFinder {
     }
 
     bool read_product() {
-        bool number = read_signed_factor().number;
+        bool number = with_choices(read_signed_factor()).number;
         while (true) {
             if (kind() == TokenKind::Times) {
                 if ((*symbols_)[next_ + 1].is_differential()) return number;
                 ++next_;
-                number = read_signed_factor().number && number;
+                number = with_choices(read_signed_factor()).number && number;
             } else if (kind() == TokenKind::Divide) {
                 const std::size_t line = next_++;
                 number = read_denominator(number) && number;
                 (*symbols_)[line].end = next_;
             } else if (starts_factor()) {
-                number = read_factor().number && number;
+                number = with_choices(read_factor()).number && number;
             } else {
                 return number;
             }
         }
     }
 
+    // `factor`, or 10 nCr 3, whose 10 it is.
+    Factor with_choices(Factor factor) {
+        while (kind() == TokenKind::Word && symbol().meaning == Meaning::Choice) {
+            const std::size_t word = next_++;
+            const bool number = read_signed_factor().number;
+            (*symbols_)[word].end = next_;
+            factor = {factor.number && number, false};
+        }
+        return factor;
+    }
+
     bool read_denominator(bool number_above) {
-        Factor last = read_signed_factor();
+        Factor last = with_choices(read_signed_factor());
         if (last.parentheses) return last.number;
         bool number = last.number;
         while (starts_factor() && kind() != TokenKind::Number && !symbol().token.space) {
             if (number_above && number) break;           // 1/2x
             if (last.number && !starts_letter()) break;  // x/2(a+b)
-            last = read_factor();
+            last = with_choices(read_factor());
             number = number && last.number;
         }
         return number;
@@ -415,8 +598,10 @@ class EndFinder {
 
     // What a function without parentheses takes: 2x in sin 2x.
     bool read_argument(bool root) {
-        bool number = read_signed_factor().number;
-        while (starts_factor() && !ends_argument(root)) number = read_factor().number && number;
+        bool number = with_choices(read_signed_factor()).number;
+        while (starts_factor() && !ends_argument(root)) {
+            number = with_choices(read_factor()).number && number;
+        }
         return number;
     }
 
@@ -439,7 +624,8 @@ class EndFinder {
         ++depth_;
         const std::size_t base = next_;
         Factor factor = read_operand();
-        while (kind() == TokenKind::Degree || kind() == TokenKind::Prime) {
+        while (kind() == TokenKind::Degree || kind() == TokenKind::Prime ||
+               kind() == TokenKind::Factorial) {
             ++next_;
             factor.parentheses = false;
         }
@@ -488,8 +674,12 @@ class EndFinder {
                 return {};
             case Meaning::Builtin:
                 break;
+            case Meaning::Special:
+                return {kind() == TokenKind::Open && read_inside()};
             case Meaning::Function:
             case Meaning::Integral:
+            case Meaning::Probability:
+            case Meaning::Distribution:
             case Meaning::Unknown:
                 while (kind() == TokenKind::Prime) ++next_;
                 if (kind() == TokenKind::Open) read_inside();
@@ -534,13 +724,13 @@ class EndFinder {
     bool starts_factor() const {
         switch (kind()) {
             case TokenKind::Word:
-                return !symbol().is_differential();
+                return !symbol().is_differential() && symbol().meaning != Meaning::Choice;
             case TokenKind::Open:
             case TokenKind::Root:
             case TokenKind::Integral:
                 return true;
             case TokenKind::Number:
-                return next_ > 0 && (*symbols_)[next_ - 1].token.kind == TokenKind::Close;
+                return next_ > 0 && ends_before_number((*symbols_)[next_ - 1].token.kind);
             case TokenKind::Bar:
                 return !in_bars_;
             default:
@@ -589,6 +779,8 @@ class EndFinder {
                 return !is_drawn_as_sign(*symbol().builtin);
             case Meaning::Function:
             case Meaning::Integral:
+            case Meaning::Special:
+            case Meaning::Probability:
                 return true;
             case Meaning::Unknown:
                 return is_called();
@@ -633,6 +825,10 @@ std::vector<Symbol> symbols_of(std::span<const Token> tokens, const Names& names
     mark_differentials(symbols, finder);
     EndFinder(symbols).find();
     return symbols;
+}
+
+bool ends_before_number(TokenKind kind) {
+    return kind == TokenKind::Close || kind == TokenKind::Factorial;
 }
 
 bool is_drawn_as_sign(const expr::BuiltinInfo& function) {

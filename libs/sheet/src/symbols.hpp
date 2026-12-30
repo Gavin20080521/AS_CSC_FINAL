@@ -2,11 +2,13 @@
 
 #include <cstddef>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
 #include "calc/expr/builtins.hpp"
 #include "calc/sheet/reader.hpp"
+#include "calc/sheet/special.hpp"
 
 namespace calc::sheet {
 
@@ -19,10 +21,16 @@ enum class Meaning {
     Parameter,
     Constant,  // pi and e
     Ans,
-    Builtin,      // sqrt, sin
-    Function,     // f, which a line of the sheet defines, or the y of y'
-    Integral,     // the word int
-    Differential  // d, and then x: the dx of ∫(x^2 dx, 0, 1)
+    Builtin,       // sqrt, sin
+    Function,      // f, which a line of the sheet defines, or the y of y'
+    Integral,      // the word int
+    Differential,  // d, and then x: the dx of ∫(x^2 dx, 0, 1)
+    // Step 23
+    Special,      // normalcdf, the nCr of nCr(10, 3), and the E of E(X)
+    Choice,       // the nCr of 10 nCr 3, or the C of 10C3
+    Probability,  // the P of P(X < 3)
+    Random,       // its X, or a small x that means X
+    Distribution  // the N of X ~ N(0, 1)
 };
 
 struct Symbol {
@@ -31,9 +39,11 @@ struct Symbol {
     Token token{};
     Meaning meaning = Meaning::Unknown;          // of a Word
     const expr::BuiltinInfo* builtin = nullptr;  // Constant, Ans and Builtin
+    const SpecialFunction* special = nullptr;    // Special and Choice
+    std::string random{};                        // Random: "X", also for a small x
     std::size_t source = 0;                      // the token that it is, or a part of
-    // Of a / or ^, of a √, and of a function without parentheses such as the sin of sin 2x: the
-    // symbol after the last one that belongs to it, as the + of x/2a+3.
+    // Of a / or ^, of a √, of a Choice, and of a function without parentheses such as the sin of
+    // sin 2x: the symbol after the last one that belongs to it, as the + of x/2a+3.
     std::size_t end = 0;
 
     bool is_differential() const {
@@ -51,8 +61,13 @@ struct Symbol {
 //   3*10^8t. A ( or a function is never in an exponent.
 // - √2x is the root of 2x: all up to the next function, as for sin 2x.
 // - (x+1) as all of a denominator, an exponent or a root says itself how far it goes.
+// - 10 nCr 3 is one number in a denominator or a root, but not in an exponent.
 std::vector<Symbol> symbols_of(std::span<const Token> tokens, const Names& names,
                                std::string_view parameter);
+
+// Whether a number behind this token multiplies what it ends: (1+2)3 and 3!2, but not x 2, which
+// can also be a ^ that was forgotten.
+bool ends_before_number(TokenKind kind);
 
 // Whether a function is drawn as a sign, and not with its name: √, ∛, a root and |x|.
 bool is_drawn_as_sign(const expr::BuiltinInfo& function);

@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "calc/sheet/formula.hpp"
+#include "calc/sheet/special.hpp"
 #include "calc/stats/fit.hpp"
 #include "names.hpp"
 #include "root_exponent.hpp"
@@ -355,6 +356,10 @@ class LetterFinder {
         }
         find_left();
         make_model();
+        if (unusable_ != nullptr) {
+            explain_unusable();
+            return std::move(answer_);
+        }
         if (model_.steps().size() > kMostSteps) {
             answer_.problem.message = "This takes too long to calculate";
             answer_.unsuitable = "takes too long";
@@ -386,9 +391,16 @@ class LetterFinder {
 
     // A part of the formula as it was typed: "ln(t)", or "t²" for a column with that at its top.
     std::string text_of(const Expression& e) const {
-        if (question_.nameless.empty()) return text_on_one_row(formula_of(e));
-        const auto copy = std::make_shared<const Expression>(e);
-        return text_on_one_row(formula_of(*with_formulas(copy, question_.nameless)));
+        const ExpressionPtr typed = without_contents(e);
+        if (question_.nameless.empty()) return text_on_one_row(formula_of(*typed));
+        return text_on_one_row(formula_of(*with_formulas(typed, question_.nameless)));
+    }
+    // f(x) without what f does, which is a second part of it here (prepare() in evaluator.hpp)
+    static ExpressionPtr without_contents(const Expression& e) {
+        Expression copy = e;
+        if (copy.kind == Kind::Call) copy.parts.resize(1);
+        for (ExpressionPtr& part : copy.parts) part = without_contents(*part);
+        return std::make_shared<const Expression>(std::move(copy));
     }
 
     std::vector<std::string> names_of_columns(bool with_left) const {
@@ -687,8 +699,14 @@ class LetterFinder {
                 return power_step(*e, argument);
             case Kind::Builtin:
                 return builtin_step(*e, argument);
-            case Kind::Call:
-                return step(e->parts[1], part(0));
+            case Kind::Special:
+                return special_step(*e, argument);
+            case Kind::Call: {
+                const bool usable = unusable_ == nullptr;
+                const std::size_t result = step(e->parts[1], part(0));
+                if (usable && unusable_ != nullptr) unusable_ = e.get();  // f(b x), not its t!
+                return result;
+            }
             default:  // derivatives and integrals: the sheet calculates them first
                 return model_.number(kNone);
         }
@@ -803,6 +821,43 @@ class LetterFinder {
                 break;
         }
         return model_.number(kNone);  // not reached
+    }
+
+    // normalpdf(x, m, s) is e^(-((x - m)/s)²/2) / (s √(2π)). The s is not below 0, so that each
+    // curve has only one.
+    std::size_t special_step(const Expression& e, std::optional<std::size_t> argument) {
+        if (e.special->id != SpecialId::Density ||
+            distribution_kind(e) != stats::DistributionKind::Normal) {
+            if (unusable_ == nullptr) unusable_ = &e;
+            return model_.number(kNone);
+        }
+        std::size_t from_mean = step(e.parts[0], argument);
+        double factor = 1 / std::sqrt(2 * std::numbers::pi);
+        std::optional<std::size_t> deviation;
+        if (number_parts(e).count == 2) {
+            const std::size_t mean = step(e.parts[1], argument);
+            from_mean = model_.add(Operation::Subtract, from_mean, mean);
+            deviation = model_.add(Operation::Abs, step(e.parts[2], argument));
+            from_mean = model_.add(Operation::Divide, from_mean, *deviation);
+        }
+        const std::size_t square = model_.add(Operation::Multiply, from_mean, from_mean);
+        const std::size_t exponent = model_.add(Operation::Multiply, square, model_.number(-0.5));
+        const std::size_t height = model_.add(Operation::Multiply, model_.number(factor),
+                                              model_.add(Operation::Exp, exponent));
+        return deviation ? model_.add(Operation::Divide, height, *deviation) : height;
+    }
+
+    // The n of tpdf(x, n) or of n!. Without a letter, these are numbers as all others are.
+    void explain_unusable() {
+        std::vector<int> count(question_.letters.size(), 0);
+        contained_.count(*unusable_, right_columns_, count);
+        std::vector<std::string> names;
+        for (std::size_t k = 0; k < count.size(); ++k) {
+            if (count[k] > 0) names.push_back(shown_name(question_.letters[k]));
+        }
+        unfinished(
+            std::format("A fit cannot look for {} in {}", listed(names), text_of(*unusable_)),
+            "cannot be fitted");
     }
 
     stats::Samples make_samples() {
@@ -1033,6 +1088,7 @@ class LetterFinder {
     std::vector<const Expression*> parts_without_value_;
     stats::Model model_;
     std::vector<std::vector<double>> inputs_;  // of the model
+    const Expression* unusable_ = nullptr;     // a part with a letter that a model cannot have
     // For each letter: 1 or -1 if the model looks for the logarithm of it, or of minus it
     std::vector<int> ln_;
 };

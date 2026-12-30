@@ -109,7 +109,7 @@ struct Cell {
     double value = std::numeric_limits<double>::quiet_NaN();
     std::string text{};  // "0.8660254", "−2", "π/6", "—"
     // How many characters of the text are behind the place where the decimal points of a column
-    // are one below the other: 8 of "0.8660254", with its point, and none of "−2".
+    // are one below the other: 8 of "0.8660254", with its point, 9 of "9.537×10⁻⁷", none of "−2".
     std::size_t behind = 0;
 };
 

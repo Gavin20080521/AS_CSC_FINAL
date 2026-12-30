@@ -1,7 +1,9 @@
 #include "calc/sheet/near.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <numbers>
@@ -10,6 +12,7 @@
 
 #include "calc/expr/builtins.hpp"
 #include "calc/expr/wide.hpp"
+#include "calc/sheet/special.hpp"
 #include "root_exponent.hpp"
 
 namespace calc::sheet {
@@ -489,6 +492,8 @@ class NearEvaluator {
                     break;
                 }
                 return change(a, kLastOfFunctions);
+            case Kind::Special:
+                return change(a, kLastOfFunctions);
             default:
                 break;
         }
@@ -576,6 +581,8 @@ class NearEvaluator {
                 return builtin(e, operand(0), x);
             case Kind::Call:
                 return part(*e.parts[1], operand(0));
+            case Kind::Special:
+                return special(e, x);
             case Kind::Derivative:  // the sheet calculates them first
             case Kind::Integral:
             case Kind::Column:  // only in tables
@@ -640,6 +647,37 @@ class NearEvaluator {
             default:  // constants are never called
                 return {};
         }
+    }
+
+    // 5! or P(X < x): with the digits of a double, and no more.
+    Near special(const Expression& e, const Near& x) const {
+        std::array<Near, kMostSpecialParts> parts{};
+        const std::size_t count = e.parts.size();
+        for (std::size_t i = 0; i < count; ++i) parts[i] = part(*e.parts[i], x);
+        const auto value_with = [&](const auto& number) {
+            std::array<double, kMostSpecialParts> values{};
+            for (std::size_t i = 0; i < count; ++i) {
+                values[i] = number(parts[i]);
+                if (std::isnan(values[i])) return kNoValue;
+            }
+            return special_value(e, {values.data(), count}).value_or(kNoValue);
+        };
+        const double value = value_with([](const Near& a) { return a.value; });
+        if (std::isnan(value)) return {};
+        const double there = value_with(
+            [](const Near& a) { return std::isnan(a.rounding) ? kNoValue : a.there.high; });
+        if (std::isnan(there)) return without_place({value});
+        // How much it changes if the parts change so much
+        const auto change = [&](const auto& moves) {
+            const double moved = value_with([&](const Near& a) { return a.there.high + moves(a); });
+            return std::isnan(moved) ? 0 : moved - there;
+        };
+        return {.value = value,
+                .there = {there},
+                .change = Wide{value} - Wide{there},
+                .shift = change([](const Near& a) { return a.shift; }),
+                .rounding = std::fabs(change([](const Near& a) { return a.rounding; })) +
+                            kEpsilon * std::fabs(there)};
     }
 
     // The result of asin, acos or atan, from radians.

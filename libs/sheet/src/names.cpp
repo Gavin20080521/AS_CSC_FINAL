@@ -9,10 +9,10 @@ namespace {
 
 // Greek letters that are typed as words.
 constexpr std::pair<std::string_view, std::string_view> kGreek[] = {
-    {"alpha", "α"},   {"beta", "β"},  {"gamma", "γ"},  {"delta", "δ"},
-    {"epsilon", "ε"}, {"theta", "θ"}, {"lambda", "λ"}, {"mu", "μ"},
-    {"rho", "ρ"},     {"sigma", "σ"}, {"tau", "τ"},    {"phi", "φ"},
-    {"omega", "ω"},   {"Delta", "Δ"}, {"Sigma", "Σ"},  {"Omega", "Ω"},
+    {"alpha", "α"}, {"beta", "β"},   {"gamma", "γ"}, {"delta", "δ"}, {"epsilon", "ε"},
+    {"theta", "θ"}, {"lambda", "λ"}, {"mu", "μ"},    {"rho", "ρ"},   {"sigma", "σ"},
+    {"tau", "τ"},   {"phi", "φ"},    {"chi", "χ"},   {"omega", "ω"}, {"Delta", "Δ"},
+    {"Sigma", "Σ"}, {"Omega", "Ω"},
 };
 
 }  // namespace
@@ -43,6 +43,13 @@ std::string_view greek_word(std::string_view letter) {
     return greek == std::end(kGreek) ? std::string_view() : greek->first;
 }
 
+bool is_same_in_any_case(std::string_view one, std::string_view other) {
+    const auto lower = [](char c) {
+        return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+    };
+    return std::ranges::equal(one, other, {}, lower, lower);
+}
+
 std::string shown_name(std::string_view name) {
     const NameParts parts = parts_of_name(name);
     if (parts.greek.empty()) return std::string(name);
@@ -63,10 +70,10 @@ std::string shown_function(std::string_view name) {
     return "y" + std::string(name.substr(primes));
 }
 
-std::string listed(const std::vector<std::string>& texts) {
+std::string listed(const std::vector<std::string>& texts, std::string_view last) {
     std::string text;
     for (std::size_t i = 0; i < texts.size(); ++i) {
-        if (i > 0) text += i + 1 == texts.size() ? " and " : ", ";
+        if (i > 0) text += i + 1 == texts.size() ? " " + std::string(last) + " " : ", ";
         text += texts[i];
     }
     return text;

@@ -68,6 +68,8 @@ std::string shown(const TypedItem& item) {
         case TypedKind::Integral:
             return "∫{" + part(0) + "," + part(1) + "}{" + part(2) +
                    (item.text.empty() ? "" : " d" + item.text) + "}";
+        case TypedKind::Choice:
+            return item.text + "[" + part(0) + ";" + part(1) + "]";
         case TypedKind::Caret:
             return "¦";
         case TypedKind::Lowered:
@@ -107,7 +109,7 @@ std::string shown(const Editor& editor) {
 }
 
 // Presses keys. ⌫ ⌦ ← → are these keys, ⇥ is Tab, ⇤ ⇧Tab, ⇐ and ⇒ are ← and → with ⇧, and
-// ⏎ stands for leaving the line.
+// ⏎ stands for leaving the line. ⇓ selects the first number, as when the line comes from a list.
 void press(Editor& editor, std::string_view keys) {
     for (std::size_t i = 0; i < keys.size();) {
         const std::size_t length = calc::expr::decode_utf8(keys, i).length;
@@ -125,6 +127,8 @@ void press(Editor& editor, std::string_view keys) {
             editor.move_to_box(key == "⇥");
         } else if (key == "⏎") {
             editor.finish();
+        } else if (key == "⇓") {
+            editor.select_number(true);
         } else {
             editor.type(key);
         }
@@ -381,6 +385,70 @@ TEST_CASE("Typed: key by key") {
     for (const Example& example : examples) {
         INFO(example.keys);
         Editor editor("", names());
+        press(editor, example.keys);
+        CHECK(shown(editor) == example.seen);
+        CHECK(editor.text() == example.text);
+    }
+}
+
+TEST_CASE("Typed: factorials, nCr, and random variables") {
+    struct Example {
+        std::string_view keys;
+        std::string_view seen;
+        std::string_view text;
+    };
+    const Example examples[] = {
+        {"5!", "5!¦", "5!"},
+        {"2^3!", "2^{3!¦}", "2^(3!)"},
+        {"2^3→!", "(2^{3})!¦", "(2^3)!"},
+        {"1/2!", "{1/2!¦}", "1/(2!)"},
+        {"1/2→!", "({1/2})!¦", "(1/2)!"},
+        {"sqrt5!", "√{5!¦}", "sqrt(5!)"},
+        {"3!2", "3!•2¦", "3!*2"},
+        {"3!x", "3!x¦", "3!x"},
+        {"10 nCr 3", "C[10;3¦]", "nCr(10,3)"},
+        {"10nCr3", "C[10;3¦]", "nCr(10,3)"},
+        {"10C3", "C[10;3¦]", "nCr(10,3)"},
+        {"nCr(10,3)", "C[10;3]¦", "nCr(10,3)"},
+        {"nCr(10,3", "C[10;3¦]", "nCr(10,3)"},
+        {"10 nCr 3+1", "C[10;3]+1¦", "nCr(10,3)+1"},
+        {"10 nCr 3 x", "C[10;3]x¦", "nCr(10,3) x"},
+        {"2nCr(10,3)", "2C[10;3]¦", "2nCr(10,3)"},
+        {"0.5^10 nCr(10,3)*2", "0.5^{10}C[10;3]·2¦", "0.5^10 nCr(10,3)*2"},
+        {"10 nPr 3", "P[10;3¦]", "nPr(10,3)"},
+        {"nPr(10,3)x", "P[10;3]x¦", "nPr(10,3)x"},
+        {"1/10 nCr 3+x", "{1/C[10;3]}+x¦", "1/(nCr(10,3))+x"},
+        {"10 nCr 3^2", "C[10;3^{2¦}]", "nCr(10,3^2)"},
+        {"10 nCr 3→^2", "C[10;3]^{2¦}", "nCr(10,3)^2"},
+        {"10 nCr 3⌫", "C[10;¦□]", "nCr(10,)"},
+        {"10 nCr 3⌫⌫", "10¦", "10"},
+        {"10 nCr →x", "C[10;□]x¦", "nCr(10,) x"},
+        {"10 nPrice", "10\"nPrice¦", "10 nPrice"},
+        {"nCk", "C[n;k¦]", "nCr(n,k)"},
+        {"nCr", "C[n;r¦]", "nCr(n,r)"},
+        {"P(X<a=0.95", "P(X<a)=0.95¦", "P(X<a)=0.95"},
+        {"P(X=3=0.25", "P(X=3)=0.25¦", "P(X=3)=0.25"},
+        {"P(85<X<115", "P(85<X<115¦⟩", "P(85<X<115)"},
+        {"P(X<=3)+1", "P(X≤3)+1¦", "P(X<=3)+1"},
+        {"P(|X|<2", "P(|X|<2¦⟩", "P(abs(X)<2)"},
+        {"1-P(X=0", "1−P(X=0¦⟩", "1-P(X=0)"},
+        {"E(X", "E(X¦⟩", "E(X)"},
+        {"Var(X", "'Var(X¦⟩", "Var(X)"},
+        {"X~N(0,1)⇓100⇥15", "X∼N(100,15¦)", "X~N(100,15)"},
+        {"P(-1<X<1)⇓85⇥115", "P(85<X<115¦)", "P(85<X<115)"},
+        {"P(X<5)=0.1,P(X>9)=0.3⇓⇥8", "P(X<5)=0.1,P(X>8¦)=0.3", "P(X<5)=0.1,P(X>8)=0.3"},
+        {"X~chi^2(3)", "X∼χ²(3)¦", "X~chi2(3)"},
+        {"X~χ²(3)", "X∼χ²(3)¦", "X~chi2(3)"},
+        {"X~B(10,1/4)", "X∼B(10,{1/4})¦", "X~B(10,1/4)"},
+        {"P(x=x^2", "P(x)=x^{2¦}", "P(x)=x^2"},
+        {"P(t=100", "P(t)=100¦", "P(t)=100"},
+        {"normalcdf(-1E99,115,100,15", "'normalcdf(~−1e99,115,100,15¦⟩",
+         "normalcdf(-1e99,115,100,15)"},
+    };
+    const Names known{.variables = {"n", "r", "k", "p"}, .functions = {"f"}, .randoms = {"X"}};
+    for (const Example& example : examples) {
+        INFO(example.keys);
+        Editor editor("", known);
         press(editor, example.keys);
         CHECK(shown(editor) == example.seen);
         CHECK(editor.text() == example.text);
@@ -854,17 +922,21 @@ TEST_CASE("Typed: in the middle of a line, nothing else moves") {
 
 TEST_CASE("Typed: any keys in any order") {
     const std::vector<std::string_view> keys{
-        "x", "a", "b", "2", "3", ".", "e", "p", "i", "n", "t", "s", "q", "r", "f", "+", "-", "*",
-        "/", "/", "^", "^", "(", "(", ")", ")", "|", ",", "=", "<", "'", "°", "√", "∫", " ", " ",
-        "⌫", "⌫", "⌦", "←", "←", "→", "⇐", "⇒", "⇥", "⇤", "⏎", "_", "0", "$", "y", "~"};
-    const std::vector<std::string_view> starts{"",       "(x+1)/(2x)", "int(x^2,0,1)", "e^2x",
-                                               "|x|/2",  "root(8,3)",  "y=x^2,0<x<1",  "(1/2)^2",
-                                               "f(x,a)", "2radius"};
+        "x", "a", "b", "2", "3", ".", "e", "p", "i", "n",   "t",    "s", "q",  "r",  "f",
+        "+", "-", "*", "/", "/", "^", "^", "(", "(", ")",   ")",    "|", ",",  "=",  "<",
+        "'", "°", "√", "∫", " ", " ", "⌫", "⌫", "⌦", "←",   "←",    "→", "⇐",  "⇒",  "⇥",
+        "⇤", "⏎", "_", "0", "$", "y", "~", "!", "C", "nCr", "nPr(", "X", "P(", "N(", "⇓"};
+    const std::vector<std::string_view> starts{
+        "",         "(x+1)/(2x)",  "int(x^2,0,1)", "e^2x",
+        "|x|/2",    "root(8,3)",   "y=x^2,0<x<1",  "(1/2)^2",
+        "f(x,a)",   "2radius",     "nCr(10,3)^2",  "1-P(X<3)",
+        "X~N(0,1)", "2x!+nPr(n,2)"};
     std::mt19937 random(21);  // the same keys each time
     const auto one_of = [&random](const auto& all) { return all[random() % all.size()]; };
-    for (int round = 0; round < 1000; ++round) {
+    for (int round = 0; round < 1500; ++round) {
         Names names = ::names();
         names.y = round % 2 == 1;  // whether a line says what y is
+        if (round % 3 == 1) names.randoms = {"X"};
         Editor editor(one_of(starts), names);
         std::string pressed(editor.text());
         std::size_t changes = 0;
@@ -875,9 +947,14 @@ TEST_CASE("Typed: any keys in any order") {
             const std::string before = editor.text();
             press(editor, key);
             // A step to undo has no more changes than there were since the cursor has moved.
-            if (editor.text() == before) changes = 0;
-            if (editor.same_step() > changes) FAIL_CHECK(pressed << ": " << editor.same_step());
-            if (editor.text() != before) ++changes;
+            if (editor.text() == before && key != "⇓") changes = 0;
+            const std::size_t signs = calc::expr::decode_utf8(key, 0).length == key.size()
+                                          ? 1
+                                          : key.size();  // "nCr" is typed as three keys
+            if (editor.same_step() > changes + signs - 1) {
+                FAIL_CHECK(pressed << ": " << editor.same_step());
+            }
+            if (editor.text() != before) changes += signs;
             // What is seen is what is saved and calculated.
             const auto written = write_typed(editor.row());
             const TypedRow again = read_typed(written.text, names, "x", true, written.added);

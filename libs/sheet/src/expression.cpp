@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cstddef>
 
+#include "calc/sheet/special.hpp"
+
 namespace calc::sheet {
 namespace {
 
@@ -24,6 +26,9 @@ void add_uses(const Expression& expression, Uses& uses) {
         case Kind::Ans:
             uses.ans = true;
             break;
+        case Kind::Special:
+            if (!expression.name.empty()) add_name(uses.randoms, expression.name);
+            break;
         case Kind::Integral: {
             uses.integral = true;
             // The x of what is integrated is the integral's own.
@@ -31,6 +36,7 @@ void add_uses(const Expression& expression, Uses& uses) {
             add_uses(*expression.parts[0], inside);
             for (const std::string& name : inside.variables) add_name(uses.variables, name);
             for (const std::string& name : inside.functions) add_name(uses.functions, name);
+            for (const std::string& name : inside.randoms) add_name(uses.randoms, name);
             uses.ans = uses.ans || inside.ans;
             add_uses(*expression.parts[1], uses);
             add_uses(*expression.parts[2], uses);
@@ -92,6 +98,22 @@ const Expression* find_variable(const Expression& expression, std::string_view n
     return nullptr;
 }
 
+std::string special_text(const Expression& special, std::string (*text_of)(const Expression&)) {
+    std::string text = std::string(special.special->name) + "(";
+    for (const WrittenPart& piece : written_parts(special)) {
+        if (piece.sign == ",") {
+            text += ", ";
+        } else if (!piece.sign.empty()) {
+            text += piece.sign == "≤"   ? " <= "
+                    : piece.sign == "≥" ? " >= "
+                                        : " " + std::string(piece.sign) + " ";
+        } else {
+            text += piece.part != nullptr ? text_of(*piece.part) : special.name;
+        }
+    }
+    return text + ")";
+}
+
 std::string to_text(const Expression& expression) {
     if (const Expression* const angle = degrees_of(expression)) return "(" + to_text(*angle) + "°)";
     if (const char sign = sign_of(expression.kind)) {
@@ -117,6 +139,12 @@ std::string to_text(const Expression& expression) {
         }
         case Kind::Derivative:
             return to_text(*expression.parts[0]) + expression.name;
+        case Kind::Special: {
+            if (expression.special->id == SpecialId::Factorial) {
+                return "(" + to_text(*expression.parts[0]) + "!)";
+            }
+            return special_text(expression, to_text);
+        }
         case Kind::Integral:
             return "∫(" + to_text(*expression.parts[0]) + " d" + expression.name + ", " +
                    to_text(*expression.parts[1]) + ", " + to_text(*expression.parts[2]) + ")";

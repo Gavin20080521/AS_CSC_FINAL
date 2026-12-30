@@ -46,16 +46,19 @@ CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degree
 void calc_sheet_destroy(CalcSheet* sheet);
 
 typedef enum CalcFormulaKind {
-    CalcFormulaRow,          // the parts from left to right
-    CalcFormulaNumber,       // text: digits and other signs, upright
-    CalcFormulaName,         // text: a variable or a function of the sheet, italic
-    CalcFormulaFunction,     // text: sin, Ans, upright
-    CalcFormulaOperator,     // text: + − · × =, with a little space on both sides
-    CalcFormulaSpace,        // a thin space
-    CalcFormulaFraction,     // 2 parts: above and below the line
-    CalcFormulaPower,        // 2 parts: the base, and what is raised
-    CalcFormulaSubscript,    // 2 parts: the name, and what is lowered
-    CalcFormulaRoot,         // 1 part; or 2, and the second is the 3 of a cube root
+    CalcFormulaRow,        // the parts from left to right
+    CalcFormulaNumber,     // text: digits and other signs, upright
+    CalcFormulaName,       // text: a variable or a function of the sheet, italic
+    CalcFormulaFunction,   // text: sin, Ans, upright
+    CalcFormulaOperator,   // text: + − · × =, with a little space on both sides
+    CalcFormulaSpace,      // a thin space
+    CalcFormulaFraction,   // 2 parts: above and below the line
+    CalcFormulaPower,      // 2 parts: the base, and what is raised
+    CalcFormulaSubscript,  // 2 parts: the name, and what is lowered
+    CalcFormulaRoot,       // 1 part; or 2, and the second is the 3 of a cube root
+    CalcFormulaChoice,     // 2 parts, the 10 and the 3 of nCr(10, 3), one above the other between (
+                           // and ). Or with the text "P" those of nPr(10, 3), lowered on both
+                           // sides of a P
     CalcFormulaParentheses,  // 1 part, between ( and )
     CalcFormulaAbsolute,     // 1 part, between | and |
     CalcFormulaText,         // words, as in "No solution"
@@ -66,7 +69,7 @@ typedef enum CalcFormulaKind {
 // A formula the way a textbook sets it.
 typedef struct CalcFormula {
     CalcFormulaKind kind;
-    const char* text;  // empty for the kinds that have parts
+    const char* text;  // empty for the kinds that have parts, but for a Choice "C" or "P"
     const struct CalcFormula* parts;
     size_t part_count;
 } CalcFormula;
@@ -82,13 +85,15 @@ typedef enum CalcTypedKind {
     CalcTypedDifferential,  // the d of dx
     CalcTypedOperator,      // + − · between two things
     CalcTypedSign,          // the − of −2
-    CalcTypedRelation,      // = < ≤ > ≥
+    CalcTypedRelation,      // = < ≤ > ≥, also those of P(85 < X < 115)
     CalcTypedComma,
-    CalcTypedMark,         // the ′ of f′(x), and °
+    CalcTypedMark,         // the ′ of f′(x), ° and !
     CalcTypedWrong,        // a sign without a meaning where it is, such as a ) without a (
     CalcTypedFraction,     // 2 rows: above and below the line
     CalcTypedPower,        // 1 row: the exponent. Its base is what comes before it
     CalcTypedRoot,         // 1 row; or 2, and the second is the 3 of root(8, 3)
+    CalcTypedChoice,       // 2 rows: the 10 and the 3 of 10 nCr 3, one above the other in
+                           // parentheses; or of 10 nPr 3, lowered on both sides of a P
     CalcTypedParentheses,  // a row for each part between commas
     CalcTypedBars,         // 1 row, between | and |
     CalcTypedIntegral      // 3 rows: the lower end, the upper end, what is integrated
@@ -106,8 +111,8 @@ typedef struct CalcTypedRow {
 
 typedef struct CalcTypedItem {
     CalcTypedKind kind;
-    // What is seen: "x", "−", "π". Root: "3" for a cube root. Integral: the x of its dx, or "" if
-    // the dx is typed.
+    // What is seen: "x", "−", "π". Root: "3" for a cube root. Choice: "C" or "P". Integral: the x
+    // of its dx, or "" if the dx is typed.
     const char* text;
     bool space;   // the user has typed a space before it
     bool joined;  // it goes on with the name or the number of the item before it
@@ -124,17 +129,59 @@ typedef struct CalcTypedItem {
 
 // ---- The results ----
 
+// How a random variable is distributed (docs/07-mac-app.md, section 3, step 23).
+typedef enum CalcDistributionKind {
+    CalcNormal,
+    CalcBinomial,
+    CalcGeometric,
+    CalcPoisson,
+    CalcStudent,
+    CalcChiSquared,
+    CalcFisher,
+    CalcUniform,
+    CalcExponential
+} CalcDistributionKind;
+typedef struct CalcDistribution {
+    CalcDistributionKind kind;
+    double first;  // its numbers: 100 and 15 of N(100, 15)
+    double second;
+} CalcDistribution;
+
+// Whether it only has whole numbers, so that the graph shows bars.
+bool calc_distribution_is_discrete(CalcDistribution distribution);
+// The curve at x, or for a discrete one P(X = x), the height of a bar: 0 if x is not whole.
+double calc_distribution_density(CalcDistribution distribution, double x);
+// What to show of it: x from `from` to `to`, and y up to `top`.
+typedef struct CalcDistributionView {
+    double from;
+    double to;
+    double top;
+} CalcDistributionView;
+CalcDistributionView calc_distribution_view(CalcDistribution distribution);
+
+// 85 < X < 115, or X <= 3, where `from` is -infinity.
+typedef struct CalcProbabilityRange {
+    double from;
+    double to;
+    bool with_from;
+    bool with_to;
+} CalcProbabilityRange;
+// P( ) of that range, or if `outside` 1 - P( ).
+double calc_distribution_probability(CalcDistribution distribution, CalcProbabilityRange range,
+                                     bool outside);
+
 typedef enum CalcLineKind {
     CalcLineEmpty,
     CalcLineUnfinished,  // there is no result yet, but nothing is wrong either
     CalcLineWrong,
-    CalcLineNumber,    // 2 + 3
-    CalcLineVariable,  // a = 3
-    CalcLineFunction,  // f(x) = x^2
-    CalcLineCurve,     // y = x^2 or x^2
-    CalcLineEquation,  // x^2 = 2 or 2^10 = 1024
-    CalcLinePoints,    // (2, 3), P = (2, 3) or (1, 2), (3, 4)
-    CalcLineFit        // v = u + a t, where v and t are columns of a table, without a curve
+    CalcLineNumber,       // 2 + 3
+    CalcLineVariable,     // a = 3
+    CalcLineFunction,     // f(x) = x^2
+    CalcLineCurve,        // y = x^2 or x^2
+    CalcLineEquation,     // x^2 = 2 or 2^10 = 1024
+    CalcLinePoints,       // (2, 3), P = (2, 3) or (1, 2), (3, 4)
+    CalcLineFit,          // v = u + a t, where v and t are columns of a table, without a curve
+    CalcLineDistribution  // X ~ N(100, 15)
 } CalcLineKind;
 
 typedef struct CalcPoint {
@@ -211,6 +258,36 @@ typedef struct CalcFit {
     const char* unsuitable;
 } CalcFit;
 
+// A line that is just a P( ), such as P(85 < X < 115), 1 - P(X = 0) or P(X < a) = 0.95: what the
+// graph shades.
+typedef struct CalcProbability {
+    CalcDistribution distribution;
+    const char* variable;  // "X"
+    // The line X ~ N(100, 15). Z can be N(0, 1) without one.
+    bool has_line;
+    size_t line;
+    CalcProbabilityRange range;
+    bool outside;  // what is not in the range
+    bool exactly;  // P(X = 3), whose range is from 3 to 3
+    // Where the numbers are in the text of the line, in bytes, as in CalcIntegral. For P(X = 3)
+    // both are the 3. The same start and end for a number that is not there, as in P(X < 3).
+    size_t from_start;
+    size_t from_end;
+    size_t to_start;
+    size_t to_end;
+    bool from_draggable;
+    bool to_draggable;
+} CalcProbability;
+
+// What is written below a line in gray, although it has a result: "mean 100, standard deviation
+// 15". All of it is "" if there is nothing to say.
+typedef struct CalcNote {
+    const char* message;
+    // A button beside it, "15 Is the Variance", and the text of the line after a click on it.
+    const char* button;
+    const char* written;
+} CalcNote;
+
 // sin(30) where angles are in radians, or sin(pi/6) where they are in degrees: most likely not what
 // was meant. The message is "" if there is nothing to say.
 typedef struct CalcAngleHint {
@@ -233,6 +310,13 @@ typedef struct CalcProblem {
     size_t to;      // same if there is no such part
     const char* instead;  // what can be written there to put it right: "1000" for 1,000; or ""
 } CalcProblem;
+
+// What the curve of a line looks like.
+typedef enum CalcCurveShape {
+    CalcCurveLine,
+    CalcCurveSteps,  // of y = P(X <= x), where X is a whole number: it jumps from step to step
+    CalcCurveDots    // of y = 10 nCr x: only whole numbers x, to show as dots that nothing connects
+} CalcCurveShape;
 
 typedef struct CalcLine {
     CalcLineKind kind;
@@ -265,8 +349,13 @@ typedef struct CalcLine {
     // problem with one, as in (1, 2), (3, those before it.
     const CalcPoint* points;
     size_t point_count;
-    const CalcIntegral* integral;  // NULL if the line is not just an integral
-    const CalcFit* fit;            // NULL if the line fits nothing
+    const CalcIntegral* integral;          // NULL if the line is not just an integral
+    const CalcFit* fit;                    // NULL if the line fits nothing
+    const CalcDistribution* distribution;  // of X ~ N(100, 15); NULL for other lines
+    const CalcProbability* probability;    // NULL if the line is not just a P( )
+    CalcNote note;
+    // A line that this one needs, as P(X < 3) without a line for X: "X ~ N(0, 1)". Or "".
+    const char* added;
     // The line of the y in y', y(2) or ∫(y, 0, 1), such as y = x^2: `uses_y` is true, and `y_line`
     // is that line.
     bool uses_y;
@@ -276,24 +365,51 @@ typedef struct CalcLine {
     // The curve, a side of the equation or what the integral integrates has sin, cos or tan of
     // something that changes with x: in degrees, that can only be seen from −360 to 360.
     bool wave;
+    CalcCurveShape shape;  // of the curve, if there is one
 } CalcLine;
 
 CalcLine calc_sheet_line(const CalcSheet* sheet, size_t line);
 
 // What to type on a line below line `line` for the derivative of its curve: "f'(x)", "y'" or
-// "(x^2)'"; and in an integral for the curve itself: "f(x)", "y" or "x^2". "" if there is none. The
-// text is valid until the next call of one of the two with this sheet.
+// "(x^2)'"; and in an integral for the curve itself: "f(x)", "y" or "x^2". "" if there is none, or
+// if it has steps or dots. The text is valid until the next call of one of the two with this sheet.
 const char* calc_sheet_derivative_text(CalcSheet* sheet, size_t line);
 const char* calc_sheet_integrand_text(CalcSheet* sheet, size_t line);
 
+// What to type below X ~ N(100, 15) for a first probability: "P(85 < X < 115)". "" for other lines.
+// Valid as those above.
+const char* calc_sheet_probability_text(CalcSheet* sheet, size_t line);
+
 // The headings of a table with the values of the curve of line `line`: "x" and "f(x)", "t" and
-// "f(t)" for f(t) = t^2, "x" and "y(x)" for y = x^2. Both "" if the line has no curve. Valid until
-// the next call of this with the same sheet.
+// "f(t)" for f(t) = t^2, "x" and "y(x)" for y = x^2; and for X ~ B(10, 1/4) "x", "P(X=x)" and
+// "P(X<=x)", with the steps of x from "0" to "10". Those that are not there are "". Valid until the
+// next call of this with the same sheet.
 typedef struct CalcTableHeadings {
     const char* x;
     const char* curve;
+    const char* second;
+    const char* from;  // "" if the graph says where the table begins and ends
+    const char* to;
+    const char* step;
 } CalcTableHeadings;
 CalcTableHeadings calc_sheet_table_headings(CalcSheet* sheet, size_t line);
+
+// The distributions, for a list to choose from. Always the same.
+typedef struct CalcDistributionName {
+    CalcDistributionKind kind;
+    const char* title;           // "Normal"
+    const char* about;           // when to use it: "heights, errors"
+    const CalcFormula* formula;  // X ~ N(μ, σ)
+    CalcDistribution start;      // what a click adds: N(0, 1)
+} CalcDistributionName;
+const CalcDistributionName* calc_distribution_names(size_t* count);
+// The two lines that a click adds: "X ~ N(0, 1)" and "P(-1 < X < 1)", with another letter if X
+// means something already. Valid until the next call of this with the same sheet.
+typedef struct CalcRandomTexts {
+    const char* variable;
+    const char* probability;
+} CalcRandomTexts;
+CalcRandomTexts calc_sheet_random_texts(CalcSheet* sheet, CalcDistributionKind kind);
 
 // Lines that fit a formula to a column of a table, for a list to choose from: first the straight
 // line "v = m t + b", then others. Their letters are those that no line uses. None for the first
@@ -313,8 +429,9 @@ double calc_sheet_slope(const CalcSheet* sheet, size_t line, double x);
 
 // The curve of the line from x = `from` to x = `to`, as points to connect with straight lines. NaN
 // for y ends a piece. `count` points are at equal distances, at least 2, and more are added where
-// the curve ends or jumps. Changes of y below `smallest_jump` are not looked at closely. The points
-// are valid until the next call with this sheet.
+// the curve ends or jumps. Changes of y below `smallest_jump` are not looked at closely. If the
+// curve has dots, there are at most `count` points, one for each whole number x if they are not
+// too many. The points are valid until the next call with this sheet.
 const CalcPoint* calc_sheet_curve(CalcSheet* sheet, size_t line, double from, double to,
                                   size_t count, double smallest_jump, size_t* point_count);
 
@@ -517,10 +634,13 @@ typedef enum CalcEditorCommand {
     CalcEditorSelectToStart,
     CalcEditorSelectToEnd,
     CalcEditorSelectAll,
-    CalcEditorNextBox,  // Tab, also from one end of an integral to the other
+    CalcEditorNextBox,  // Tab, also from one end of an integral to the other, and from one number
+                        // of N(100, 15) or P(85 < X < 115) to the next
     CalcEditorPreviousBox,
-    CalcEditorSelectLowerEnd,  // of the first integral in the line
-    CalcEditorFinish           // the cursor leaves the line: what is still open is closed
+    CalcEditorSelectLowerEnd,     // of the first integral in the line
+    CalcEditorSelectFirstNumber,  // of the distributions and P( ) in the line
+    CalcEditorSelectLastNumber,
+    CalcEditorFinish  // the cursor leaves the line: what is still open is closed
 } CalcEditorCommand;
 
 // False if there is nothing to do: at the start or the end of the line, or without an empty box.

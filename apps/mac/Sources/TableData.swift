@@ -259,12 +259,24 @@ extension Sheet {
     /// What the first column has in the next row if it goes on as the last rows do, or "".
     func nextRow(_ table: Int) -> String { String(cString: calc_sheet_next_row(pointer, table)) }
 
-    /// The headings of a table with the values of the curve of a line: "x" and "f(x)"; nil for a
-    /// line without a curve.
-    func tableHeadings(_ line: Int) -> (x: String, curve: String)? {
-        let headings = calc_sheet_table_headings(pointer, line)
-        let curve = String(cString: headings.curve)
-        return curve.isEmpty ? nil : (String(cString: headings.x), curve)
+    /// The headings of a table with the values of a line: "x" and "f(x)" for a curve, "x", "P(X=x)"
+    /// and "P(X<=x)" for X ~ B(10, 1/4).
+    struct TableHeadings {
+        var x: String
+        var values: [String]
+        var steps: TypedTable.Steps?  // nil if the graph says where the table begins and ends
+    }
+
+    /// Nil for a line without a curve.
+    func tableHeadings(_ line: Int) -> TableHeadings? {
+        let found = calc_sheet_table_headings(pointer, line)
+        let values = [found.curve, found.second].map { String(cString: $0!) }.filter { !$0.isEmpty }
+        guard !values.isEmpty else { return nil }
+        let steps = [found.from, found.to, found.step].map { String(cString: $0!) }
+        return TableHeadings(
+            x: String(cString: found.x), values: values,
+            steps: steps.contains("")
+                ? nil : TypedTable.Steps(from: steps[0], to: steps[1], step: steps[2]))
     }
 
     /// The headings of a table as they should be kept: x and y for columns without one, T and T2

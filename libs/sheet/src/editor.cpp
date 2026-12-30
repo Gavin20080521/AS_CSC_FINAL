@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "calc/expr/limits.hpp"
+#include "probability.hpp"
 #include "typed_rows.hpp"
 
 namespace calc::sheet {
@@ -112,12 +113,38 @@ bool has_index(const TypedItem& item) {
     return item.kind == TypedKind::Root && item.rows.size() == 2;
 }
 
+// A fraction or 10 nCr 3.
+bool is_two_rows(const TypedItem& item) {
+    return item.kind == TypedKind::Fraction || item.kind == TypedKind::Choice;
+}
+
+// Where the number, the name, the f(x) or the (x+1) starts that ends before items[end], with its
+// exponents: 0 for sin²(x)³.
+std::size_t start_of_value(const Items& items, std::size_t end) {
+    const auto before_marks = [&](std::size_t i) {
+        while (i > 0 &&
+               (items[i - 1].kind == TypedKind::Power || items[i - 1].kind == TypedKind::Mark)) {
+            --i;
+        }
+        return i;
+    };
+    std::size_t i = before_marks(end);
+    if (i == 0) return 0;
+    i = start_of_item(items, i - 1);
+    if (!is_group(items[i])) return i;
+    const std::size_t name = before_marks(i);
+    const bool called = name > 0 && items[name - 1].kind == TypedKind::Upright;
+    return called ? start_of_item(items, name - 1) : i;
+}
+
 // Whether what is typed at the end of this row of an item can leave it: from a denominator, an
-// exponent or a root, but not from a numerator, from parentheses, or from an end of an integral.
+// exponent, a root or the k of n nCr k, but not from a numerator, from parentheses, or from an end
+// of an integral.
 bool can_leave(const TypedItem& item, std::size_t row) {
     switch (item.kind) {
         case TypedKind::Fraction:
-            return row == 1;
+        case TypedKind::Choice:
+            return row == 1 && !is_open_call(item);
         case TypedKind::Power:
             return true;
         case TypedKind::Root:
@@ -369,11 +396,12 @@ void Editor::type_key(std::string_view key) {
         case TokenKind::Caret:
         case TokenKind::Degree:
         case TokenKind::Prime:
+        case TokenKind::Factorial:
             if (closed || home_ == levels()) return type_behind(key, sign, closed);
             break;
         default:
             if (fresh && make_name_of_integral(key, sign)) return;
-            if (is_relation(sign)) leave_for_relation();
+            if (is_relation(sign)) leave_for_relation(sign);
             break;
     }
     type_sign(key, fresh);
@@ -448,9 +476,9 @@ Place Editor::end_of_typing(const TypedRow& row, Way way, std::string_view key) 
             next = 0;
         } else if (!item.open || item.rows.empty()) {
             break;
-        } else if (item.kind == TypedKind::Fraction && item.rows[0].items.empty() && key == "/" &&
-                   !item.rows[0].after_result) {
-            next = 0;  // the numerator has to be typed first
+        } else if (is_two_rows(item) && item.rows[0].items.empty() && !item.rows[0].after_result &&
+                   (key == "/" || (item.kind == TypedKind::Choice && item.rows[1].items.empty()))) {
+            next = 0;  // the numerator, or the 10 of nCr(10, 3), has to be typed first
         } else if (has_index(item)) {
             next = 0;
         }
@@ -473,7 +501,12 @@ void Editor::type_space() {
         next.joined = false;
         return show(std::move(line), caret_);
     }
-    if (row.items.empty()) return;
+    if (row.items.empty()) {
+        // 10 nCr k: without the space, nCrk is one name.
+        space_ = levels() > 0 && is_open_part(item_around(levels())) &&
+                 item_around(levels()).kind == TypedKind::Choice && caret_.way.back() == 1;
+        return;
+    }
     if (levels() > home_) {
         // But not in 1/sin x and 1/sin^2 x: the function takes what comes next.
         const auto takes_next = [this] {
@@ -491,7 +524,7 @@ void Editor::type_space() {
             by_hand_ = levels();
             return find_home();
         }
-        if (around.kind == TypedKind::Fraction ||
+        if ((is_two_rows(around) && part == 0) ||
             (around.kind == TypedKind::Integral && part < 2)) {
             Place next{.way = caret_.way};
             ++next.way.back();
@@ -502,8 +535,9 @@ void Editor::type_space() {
     space_ = caret_.at > 0 && (is_in_name(row.items.back()) || is_digit(row.items.back()));
 }
 
-// A ^, a ° or a ′ behind something that is finished. `closed` says that a ) has just been typed
-// that is not shown, as in 1/(2x): then it belongs to what is in the parentheses, as in any text.
+// A ^, a °, a ′ or a ! behind something that is finished. `closed` says that a ) has just been
+// typed that is not shown, as in 1/(2x): then it belongs to what is in the parentheses, as in any
+// text.
 void Editor::type_behind(std::string_view key, TokenKind sign, bool closed) {
     space_ = false;
     TypedRow line = row_;
@@ -518,10 +552,19 @@ void Editor::type_behind(std::string_view key, TokenKind sign, bool closed) {
     }
     TypedRow& row = row_at(line, caret.way);
     if (sign != TokenKind::Caret) {
-        const bool prime = sign == TokenKind::Prime;
+        const bool raised = caret.at > 0 && row.items[caret.at - 1].kind == TypedKind::Power;
+        if (sign == TokenKind::Factorial && raised) {  // (2³)!, because 2^3! is 2^(3!)
+            const Items behind = take_from(row, caret.at);
+            const std::size_t start = start_of_value(row.items, caret.at);
+            row.items.push_back(group_of(take_from(row, start)));
+            caret.at = row.items.size();
+            insert(row, caret.at, behind);
+        }
+        const char* const text = sign == TokenKind::Factorial ? "!"
+                                 : sign == TokenKind::Prime   ? "′"
+                                                              : "°";
         insert(row, caret.at,
-               TypedItem{
-                   .kind = TypedKind::Mark, .text = prime ? "′" : "°", .typed = std::string(key)});
+               TypedItem{.kind = TypedKind::Mark, .text = text, .typed = std::string(key)});
         ++caret.at;
         return show(std::move(line), caret);
     }
@@ -552,7 +595,12 @@ void Editor::type_closing() {
                 return put_by_hand(std::move(place));
             }
         }
-        if (around.kind == TypedKind::Integral || has_index(around)) {
+        if (is_open_call(around) && caret_.way[2 * level - 1] == 0 &&
+            around.rows[1].items.empty()) {
+            return put_by_hand({.way = inside(first_levels(caret_.way, level - 1),
+                                              caret_.way[2 * (level - 1)], 1)});
+        }
+        if (around.kind == TypedKind::Integral || has_index(around) || is_open_call(around)) {
             leave(level);
             return find_home();
         }
@@ -593,6 +641,7 @@ void Editor::close_group(std::size_t level) {
 // is of the whole line, as in y = x^2, 0 ≤ x ≤ 1.
 bool Editor::type_comma() {
     space_ = false;
+    if (make_choice_of_two()) return true;
     TypedRow line = row_;
     for (std::size_t level = levels(); level > 0; --level) {
         Place next{.way = first_levels(caret_.way, level)};
@@ -610,7 +659,7 @@ bool Editor::type_comma() {
             }
             show(std::move(line), next);
             return true;
-        } else if (has_index(around)) {
+        } else if (has_index(around) || is_open_call(around)) {
             next.way.back() = 1;
             next.at = around.rows[1].items.size();
             put_by_hand(std::move(next));
@@ -643,6 +692,57 @@ bool Editor::type_comma() {
     return false;
 }
 
+// 2 nCr(10 is 2 nCr 10 at first. A comma behind it says that it is 2 times nCr(10, …). And where n
+// and r are numbers of the sheet, nCr(10 is the number n nCr r times 10 at first.
+bool Editor::make_choice_of_two() {
+    if (levels() == 0 || after_caret(levels()) == 0) return false;
+    TypedRow line = row_;
+    Way way = first_levels(caret_.way, levels() - 1);
+    std::size_t at = caret_.way[2 * (levels() - 1)];
+    const TypedItem& group = row_at(line, way).items[at];
+    if (group.kind != TypedKind::Parentheses || group.rows.size() != 1 || !group.open) return false;
+    std::vector<TypedRow> rows(2);
+    rows[0] = group.rows[0];
+    rows[1].items = take_from(rows[0], caret_.at);
+    Items before;  // the 2
+    std::size_t first = at;
+    const auto is_name = [](const TypedRow& row, std::string_view name) {
+        return row.items.size() == 1 && row.items[0].typed == name;
+    };
+    if (at > 0) {
+        const TypedItem& left = row_at(line, way).items[at - 1];
+        if (left.kind != TypedKind::Choice || is_open_call(left) || !is_name(left.rows[0], "n") ||
+            !is_name(left.rows[1], "r")) {
+            return false;
+        }
+        --first;
+    } else {
+        if (way.empty() || way.back() != 1) return false;
+        const std::size_t choice = way[way.size() - 2];
+        const Way outside = first_levels(way, way.size() / 2 - 1);
+        const TypedItem& around = row_at(line, outside).items[choice];
+        if (!is_open_part(around) || around.kind != TypedKind::Choice) return false;
+        before = loose(around.rows[0]);
+        if (!before.empty()) before.front().space = around.space;
+        way = outside;
+        first = at = choice;
+    }
+    TypedRow& row = row_at(line, way);
+    const TypedItem& sign = row.items[first];
+    TypedItem made{.kind = TypedKind::Choice,
+                   .text = sign.text,
+                   .typed = sign.typed + "(",
+                   .space = first < at && sign.space,
+                   .open = true,
+                   .rows = std::move(rows)};
+    drop(row, first, at + 1);
+    insert(row, first, std::move(made));
+    const std::size_t count = before.size();
+    insert(row, first, std::move(before));
+    show(std::move(line), {.way = inside(std::move(way), first + count, 1)});
+    return true;
+}
+
 // Whether a | closes the bars that the cursor is in: only if there is something before it.
 bool Editor::closes_bars() const {
     const TypedRow& row = caret_row();
@@ -655,21 +755,43 @@ bool Editor::closes_bars() const {
     return false;
 }
 
-// An = or a < is between two sides of the whole line: f(x = is f(x) =.
-void Editor::leave_for_relation() {
+// An = or a < is between two sides of the whole line: f(x = is f(x) =. Or it is between those of
+// P(85 < X < 115): P(X < a = is P(X < a) =.
+void Editor::leave_for_relation(TokenKind sign) {
     if (levels() == 0) return;
     TypedRow line = row_;
-    for (std::size_t level = levels(); level > 0; --level) {
+    std::size_t level = levels();
+    for (; level > 0; --level) {
         const Way way = first_levels(caret_.way, level);
         TypedItem& around = row_at(line, first_levels(way, level - 1)).items[way[way.size() - 2]];
+        if (takes_relation(level, sign)) break;
         const bool last = way.back() + 1 == around.rows.size();
         if (!last || after_caret(level) < around.rows[way.back()].items.size()) return;
         if (is_group(around)) around.open = false;
     }
-    leave(1);
-    by_hand_ = 0;
+    if (level == levels()) return;
+    leave(level + 1);
+    by_hand_ = std::min(by_hand_, level);
     row_ = std::move(line);
     find_home();
+}
+
+// Whether the row that the cursor is in at this level is that of a P( ) to which an = or a < that
+// is typed now can belong. The = of P(t) = 100e^(0.02t) does not: t is no random variable there.
+bool Editor::takes_relation(std::size_t level, TokenKind sign) const {
+    const TypedItem& around = item_around(level);
+    const std::size_t at = caret_.way[2 * (level - 1)];
+    const Items& outside = row_at(row_, first_levels(caret_.way, level - 1)).items;
+    if (!is_chance(outside, at) || sign == TokenKind::Tilde) return false;
+    if (sign != TokenKind::Equals) return true;
+    const Items& items = around.rows[0].items;
+    const std::span<const TypedItem> left = std::span(items).first(after_caret(level));
+    if (!left.empty() && left.back().kind == TypedKind::Relation) return true;  // <=
+    if (std::ranges::contains(items, TypedKind::Relation, &TypedItem::kind)) return false;
+    std::string name;
+    for (const TypedItem& letter : left) name += letter.typed;
+    const TypedRow alone{.items = Items(left.begin(), left.end())};
+    return single(alone) == Single::Name && can_be_random(name, names_);
 }
 
 // int is an integral, but it can also be the start of a name such as interest: when a line begins
@@ -965,6 +1087,7 @@ bool Editor::erase_start_of(Place place) {
     Items right;
     switch (item.kind) {
         case TypedKind::Fraction:
+        case TypedKind::Choice:
             if (part == 0 && !item.rows[0].items.empty()) return erase_before(std::move(place));
             left = loose(std::move(item.rows[0]));
             right = loose(std::move(item.rows[1]));
@@ -1081,7 +1204,7 @@ bool Editor::erase_behind_row() {
     if (levels() == 0) return false;
     const TypedItem& around = item_around(levels());
     const std::size_t part = caret_.way.back();
-    if (around.kind == TypedKind::Fraction || is_group(around)) {
+    if (is_two_rows(around) || is_group(around)) {
         if (part + 1 < around.rows.size()) {  // the bar of the fraction, or a comma
             Place next{.way = caret_.way};
             ++next.way.back();
@@ -1184,6 +1307,18 @@ bool Editor::move_to_box(bool forward) {
     const auto box = std::find_if(here + 1, all.end(), [this](const Place& place) {
         return !place.way.empty() && row_at(row_, place.way).items.empty();
     });
+    if (const std::optional<Selection> number = next_number(forward)) {
+        // An empty box in the number that the cursor is in comes first.
+        const std::size_t size = number->way.size();
+        const bool in_this =
+            box != all.end() && caret_.way.size() > size && box->way.size() > size &&
+            std::equal(box->way.begin(), box->way.begin() + static_cast<std::ptrdiff_t>(size) + 1,
+                       caret_.way.begin());
+        if (!in_this) {
+            select_items(*number);
+            return true;
+        }
+    }
     if (std::optional<Way> end = other_end(forward)) {
         // An empty box in one of the two ends comes first.
         const std::size_t part = end->size() - 1;
@@ -1220,12 +1355,91 @@ std::optional<Way> Editor::other_end(bool upper) const {
     return std::nullopt;
 }
 
+// The numbers that a distribution and a P( ) in the line are about: 100 and 15 in X ~ N(100, 15),
+// and 85 and 115 in P(85 < X < 115).
+std::vector<Selection> Editor::numbers() const {
+    std::vector<Selection> all;
+    Place place;
+    visit_places(row_, place, [&](const Place& here, const TypedRow& row) {
+        if (here.at == row.items.size() || row.items[here.at].kind != TypedKind::Parentheses)
+            return;
+        const TypedItem& group = row.items[here.at];
+        if (here.way.empty() && is_distribution(row.items, here.at)) {
+            for (std::size_t r = 0; r < group.rows.size(); ++r) {
+                all.push_back({inside(here.way, here.at, r), 0, group.rows[r].items.size()});
+            }
+        }
+        if (!is_chance(row.items, here.at)) return;
+        const Items& items = group.rows[0].items;
+        for (std::size_t first = 0; first <= items.size();) {
+            std::size_t last = first;
+            while (last < items.size() && items[last].kind != TypedKind::Relation) ++last;
+            std::string name;
+            for (std::size_t i = first; i < last; ++i) name += items[i].typed;
+            if (!can_be_random(name, names_)) {
+                all.push_back({inside(here.way, here.at, 0), first, last});
+            }
+            first = last + 1;
+        }
+    });
+    return all;
+}
+
+// Whether items[at] are the parentheses of N(100, 15) in a line X ~ N(100, 15), or those of a P( )
+// with a random variable in it.
+bool Editor::is_distribution(const Items& items, std::size_t at) const {
+    if (at == 0) return false;
+    const std::size_t name = start_of_item(items, at - 1);
+    return name > 0 && items[name - 1].kind == TypedKind::Relation && items[name - 1].text == "∼" &&
+           is_in_name(items[name]);
+}
+bool Editor::is_chance(const Items& items, std::size_t at) const {
+    if (at == 0 || items[at].kind != TypedKind::Parentheses || items[at].rows.size() != 1) {
+        return false;
+    }
+    std::string name;
+    for (std::size_t i = start_of_item(items, at - 1); i < at; ++i) name += items[i].typed;
+    return (name == "P" || name == "Pr" || name == "p") && !names_.functions.contains(name);
+}
+
+std::optional<Selection> Editor::next_number(bool forward) const {
+    const std::vector<Selection> all = numbers();
+    const std::optional<Selection> chosen = selection();
+    const auto is_in = [this, &chosen](const Selection& number) {
+        if (chosen) {
+            return chosen->way == number.way && chosen->first >= number.first &&
+                   chosen->last <= number.last;
+        }
+        return caret_.way.size() >= number.way.size() &&
+               std::equal(number.way.begin(), number.way.end(), caret_.way.begin()) &&
+               after_caret(number.way.size() / 2) >= number.first &&
+               after_caret(number.way.size() / 2) <= number.last;
+    };
+    const auto here = std::ranges::find_if(all, is_in);
+    if (here == all.end() || (forward ? here + 1 == all.end() : here == all.begin())) {
+        return std::nullopt;
+    }
+    return forward ? *(here + 1) : *(here - 1);
+}
+
+bool Editor::select_number(bool first) {
+    const std::vector<Selection> all = numbers();
+    if (all.empty()) return false;
+    select_items(first ? all.front() : all.back());
+    return true;
+}
+
+void Editor::select_items(const Selection& items) {
+    if (items.first == items.last) return put_caret({.way = items.way, .at = items.first});
+    select({.way = items.way, .at = items.first}, {.way = items.way, .at = items.last});
+}
+
 std::optional<Way> Editor::row_beside(bool above) const {
     for (std::size_t level = levels(); level > 0; --level) {
         const TypedItem& around = item_around(level);
         Way way = first_levels(caret_.way, level);
         // A fraction has its upper row first, an integral its lower one.
-        const bool fraction = around.kind == TypedKind::Fraction;
+        const bool fraction = is_two_rows(around);
         if (!fraction && around.kind != TypedKind::Integral) continue;
         const std::size_t from = above == fraction ? 1 : 0;
         if (way.back() != from) continue;

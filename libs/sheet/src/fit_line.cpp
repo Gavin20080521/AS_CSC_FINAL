@@ -23,10 +23,7 @@ bool is_word(const Token& token, std::string_view text) {
 
 // The place of the first = or ~, or of the End.
 std::size_t sign_in(std::span<const Token> tokens) {
-    const auto sign = std::ranges::find_if(tokens, [](const Token& token) {
-        return token.kind == TokenKind::Equals || token.kind == TokenKind::Tilde;
-    });
-    return std::min(static_cast<std::size_t>(sign - tokens.begin()), tokens.size() - 1);
+    return std::min(first_sign(tokens, TokenKind::Equals), first_sign(tokens, TokenKind::Tilde));
 }
 
 // Whether a name is one letter, maybe with digits after it: a, θ, k1.

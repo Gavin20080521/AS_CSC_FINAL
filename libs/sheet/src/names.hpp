@@ -21,6 +21,9 @@ std::string_view greek_word(std::string_view letter);
 // The name as plain text for the user: "θ1" for theta1, and "v0" for v0.
 std::string shown_name(std::string_view name);
 
+// Whether two names are the same but for upper and lower case, as invNorm and invnorm are.
+bool is_same_in_any_case(std::string_view one, std::string_view other);
+
 // The y of y' or ∫(y, 0, 1) is the curve of another line, such as y = x^2. Inside, it is a function
 // like f: "y@" as read_expression() reads it, and "y@3" when the sheet has found that it is the
 // curve of line 3. So y' is "y@3'" there. Nobody can type such a name.
@@ -37,6 +40,6 @@ bool is_nameless_column(std::string_view name);
 std::string shown_function(std::string_view name);
 
 // Texts in a sentence: "a", "a and b" or "a, b and c".
-std::string listed(const std::vector<std::string>& texts);
+std::string listed(const std::vector<std::string>& texts, std::string_view last = "and");
 
 }  // namespace calc::sheet

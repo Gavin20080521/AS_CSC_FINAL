@@ -5,16 +5,20 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <format>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "calc/expr/display.hpp"
 #include "calc/expr/limits.hpp"
 #include "calc/sheet/derivative.hpp"
 #include "calc/sheet/editor.hpp"
 #include "calc/sheet/heading.hpp"
+#include "calc/sheet/reader.hpp"
 #include "calc/sheet/sheet.hpp"
+#include "random_line.hpp"
 
 namespace calc::sheet {
 namespace {
@@ -46,11 +50,9 @@ std::string Sheet::body_text(std::size_t i) const {
     const std::vector<Token> tokens = tokenize(line.text).tokens;
     std::size_t first = 0;
     std::size_t last = tokens.size() - 1;  // the End
-    const auto equals = std::ranges::find_if(tokens, [](const Token& token) {
-        return token.kind == TokenKind::Equals || token.kind == TokenKind::Tilde;
-    });
-    if (equals != tokens.end()) {
-        const auto at = static_cast<std::size_t>(equals - tokens.begin());
+    const std::size_t at =
+        std::min(first_sign(tokens, TokenKind::Equals), first_sign(tokens, TokenKind::Tilde));
+    if (at < last) {
         const bool y = tokens[0].kind == TokenKind::Word && tokens[0].text == "y";
         (y ? first : last) = y ? at + 1 : at;  // y = x^2, and x^2 = with nothing behind it
     }
@@ -74,7 +76,7 @@ std::string Sheet::body_text(std::size_t i) const {
 
 std::string Sheet::derivative_text(std::size_t i) const {
     const Line& line = lines_[i];
-    if (!line.has_curve()) return "";
+    if (!line.has_curve() || line.distribution || line.shape != CurveShape::Line) return "";
     if (!line.curve_name.empty()) {
         const DerivativeName name = split_derivative_name(line.curve_name);
         if (name.order == kMaxDerivativeOrder) return "";
@@ -91,7 +93,7 @@ std::string Sheet::derivative_text(std::size_t i) const {
 
 std::string Sheet::integrand_text(std::size_t i) const {
     const Line& line = lines_[i];
-    if (!line.has_curve()) return "";
+    if (!line.has_curve() || line.distribution || line.shape != CurveShape::Line) return "";
     if (!line.curve_name.empty()) {
         const bool y = split_derivative_name(line.curve_name).function == "y";
         return line.curve_name + (y ? "" : "(x)");
@@ -100,8 +102,37 @@ std::string Sheet::integrand_text(std::size_t i) const {
     return line.parameter == "x" && !line.fit ? body_text(i) : "";
 }
 
+std::string Sheet::probability_text(std::size_t i) const {
+    const Line& line = lines_[i];
+    return line.distribution ? first_probability(*line.distribution, line.name) : "";
+}
+
+std::array<std::string, 2> Sheet::random_texts(stats::DistributionKind kind) const {
+    const DistributionName& distribution = name_of(kind);
+    std::string x = kind == stats::DistributionKind::Student ? "T" : "X";
+    std::string_view others = "XYWVUTSRQ";
+    for (int k = 1; names_.variables.contains(x) || names_.functions.contains(x) ||
+                    names_.randoms.contains(x);) {
+        x = others.empty() ? std::format("X{}", k++) : std::string(1, others.front());
+        if (!others.empty()) others.remove_prefix(1);
+    }
+    const std::string text = std::format("{} ~ {}", x, distribution.start);
+    const Sheet alone({text}, angle_mode_);
+    return {text, alone.probability_text(0)};
+}
+
 Sheet::TableHeadings Sheet::table_headings(std::size_t i) const {
     const Line& line = lines_[i];
+    if (line.distribution) {
+        const TableSteps steps = table_steps(*line.distribution);
+        const bool discrete = stats::is_discrete(line.distribution->kind);
+        return {.x = "x",
+                .curve = std::format("P({}{}x)", line.name, discrete ? "=" : "<"),
+                .second = discrete ? std::format("P({}<=x)", line.name) : "",
+                .steps = TypedSteps{expr::format_for_display(steps.from),
+                                    expr::format_for_display(steps.to),
+                                    expr::format_for_display(steps.step)}};
+    }
     if (!line.has_curve()) return {};
     std::string curve = line.curve_name;
     if (curve.empty() && std::ranges::contains(y_lines_, i)) curve = "y";

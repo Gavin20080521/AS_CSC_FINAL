@@ -43,9 +43,13 @@ enum class TokenKind {
     GreaterEqual,  // >= ≥
     Integral,      // ∫ (step 20); the word int is one too
     Degree,        // the ° of 30° (step 21)
-    Unknown,       // a sign without a meaning, such as !: only from all_tokens()
+    Factorial,     // the ! of 5! (step 23)
+    Unknown,       // a sign without a meaning, such as #: only from all_tokens()
     End
 };
+
+// < ≤ > ≥
+bool is_comparison(TokenKind kind);
 
 struct Token {
     TokenKind kind = TokenKind::End;
@@ -74,6 +78,7 @@ std::vector<Token> all_tokens(std::string_view line);
 struct Names {
     std::set<std::string, std::less<>> variables{};
     std::set<std::string, std::less<>> functions{};
+    std::set<std::string, std::less<>> randoms{};  // the X of X ~ N(100, 15)
     // Whether a line such as y = x^2 says what y is in y', y(2) and ∫(y, 0, 1).
     bool y = false;
     expr::AngleMode angle_mode = expr::AngleMode::Radians;
@@ -91,6 +96,13 @@ const expr::BuiltinInfo* find_known_name(std::string_view name, bool any_case = 
 std::expected<ExpressionPtr, Problem> read_expression(std::span<const Token> tokens,
                                                       const Names& names,
                                                       std::string_view parameter = "x");
+
+// The random variable that every sheet knows: N(0, 1), unless a line defines Z.
+inline constexpr std::string_view kStandardNormal = "Z";
+
+// The first = or ~ of a line, which divides it into two sides, or the index of End. Not the = of
+// P(X = 3).
+std::size_t first_sign(std::span<const Token> tokens, TokenKind kind);
 
 // What to say to a number with a comma, such as 1,000 or 2,5: `comma` is the index of the first one
 // in `tokens`. Nothing if there is no number right before it and right behind it.

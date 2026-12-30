@@ -82,6 +82,8 @@ std::string kind_name(LineKind kind) {
             return "fit";
         case LineKind::Points:
             return "points";
+        case LineKind::Distribution:
+            return "distribution";
     }
     return "?";
 }
@@ -389,7 +391,6 @@ TEST_CASE("Sheet: what cannot be read, and what is only not finished") {
         {"g' + 1", "problem: g' is a function: write g'(2)"},
         {"sin'(x)", "problem: For the derivative, write sin(x)'"},
         {"f(2)'", "problem: Write the ' before the (, as in f'(2)"},
-        {"5!", "problem: ! cannot be used yet"},
         {"5 % 2", "problem: % cannot be used yet"},
         {"[1, 2]", "problem: [ cannot be used yet"},
         {"floor(2.5)", "problem: floor cannot be used yet"},
@@ -567,9 +568,9 @@ TEST_CASE("Sheet: names without a value") {
     CHECK(last_line({"x2"}).missing.empty());
 
     // A line that is not finished or that is wrong defines its name all the same.
-    CHECK(describe(sheet_of({"a =", "2a", "f(x) = x!", "f(2)", "b = 1/0", "g(x) = b", "g(1)"})) ==
+    CHECK(describe(sheet_of({"a =", "2a", "f(x) = x#", "f(2)", "b = 1/0", "g(x) = b", "g(1)"})) ==
           Texts{"unfinished: Something is missing after =", "unfinished: a has no value yet",
-                "wrong: ! cannot be used yet", "unfinished: There is a mistake in the line of f",
+                "wrong: # has no meaning here", "unfinished: There is a mistake in the line of f",
                 "wrong: Division by zero", "unfinished: There is a mistake in the line of b",
                 "unfinished: g has no value yet"});
 }

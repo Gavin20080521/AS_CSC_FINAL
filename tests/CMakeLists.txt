@@ -28,6 +28,7 @@ add_executable(calc_tests
     near_tests.cpp
     pasted_tests.cpp
     problem_tests.cpp
+    random_tests.cpp
     repl_tests.cpp
     session_path_tests.cpp
     session_tests.cpp
@@ -35,6 +36,7 @@ add_executable(calc_tests
     sheet_point_tests.cpp
     sheet_table_tests.cpp
     sheet_tests.cpp
+    special_tests.cpp
     table_tests.cpp
     trig_tests.cpp
     typing_tests.cpp

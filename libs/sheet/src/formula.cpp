@@ -7,6 +7,7 @@
 #include "calc/expr/display.hpp"
 #include "calc/expr/utf8.hpp"
 #include "calc/sheet/derivative.hpp"
+#include "calc/sheet/special.hpp"
 #include "names.hpp"
 
 namespace calc::sheet {
@@ -105,6 +106,8 @@ class Typesetter {
                 return row({function_name(e.name), arguments(e)});
             case Kind::Derivative:
                 return row({parentheses(formula(*e.parts[0])), primes(e.name.size())});
+            case Kind::Special:
+                return special(e);
             case Kind::Integral:
                 return group(
                     FormulaKind::Integral,
@@ -133,6 +136,45 @@ class Typesetter {
     // y and y′ are set without the (x), as in a textbook.
     static bool is_bare_call(const Expression& e) {
         return e.kind == Kind::Call && is_curve_of_y(e.name) && e.parts[0]->kind == Kind::Parameter;
+    }
+
+    // 5!, 10 nCr 3 as a binomial, ₁₀P₃, or P(85 < X ≤ 115)
+    Formula special(const Expression& e) const {
+        if (e.special->id == SpecialId::Factorial) {
+            const Expression& n = *e.parts[0];
+            const bool alone = is_number(n) || n.kind == Kind::Variable ||
+                               n.kind == Kind::Parameter || n.kind == Kind::Call;
+            return row({in_parentheses(n, !alone), text(FormulaKind::Number, "!")});
+        }
+        if (!raised_ && (e.special->id == SpecialId::Combinations || is_lowered_choice(e))) {
+            const Typesetter small(true);  // in the small rows of ₁₀P₃ there is no fraction
+            const Typesetter& inner = is_lowered_choice(e) ? small : *this;
+            return {.kind = FormulaKind::Choice,
+                    .text = is_lowered_choice(e) ? "P" : "C",
+                    .parts = {inner.formula(*e.parts[0]), inner.formula(*e.parts[1])}};
+        }
+        std::vector<Formula> inside;
+        for (const WrittenPart& piece : written_parts(e)) {
+            if (piece.part != nullptr) {
+                inside.push_back(formula(*piece.part));
+            } else if (piece.sign == ",") {
+                inside.push_back(text(FormulaKind::Number, ", "));
+            } else {
+                inside.push_back(piece.sign.empty() ? name_formula(e.name) : sign(piece.sign));
+            }
+        }
+        return row({chance_formula(e.special->name), parentheses(row(std::move(inside)))});
+    }
+
+    // ₁₀P₃, which starts and ends with small numbers.
+    static bool is_lowered_choice(const Expression& e) {
+        return e.kind == Kind::Special && e.special->id == SpecialId::Permutations;
+    }
+
+    // Whether this starts with the name of a function, as sin(x) and normalpdf(x) do.
+    static bool starts_with_function(const Expression& e) {
+        return e.kind == Kind::Builtin || (e.kind == Kind::Special && e.special->name.size() > 1 &&
+                                           e.special->id != SpecialId::Combinations);
     }
 
     static bool negative(const Expression& e, std::size_t part) {
@@ -169,10 +211,10 @@ class Typesetter {
         // y′ · (x + 1), because y′(x + 1) is y′ at x + 1
         const bool like_call = is_bare_call(before) && (is_sum(right) || negative(e, 1));
         if (is_number(after) || after.kind == Kind::Divide || after.kind == Kind::Negate ||
-            (is_word(before) && is_word(after)) || like_call) {
+            (is_word(before) && is_word(after)) || like_call || is_lowered_choice(after)) {
             parts.push_back(sign("·"));
-        } else if (!is_sum(right) && (after.kind == Kind::Builtin || after.kind == Kind::Ans ||
-                                      before.kind == Kind::Builtin || is_word(before) ||
+        } else if (!is_sum(right) && (starts_with_function(after) || after.kind == Kind::Ans ||
+                                      starts_with_function(before) || is_word(before) ||
                                       is_word(after) || is_scientific(before))) {
             parts.push_back(text(FormulaKind::Space, ""));
         }
@@ -208,6 +250,8 @@ class Typesetter {
                            base.kind == Kind::Constant || base.kind == Kind::Variable ||
                            base.kind == Kind::Parameter || base.kind == Kind::Ans ||
                            base.kind == Kind::Call ||
+                           (base.kind == Kind::Special && !is_lowered_choice(base) &&
+                            base.special->id != SpecialId::Factorial) ||
                            (base.kind == Kind::Builtin &&
                             (has_plain_name(base) || base.builtin->id == expr::Builtin::Abs));
         return group(FormulaKind::Power, {in_parentheses(base, !alone), std::move(exponent)});
@@ -292,6 +336,11 @@ Formula name_formula(std::string_view name) {
         {std::move(main), text(digits ? FormulaKind::Number : FormulaKind::Name, parts.lowered)});
 }
 
+Formula chance_formula(std::string_view name) {
+    const bool letter = name.size() == 1 || name == "χ²";
+    return text(letter ? FormulaKind::Name : FormulaKind::Function, name);
+}
+
 Formula number_formula(double value) { return digits_formula(expr::format_for_display(value)); }
 
 std::string latex(const Formula& formula) {
@@ -327,6 +376,9 @@ std::string latex(const Formula& formula) {
         case FormulaKind::Root:
             return formula.parts.size() == 1 ? "\\sqrt{" + part(0) + "}"
                                              : "\\sqrt[" + part(1) + "]{" + part(0) + "}";
+        case FormulaKind::Choice:
+            if (formula.text == "P") return "{}_{" + part(0) + "}P_{" + part(1) + "}";
+            return "\\binom{" + part(0) + "}{" + part(1) + "}";
         case FormulaKind::Parentheses:
             return "(" + part(0) + ")";
         case FormulaKind::Absolute:

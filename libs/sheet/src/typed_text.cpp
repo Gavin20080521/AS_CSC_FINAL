@@ -190,6 +190,7 @@ class Writer {
         }
         switch (item.kind) {  // these start with a word: a sqrt(2) is not asqrt(2)
             case TypedKind::Root:
+            case TypedKind::Choice:
             case TypedKind::Integral:
                 return !as_typed_ && item.typed.size() > 1 && item.typed[0] >= 'a' &&
                        item.typed[0] <= 'z';
@@ -222,12 +223,14 @@ class Writer {
                 return write_part(item.rows[0], items, i, is_negative_number(item.rows[0]));
             case TypedKind::Root:
                 return write_root(items, i);
+            case TypedKind::Choice:
+                return write_choice(items, i);
             case TypedKind::Parentheses:
                 put("(");
-                return write_group(item);
+                return write_group(item, item.open);
             case TypedKind::Bars:
                 put("abs(");
-                return write_group(item);
+                return write_group(item, item.open);
             case TypedKind::Integral:
                 return write_integral(item);
             case TypedKind::Lowered:
@@ -320,7 +323,7 @@ class Writer {
         const TypedItem& item = items[i];
         if (item.rows.size() == 2) {  // root(8, 3)
             put("root(");
-            return write_group(item);
+            return write_group(item, false);
         }
         put(item.typed);
         const bool word = item.typed.size() > 1 && item.typed[0] >= 'a' && item.typed[0] <= 'z';
@@ -338,16 +341,44 @@ class Writer {
         write_part(item.rows[0], items, i, false);
     }
 
-    // The rows of a group with commas between them, and the ).
-    void write_group(const TypedItem& group) {
+    // nCr(10,3). But while the 3 is typed, 10 nCr 3, so that what is typed next can still belong to
+    // it.
+    void write_choice(const Items& items, std::size_t i) {
+        const TypedItem& item = items[i];
+        const std::string_view name = item.text == "C" ? "nCr" : "nPr";
+        const bool call = is_open_call(item);
+        const bool in_lower = typing_ && has_caret(item.rows[1]);
+        if (call || (!in_lower && !goes_on(items, i))) {
+            put(name);
+            if (item.open && !call) text_.added.around.push_back(text_.text.size());
+            put("(");
+            return write_group(item, call);
+        }
+        if (single(item.rows[0]) != Single::No) {
+            write_part_of(item.rows[0], false);
+        } else {
+            write_in_parentheses(item.rows[0]);
+        }
+        put(" ");
+        put(name);
+        if (in_lower) {
+            const bool empty = item.rows[1].items.size() == 1;  // only the caret
+            if (!empty || !as_typed_) put(" ");
+            return write(item.rows[1]);
+        }
+        put(" ");
+        write_part_of(item.rows[1], true);
+        open_end_ = true;
+    }
+
+    // The rows of a group with commas between them, and the ). `added` says that nobody typed it.
+    void write_group(const TypedItem& group, bool added) {
         for (std::size_t k = 0; k < group.rows.size(); ++k) {
             if (k > 0) put(",");
             write_part_of(group.rows[k], false);
             if (stopped()) return;
         }
-        if (group.open && group.kind != TypedKind::Root) {
-            text_.added.closing.push_back(text_.text.size());
-        }
+        if (added) text_.added.closing.push_back(text_.text.size());
         put(")");
     }
 
@@ -373,8 +404,11 @@ class Writer {
 };
 
 // Whether a · has to be between two things, because without it they would look like something else:
-// x²3, x2 (which is x₂) and 2½ (which is 5/2).
+// x²3, x2 (which is x₂), 2½ (which is 5/2) and x₁₀P₃.
 bool needs_dot(const Items& items, const TypedItem& previous, const TypedItem& next) {
+    if (next.kind == TypedKind::Choice && next.text == "P") {
+        return is_digit(previous) || (is_in_name(previous) && previous.kind != TypedKind::Upright);
+    }
     if (next.kind == TypedKind::Fraction) {
         return is_digit(previous) &&
                !(next.space && single(next.rows[0]) == Single::Number);  // 2 1/2, as it is typed
@@ -387,6 +421,7 @@ bool needs_dot(const Items& items, const TypedItem& previous, const TypedItem& n
         case TypedKind::Mark:
         case TypedKind::Fraction:
         case TypedKind::Root:
+        case TypedKind::Choice:
         case TypedKind::Integral:
             return true;
         case TypedKind::Power:  // but sin^2 3 is sin²(3)
@@ -418,8 +453,13 @@ bool is_group(const TypedItem& item) {
 }
 
 bool is_open_part(const TypedItem& item) {
-    return item.open && (item.kind == TypedKind::Fraction || item.kind == TypedKind::Power ||
-                         item.kind == TypedKind::Root);
+    return item.open && !is_open_call(item) &&
+           (item.kind == TypedKind::Fraction || item.kind == TypedKind::Power ||
+            item.kind == TypedKind::Root || item.kind == TypedKind::Choice);
+}
+
+bool is_open_call(const TypedItem& item) {
+    return item.kind == TypedKind::Choice && item.typed.ends_with('(');
 }
 
 bool is_operand(const TypedItem& item) {
@@ -520,7 +560,8 @@ void tidy(TypedRow& row) {
             const bool between = previous != nullptr && is_operand(*previous) && next != nullptr;
             const bool keeps_numbers_apart =
                 between &&
-                (is_digit(*next) || (next->kind == TypedKind::Fraction && is_digit(*previous)));
+                (is_digit(*next) || (next->kind == TypedKind::Fraction && is_digit(*previous)) ||
+                 (next->kind == TypedKind::Choice && needs_dot(row.items, *previous, *next)));
             if (!keeps_numbers_apart) continue;
         } else if (previous != nullptr && !is_caret(item) &&
                    needs_dot(row.items, *previous, item)) {

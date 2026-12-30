@@ -1,6 +1,7 @@
 // The lines of the sheet and the state of the window. Every change of the lines goes through here,
 // so that each one can be undone and is saved. What is only about tables is in TableModel.swift,
-// about fitting formulas to them in FitModel.swift, and what the graph shows in GraphModel.swift.
+// about fitting formulas to them in FitModel.swift, about random variables in
+// DistributionModel.swift, and what the graph shows in GraphModel.swift.
 import AppKit
 import CalcSheetC
 import Foundation
@@ -62,7 +63,11 @@ final class SheetModel: ObservableObject {
     @Published private(set) var focusedID: Int?  // the line with the text cursor
     /// The line shown as chosen; its curve is thicker.
     @Published private(set) var selectedID: Int? {
-        didSet { if endsHint != nil && endsHint?.id != selectedID { endsHint = nil } }
+        didSet {
+            guard selectedID != oldValue else { return }
+            if endsHint != nil && endsHint?.id != selectedID { endsHint = nil }
+            randomLineChosen()
+        }
     }
     /// Under the integral that ⌘I just added: why it has these ends, and how to change them. It is
     /// gone when the line is changed or left.
@@ -76,7 +81,7 @@ final class SheetModel: ObservableObject {
     /// The line with the cursor, once something was typed in it: what it lacks may come next.
     @Published private(set) var editedID: Int?
     @Published private(set) var focusRequest: FocusRequest?
-    /// A slider moves, dragged or by itself, or an end of an integral does.
+    /// A slider moves, dragged or by itself, or an edge of a shaded area does.
     @Published private(set) var dragging = false
     /// The line whose slider goes back and forth by itself.
     @Published private(set) var playingID: Int?
@@ -100,6 +105,12 @@ final class SheetModel: ObservableObject {
     @Published private(set) var names: NameList?
     /// The formulas to choose from under a table. Every change of the sheet closes the list.
     @Published var formulas: FormulaList?
+    /// The distributions to choose from, which the button above the sheet opens.
+    @Published var distributions: DistributionList?
+    /// The lines whose random variables cannot be seen where the graph is (findLost).
+    @Published var lost: Set<Int> = []
+    /// The line of the random variable that was chosen last, or a P( ) about it.
+    var lastVariable: Int?
     /// Where the letters begin whose list was closed with Esc: none opens for them again.
     private var declined: Int?
     @Published private(set) var undoName: String?
@@ -111,6 +122,7 @@ final class SheetModel: ObservableObject {
     let points = PointCache()
     let dots = DotCache()
     let shades = ShadeCache()
+    let bars = BarCache()
     private(set) var sheet = Sheet(TypedSheet(texts: []))
     private(set) var version = 0  // counts the calculations, for CurveCache
     /// The tables as the C++ has them, by the id of their entry, and where each is in
@@ -123,7 +135,11 @@ final class SheetModel: ObservableObject {
     /// The size of the graph, for its standard view, and for the zoom commands, which have no
     /// pointer to zoom at.
     var graphSize = CGSize(width: 760, height: 720) {
-        didSet { if graphSize != oldValue && !viewport.moved { standardView() } }
+        didSet {
+            guard graphSize != oldValue else { return }
+            if !viewport.moved { standardView() }
+            findLost()
+        }
     }
     /// The lines whose hint about angles was closed: they show none again, also after Undo.
     @Published private(set) var closedHints: Set<Int> = []
@@ -142,12 +158,16 @@ final class SheetModel: ObservableObject {
     /// The slider that ⌥↑ or ⌥↓ moved last, and when: pressed again soon, it is the same step.
     private var nudged: (id: Int, at: TimeInterval)?
     private var playTimer: DispatchWorkItem?
-    /// An end of a shaded integral being dragged on the graph: its line, the text before and after
-    /// the end, the x where it stops (the points of the graph near it), and whether the drag is a
-    /// step to undo yet.
-    private var edgeDrag:
-        (id: Int, before: String, after: String, stops: [Double], remembered: Bool)?
-    { didSet { showDragging() } }
+    /// An end of a shaded integral or P( ) being dragged on the graph.
+    private struct EdgeDrag {
+        var id: Int  // of the line
+        var end: IntegralEnd
+        var before: String  // the text of the line before and after the end
+        var after: String
+        var stops: [Double]  // the x of points of the graph where it stops
+        var remembered = false  // the drag is a step to undo
+    }
+    private var edgeDrag: EdgeDrag? { didSet { showDragging() } }
     private var typingTimer: DispatchWorkItem?
     private var saveTimer: DispatchWorkItem?
     /// The sheet as it was saved last, or as the window opened with it.
@@ -177,7 +197,10 @@ final class SheetModel: ObservableObject {
         }
         recalculate()
         if let last = entries.last { requestFocus(last.id, caret: .end) }
-        viewport.changed = { [weak self] in self?.scheduleSave() }
+        viewport.changed = { [weak self] in
+            self?.scheduleSave()
+            self?.findLost()
+        }
         kept = self.saved
         guard let storage else { return }
         saveFailure = storage.blocked?.localizedDescription
@@ -529,10 +552,9 @@ final class SheetModel: ObservableObject {
 
     // MARK: Derivatives
 
-    /// The line that ⌘D and ⌘I work on: the line with the cursor if it has a curve; from an empty
-    /// line, the nearest curve above it, which was most likely just typed; otherwise the chosen
-    /// line.
-    var curveSource: Int? { source(where: \.hasCurve) }
+    /// The line that ⌘D works on: the line with the cursor if it has a curve; from an empty line,
+    /// the nearest curve above it, which was most likely just typed; otherwise the chosen line.
+    var curveSource: Int? { source(where: \.hasDerivative) }
 
     func source(where suits: (LineInfo) -> Bool) -> Int? {
         let count = min(entries.count, lines.count)
@@ -550,7 +572,7 @@ final class SheetModel: ObservableObject {
     /// What ⌘D adds below a line with a curve: f'(x), y' below y = x^2, (x^2)' below x^2. The line
     /// itself stays as it is. Nil for a line without a curve.
     func derivativeText(for id: Int) -> String? {
-        guard let i = index(of: id), i < lines.count, lines[i].hasCurve else { return nil }
+        guard let i = index(of: id), i < lines.count, lines[i].hasDerivative else { return nil }
         return sheet.derivativeText(i)
     }
 
@@ -581,7 +603,9 @@ final class SheetModel: ObservableObject {
             return SheetModel.compact(entries[k].text) == SheetModel.compact(text)
                 && (line?.yLine ?? y) == y && line?.fit?.table == fit?.table
         }) {
-            if entries[there].hidden { toggleHidden(entries[there].id) }
+            if entries[there].hidden && lines[safe: there]?.probability == nil {
+                toggleHidden(entries[there].id)
+            }
             requestFocus(entries[there].id, caret: caret)
             return entries[there].id
         }
@@ -599,14 +623,26 @@ final class SheetModel: ObservableObject {
 
     // MARK: Integrals
 
+    /// The line that ⌘I works on: a curve, for its integral, or X ~ N(100, 15), for a P( ).
+    var areaSource: Int? { source { $0.hasDerivative || $0.distribution != nil } }
+    var areaIsProbability: Bool {
+        areaSource.flatMap(index).flatMap { lines[safe: $0]?.distribution } != nil
+    }
+
+    /// ⌘I
+    func addArea() {
+        guard let id = areaSource else { return NSSound.beep() }
+        if areaIsProbability { addProbability(of: id) } else { addIntegral(of: id) }
+    }
+
     /// What the integral that ⌘I adds below a line integrates: f(x), y, or x^2 - 2 for a curve
     /// without a name. Nil for a line without a curve.
     func integrandText(for id: Int) -> String? {
-        guard let i = index(of: id), i < lines.count, lines[i].hasCurve else { return nil }
+        guard let i = index(of: id), i < lines.count, lines[i].hasDerivative else { return nil }
         return sheet.integrandText(i)
     }
 
-    /// ⌘I: adds the integral of a line's curve below it. Its lower end is selected, so that typing
+    /// Adds the integral of a line's curve below it. Its lower end is selected, so that typing
     /// replaces it, and a line under it says where the ends come from.
     func addIntegral(of id: Int? = nil) {
         guard let id = id ?? curveSource, let i = index(of: id), let text = integrandText(for: id)
@@ -694,31 +730,50 @@ final class SheetModel: ObservableObject {
         return text == "-0" ? "0" : text
     }
 
-    /// An edge of a shaded integral is pressed: dragging it changes that end. It stops at the
-    /// zeros, maxima and minima of what is integrated, and at the points the graph marks.
+    /// An edge of a shaded area is pressed: dragging it changes that end of the integral or P( ). It
+    /// stops at the zeros, maxima and minima of what is integrated, and at the points the graph
+    /// marks.
     func edgeDragStarted(_ id: Int, end: IntegralEnd, plane: Plane, size: CGSize) {
-        guard let i = index(of: id), i < lines.count, let integral = lines[i].integral else {
-            return
+        guard let i = index(of: id), i < lines.count else { return }
+        var stops = points.marks(of: self, plane: plane, size: size).map(\.x)
+        if lines[i].integral != nil { stops += self.stops(for: i, plane: plane, size: size) }
+        edgeDrag = newDrag(of: end, inLine: i, stops: stops)
+    }
+
+    private func newDrag(of end: IntegralEnd, inLine i: Int, stops: [Double]) -> EdgeDrag? {
+        let bytes: Range<Int>
+        if let integral = lines[i].integral {
+            bytes = end == .from ? integral.fromBytes : integral.toBytes
+        } else if let probability = lines[i].probability {
+            bytes = end == .from ? probability.fromBytes : probability.toBytes
+        } else {
+            return nil
         }
         let text = entries[i].text
-        let bytes = end == .from ? integral.fromBytes : integral.toBytes
-        guard let range = SheetModel.range(of: bytes, in: text) else { return }
-        var stops = stops(for: i, plane: plane, size: size)
-        stops += points.marks(of: self, plane: plane, size: size).map(\.x)
-        edgeDrag = (
-            id, String(text[..<range.lowerBound]), String(text[range.upperBound...]), stops, false
-        )
+        guard let range = SheetModel.range(of: bytes, in: text) else { return nil }
+        return EdgeDrag(
+            id: entries[i].id, end: end, before: String(text[..<range.lowerBound]),
+            after: String(text[range.upperBound...]), stops: stops)
     }
 
     /// The dragged end moves to x on the graph: the number in the line changes. One drag is one
     /// step to undo.
     func dragEdge(to x: Double, scale: Double) {
-        guard let drag = edgeDrag, let i = index(of: drag.id) else { return }
-        let end = SheetModel.edgeText(x, stops: drag.stops, scale: scale)
+        guard var drag = edgeDrag, let i = index(of: drag.id) else { return }
+        let probability = lines[safe: i]?.probability
+        if !drag.remembered, let other = probability?.end(toward: x), other != drag.end,
+            let new = newDrag(of: other, inLine: i, stops: drag.stops)
+        {
+            drag = new
+            edgeDrag = new
+        }
+        let end =
+            probability?.numberText(of: drag.end, at: x, stops: drag.stops, scale: scale)
+            ?? SheetModel.edgeText(x, stops: drag.stops, scale: scale)
         let new = drag.before + end + drag.after
         guard new != entries[i].text else { return }
         if !drag.remembered {
-            remember("Drag Integral")
+            remember(probability == nil ? "Drag Integral" : "Drag Probability")
             edgeDrag?.remembered = true
         }
         entries[i].text = new
@@ -734,11 +789,18 @@ final class SheetModel: ObservableObject {
         if let stop = stops.min(by: { abs($0 - x) < abs($1 - x) }), abs(stop - x) * scale <= 8 {
             return endText(stop)
         }
+        return neatText(x, scale: scale)
+    }
+
+    static func neatText(_ x: Double, scale: Double) -> String {
         let wanted = 3 / scale
         let power = pow(10, floor(log10(wanted)))
         let step = [1.0, 2, 5, 10].map { $0 * power }.first { $0 >= wanted * 0.999 } ?? 10 * power
         let decimals = max(0, Int(-floor(log10(step) + 1e-9)))
         return NumberText.trimmed(String(format: "%.*f", decimals, (x / step).rounded() * step))
+    }
+    static func neat(_ x: Double, scale: Double) -> Double {
+        Double(neatText(x, scale: scale)) ?? x
     }
 
     /// The part of `text` from UTF-8 byte `bytes.lowerBound` up to `bytes.upperBound`, if those
@@ -920,6 +982,8 @@ final class SheetModel: ObservableObject {
             case .start: editor?.putCaret(at: 0)
             case .place(let place): editor?.putCaret(at: place)
             case .lowerEnd: _ = editor?.perform(CalcEditorSelectLowerEnd)
+            case .firstNumber: _ = editor?.perform(CalcEditorSelectFirstNumber)
+            case .lastNumber: _ = editor?.perform(CalcEditorSelectLastNumber)
             // Only the view knows which place is the nearest to an x.
             default: editor?.putCaret(at: editor?.state.row.end ?? 0)
             }
@@ -1122,7 +1186,14 @@ final class SheetModel: ObservableObject {
     func changed() {
         closeNames()
         closeFormulas()
+        closeDistributions()
         recalculate()
+        scheduleSave()
+    }
+
+    /// The graph shows something else, but no line has changed.
+    func drawAgain() {
+        version += 1
         scheduleSave()
     }
 
@@ -1144,6 +1215,7 @@ final class SheetModel: ObservableObject {
             if colored[i].hidden { colored[i].hidden = false }
             if colored[i].fitsItself { colored[i].fitsItself = false }
         }
+        SheetModel.shadeOne(&colored, sheet.lines, chosen: selectedID)
         if colored != entries { entries = colored }
         self.sheet = sheet
         lines = sheet.lines
@@ -1151,6 +1223,7 @@ final class SheetModel: ObservableObject {
         let waves = lines.contains { $0.wave && $0.hasColor }
         xInDegrees = degrees && (waves || (xInDegrees && sheet.usesAngles))
         if !viewport.moved && !dragging { standardView() }
+        findLost()
         // The cursor was to come to a line that is gone: ⌘Z twice, faster than the window follows.
         if let id = focusRequest?.id, index(of: id) == nil { focusRequest = nil }
         // A slider that is gone cannot say that its drag has ended.

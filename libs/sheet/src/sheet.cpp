@@ -24,11 +24,15 @@
 #include "calc/sheet/heading.hpp"
 #include "calc/sheet/integral.hpp"
 #include "calc/sheet/reader.hpp"
+#include "calc/sheet/special.hpp"
+#include "conditions.hpp"
 #include "fit_curve.hpp"
 #include "fit_letters.hpp"
 #include "fit_line.hpp"
 #include "names.hpp"
 #include "pairs.hpp"
+#include "probability.hpp"
+#include "random_line.hpp"
 #include "symbols.hpp"
 #include "table_maker.hpp"
 #include "table_names.hpp"
@@ -44,12 +48,21 @@ std::vector<std::string> shown_names(std::vector<std::string> names) {
 // Lines can need each other one after the other, which is recursive, so a sheet has a limit.
 constexpr std::size_t kMaxLines = 1000;
 
+// Whether the probabilities of X are only decimals. P(X = 1) is 3/8 for B(3, 1/2).
+bool has_only_decimals(stats::DistributionKind kind) {
+    return !stats::is_discrete(kind) && kind != stats::DistributionKind::Uniform;
+}
+
 // Whether a number in the expression is written with a decimal point or an exponent, as 2.5 and
 // 2e5 are: then its results are decimals (docs/07-mac-app.md, section 3, step 20).
 bool has_decimal(const Expression& expression) {
     if (expression.kind == Kind::Number &&
         expression.name.find_first_of(".eE") != std::string::npos) {
         return true;
+    }
+    if (expression.kind == Kind::Special && expression.special->distribution &&
+        has_only_decimals(*expression.special->distribution)) {
+        return true;  // normalcdf(0, 1)
     }
     return std::ranges::any_of(expression.parts,
                                [](const ExpressionPtr& part) { return has_decimal(*part); });
@@ -75,10 +88,6 @@ bool is_ratio(const Expression& e) {
 }
 
 // <, ≤, > and ≥, which give the range of an equation, as in x^2 = 2, x > 0.
-bool is_comparison(TokenKind kind) {
-    return kind == TokenKind::Less || kind == TokenKind::LessEqual || kind == TokenKind::Greater ||
-           kind == TokenKind::GreaterEqual;
-}
 bool is_less(TokenKind kind) { return kind == TokenKind::Less || kind == TokenKind::LessEqual; }
 
 std::string_view comparison_sign(TokenKind kind) {
@@ -148,6 +157,9 @@ Uses uses_of_all(std::span<const Expression* const> expressions) {
         for (const std::string& name : uses.functions) {
             if (!std::ranges::contains(all.functions, name)) all.functions.push_back(name);
         }
+        for (const std::string& name : uses.randoms) {
+            if (!std::ranges::contains(all.randoms, name)) all.randoms.push_back(name);
+        }
         all.parameter = all.parameter || uses.parameter;
         all.ans = all.ans || uses.ans;
     }
@@ -178,6 +190,26 @@ std::string part_of_one(double value, double missing) {
     return text;
 }
 
+// The expression, with a number in the place of its parameter: P(X ≤ 3) for P(X ≤ k).
+ExpressionPtr with_value(const ExpressionPtr& e, double value) {
+    if (e->kind == Kind::Parameter) {
+        return std::make_shared<const Expression>(
+            Expression{.value = value, .name = expr::format_for_display(value)});
+    }
+    const std::size_t count = e->kind == Kind::Call ? 1 : e->parts.size();
+    return with_parts(e, count, [value](const ExpressionPtr& p) { return with_value(p, value); });
+}
+
+// What has this distribution. Its numbers have no names.
+RandomVariable random_variable(const stats::Distribution& distribution) {
+    RandomVariable x{.kind = distribution.kind};
+    for (std::size_t k = 0; k < stats::count_of_numbers(x.kind); ++k) {
+        x.numbers.push_back(measure(std::make_shared<const Expression>(
+            Expression{.value = k == 0 ? distribution.first : distribution.second})));
+    }
+    return x;
+}
+
 // Reads and calculates the lines of a sheet, in three rounds: what each line defines; what it
 // calculates, which can only be read when all the names are known; and the results, in the order in
 // which the lines need each other. The columns of tables are like lines behind the others.
@@ -191,15 +223,20 @@ class Calculation {
           integrands_(texts.size()),
           work_(texts.size()),
           ans_line_(texts.size(), 0) {
+        values_.randoms.emplace(kStandardNormal, random_variable({}));
         for (const std::string& text : texts) lines_.push_back({.text = text});
         for (std::size_t i = kMaxLines; i < lines_.size(); ++i)
             wrong(i, "There are too many lines");
         const std::size_t count = std::min(lines_.size(), kMaxLines);
         read_left_sides(count, tables);
         find_fits(count, tables);
+        find_condition_letters(count);
         find_curves_of_y(count);
         read_headings(tables);
         for (std::size_t i = 0; i < count; ++i) read_right_side(i);
+        for (std::size_t i = 0; i < count; ++i) {
+            if (!work_[i].letters.empty()) read_conditions(i);  // with the numbers of X
+        }
         for (std::size_t i = texts.size(); i < lines_.size(); ++i) read_column(i);
         for (std::size_t i = 0; i < count; ++i) calculate(i);
         for (std::size_t i = texts.size(); i < lines_.size(); ++i) calculate(i);
@@ -211,7 +248,8 @@ class Calculation {
         for (std::size_t i = 0; i < count; ++i) {
             const std::string& parameter = work_[i].parameter;
             lines_[i].parameter = is_nameless_column(parameter) ? "" : parameter;
-            if (work_[i].fit) lines_[i].letters = work_[i].fit->letters;
+            lines_[i].letters = work_[i].fit ? work_[i].fit->letters : work_[i].letters;
+            if (curves_[i].expression) lines_[i].shape = shape_of(*curves_[i].expression);
         }
         finish_tables();
         lines_.resize(texts.size());
@@ -248,6 +286,18 @@ class Calculation {
     // Whether a value is an angle in radians: one with asin, acos or atan is; and one with π is, if
     // it is beside such a one, as in pi - asin(0.6).
     enum class Angle { None, Pi, Inverse };
+    // One of the equations of P(X < 5) = 0.1, P(X > 9) = 0.3.
+    struct WrittenCondition {
+        std::vector<Token> left_tokens{};  // with an End
+        std::vector<Token> right_tokens{};
+        // The letter that it is solved for, which is the parameter of its sides. Empty for the two
+        // conditions that only say together what two letters are.
+        std::string letter{};
+        ExpressionPtr left{};
+        ExpressionPtr right{};
+        // The numbers of X, if the letter is in them, as in X ~ N(100, s).
+        std::map<std::string, std::vector<ExpressionPtr>> randoms{};
+    };
     struct Work {
         // What the line calculates: all of it, or what is after the =; for an equation, what is
         // before the =. Empty if there is nothing to calculate, because the line is empty or wrong.
@@ -282,6 +332,20 @@ class Calculation {
         // A line that fits a formula to a table (step 22), such as v = u + a t.
         std::optional<FitLine> fit{};
 
+        // X ~ N(100, 15) (step 23): the expressions of its numbers. For N(100, 15^2), which gives
+        // the variance, the second one is 15.
+        bool tilde = false;  // there is a ~ in the line
+        std::optional<RandomLine> random{};
+        std::vector<ExpressionPtr> numbers{};
+
+        // An equation with a P( ), such as P(X < a) = 0.95: the letters without a value that it
+        // finds, in the order in which it does.
+        std::vector<WrittenCondition> conditions{};
+        std::vector<std::string> letters{};
+        // Instead of letters: those without a value, if there are more or fewer than conditions
+        std::optional<std::vector<std::string>> unsolved{};
+        std::map<std::string, std::vector<double>, std::less<>> found{};  // what each letter can be
+
         // A column of a table (step 22): the index of the table, and of the column in it.
         std::optional<std::size_t> table{};
         std::size_t column = 0;
@@ -307,6 +371,7 @@ class Calculation {
             read_left_side(i);
         }
         for (std::size_t i = 0; i < count; ++i) read_named_point(i);
+        for (std::size_t i = 0; i < count; ++i) read_random(i);
         table_names_.clear();
         for (const PlacedTable& table : tables) table_names_.push_back(names_of_table(table));
     }
@@ -317,10 +382,15 @@ class Calculation {
         if (line.text.size() > expr::kMaxInputLength) return wrong(i, "This line is too long");
         Tokens read = tokenize(line.text);
         std::vector<Token>& tokens = read.tokens;
-        const auto tilde = std::ranges::find(tokens, TokenKind::Tilde, &Token::kind);
-        if (tilde != tokens.end()) return wrong_fit(i, {tokens.begin(), tilde});
-        const auto equals = std::ranges::find(tokens, TokenKind::Equals, &Token::kind);
-        if (equals == tokens.end()) {
+        if (tokens[first_sign(tokens, TokenKind::Tilde)].kind == TokenKind::Tilde) {
+            work.tilde = true;  // for read_random()
+            work.tokens = std::move(tokens);
+            if (read.problem) line.problem = *read.problem;
+            return;
+        }
+        const auto equals =
+            tokens.begin() + static_cast<std::ptrdiff_t>(first_sign(tokens, TokenKind::Equals));
+        if (equals->kind == TokenKind::End) {
             if (read.problem) return set_problem(i, *read.problem);
             if (tokens.size() == 1) return;  // an empty line
             line.kind = LineKind::Number;    // or a curve, if there is an x in it
@@ -336,6 +406,7 @@ class Calculation {
             // f(x, y) = …, but not an equation such as ∫(a x, 0, 1) = 2 or max(x, 1) = 2.
             if (left.size() > 2 && left[0].kind == TokenKind::Word && left[0].text != "int" &&
                 left[1].kind == TokenKind::Open && !find_known_name(left[0].text) &&
+                find_special(left[0].text) == nullptr &&
                 std::ranges::contains(left, TokenKind::Comma, &Token::kind)) {
                 return wrong(i, "A function can only have one value yet, as in f(x) = x^2",
                              left[1].from, left.back().to);
@@ -382,7 +453,8 @@ class Calculation {
         const Token name = work.tokens.front();
         const bool capital =
             name.kind == TokenKind::Word && name.text[0] >= 'A' && name.text[0] <= 'Z';
-        if (!capital || find_known_name(name.text) || names_.functions.contains(name.text) ||
+        if (!capital || find_known_name(name.text) || find_special(name.text) != nullptr ||
+            names_.functions.contains(name.text) ||
             !read_pairs(std::span(work.tokens).subspan(1))) {
             return;
         }
@@ -397,6 +469,34 @@ class Calculation {
         work.like_a_call = true;
         work.tokens.erase(work.tokens.begin());
         find_points(i);
+    }
+
+    // Reads line `i` if it has a ~: X ~ N(100, 15), or else a fit without a table.
+    void read_random(std::size_t i) {
+        Work& work = work_[i];
+        if (!work.tilde || work.fit) return;
+        const std::vector<Token> tokens = std::move(work.tokens);
+        work.tokens.clear();
+        Problem problem = std::move(lines_[i].problem);
+        lines_[i].problem = {};
+        std::optional<RandomLine> random = read_random_line(tokens, names_);
+        if (!random) return wrong_fit(i, tokens);
+        lines_[i].kind = LineKind::Distribution;
+        const std::string& name = random->name;
+        const Token& typed = random->typed_name;
+        if (find_known_name(name)) {
+            return wrong(i, std::format("{} already has a meaning, so it cannot be defined", name),
+                         typed.from, typed.to);
+        }
+        if (defined_in_.contains(name)) {
+            return wrong(i, std::format("{} is already defined in another line", name), typed.from,
+                         typed.to);
+        }
+        defined_in_.emplace(name, i);
+        names_.randoms.insert(name);
+        lines_[i].name = name;
+        if (!problem.message.empty()) return set_problem(i, std::move(problem));
+        work.random = std::move(random);
     }
 
     // Reads what is before the =: a, f(x) or y. Returns false if it is none of them, as for the
@@ -419,8 +519,9 @@ class Calculation {
                               "x is the horizontal axis. Use another name for the function");
         }
         if (name == "x") return false;  // a vertical line
-        if (find_known_name(name)) {
-            if (function) return false;  // sin(x) = 1/2
+        const SpecialFunction* const special = find_special(name);
+        if (find_known_name(name) || (special != nullptr && special->name == name)) {
+            if (function) return false;  // sin(x) = 1/2 and invNorm(p) = 2
             return wrong_word(
                 left[0], std::format("{} already has a meaning, so it cannot be defined", name));
         }
@@ -491,7 +592,7 @@ class Calculation {
         if (tables.empty()) return;
         std::vector<std::size_t> possible;
         for (std::size_t i = 0; i < count; ++i) {
-            if (lines_[i].text.size() > expr::kMaxInputLength) continue;
+            if (lines_[i].text.size() > expr::kMaxInputLength || work_[i].random) continue;
             if (!can_be_fit(tokenize(lines_[i].text).tokens, table_names_)) continue;
             possible.push_back(i);
             work_[i].fit = FitLine{};
@@ -559,17 +660,236 @@ class Calculation {
         }
     }
 
-    // What to say to a line with ~ that has no table: `left` is what is before it.
-    void wrong_fit(std::size_t i, std::span<const Token> left) {
+    // What to say to a line with ~ that has no table, and no distribution such as N(100, 15).
+    void wrong_fit(std::size_t i, std::span<const Token> tokens) {
+        const std::size_t tilde = first_sign(tokens, TokenKind::Tilde);
+        const std::span<const Token> left = tokens.first(tilde);
+        const std::span<const Token> right = tokens.subspan(tilde + 1);
         if (left.empty()) return wrong(i, "Something is missing before ~");
+        const bool word = left.size() == 1 && left[0].kind == TokenKind::Word;
+        const std::string x = word ? random_name(left[0].text) : "X";
+        if (right.size() == 1) {
+            return unfinished(i,
+                              std::format("After ~ goes a distribution, as in {} ~ N(100, 15)", x));
+        }
+        const DistributionName* const known =
+            right[0].kind == TokenKind::Word ? sheet::find_distribution(right[0].text) : nullptr;
+        if (known != nullptr && word && right.size() == 2) {  // X ~ N
+            return unfinished(i, needs_numbers(*known));
+        }
+        if (known != nullptr && right.size() > 2 && right[1].kind == TokenKind::Open) {
+            if (std::ranges::contains(left, TokenKind::Comma, &Token::kind)) {  // X, Y ~ N(0, 1)
+                return wrong(i, "Each random variable needs a line of its own", left.front().from,
+                             left.back().to);
+            }
+            if (!word) {  // 2X ~ N(0, 1)
+                return wrong(i, "Before ~ goes a name, as in X ~ N(100, 15)", left.front().from,
+                             left.back().to);
+            }
+            const std::size_t end = 2 + end_of_group(right.subspan(2));
+            if (right[end].kind != TokenKind::End) {  // X ~ N(0, 1) + 3
+                return wrong(i,
+                             "A line with a distribution ends after it. The rest needs another "
+                             "line",
+                             right[end].from, right[right.size() - 2].to);
+            }
+        }
+        const bool random = word && left[0].text != "x" && left[0].text == x;  // X, not y
         if (table_names_.empty()) {
-            return wrong(i, "~ fits a formula to a table, and there is no table yet");
+            return wrong(i, random ? std::format("After ~ goes a distribution, as in {} ~ "
+                                                 "N(100, 15)",
+                                                 x)
+                                   : "~ fits a formula to a table, and there is no table yet");
         }
         std::string message = "Before ~ goes a column of a table, as in y ~ m x + b";
         if (left.size() == 1 && left[0].kind == TokenKind::Word) {
             message = shown_name(left[0].text) + " is not a column of a table";
         }
         wrong(i, std::move(message), left.front().from, left.back().to);
+    }
+
+    // The place behind the ) that closes a group whose ( is before these tokens.
+    static std::size_t end_of_group(std::span<const Token> tokens) {
+        int depth = 1;
+        std::size_t k = 0;
+        for (; tokens[k].kind != TokenKind::End && depth > 0; ++k) {
+            if (tokens[k].kind == TokenKind::Open) ++depth;
+            if (tokens[k].kind == TokenKind::Close) --depth;
+        }
+        return k;
+    }
+
+    // "N needs two numbers, as in N(100, 15)"
+    static std::string needs_numbers(const DistributionName& distribution) {
+        const bool two = stats::count_of_numbers(distribution.kind) == 2;
+        const std::string_view shown = distribution.shown.substr(0, distribution.shown.find('('));
+        const std::string_view numbers = distribution.example.substr(distribution.name.size());
+        return std::format("{0} needs {1}, as in {0}{2}", shown, two ? "two numbers" : "one number",
+                           numbers);
+    }
+
+    // ---- Conditions such as P(X < a) = 0.95 (step 23) ----
+
+    // Finds the equations with a P( ) that say what a letter without a value is, so that other
+    // lines can use it. In P(X < b) = 0.9 and P(X < a + b) = 0.95 the first one says what b is, and
+    // only then the second one what a is: so this looks again until no more letters are found.
+    void find_condition_letters(std::size_t count) {
+        std::vector<std::size_t> open;
+        for (std::size_t i = 0; i < count; ++i) {
+            if (!work_[i].equation || !lines_[i].problem.message.empty()) continue;
+            split_conditions(i);
+            if (!work_[i].conditions.empty()) open.push_back(i);
+        }
+        while (!open.empty()) {
+            std::vector<std::size_t> found;
+            for (const std::size_t i : open) {
+                if (order_conditions(i)) found.push_back(i);
+            }
+            if (found.empty()) break;
+            for (const std::size_t i : found) {
+                std::erase(open, i);
+                for (const std::string& letter : work_[i].letters) {
+                    if (letter == "x") continue;  // that of this equation only
+                    if (!defined_in_.emplace(letter, i).second) defined_twice_.insert(letter);
+                }
+            }
+            for (const std::size_t i : found) {
+                for (const std::string& letter : work_[i].letters) {
+                    if (letter != "x") names_.variables.insert(letter);
+                }
+            }
+        }
+        for (const std::size_t i : open) {
+            if (!work_[i].unsolved) work_[i].conditions.clear();  // an ordinary equation
+        }
+    }
+
+    // Finds out whether equation `i` has a P( ) with a random variable in it, and which conditions
+    // it is made of. What is left of its range tokens is a range.
+    void split_conditions(std::size_t i) {
+        Work& work = work_[i];
+        const auto has_probability = [this](const std::vector<Token>& tokens) {
+            for (std::size_t k = 0; k + 1 < tokens.size(); ++k) {
+                const auto place = probability_at(tokens, k);
+                if (place && random_in(tokens, *place, names_)) return true;
+            }
+            return false;
+        };
+        if (!has_probability(work.tokens) && !has_probability(work.right_tokens)) return;
+        work.conditions = {{.left_tokens = work.tokens, .right_tokens = work.right_tokens}};
+        while (work.range_tokens.size() > 1) {
+            const std::vector<Token>& tokens = work.range_tokens;
+            const std::size_t equals = first_sign(tokens, TokenKind::Equals);
+            if (tokens[equals].kind == TokenKind::End) {
+                if (!has_probability(tokens)) return;  // a > 0
+                work.conditions.clear();
+                work.tokens.clear();
+                return unfinished(i, "The second condition needs its =, as in P(X > 9) = 0.3");
+            }
+            const std::size_t comma = comma_in(tokens, equals + 1);
+            const auto at = [&tokens](std::size_t k) {
+                return tokens.begin() + static_cast<std::ptrdiff_t>(k);
+            };
+            WrittenCondition next{.left_tokens = {tokens.begin(), at(equals)},
+                                  .right_tokens = {at(equals + 1), at(comma)}};
+            next.left_tokens.push_back({TokenKind::End});
+            next.right_tokens.push_back({TokenKind::End});
+            work.conditions.push_back(std::move(next));
+            if (tokens[comma].kind == TokenKind::End) {
+                work.range_tokens.clear();
+            } else {
+                work.range_tokens = {at(comma + 1), tokens.end()};
+            }
+        }
+    }
+
+    // The first comma from `start` on that is not inside parentheses, or the End.
+    static std::size_t comma_in(std::span<const Token> tokens, std::size_t start) {
+        int depth = 0;
+        std::size_t k = start;
+        for (; tokens[k].kind != TokenKind::End; ++k) {
+            if (tokens[k].kind == TokenKind::Open) ++depth;
+            if (tokens[k].kind == TokenKind::Close) --depth;
+            if (tokens[k].kind == TokenKind::Comma && depth == 0) break;
+        }
+        return k;
+    }
+
+    // The letters without a value in an expression of line `i`, and in the numbers of its random
+    // variables: a and s in P(X < a), if X ~ N(100, s). Nothing if it cannot be read.
+    std::optional<std::vector<std::string>> open_letters(std::span<const Token> tokens,
+                                                         std::size_t i) const {
+        const auto expression = read(tokens, i);
+        if (!expression) return std::nullopt;
+        const Uses uses = uses_of(**expression);
+        std::vector<std::string> letters;
+        const auto add = [&](const std::vector<std::string>& names) {
+            for (const std::string& name : names) {
+                if (names_.variables.contains(name) || is_column_somewhere(name) ||
+                    std::ranges::contains(letters, name)) {
+                    continue;
+                }
+                letters.push_back(name);
+            }
+        };
+        add(uses.variables);
+        if (uses.parameter) letters.push_back("x");
+        for (const std::string& name : uses.randoms) {
+            const auto line = defined_in_.find(name);
+            if (line == defined_in_.end() || !work_[line->second].random) continue;
+            for (const std::vector<Token>& number : work_[line->second].random->numbers) {
+                const auto inner = read(number, line->second);
+                if (inner) add(uses_of(**inner).variables);
+            }
+        }
+        return letters;
+    }
+
+    // Finds the order in which the conditions of line `i` say what its letters are: always the one
+    // that has only one more letter without a value. Returns false if there is no such order.
+    bool order_conditions(std::size_t i) {
+        Work& work = work_[i];
+        work.letters.clear();
+        work.unsolved.reset();
+        std::vector<WrittenCondition> ordered;
+        std::vector<WrittenCondition> rest = work.conditions;
+        while (!rest.empty()) {
+            std::vector<std::string> all;
+            std::optional<std::size_t> next;
+            for (std::size_t k = 0; k < rest.size(); ++k) {
+                std::vector<std::string> letters;
+                for (const std::vector<Token>* side :
+                     {&rest[k].left_tokens, &rest[k].right_tokens}) {
+                    const auto found = open_letters(*side, i);
+                    if (!found) return false;
+                    for (const std::string& letter : *found) {
+                        if (std::ranges::contains(work.letters, letter)) continue;
+                        if (!std::ranges::contains(letters, letter)) letters.push_back(letter);
+                        if (!std::ranges::contains(all, letter)) all.push_back(letter);
+                    }
+                }
+                if (letters.size() != 1 || next) continue;
+                next = k;
+                rest[k].letter = letters.front();
+            }
+            if (next) {
+                work.letters.push_back(rest[*next].letter);
+                ordered.push_back(std::move(rest[*next]));
+                rest.erase(rest.begin() + static_cast<std::ptrdiff_t>(*next));
+                continue;
+            }
+            if (rest.size() == 2 && all.size() == 2 && !std::ranges::contains(all, "x")) {
+                work.letters.insert(work.letters.end(), all.begin(), all.end());
+                std::ranges::move(rest, std::back_inserter(ordered));
+                break;
+            }
+            const bool known = work.conditions.size() == 1 && all.empty();  // true or false
+            if (!known) work.unsolved = std::move(all);
+            work.letters.clear();
+            return false;
+        }
+        work.conditions = std::move(ordered);
+        return !work.letters.empty();
     }
 
     // Finds the lines that say what the y of other lines is.
@@ -656,7 +976,8 @@ class Calculation {
     void read_right_side(std::size_t i) {
         Work& work = work_[i];
         if (work.fit) return read_fit(i);
-        if (work.tokens.empty()) return;
+        if (work.random) return read_numbers(i);
+        if (work.tokens.empty() || !work.letters.empty()) return;
         if (work.equation) return read_equation(i);
         if (work.are_points) return read_points(i);
         Line& line = lines_[i];
@@ -689,6 +1010,122 @@ class Calculation {
         Formula left = formula_of(*with_formulas(fit.left, fit.nameless));
         if (!fit.called) return left;
         return row({std::move(left), parentheses(name_formula(fit.parameter))});
+    }
+
+    // The numbers of X ~ N(100, 15).
+    void read_numbers(std::size_t i) {
+        Work& work = work_[i];
+        const RandomLine& random = *work.random;
+        const DistributionName& distribution = *random.distribution;
+        const std::size_t count = stats::count_of_numbers(distribution.kind);
+        std::vector<ExpressionPtr> numbers;
+        std::vector<Formula> parts;
+        for (const std::vector<Token>& tokens : random.numbers) {
+            if (tokens.size() == 1) {  // N(100, )
+                return unfinished(i, needs_numbers(distribution));
+            }
+            const auto number = read(tokens, i);
+            if (!number) return set_problem(i, number.error());
+            if (uses_of(**number).parameter) {
+                return wrong(i,
+                             std::format("x has no value here. Use another letter, as in {}(a)",
+                                         distribution.name),
+                             tokens.front().from, tokens[tokens.size() - 2].to);
+            }
+            if (!parts.empty()) parts.push_back({.kind = FormulaKind::Number, .text = ", "});
+            parts.push_back(formula_of(**number));
+            numbers.push_back(*number);
+        }
+        if (numbers.size() != count) {
+            const bool more = random.closed || random.numbers.size() > count;
+            return more ? wrong(i, needs_numbers(distribution))
+                        : unfinished(i, needs_numbers(distribution));
+        }
+        const std::string_view shown = distribution.shown.substr(0, distribution.shown.find('('));
+        lines_[i].formula = row({name_formula(random.name), sign("∼"), chance_formula(shown),
+                                 parentheses(row(std::move(parts)))});
+        work.numbers = std::move(numbers);
+        if (is_variance(i)) {
+            const ExpressionPtr& root = work.numbers[1]->parts[0];
+            work.numbers[1] = is_plain_number(*root)
+                                  ? root
+                                  : std::make_shared<const Expression>(
+                                        Expression{.kind = Kind::Builtin,
+                                                   .from = work.numbers[1]->from,
+                                                   .to = work.numbers[1]->to,
+                                                   .builtin = expr::find_builtin("abs"),
+                                                   .parts = {root}});
+        }
+    }
+
+    // N(100, 15^2) gives the variance, as textbooks do.
+    bool is_variance(std::size_t i) const {
+        const Work& work = work_[i];
+        if (work.random->distribution->kind != stats::DistributionKind::Normal) return false;
+        const Expression& second = *work.numbers[1];
+        return second.kind == Kind::Power && second.parts[1]->kind == Kind::Number &&
+               second.parts[1]->value == 2;
+    }
+
+    // The sides of P(X < a) = 0.95, where a is the parameter; and if a is in the numbers of X, as
+    // in X ~ N(a, 15), these too.
+    void read_conditions(std::size_t i) {
+        Work& work = work_[i];
+        work.expression.reset();
+        std::vector<Formula> parts;
+        for (WrittenCondition& condition : work.conditions) {
+            const std::string parameter = condition.letter.empty() ? "x" : condition.letter;
+            const auto left = read_expression(condition.left_tokens, names_, parameter);
+            const auto right = read_expression(condition.right_tokens, names_, parameter);
+            if (!left || !right) {
+                work.letters.clear();
+                return set_problem(i, !left ? left.error() : right.error());
+            }
+            condition.left = *left;
+            condition.right = *right;
+            const std::array<const Expression*, 2> sides{left->get(), right->get()};
+            for (const std::string& name : uses_of_all(sides).randoms) {
+                const auto line = defined_in_.find(name);
+                if (line == defined_in_.end()) continue;
+                std::vector<ExpressionPtr> numbers = work_[line->second].numbers;
+                bool changes = condition.letter.empty();
+                for (ExpressionPtr& number : numbers) {
+                    const ExpressionPtr named = with_letter(number, condition.letter);
+                    changes = changes || named != number;
+                    number = named;
+                }
+                if (changes) condition.randoms.emplace(name, std::move(numbers));
+            }
+            if (!parts.empty()) parts.push_back({.kind = FormulaKind::Number, .text = ", "});
+            parts.push_back(formula_of(**left));
+            parts.push_back(sign("="));
+            parts.push_back(formula_of(**right));
+        }
+        lines_[i].unknown = work.letters.front();
+        if (work.letters.size() > 1 && !work.range_tokens.empty()) {
+            work.letters.clear();
+            return wrong(i, "A range can only follow one condition");
+        }
+        if (!work.range_tokens.empty()) {
+            work.parameter = work.letters.front();
+            if (!read_range(i)) return work.letters.clear();
+            parts.push_back({.kind = FormulaKind::Number, .text = ", "});
+            parts.push_back(*work.range_formula);
+        }
+        work.expression = work.conditions.front().left;
+        lines_[i].formula = row(std::move(parts));
+    }
+
+    // The expression, where the variable `letter` is the parameter.
+    static ExpressionPtr with_letter(const ExpressionPtr& e, const std::string& letter) {
+        if (e->kind == Kind::Variable && e->name == letter) {
+            Expression parameter = *e;
+            parameter.kind = Kind::Parameter;
+            return std::make_shared<const Expression>(std::move(parameter));
+        }
+        const std::size_t count = e->kind == Kind::Call ? 1 : e->parts.size();
+        return with_parts(
+            e, count, [&letter](const ExpressionPtr& part) { return with_letter(part, letter); });
     }
 
     void read_points(std::size_t i) {
@@ -814,7 +1251,8 @@ class Calculation {
     void calculate(std::size_t i) {
         Work& work = work_[i];
         if (work.state == State::Active) return report_circle(i);
-        const bool nothing = !work.expression && work.coordinates.empty() && !work.table;
+        const bool nothing =
+            !work.expression && work.coordinates.empty() && !work.table && work.numbers.empty();
         if (work.state == State::Done || nothing) return;
         work.state = State::Active;
         active_.push_back(i);
@@ -825,7 +1263,8 @@ class Calculation {
         } else if (fill_in(i)) {
             work.radians = is_in_radians(expressions_of(i), i);
             find_result(i);
-            const bool can_have_hint = lines_[i].problem.message.empty() && !work.fit;
+            const bool can_have_hint =
+                lines_[i].problem.message.empty() && !work.fit && work.letters.empty();
             if (can_have_hint) lines_[i].hint = angle_hint(i);
         }
         active_.pop_back();
@@ -834,8 +1273,16 @@ class Calculation {
 
     // Finds the values of all the names in line `i`. Returns false if one has none; then the line
     // says so.
+    //
+    // One line can need another 1000 times in a row, so what this calls to get there, up to
+    // calculate(), has to be small: the messages are made by functions of their own.
     bool fill_in(std::size_t i) {
         const Uses uses = uses_of_line(i);
+        return are_defined(i, uses) && are_calculated(i, uses);
+    }
+
+    // Whether a line, a table or line `i` itself says what each of the names is.
+    bool are_defined(std::size_t i, const Uses& uses) {
         if (lines_[i].kind == LineKind::Variable && uses.parameter) {
             const std::string& name = lines_[i].name;
             const Token left = tokenize(lines_[i].text).tokens.front();
@@ -843,6 +1290,17 @@ class Calculation {
                             .from = left.from,
                             .to = left.to,
                             .instead = name + "(x)"});
+            return false;
+        }
+        if (work_[i].unsolved) {
+            set_problem(i, why_unsolved(i));
+            return false;
+        }
+        for (const std::string& name : uses.randoms) {
+            if (names_.randoms.contains(name) || is_standard_normal(name)) continue;
+            set_problem(
+                i, {.message = shown_name(name) + " has no distribution yet", .unfinished = true});
+            lines_[i].added = name + " ~ N(0, 1)";
             return false;
         }
         const ColumnPlaces* const columns = columns_of(i);
@@ -889,9 +1347,23 @@ class Calculation {
                 const std::string shown = shown_name(name);
                 wrong(i, names == &uses.functions
                              ? std::format("{0} has two curves, because two lines fit {0}", shown)
-                             : shown + " has two values, because two fits look for it");
+                             : shown + " has two values, because two lines look for it");
                 return false;
             }
+        }
+        return true;
+    }
+
+    // Calculates the lines of the names, which are all defined.
+    bool are_calculated(std::size_t i, const Uses& uses) {
+        const ColumnPlaces* const columns = columns_of(i);
+        const auto is_column = [columns](const std::string& name) {
+            return columns != nullptr && columns->contains(name);
+        };
+        for (const std::string& name : uses.randoms) {
+            const auto line = defined_in_.find(name);
+            if (line == defined_in_.end() || finds_numbers_of(i, name)) continue;
+            if (!need(i, line->second, name)) return false;
         }
         const bool in_table = work_[i].calculated || work_[i].fit;
         if (uses.parameter && in_table && !need(i, line_of_column(i, 0))) return false;
@@ -918,6 +1390,34 @@ class Calculation {
         return !uses.ans || find_ans(i);
     }
 
+    // Z is N(0, 1) without a line that says so.
+    bool is_standard_normal(std::string_view name) const {
+        return is_random(name, names_) && !names_.randoms.contains(name);
+    }
+
+    // Whether line `i` says what a number of the random variable `name` is, as P(X < 120) = 0.9
+    // does if X ~ N(100, s).
+    bool finds_numbers_of(std::size_t i, const std::string& name) const {
+        return std::ranges::any_of(work_[i].conditions, [&name](const WrittenCondition& condition) {
+            return condition.randoms.contains(name);
+        });
+    }
+
+    // What to say to P(X < 5) = 0.1 if neither m nor s of X ~ N(m, s) has a value.
+    Problem why_unsolved(std::size_t i) const {
+        const Work& work = work_[i];
+        const std::vector<std::string> names = shown_names(*work.unsolved);
+        if (names.empty()) {
+            return {.message = "There are more conditions here than letters without a value"};
+        }
+        std::string message = listed(names) + " are not defined";
+        if (names.size() == 2 && work.conditions.size() == 1) {
+            message +=
+                ". To find both, add a second condition, as in P(X < 5) = 0.1, P(X > 9) = 0.3";
+        }
+        return {.message = std::move(message), .unfinished = true};
+    }
+
     // The columns that the names in line `i` can mean, or null if they are those of the sheet.
     const ColumnPlaces* columns_of(std::size_t i) const {
         const bool in_table = work_[i].calculated || work_[i].fit;
@@ -931,9 +1431,10 @@ class Calculation {
     std::size_t line_of_column(std::size_t i, std::size_t column) const {
         return tables_[table_of(i)].first_line + column;
     }
-    // Whether line `i` is a fit that looks for this letter.
+    // Whether line `i` finds out what this letter is: as a fit, or as P(X < a) = 0.95.
     bool is_letter_of(std::size_t i, std::string_view name) const {
-        return work_[i].fit && std::ranges::contains(work_[i].fit->letters, name);
+        const Work& work = work_[i];
+        return std::ranges::contains(work.fit ? work.fit->letters : work.letters, name);
     }
 
     // Makes f' (or f'', and so on), which line `i` uses: the derivative of f as it is prepared, so
@@ -960,7 +1461,11 @@ class Calculation {
     // takes too long.
     std::expected<Prepared, std::string> ready(const Expression& expression,
                                                const ColumnPlaces& columns = {}) const {
-        Prepared prepared = prepare(expression, values_, columns);
+        return ready(expression, values_, columns);
+    }
+    std::expected<Prepared, std::string> ready(const Expression& expression, const Values& values,
+                                               const ColumnPlaces& columns = {}) const {
+        Prepared prepared = prepare(expression, values, columns);
         if (prepared.steps <= kMaxSteps && prepared.depth <= kMaxDepth) {
             const ExpressionPtr derived =
                 with_derivatives(prepared.expression, [this](const ExpressionPtr& e) {
@@ -978,9 +1483,34 @@ class Calculation {
 
     // An expression of a line as a textbook writes it, with 2x for (x^2)'. Null if it is too long.
     ExpressionPtr written(const ExpressionPtr& expression) const {
-        return with_derivatives(expression, [this](const ExpressionPtr& e) {
+        return with_derivatives(with_typed_numbers(expression), [this](const ExpressionPtr& e) {
             return derivative(e, angle_mode_).value_or(nullptr);
         });
+    }
+
+    // The expression, where each P(X < x) has the numbers of X as they are typed: its derivative is
+    // normalpdf(x, m, 15) then.
+    ExpressionPtr with_typed_numbers(const ExpressionPtr& e) const {
+        const ExpressionPtr changed =
+            with_parts(e, e->parts.size(),
+                       [this](const ExpressionPtr& part) { return with_typed_numbers(part); });
+        if (e->kind != Kind::Special || !is_about_random(*e) || distribution_kind(*e)) {
+            return changed;
+        }
+        Expression copy = *changed;
+        const auto line = defined_in_.find(e->name);
+        if (line == defined_in_.end()) {  // Z
+            copy.distribution = stats::DistributionKind::Normal;
+            for (const std::string_view number : {"0", "1"}) {
+                copy.parts.push_back(std::make_shared<const Expression>(
+                    Expression{.value = number == "1" ? 1.0 : 0.0, .name = std::string(number)}));
+            }
+        } else {
+            const Work& work = work_[line->second];
+            copy.distribution = work.random->distribution->kind;
+            copy.parts.insert(copy.parts.end(), work.numbers.begin(), work.numbers.end());
+        }
+        return std::make_shared<const Expression>(std::move(copy));
     }
 
     // f'(x) and (x^3 - a x)' show the derivative as a formula, such as 3x^2 - a.
@@ -1090,8 +1620,9 @@ class Calculation {
             };
             const std::vector<std::string> left = without_value(*work.expression);
             const std::vector<Token> tokens = tokenize(line.text).tokens;
-            const auto equals = std::ranges::find(tokens, TokenKind::Equals, &Token::kind);
-            if (left.empty() || std::ranges::any_of(left, is_column) || equals == tokens.end()) {
+            const Token* const equals = &tokens[first_sign(tokens, TokenKind::Equals)];
+            if (left.empty() || std::ranges::any_of(left, is_column) ||
+                equals->kind == TokenKind::End) {
                 return problem;
             }
             if (!std::ranges::all_of(without_value(*work.right), is_column)) {  // 2s = m t + b
@@ -1126,6 +1657,8 @@ class Calculation {
         });
         if (column != names.end()) {
             return no_single_value(i, names, *column);
+        } else if (!only_variables && std::ranges::contains(names, "P")) {
+            problem.message = "P is not defined. A probability is written P(X < 3)";
         } else if (names.size() > 1) {
             problem.message = listed(shown_names(names)) + " are not defined";
         } else if (work.table && (name == "x" || name == "y")) {
@@ -1162,8 +1695,25 @@ class Calculation {
     // has no value, or if it needs line `i` itself. Ans has no name.
     bool need(std::size_t i, std::size_t other, std::string_view name = "") {
         calculate(other);
+        return has_value(i, other, name);
+    }
+
+    // Whether line `other`, which is calculated, has what line `i` needs. If not, line `i` says so.
+    bool has_value(std::size_t i, std::size_t other, std::string_view name) {
         if (lines_[i].kind == LineKind::Wrong) return false;  // they need each other
-        if (lines_[other].value || curves_[other].expression) return true;
+        if (lines_[other].value || curves_[other].expression || lines_[other].distribution) {
+            return true;
+        }
+        if (!work_[other].letters.empty() && lines_[other].problem.message.empty()) {
+            if (values_.variables.contains(name)) return true;
+            std::vector<std::string> numbers;
+            for (const double value : work_[other].found.find(name)->second) {
+                numbers.push_back(shown_number(value));
+            }
+            wrong(i, std::format("{0} can be {1}, so {0} has no single value", shown_name(name),
+                                 listed(numbers, "or")));
+            return false;
+        }
         if (work_[other].fit && lines_[other].problem.message.empty()) {
             if (is_letter_of(other, name)) return true;
             wrong(i, std::format("There is no curve for {}", shown_name(name)));
@@ -1172,6 +1722,11 @@ class Calculation {
         const bool column = work_[other].table.has_value();
         if (column && lines_[other].problem.message.empty()) return true;
         const std::string shown = shown_function(name);
+        if (work_[other].random && lines_[other].kind == LineKind::Unfinished) {
+            set_problem(i, {.message = std::format("The line of {} is not finished", shown),
+                            .unfinished = true});
+            return false;
+        }
         if (lines_[other].kind == LineKind::Points) {
             wrong(i, std::format("{} is a point, which has no single value", shown));
             return false;
@@ -1197,7 +1752,7 @@ class Calculation {
         for (std::size_t other = i; other-- > 0;) {
             const LineKind kind = lines_[other].kind;
             if (kind == LineKind::Empty || lines_[other].has_curve() || work_[other].equation ||
-                work_[other].are_points || work_[other].fit) {
+                work_[other].are_points || work_[other].fit || work_[other].tilde) {
                 continue;
             }
             if (!need(i, other)) return false;
@@ -1216,10 +1771,11 @@ class Calculation {
         std::vector<std::string> names;
         for (auto line = first; line != active_.end(); ++line) {
             const std::string& name = lines_[*line].name;
-            names.push_back(!name.empty()                ? name
-                            : work_[*line].starts_with_y ? "y"
-                            : work_[*line].fit           ? "a fit"
-                                                         : "a line with Ans");
+            names.push_back(!name.empty()                   ? name
+                            : work_[*line].starts_with_y    ? "y"
+                            : work_[*line].fit              ? "a fit"
+                            : !work_[*line].letters.empty() ? work_[*line].letters.front()
+                                                            : "a line with Ans");
         }
         const std::string message =
             names.size() == 1
@@ -1230,6 +1786,8 @@ class Calculation {
 
     // The names in line `i` have their values now.
     void find_result(std::size_t i) {
+        if (work_[i].random) return find_distribution(i);
+        if (!work_[i].letters.empty()) return find_letters_of(i);
         if (work_[i].equation) return solve_equation(i);
         if (work_[i].are_points) return place_points(i);
         if (work_[i].fit) return find_fit(i);
@@ -1268,6 +1826,7 @@ class Calculation {
         if (!value) return set_problem(i, why_no_value(prepared, angle_mode_));
         line.value = *value;
         work_[i].angle = angle_of(expression, i);
+        describe_probability(i, expression, values_, 0);
         if (line.kind == LineKind::Variable) {
             values_.variables[line.name] = *value;
             line.adjustable =
@@ -1284,6 +1843,269 @@ class Calculation {
         line.result = std::move(shown.formula);
         line.result_text = std::move(shown.text);
         line.copies = std::move(shown.copies);
+    }
+
+    // ---- Random variables (step 23) ----
+
+    // X ~ N(100, 15), whose names have their values now.
+    void find_distribution(std::size_t i) {
+        Line& line = lines_[i];
+        const RandomLine& random = *work_[i].random;
+        const stats::DistributionKind kind = random.distribution->kind;
+        line.decimal = uses_decimal(i) || has_only_decimals(kind);
+        std::array<double, 2> values{0, 1};
+        for (std::size_t k = 0; k < work_[i].numbers.size(); ++k) {
+            const auto value = number_of(*work_[i].numbers[k]);
+            if (!value) return set_problem(i, value.error());
+            values[k] = *value;
+        }
+        const auto made = stats::make_distribution(kind, values[0], values[1]);
+        if (!made) {
+            const std::vector<Token>& tokens = random.numbers[made.error()];
+            const bool plain = is_plain_number(*work_[i].numbers[made.error()]);
+            return wrong(i,
+                         std::string(why_no_distribution(kind, made.error())) +
+                             (plain ? "" : ", but it is " + shown_number(values[made.error()])),
+                         tokens.front().from, tokens[tokens.size() - 2].to);
+        }
+        line.distribution = *made;
+        RandomVariable x = random_variable(*made);
+        if (line.has_curve()) {
+            Expression density{.kind = Kind::Special, .special = &density_function(kind)};
+            density.parts.push_back(std::make_shared<const Expression>(
+                Expression{.kind = Kind::Parameter, .name = "x"}));
+            for (const Prepared& number : x.numbers) density.parts.push_back(number.expression);
+            curves_[i] = measure(std::make_shared<const Expression>(std::move(density)));
+        }
+        values_.randoms.insert_or_assign(line.name, std::move(x));
+        line.note = LineNote{.message = described(*made)};
+        if (kind == stats::DistributionKind::Normal && made->second != 1) add_variance_button(i);
+    }
+
+    // Textbooks write N(μ, σ) or N(μ, σ²), and N(100, 225) does not say which one it is. N(100,
+    // 15^2) and N(100, √225) do.
+    void add_variance_button(std::size_t i) {
+        const std::vector<Token>& second = work_[i].random->numbers[1];
+        if (second.size() != 2 || second[0].kind != TokenKind::Number) return;
+        const std::size_t from = second[0].from;
+        const std::size_t to = second[0].to;
+        const std::string typed = lines_[i].text.substr(from, to - from);
+        LineNote& note = *lines_[i].note;
+        note.button = typed + " Is the Variance";
+        note.written = lines_[i].text;
+        note.written.replace(from, to - from, "sqrt(" + typed + ")");
+    }
+
+    // What the graph shades for a line that is only P(85 < X < 115) or 1 - P(X = 0). `letter` is
+    // the value of the parameter, for a condition such as P(X < a) = 0.95.
+    void describe_probability(std::size_t i, const Expression& e, const Values& values,
+                              double letter) {
+        const bool rest =
+            e.kind == Kind::Subtract && e.parts[0]->kind == Kind::Number && e.parts[0]->value == 1;
+        const Expression& p = rest ? *e.parts[1] : e;
+        if (p.kind != Kind::Special || !is_probability(p)) return;
+        const auto prepared = ready(p, values);
+        if (!prepared) return;
+        const Expression& filled_in = *prepared->expression;
+        std::vector<double> numbers;
+        for (const ExpressionPtr& part : filled_in.parts) {
+            const auto value = evaluate(measure(part), angle_mode_, letter);
+            if (!value) return;
+            numbers.push_back(*value);
+        }
+        const auto distribution = distribution_of(filled_in, numbers);
+        if (!distribution) return;
+        LineProbability shown{.distribution = *distribution, .variable = p.name, .outside = rest};
+        shown.exactly = p.special->id == SpecialId::Exactly;
+        const auto line = defined_in_.find(p.name);
+        if (line != defined_in_.end()) shown.line = line->second;
+        shown.range = {.from = numbers[0], .to = shown.exactly ? numbers[0] : numbers[1]};
+        if (!shown.exactly) {
+            shown.range.with_from = p.with_from;
+            shown.range.with_to = p.with_to;
+        }
+        const std::vector<Token> tokens = tokenize(lines_[i].text).tokens;
+        const EndPlaces places = end_places(tokens, names_);
+        const auto can_be_dragged = [](const Expression& end) {
+            const Uses uses = uses_of(end);
+            return !uses.parameter && uses.variables.empty() && uses.functions.empty() && !uses.ans;
+        };
+        shown.from_start = places.from.from;
+        shown.from_end = places.from.to;
+        shown.from_draggable = places.from.to > 0 && can_be_dragged(*p.parts.front());
+        shown.to_start = places.to.from;
+        shown.to_end = places.to.to;
+        shown.to_draggable = places.to.to > 0 && can_be_dragged(*p.parts[own_parts(p) - 1]);
+        if (shown.exactly && !stats::is_discrete(distribution->kind)) {
+            lines_[i].note = LineNote{
+                .message = std::format("{} can be any number, so each single one has probability 0",
+                                       shown_name(p.name))};
+        }
+        lines_[i].probability = std::move(shown);
+    }
+
+    // P(X < a) = 0.95, whose other names have their values now: finds a.
+    void find_letters_of(std::size_t i) {
+        Line& line = lines_[i];
+        Work& work = work_[i];
+        line.decimal = true;
+        Interval range;
+        for (const bool start : {true, false}) {
+            const std::optional<End>& end = start ? work.from : work.to;
+            if (!end) continue;
+            const auto value = number_of(*end->expression);
+            if (!value) return set_problem(i, value.error());
+            (start ? range.from : range.to) = *value;
+            (start ? range.from_included : range.to_included) = end->included;
+        }
+        Values values = values_;  // and the letters that are found here
+        std::vector<ShownValue> rows;
+        std::vector<OneSided> sides;  // of two conditions for two letters
+        for (std::size_t k = 0; k < work.conditions.size(); ++k) {
+            const WrittenCondition& condition = work.conditions[k];
+            std::expected<Condition, Problem> prepared = prepared_condition(condition, values);
+            if (!prepared) return set_problem(i, prepared.error());
+            if (condition.letter.empty()) {
+                const auto side = one_sided(*prepared, angle_mode_);
+                if (!side)
+                    return wrong(i,
+                                 "Two letters can only be found from conditions such as "
+                                 "P(X < 5) = 0.1, P(X > 9) = 0.3");
+                sides.push_back(*side);
+                continue;
+            }
+            const FoundLetter found =
+                find_letter(*prepared, angle_mode_, range, shown_name(condition.letter));
+            if (!found.problem.empty()) return wrong(i, found.problem);
+            std::vector<double>& all = work.found[condition.letter];
+            for (const double value : found.neighbors) {
+                rows.push_back(neighbor_row(condition, *prepared, value));
+                all.push_back(value);
+            }
+            for (const double value : found.values) {
+                rows.push_back(letter_row(condition.letter, value));
+                all.push_back(value);
+            }
+            if (found.values.size() == 1 && found.neighbors.empty()) {
+                values.variables[condition.letter] = found.values.front();
+            } else if (k + 1 < work.conditions.size()) {
+                return wrong(i, std::format("{} has no single value for the next condition",
+                                            shown_name(condition.letter)));
+            }
+            if (k > 0 || found.values.size() + found.neighbors.size() == 0) continue;
+            describe_probability(
+                i, *condition.left, with_randoms(condition, values),
+                found.values.empty() ? found.neighbors.back() : found.values.front());
+        }
+        if (!sides.empty()) {
+            const std::string why = find_two_letters(i, sides, values, rows);
+            if (!why.empty()) return wrong(i, why);
+            WrittenCondition first = work.conditions.front();
+            first.letter = work.letters.front();  // the numbers of X have their values now
+            describe_probability(i, *first.left, with_randoms(first, values), 0);
+        }
+        for (const std::string& letter : work.letters) {
+            const auto found = values.variables.find(letter);
+            if (letter != "x" && found != values.variables.end()) {
+                values_.variables[letter] = found->second;
+            }
+        }
+        show_rows(i, std::move(rows));
+    }
+
+    // The values, with the numbers of X where the letter of the condition is in them.
+    Values with_randoms(const WrittenCondition& condition, const Values& values) const {
+        Values all = values;
+        for (const auto& [name, numbers] : condition.randoms) {
+            RandomVariable x{.kind =
+                                 work_[defined_in_.find(name)->second].random->distribution->kind};
+            for (const ExpressionPtr& number : numbers) {
+                // The two letters of N(m, s) have no values yet, and one_sided() asks for none.
+                const bool open = condition.letter.empty();
+                x.numbers.push_back(
+                    open ? measure(std::make_shared<const Expression>(Expression{.value = 1}))
+                         : prepare(*number, values));
+            }
+            all.randoms.insert_or_assign(name, std::move(x));
+        }
+        return all;
+    }
+
+    std::expected<Condition, Problem> prepared_condition(const WrittenCondition& written,
+                                                         const Values& values) const {
+        const Values all = with_randoms(written, values);
+        Condition condition;
+        for (const bool left : {true, false}) {
+            const Expression& side = left ? *written.left : *written.right;
+            auto prepared = ready(side, all);
+            if (!prepared) return std::unexpected(Problem{.message = prepared.error()});
+            (left ? condition.left : condition.right) = std::move(*prepared);
+        }
+        return condition;
+    }
+
+    // The two letters of X ~ N(m, s) or U(a, b), from two conditions. Returns what is wrong, if
+    // they cannot be found.
+    std::string find_two_letters(std::size_t i, const std::vector<OneSided>& sides, Values& values,
+                                 std::vector<ShownValue>& rows) const {
+        const Work& work = work_[i];
+        const std::string only_these =
+            std::format("{} can only be found together as the numbers of X ~ N(m, s) or U(a, b)",
+                        listed(shown_names(work.letters)));
+        const std::string& name = work.conditions[0].randoms.begin()->first;
+        const bool same_x = sides.size() == 2 && work.conditions[0].randoms.size() == 1 &&
+                            work.conditions[1].randoms.contains(name);
+        if (!same_x) return only_these;
+        const Work& x = work_[defined_in_.find(name)->second];
+        const stats::DistributionKind kind = x.random->distribution->kind;
+        if (kind != stats::DistributionKind::Normal && kind != stats::DistributionKind::Uniform) {
+            return only_these;
+        }
+        std::array<std::string, 2> letters;
+        std::array<bool, 2> squared{};
+        for (const std::size_t k : {0U, 1U}) {
+            const Expression* number = x.numbers[k].get();
+            if (number->kind == Kind::Builtin) {  // |s| for N(m, s^2), and N(m, √v)
+                squared[k] = number->builtin->id == expr::Builtin::Sqrt;
+                number = number->parts[0].get();
+            }
+            if (number->kind != Kind::Variable || !is_letter_of(i, number->name)) {
+                return only_these;
+            }
+            letters[k] = number->name;
+        }
+        const auto found = two_numbers(kind, sides[0], sides[1]);
+        if (!found) return std::format("No {} give this", listed(shown_names(work.letters)));
+        for (const std::size_t k : {0U, 1U}) {
+            const double value = k == 0 ? found->first : found->second;
+            values.variables[letters[k]] = squared[k] ? value * value : value;
+            rows.push_back(letter_row(letters[k], values.variables[letters[k]]));
+        }
+        return "";
+    }
+
+    // "P(X ≤ 3) = 0.7758750916" for a k that almost gives what is wanted, or "n = 10: P(X ≥ 1) =
+    // 0.9436864853".
+    ShownValue neighbor_row(const WrittenCondition& written, const Condition& condition,
+                            double value) const {
+        const bool left = uses_of(*condition.left.expression).parameter;
+        const ExpressionPtr& side = left ? written.left : written.right;
+        const double result =
+            evaluate(left ? condition.left : condition.right, angle_mode_, value).value_or(0);
+        const ShownValue number = shown_value(result, true);
+        const ExpressionPtr filled_in = with_value(side, value);
+        std::vector<Formula> parts;
+        std::string text;
+        if (filled_in == side) {  // the letter is in the numbers of X
+            const ShownValue letter = letter_row(written.letter, value);
+            parts = {letter.formula, {.kind = FormulaKind::Text, .text = ":  "}};
+            text = letter.text + ": ";
+        }
+        parts.push_back(formula_of(*filled_in));
+        parts.push_back(sign("="));
+        parts.push_back(number.formula);
+        text += input_text(*filled_in) + " = " + number.text;
+        return {row(std::move(parts)), std::move(text), number.copies};
     }
 
     // ---- Results of fits (step 22) ----
@@ -1549,6 +2371,21 @@ class Calculation {
         line.constant = uses.variables.empty() && uses.functions.empty();
         // A long list would only push the other lines away.
         if (!says_all && shown.size() <= kMostShown) show_rows(i, std::move(shown));
+        if (work_[i].like_a_call) add_choice_button(i);
+    }
+
+    // C(10, 3) and P(10, 3) are points, but in some textbooks 10 nCr 3 and 10 nPr 3 (step 23).
+    void add_choice_button(std::size_t i) {
+        Line& line = lines_[i];
+        const auto [n, k] = line.points.front();
+        const bool counts = n >= 0 && k >= 0 && k <= n && std::round(n) == n && std::round(k) == k;
+        if (!counts || (line.name != "C" && line.name != "P")) return;
+        const std::string_view typed = trimmed_cell(line.text);
+        const std::string written =
+            (line.name == "C" ? "nCr" : "nPr") + std::string(typed.substr(1));
+        line.note = LineNote{.message = line.name + " is the name of a point here",
+                             .button = "Write " + written,
+                             .written = written};
     }
 
     // ---- Tables (step 22) ----
@@ -1598,7 +2435,8 @@ class Calculation {
             if (!uses_of(e).parameter) return std::nullopt;
             return found([&, text = to_text(e)](const Line& line) {
                 const auto i = static_cast<std::size_t>(&line - lines_.data());
-                return line.has_curve() && to_text(*work_[i].expression) == text;
+                const ExpressionPtr& expression = work_[i].expression;  // none in X ~ N(0, 1)
+                return line.has_curve() && expression && to_text(*expression) == text;
             });
         }
         const DerivativeName split = split_derivative_name(e.name);
@@ -1875,7 +2713,11 @@ class Calculation {
 
     // Whether line `i` has a number with a decimal point, or uses a line that has one.
     bool uses_decimal(std::size_t i) const {
-        return is_in(expressions_of(i), i, has_decimal,
+        const std::vector<const Expression*> expressions = expressions_of(i);
+        const std::vector<std::string> randoms = uses_of_all(expressions).randoms;
+        return std::ranges::any_of(
+                   randoms, [this](const std::string& x) { return is_standard_normal(x); }) ||
+               is_in(expressions, i, has_decimal,
                      [this](std::size_t other) { return lines_[other].decimal; });
     }
 
@@ -1900,6 +2742,9 @@ class Calculation {
         for (const std::string& name : uses.functions) {
             if (is_in_name(split_derivative_name(name).function)) return true;
         }
+        for (const std::string& name : uses.randoms) {
+            if (is_in_name(name)) return true;
+        }
         return uses.ans && is_in_line(ans_line_[i]);
     }
 
@@ -1909,7 +2754,18 @@ class Calculation {
         const Work& work = work_[i];
         if (work.fit && work.fit->right) return {work.fit->left.get(), work.fit->right.get()};
         std::vector<const Expression*> expressions;
-        if (work.expression) expressions.push_back(work.expression.get());
+        if (!work.letters.empty() && work.expression) {
+            for (const WrittenCondition& condition : work.conditions) {
+                expressions.push_back(condition.left.get());
+                expressions.push_back(condition.right.get());
+                for (const auto& [name, numbers] : condition.randoms) {
+                    for (const ExpressionPtr& number : numbers) expressions.push_back(number.get());
+                }
+            }
+        } else if (work.expression) {
+            expressions.push_back(work.expression.get());
+        }
+        for (const ExpressionPtr& number : work.numbers) expressions.push_back(number.get());
         for (const auto& [x, y] : work.coordinates) {
             expressions.push_back(x.get());
             expressions.push_back(y.get());
@@ -2376,6 +3232,7 @@ double Sheet::value_at(std::size_t i, double x) const {
 std::vector<Point> Sheet::curve(std::size_t i, double from, double to, std::size_t count,
                                 double smallest_jump) const {
     if (!lines_[i].has_curve()) return {};
+    if (lines_[i].shape == CurveShape::Dots) return dots(curves_[i], angle_mode_, from, to, count);
     return trace(curves_[i], angle_mode_, from, to, count, smallest_jump);
 }
 
@@ -2406,9 +3263,12 @@ std::vector<SpecialPoint> Sheet::points(std::span<const std::size_t> lines,
         return searched.emplace(i, searched_curve(drawn(i), slope_of(i), angle_mode_, search))
             .first->second;
     };
+    const auto is_smooth = [this](std::size_t i) { return lines_[i].shape == CurveShape::Line; };
     std::vector<SpecialPoint> found;
     for (const std::size_t i : lines) {
         if (!lines_[i].has_curve() && !lines_[i].integral) continue;
+        // The curve of N(0, 1) is there for the area below it, and far out it is 0 to all digits.
+        if (!is_smooth(i) || lines_[i].distribution) continue;
         for (SpecialPoint point : special_points(curve(i), angle_mode_, search)) {
             point.line = i;
             found.push_back(point);
@@ -2418,6 +3278,7 @@ std::vector<SpecialPoint> Sheet::points(std::span<const std::size_t> lines,
     for (const std::size_t i : lines) {
         for (const std::size_t j : others) {
             if (i == j || !lines_[i].has_curve() || !lines_[j].has_curve()) continue;
+            if (!is_smooth(i) || !is_smooth(j)) continue;
             const auto pair = std::minmax(i, j);
             if (!std::ranges::contains(pairs, pair)) pairs.push_back(pair);
         }
@@ -2434,6 +3295,12 @@ std::vector<SpecialPoint> Sheet::points(std::span<const std::size_t> lines,
 
 std::optional<Range> Sheet::good_range(std::size_t i, double from, double to) const {
     if (!lines_[i].has_curve()) return std::nullopt;
+    if (lines_[i].shape == CurveShape::Dots) {
+        const std::vector<Point> all = dots(curves_[i], angle_mode_, from, to, 1000);
+        if (all.empty()) return std::nullopt;
+        const auto [low, high] = std::ranges::minmax(all, {}, &Point::y);
+        return Range{low.y, high.y};
+    }
     return sheet::good_range(curves_[i], angle_mode_, from, to);
 }
 

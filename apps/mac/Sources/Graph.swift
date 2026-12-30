@@ -107,6 +107,12 @@ final class Viewport: ObservableObject {
     /// Where the numbers of the tables are, if the standard view shows just them; nil if it is the
     /// usual one, from −5 to 5.
     var data: Extent?
+    /// And where the random variables are, if it shows just them.
+    var random: Extent?
+    /// Shown instead of `plane` for a moment: where the distribution is that the pointer is on in
+    /// their list.
+    @Published var preview: Plane?
+    var shown: Plane { preview ?? plane }
     var changed: (() -> Void)?
 
     func showStandard(_ standard: Plane) {
@@ -135,6 +141,16 @@ final class CurveCache {
         var line: Int  // where the line is in the sheet
         var color: Int
         var pieces: [[CGPoint]]
+        /// It is the curve of a random variable, as of X ~ N(100, 15).
+        var random: RandomVariable?
+        /// Only whole numbers x have a value, as in y = x!: each piece is a point.
+        var isDots = false
+
+        /// The dots do not touch each other while there is room for that.
+        var dotRadius: CGFloat {
+            guard pieces.count > 1 else { return 4 }
+            return min(4, max(1, (pieces[1][0].x - pieces[0][0].x) * 0.35))
+        }
     }
 
     private var key: (version: Int, plane: Plane, size: CGSize)?
@@ -145,12 +161,23 @@ final class CurveCache {
             return cached
         }
         var curves: [Curve] = []
-        for (i, line) in model.lines.enumerated() where line.hasCurve && !model.entries[i].hidden {
+        for (i, line) in model.lines.enumerated() where !model.entries[i].hidden {
             let entry = model.entries[i]
+            let random = model.drawnVariable(i)
+            let isDots = line.shape == CalcCurveDots
+            let pieces: [[CGPoint]]
+            if line.hasCurve {
+                let found = CurveCache.pieces(of: i, in: model.sheet, plane: plane, size: size)
+                pieces = isDots ? found.joined().map { [$0] } : found
+            } else if let random, !random.distribution.isDiscrete {
+                pieces = CurveCache.pieces(of: random.distribution, plane: plane, size: size)
+            } else {
+                continue
+            }
             curves.append(
                 Curve(
-                    id: entry.id, line: i, color: entry.color ?? 0,
-                    pieces: CurveCache.pieces(of: i, in: model.sheet, plane: plane, size: size)))
+                    id: entry.id, line: i, color: entry.color ?? 0, pieces: pieces,
+                    random: random, isDots: isDots))
         }
         key = (model.version, plane, size)
         cached = curves
@@ -165,6 +192,19 @@ final class CurveCache {
             line, from: xs.lowerBound, to: xs.upperBound,
             count: max(2, Int(size.width.rounded()) + 1),  // one for each point across
             smallestJump: (ys.upperBound - ys.lowerBound) / 50)
+        return pieces(points, plane: plane, size: size)
+    }
+
+    /// The curve of a random variable that has no line of its own.
+    static func pieces(of distribution: Distribution, plane: Plane, size: CGSize) -> [[CGPoint]] {
+        let points = stride(from: 0, through: size.width, by: 1).map { h in
+            let x = plane.x(at: h, in: size)
+            return CalcPoint(x: x, y: distribution.density(at: x))
+        }
+        return pieces(points, plane: plane, size: size)
+    }
+
+    private static func pieces(_ points: [CalcPoint], plane: Plane, size: CGSize) -> [[CGPoint]] {
         // Far outside the view, y is clamped: Core Graphics draws badly with huge numbers.
         let top = -10 * size.height
         let bottom = 11 * size.height
@@ -219,14 +259,14 @@ final class CurveCache {
     }
 }
 
-/// One of the two ends of an integral.
+/// One of the two ends of an integral, or of a P( ).
 enum IntegralEnd: Equatable {
     case from, to
 }
 
 /// The shaded area of a line that is just an integral (step 20): between the curve of what it
 /// integrates and the x axis, or between two curves for ∫(f(x) - g(x), …), from one end to the
-/// other. In points on the screen.
+/// other. Or what a P( ) is about (step 23, in GraphDistributions.swift). In points on the screen.
 struct Shade {
     struct Edge {
         var end: IntegralEnd
@@ -242,6 +282,11 @@ struct Shade {
 
         /// The edge and its handle: the line from the one to the other is drawn.
         var reach: ClosedRange<CGFloat> { min(top, handle.minY)...max(bottom, handle.maxY) }
+
+        mutating func setHandle(at middle: CGFloat, size: CGSize) {
+            let middle = min(max(middle, 12), size.height - 12)
+            handle = CGRect(x: x - 3.5, y: middle - 11, width: 7, height: 22)
+        }
     }
 
     var id: Int  // of the line of the integral
@@ -250,6 +295,7 @@ struct Shade {
     var outlines: [[CGPoint]]  // closed, one for each piece where the curves have values
     var tops: [[CGPoint]]  // the curve that is integrated, which may be on the sheet nowhere else
     var edges: [Edge]  // the ends that the graph shows
+    var probability: ProbabilityInfo?  // if it is that of a P( )
 
     var path: Path {
         var path = Path()
@@ -264,6 +310,7 @@ struct Shade {
     /// A = ∫(…); and the area when a part of it is below the x axis, where the integral counts it
     /// negative: "Area = 4".
     @MainActor static func card(of shade: Shade, in model: SheetModel) -> [String] {
+        if let probability = shade.probability { return [probability.text] }
         guard let line = model.lines[safe: shade.line], let integral = line.integral else {
             return []
         }
@@ -280,13 +327,29 @@ struct Shade {
     static let arrows: CGFloat = 12
 
     /// Where the ends are, as the graph writes it beside the handles of the chosen integral: "−√2"
-    /// on the left of the left one, "√2" on the right of the right one.
+    /// on the left of the left one, "√2" on the right of the right one. Bars need no such numbers:
+    /// those of the axis are under them.
     @MainActor func ends(in model: SheetModel) -> [(text: String, edge: Edge, onLeft: Bool)] {
-        guard let line = model.lines[safe: line], let integral = line.integral else { return [] }
-        let left = integral.from <= integral.to ? IntegralEnd.from : .to
+        guard let line = model.lines[safe: line] else { return [] }
+        let left: IntegralEnd
+        if let probability {
+            if probability.distribution.isDiscrete { return [] }
+            left = probability.outside ? .to : .from
+        } else {
+            guard let integral = line.integral else { return [] }
+            left = integral.from <= integral.to ? .from : .to
+        }
         return edges.map {
             (NumberText.exact($0.value, unless: line.decimal), $0, $0.end == left)
         }
+    }
+
+    /// What the card at an edge says: "x = √3 ≈ 1.732051", or for a P( ) all of it.
+    @MainActor func label(of edge: Edge, in model: SheetModel) -> String {
+        if let probability { return probability.text }
+        let line = model.lines[safe: line]
+        return Shade.label(
+            of: edge, exact: !(line?.decimal ?? true), variable: line?.integral?.variable ?? "x")
     }
 
     /// An end as the card at its edge says it: "x = √3 ≈ 1.732051", "x = 1.25".
@@ -325,9 +388,12 @@ final class ShadeCache {
         -> Shade?
     {
         let entry = model.entries[i]
-        guard let integral = model.lines[i].integral, !entry.hidden, let color = entry.color else {
-            return nil
+        guard !entry.hidden, let color = entry.color else { return nil }
+        if let probability = model.lines[i].probability {
+            return shade(
+                of: probability, line: i, id: entry.id, color: color, plane: plane, size: size)
         }
+        guard let integral = model.lines[i].integral else { return nil }
         let left = min(integral.from, integral.to)
         let right = max(integral.from, integral.to)
         let xs = plane.xRange(in: size)
@@ -343,38 +409,7 @@ final class ShadeCache {
             }
             return (sheet.integrandValue(i, at: x), 0)
         }
-        // One x for each point across, and the ends themselves. Far outside the view, y is
-        // clamped: Core Graphics draws badly with huge numbers.
-        let count = max(2, Int(((high - low) * plane.scaleX).rounded()) + 1)
-        let top = -10 * size.height
-        let bottom = 11 * size.height
-        var outlines: [[CGPoint]] = []
-        var tops: [[CGPoint]] = []
-        var upper: [CGPoint] = []
-        var lower: [CGPoint] = []
-        func close() {
-            if upper.count > 1 {
-                outlines.append(upper + lower.reversed())
-                tops.append(upper)
-            }
-            upper = []
-            lower = []
-        }
-        for k in 0..<count {
-            let x = k == count - 1 ? high : low + (high - low) * Double(k) / Double(count - 1)
-            let (a, b) = ends(at: x)
-            guard a.isFinite && b.isFinite else {
-                close()
-                continue
-            }
-            var p = plane.point(x, a, in: size)
-            var q = plane.point(x, b, in: size)
-            p.y = min(max(p.y, top), bottom)
-            q.y = min(max(q.y, top), bottom)
-            upper.append(p)
-            lower.append(q)
-        }
-        close()
+        let (outlines, tops) = area(from: low, to: high, plane: plane, size: size, ends)
         // The edges at the ends that the graph shows, as high as the area there.
         var edges: [Shade.Edge] = []
         let axis = min(max(plane.point(0, 0, in: size).y, 0), size.height)
@@ -407,14 +442,55 @@ final class ShadeCache {
                 let isOnAxis = abs(edge.bottom - axis) < 8
                 middle = inside < middle ? edge.top - 20 : edge.bottom + (isOnAxis ? 33 : 20)
             }
-            middle = min(max(middle, 12), size.height - 12)
-            edge.handle = CGRect(x: h - 3.5, y: middle - 11, width: 7, height: 22)
+            edge.setHandle(at: middle, size: size)
             edges.append(edge)
         }
         let between = integral.first != nil
         return Shade(
             id: entry.id, line: i, color: color, outlines: outlines,
             tops: between ? [] : tops, edges: edges)
+    }
+
+    /// The area between two curves, from x = `low` to x = `high`: closed outlines, one for each
+    /// piece where both curves have values, and the first curve along each. `ends` gives the two
+    /// curves at one x.
+    static func area(
+        from low: Double, to high: Double, plane: Plane, size: CGSize,
+        _ ends: (Double) -> (Double, Double)
+    ) -> (outlines: [[CGPoint]], tops: [[CGPoint]]) {
+        // One x for each point across, and the ends themselves. Far outside the view, y is
+        // clamped: Core Graphics draws badly with huge numbers.
+        let count = max(2, Int(((high - low) * plane.scaleX).rounded()) + 1)
+        let top = -10 * size.height
+        let bottom = 11 * size.height
+        var outlines: [[CGPoint]] = []
+        var tops: [[CGPoint]] = []
+        var upper: [CGPoint] = []
+        var lower: [CGPoint] = []
+        func close() {
+            if upper.count > 1 {
+                outlines.append(upper + lower.reversed())
+                tops.append(upper)
+            }
+            upper = []
+            lower = []
+        }
+        for k in 0..<count {
+            let x = k == count - 1 ? high : low + (high - low) * Double(k) / Double(count - 1)
+            let (a, b) = ends(x)
+            guard a.isFinite && b.isFinite else {
+                close()
+                continue
+            }
+            var p = plane.point(x, a, in: size)
+            var q = plane.point(x, b, in: size)
+            p.y = min(max(p.y, top), bottom)
+            q.y = min(max(q.y, top), bottom)
+            upper.append(p)
+            lower.append(q)
+        }
+        close()
+        return (outlines, tops)
     }
 
     /// The shades from the back to the front, as they are drawn: that of the chosen line is in
@@ -537,7 +613,7 @@ final class PointCache: ObservableObject {
         key = (model.version, chosen, plane.scaleX, plane.scaleY, size)
 
         let count = min(model.entries.count, model.lines.count)
-        let all = (0..<count).filter { model.lines[$0].hasCurve && !model.entries[$0].hidden }
+        let all = (0..<count).filter { model.lines[$0].hasFunction && !model.entries[$0].hidden }
         // A crossing is found with either of its curves; a pin keeps the first of them.
         let wanted = chosen.map { Set([$0] + pins.map(\.id)) }
         let points = model.sheet.points(

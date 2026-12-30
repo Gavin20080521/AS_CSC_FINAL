@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "calc/expr/builtins.hpp"
+#include "calc/stats/distribution.hpp"
 
 namespace calc::sheet {
 
@@ -32,11 +33,16 @@ enum class Kind {
     // ∫(x^2, 0, 1): the parts are what is integrated, and its two ends. A Parameter in the first
     // part is the x that the integral is over, whose name is `name` ("t" in ∫(4.9t^2, 0, 2)).
     Integral,
+    // 5!, nCr(10, 3) and the functions of a TI-84 such as normalcdf(85, 115, 100, 15); and what is
+    // asked about a random variable, whose name is `name`: P(85 < X < 115), with the two ends as
+    // its parts, or E(X) (special.hpp).
+    Special,
     // A column of a table, in the formula of another column: only after prepare() (evaluator.hpp),
     // with the index of the column as `value`.
     Column
 };
 
+struct SpecialFunction;
 struct Expression;
 using ExpressionPtr = std::shared_ptr<const Expression>;
 
@@ -56,7 +62,15 @@ struct Expression {
                                                  // typed, "2.50". Divide: "°" if it is an
                                                  // angle (degrees_in_radians())
     const expr::BuiltinInfo* builtin = nullptr;  // Constant and Builtin
-    std::vector<ExpressionPtr> parts{};          // the operands, or the arguments
+    const SpecialFunction* special = nullptr;    // Special
+    // P( ): whether its two ends count, as the 115 of P(85 < X ≤ 115) does. An end that is not
+    // there is a Number with an infinite value.
+    bool with_from = false;
+    bool with_to = false;
+    // The distribution of the random variable, whose numbers are behind the parts that were typed:
+    // only after prepare().
+    stats::DistributionKind distribution{};
+    std::vector<ExpressionPtr> parts{};  // the operands, or the arguments
 };
 
 // 30° where angles are in radians (step 21): u·π/180, for the angle u. It is an ordinary product
@@ -71,7 +85,8 @@ const Expression* degrees_of(const Expression& expression);
 struct Uses {
     std::vector<std::string> variables{};
     std::vector<std::string> functions{};
-    bool parameter = false;  // not the x of an integral, which is its own
+    std::vector<std::string> randoms{};  // the X of P(X < 3)
+    bool parameter = false;              // not the x of an integral, which is its own
     bool ans = false;
     bool integral = false;
 };
@@ -93,6 +108,9 @@ ExpressionPtr with_parts(const ExpressionPtr& e, std::size_t count, Change chang
     }
     return copy ? std::make_shared<const Expression>(std::move(*copy)) : e;
 }
+
+// "nCr(10, 3)" or "P(85 < X <= 115)", as it can be typed, with text_of() for each part.
+std::string special_text(const Expression& special, std::string (*text_of)(const Expression&));
 
 // Fully parenthesized text such as "((x ^ 3) - (a * x))". Tests use it to check how a line was
 // read.

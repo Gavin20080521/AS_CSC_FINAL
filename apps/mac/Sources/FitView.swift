@@ -1,6 +1,7 @@
 // How fits look (docs/07-mac-app.md, section 3, step 22): under a line that fits a formula, how well
 // it does and what can be done with it; under a table, the buttons that fit one; and the list of
-// formulas to choose from. What the buttons do is in FitModel.swift.
+// formulas to choose from (OpenList.swift says where it goes). What the buttons do is in
+// FitModel.swift.
 import AppKit
 import SwiftUI
 
@@ -159,7 +160,7 @@ struct FitButtons: View {
                         }
                 }
             }
-            .anchorPreference(key: FormulaListPlace.self, value: .bounds) {
+            .anchorPreference(key: OpenListPlace.self, value: .bounds) {
                 content.isOpen ? $0 : nil
             }
         }
@@ -174,89 +175,6 @@ struct FitButtons: View {
                     box: FormulaLayout.box(name, size: 13.5, color: theme.inkCG), maxWidth: 90)
             }
         }
-    }
-}
-
-/// Where the button is that opened the list.
-struct FormulaListPlace: PreferenceKey {
-    static let defaultValue: Anchor<CGRect>? = nil
-    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
-        value = value ?? nextValue()
-    }
-}
-
-/// The list, over the whole window: under its button, or further up if there is no room for it
-/// there. A click beside it closes it.
-struct FormulaListOverlay: View {
-    let model: SheetModel
-    let list: FormulaList
-    let button: CGRect
-    let size: CGSize  // of the window
-    let theme: Theme
-    @LocalState private var monitor: Any?
-
-    static let margin: CGFloat = 8  // to the edges of the window
-
-    var body: some View {
-        ZStack(alignment: .topLeading) {
-            BesideList { model.closeFormulas() }
-            UnderButton(button: button) {
-                FormulaListView(
-                    model: model, list: list, theme: theme,
-                    width: size.width - 2 * FormulaListOverlay.margin)
-            }
-        }
-        // The list has the keys, whatever else has the keyboard.
-        .onAppear {
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { key in
-                MainActor.assumeIsolated { model.pressInFormulas(key) } ? nil : key
-            }
-        }
-        .onDisappear {
-            if let monitor { NSEvent.removeMonitor(monitor) }
-        }
-    }
-
-    private struct UnderButton: Layout {
-        let button: CGRect
-
-        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ())
-            -> CGSize
-        { proposal.replacingUnspecifiedDimensions() }
-
-        func placeSubviews(
-            in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
-        ) {
-            let margin = FormulaListOverlay.margin
-            for view in subviews {
-                let size = view.sizeThatFits(.unspecified)
-                let x = max(margin, min(button.minX, bounds.width - margin - size.width))
-                let y = max(margin, min(button.maxY + 5, bounds.height - margin - size.height))
-                view.place(
-                    at: CGPoint(x: bounds.minX + x, y: bounds.minY + y), proposal: .unspecified)
-            }
-        }
-    }
-}
-
-/// The window under an open list. Pressing a button of the mouse there closes the list, as beside a
-/// menu, and nothing under it takes clicks or scrolls. This is a view of AppKit, because a tap
-/// gesture in this place got no clicks on macOS 26.
-struct BesideList: NSViewRepresentable {
-    let close: () -> Void
-
-    func makeNSView(context: Context) -> Catcher { Catcher() }
-    func updateNSView(_ view: Catcher, context: Context) { view.close = close }
-
-    final class Catcher: NSView {
-        var close: () -> Void = {}
-
-        override var mouseDownCanMoveWindow: Bool { false }
-        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-        /// The second click of a double click on the button that opened the list was not meant.
-        override func mouseDown(with event: NSEvent) { if event.clickCount == 1 { close() } }
-        override func rightMouseDown(with event: NSEvent) { close() }
-        override func scrollWheel(with event: NSEvent) {}
     }
 }
 
@@ -279,17 +197,8 @@ struct FormulaListView: View {
         }
         .frame(minWidth: 292)
         .fixedSize()
-        .background {
-            shape.fill(theme.sheet)
-                .shadow(color: .black.opacity(theme.dark ? 0.6 : 0.22), radius: 12, y: 5)
-        }
-        .overlay { shape.stroke(theme.majorGrid) }
-        .contentShape(Rectangle())
-        // The lines under the list would show the pointer for text.
-        .onContinuousHover { if case .active = $0 { NSCursor.arrow.set() } }
+        .modifier(ListCard(theme: theme))
     }
-
-    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 10, style: .continuous) }
 
     private func row(_ i: Int) -> some View {
         let reason = list.reason(i)
@@ -310,11 +219,7 @@ struct FormulaListView: View {
             .padding(.horizontal, 12)
             .frame(height: max(31, ceil(box.height) + 7))
             .frame(maxWidth: .infinity)
-            .background {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(list.selection == i ? theme.chosen : .clear)
-                    .padding(.horizontal, 5)
-            }
+            .background { ChosenRow(isChosen: list.selection == i, theme: theme) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

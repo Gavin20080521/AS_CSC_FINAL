@@ -4,10 +4,10 @@ A command-line calculator written in C++23. It started as an AS Computer Science
 project in November 2026; the goal now is simply a good calculator, built in stages toward a
 TI-84-style graphing calculator (see `docs/03-roadmap.md`).
 
-**What it does now** (2026-12-28): a Mac app, [Calc.app](#the-mac-app), where you write
-mathematics as on paper and the graph is drawn while you type, with tables, points and
-formulas that are fitted to them; and stage 1, a scientific calculator for the terminal, with
-the first parts of stage 3: functions, tables and graphs.
+**What it does now** (2026-12-30): a Mac app, [Calc.app](#the-mac-app), where you write
+mathematics as on paper and the graph is drawn while you type, with tables, points,
+formulas that are fitted to them, and probabilities; and stage 1, a scientific calculator for
+the terminal, with the first parts of stage 3: functions, tables and graphs.
 The list below is the terminal program.
 
 - Arithmetic, powers, parentheses and numbers such as `2.5e-3`, worked out in the order that
@@ -283,6 +283,17 @@ copies a fit with its numbers, and "Add Residuals" adds a column with what it le
 point. `a b^x`, `a e^(k x)` and `a x^n` are fitted by the logarithm of y, as on a TI-84 and in
 Excel; "Fit y Itself" is the other way. Where the points cannot decide a number, the line says why.
 
+The button Distribution above the lines lists nine distributions, with what each is for, and the
+graph shows the one under the pointer. A click adds two lines, such as `X ~ N(0, 1)` and
+`P(-1 < X < 1)`; the first number is selected, and Tab goes on to the next. Or type
+`X ~ N(100, 15)` yourself. The second number is the standard deviation, as on a TI-84; for books that
+write the variance there, "15 Is the Variance" changes it. `P(85 < X < 115)` is 0.6826894921, and
+the graph shades that part under the bell curve; its edges can be dragged. `P(X < a) = 0.95` finds
+a = 124.6728044, and with `X ~ N(100, s)`, `P(X < 120) = 0.9` finds s. `X ~ B(10, 1/4)` has bars, and
+`P(X = 3)` is 0.2502822876. A P( ) is a number like any other, as in `1 - P(X = 0)`, and `Z` is
+N(0, 1) if no line says something else. `E(X)`, `Var(X)` and `stdev(X)` work too, and so do the
+functions of a TI-84, such as `normalcdf(85, 115, 100, 15)`. `5!`, `10 nCr 3` and `10 nPr 3` count.
+
 On a Mac, the build commands above also build the app, as `build/debug/apps/mac/Calc.app`.
 To put the faster release version into Applications and open it:
 
@@ -298,14 +309,14 @@ open /Applications/Calc.app
 | Return | a new line below; at the start of a line, a new line above |
 | Left, Right, or a click | one sign to the left or right, also into fractions, exponents and roots |
 | Up, Down | from a denominator to its numerator and back; otherwise the line above or below |
-| Tab, Shift-Tab | the next or the previous empty box, or the other end of an integral; if there is none, the next or the previous line |
+| Tab, Shift-Tab | the next or the previous empty box, or the other end of an integral, or the next number of `X ~ N(0, 1)` or of a P( ); if there is none, the next or the previous line |
 | Tab, or Down, Up and Return, in a list of names | types the first name, or the one that you choose |
 | Shift with the arrows, a drag, a double click, Command-A | selects; then `(`, `/`, `^` or √ takes what is selected into parentheses, above a fraction line, and so on |
 | Backspace | deletes one sign; behind a fraction, the last one in it |
 | Backspace at the start of a line | joins it to the line above; an empty line is deleted |
 | Command-Z, Shift-Command-Z | undo and redo: a number, a name or a sign at a time, and also slider drags, deleted lines and the switch between radians and degrees |
 | Command-D | the derivative of the curve on this line, on a new line below |
-| Command-I | the integral of the curve on this line, between two zeros that the graph shows, on a new line below |
+| Command-I | the integral of the curve on this line, between two zeros that the graph shows, on a new line below; on `X ~ N(100, 15)`, a probability |
 | Command-T | a table of the curve on this line, or an empty table, below |
 | Option-Up, Option-Down | on a line with a slider: one step more or less, or a hundredth of its range |
 | the arrows, Tab, Return in a table | to another cell; Return in the last row adds a row |
@@ -327,7 +338,8 @@ open /Applications/Calc.app
 | the dots on the graph | zeros, maxima, minima and crossings of the chosen curve, or of all curves when no line is chosen (small dots when there are many curves); the pointer on a dot says what it is and where, a click keeps that label on the graph |
 | a point of a table | the pointer on it says its coordinates and its row, and a click chooses that row |
 | a dashed line | a solution of an equation; the pointer on it says which, as x = √2 ≈ 1.414214, and a click chooses its line |
-| a shaded area | an integral; the pointer in it shows the value, and the area too when a part is below the x axis, or says why there is no value |
+| the curve or the bars of `X ~ …` | the pointer shows P(X < 110) and P(X > 110), or for a bar P(X = 3), P(X ≤ 3) and P(X ≥ 3) |
+| a shaded area | an integral; the pointer in it shows the value, and the area too when a part is below the x axis, or says why there is no value. Or the P( ) of the line that was chosen last |
 | drag an edge of a shaded area | moves that end of the integral to a round number, or onto a zero, maximum, minimum or crossing nearby, written exactly, as `sqrt(3)`; an end written with a name, such as `b`, is moved by its slider |
 | a click beside the curves | chooses no line |
 
@@ -341,8 +353,8 @@ with Latin letters, even if a Chinese input method is on, and switches back afte
 
 `Calc.app/Contents/MacOS/Calc --self-test` opens the window without showing it and checks
 typing in formulas, the names that are offered, the keys, sliders, tables, fits, undo, exact
-results, equations, derivatives, integrals, the graph's mouse and trackpad handling, its points and
-saving; `ctest` runs it as the tests `mac_app.1` to `mac_app.9`.
+results, equations, derivatives, integrals, probabilities, the graph's mouse and trackpad handling,
+its points and saving; `ctest` runs it as the tests `mac_app.1` to `mac_app.9`.
 `--snapshot picture.png` draws the window into a picture.
 
 The app is signed only on the Mac that built it. Copied to another Mac, it is blocked the
@@ -635,8 +647,8 @@ libs/session/  history, variables, functions, modes, window, session file, file 
 libs/sheet/    the sheet of the Mac app: lines read the way people write mathematics, names
                that lines share, formulas set as in a textbook, curves; a C interface for
                Swift (library calc_sheet)
-libs/stats/    the numbers with which a formula fits points best, for the tables of the Mac app
-               (library calc_stats)
+libs/stats/    the numbers with which a formula fits points best, and probability distributions,
+               for the Mac app (library calc_stats)
 apps/cli/      the read-evaluate-print loop, the commands for tables and graphs, the page that
                shows graphs, line editing in a terminal and the default session file's
                location (library calc_repl), and the calc program

@@ -37,17 +37,18 @@ enum SelfTest {
         let test = SelfTestRun(folder: folder, pasteboard: pasteboard)
         // CTest runs every ninth of them in one process: in this order, all take about as long.
         let parts: [(name: String, run: () -> Void)] = [
-            ("keys", test.keys), ("formulas", test.formulas), ("mouse", test.mouseInFormulas),
-            ("rows", test.calmRows), ("messages", test.messages), ("functions", test.functions),
-            ("changes", test.changes),
-            ("undo", test.undo), ("names", test.offeredNames), ("angles", test.angles),
-            ("exact", test.exact), ("equations", test.equations),
-            ("derivatives", test.derivatives), ("integrals", test.integrals),
-            ("graph", test.graph), ("hiding", test.hiding), ("saving", test.saving),
-            ("layout", test.layout), ("buttons", test.curveButtons), ("sliders", test.sliders),
-            ("anything", test.anything), ("columns", test.columns), ("data", test.tableData),
-            ("points", test.points), ("fits", test.fits), ("choosing", test.choosingFormulas),
-            ("tables", test.tables),
+            ("keys", test.keys), ("mouse", test.mouseInFormulas), ("saving", test.saving),
+            ("formulas", test.formulas), ("rows", test.calmRows), ("derivatives", test.derivatives),
+            ("functions", test.functions), ("exact", test.exact), ("changes", test.changes),
+            ("angles", test.angles), ("messages", test.messages), ("integrals", test.integrals),
+            ("columns", test.columns), ("names", test.offeredNames), ("undo", test.undo),
+            ("sliders", test.sliders), ("fits", test.fits), ("equations", test.equations),
+            ("hiding", test.hiding), ("buttons", test.curveButtons), ("graph", test.graph),
+            ("distributions", test.distributions), ("data", test.tableData),
+            ("points", test.points),
+            ("chances", test.chances), ("list", test.choosingDistributions),
+            ("anything", test.anything),
+            ("layout", test.layout), ("choosing", test.choosingFormulas), ("tables", test.tables),
         ]
         let known = Set(parts.map(\.name))
         var wanted = names.isEmpty ? known : Set(names)
@@ -2013,8 +2014,8 @@ final class SelfTestRun {
                 model, plane: plane, size: size, at: plane.point(1, 2, in: size))
             check(
                 "the pointer on it says y′(1) = 2",
-                found?.text == "y′(1) = 2" && found?.slopeText == "y′′(1) = 2",
-                "\(found?.text ?? "nothing"), \(found?.slopeText ?? "")")
+                found?.text == "y′(1) = 2" && found?.second == "y′′(1) = 2",
+                "\(found?.text ?? "nothing"), \(found?.second ?? "")")
         }
 
         open(["f(x) = x^3 - 3x", "y = f(x)", "sin(x)", "2 + 3"])
@@ -2525,7 +2526,7 @@ final class SelfTestRun {
             "the pointer on a curve shows its value", info?.text == "f(1) = −2",
             info?.text ?? "nothing")
         check(
-            "and its slope", info?.slopeText == "f′(1) = 0", info?.slopeText ?? "nothing")
+            "and its slope", info?.second == "f′(1) = 0", info?.second ?? "nothing")
         graph.mouseExited(with: mouse(.mouseMoved, at: onCurve, in: graph))
         check("and nothing when it leaves the graph", graph.hover?.location == nil)
 
@@ -2610,7 +2611,7 @@ final class SelfTestRun {
         check(
             "dragging on a curve moves a point along it",
             model.viewport.plane == plane && graph.hover?.traced == id(0)
-                && traced?.text == "f(1.5) = −1.125" && traced?.slopeText == "f′(1.5) = 3.75",
+                && traced?.text == "f(1.5) = −1.125" && traced?.second == "f′(1.5) = 3.75",
             traced?.text ?? "nothing")
         graph.mouseUp(with: mouse(.leftMouseUp, at: along, in: graph))
         check("and lets go of it", graph.hover?.traced == nil && model.selectedID == id(0))

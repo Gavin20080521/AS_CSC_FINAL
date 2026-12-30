@@ -6,10 +6,12 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <vector>
 
 #include "calc/expr/trig.hpp"
 #include "calc/sheet/expression.hpp"
 #include "calc/sheet/problem.hpp"
+#include "calc/stats/distribution.hpp"
 
 namespace calc::sheet {
 
@@ -29,10 +31,17 @@ inline constexpr std::size_t kMaxSteps = 5000;
 // Calculating is recursive, so too many parts inside each other could overflow the stack.
 inline constexpr std::size_t kMaxDepth = 1000;
 
+// The X of X ~ N(100, 15).
+struct RandomVariable {
+    stats::DistributionKind kind{};
+    std::vector<Prepared> numbers{};  // as many as the distribution has
+};
+
 // What the names of a sheet stand for.
 struct Values {
     std::map<std::string, double, std::less<>> variables{};
     std::map<std::string, Prepared, std::less<>> functions{};
+    std::map<std::string, RandomVariable, std::less<>> randoms{};
     double ans = 0;
 };
 

@@ -24,6 +24,12 @@ struct Point {
 std::vector<Point> trace(const Prepared& f, expr::AngleMode angle_mode, double from, double to,
                          std::size_t count, double smallest_jump);
 
+// The points of a curve that has only whole numbers x (CurveShape::Dots), from x = `from` to
+// x = `to`: all of them, or if they are more than `most`, each second one, each third one and so
+// on.
+std::vector<Point> dots(const Prepared& f, expr::AngleMode angle_mode, double from, double to,
+                        std::size_t most);
+
 struct Range {
     double low = 0;
     double high = 0;

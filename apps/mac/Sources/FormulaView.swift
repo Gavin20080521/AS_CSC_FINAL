@@ -135,6 +135,8 @@ struct FormulaLayout {
             return root(
                 box(parts[0], size), index: parts.count > 1 ? box(parts[1], indexSize(size)) : nil,
                 size)
+        case .choice where parts.count == 2:
+            return choice(formula.text, size) { box(parts[$0], $1) }
         case .parentheses where !parts.isEmpty:
             return parentheses(box(parts[0], size), size, closing: style.ink)
         case .absolute where !parts.isEmpty:
@@ -151,7 +153,10 @@ struct FormulaLayout {
 
     // MARK: A line as it is typed
 
-    private func row(_ row: TypedRow, _ size: CGFloat, isLine: Bool = false) -> Box {
+    /// `inParentheses`: it is all that is between two parentheses.
+    private func row(
+        _ row: TypedRow, _ size: CGFloat, isLine: Bool = false, inParentheses: Bool = false
+    ) -> Box {
         let first = row.items.first?.place ?? row.end
         if row.items.isEmpty && !row.afterResult && !isLine { return emptyBox(first, size) }
 
@@ -165,7 +170,9 @@ struct FormulaLayout {
         }
         for i in row.items.indices {
             let item = FormulaLayout(base: base, style: style.style(of: row.items[i]))
-                .box(row.items[i], over: boxes.last?.box.ascent, size)
+                .box(
+                    row.items[i], over: boxes.last?.box.ascent, size,
+                    inParentheses: inParentheses && row.items.count == 1)
             var (before, after) = gaps(row.items, i, size)
             if i == 0 && !row.afterResult { before = 0 }
             if i == row.items.count - 1 && row.items[i].kind == .upright { after = size * 0.03 }
@@ -193,7 +200,9 @@ struct FormulaLayout {
             }, stops: stops)
     }
 
-    private func box(_ item: TypedItem, over ascent: CGFloat?, _ size: CGFloat) -> Box {
+    private func box(
+        _ item: TypedItem, over ascent: CGFloat?, _ size: CGFloat, inParentheses: Bool
+    ) -> Box {
         let rows = item.rows
         switch item.kind {
         case .letter, .word:
@@ -215,12 +224,14 @@ struct FormulaLayout {
                 ? row(rows[1], indexSize(size))
                 : item.text.isEmpty ? nil : upright(item.text, indexSize(size))
             return root(row(rows[0], size), index: index, size)
+        case .choice where rows.count == 2:
+            return choice(item.text, size, inParentheses: inParentheses) { row(rows[$0], $1) }
         case .parentheses where !rows.isEmpty:
             var inside: [Box] = []
             for (k, part) in rows.enumerated() {
                 if k > 0 { inside.append(padded(upright(",", size), 0, size * 0.22)) }
                 // f() has nothing between its parentheses, so there is a box for it.
-                inside.append(row(part, size))
+                inside.append(row(part, size, inParentheses: rows.count == 1))
             }
             return parentheses(join(inside), size, closing: item.open ? style.quiet : style.ink)
         case .bars where !rows.isEmpty:
@@ -264,13 +275,14 @@ struct FormulaLayout {
             return (size * (tall ? 0.12 : 0.05), 0)
         case .mark, .lowered:
             return (0, 0)
-        case .letter, .word, .upright, .digit, .sign, .fraction, .root, .integral:
+        case .letter, .word, .upright, .digit, .sign, .fraction, .root, .choice, .integral:
             var before: CGFloat = item.kind == .integral && previous != nil ? thin : 0
             if let previous, !item.joined {
                 switch previous.kind {
                 case .word, .upright, .mark:
                     before = thin
-                case .letter, .digit, .lowered, .parentheses, .bars, .fraction, .root, .integral:
+                case .letter, .digit, .lowered, .parentheses, .bars, .fraction, .root, .choice,
+                    .integral:
                     if item.kind == .word || item.kind == .upright { before = thin }
                 case .power:  // sin²x, and x² sin x
                     let function = i > 1 && items[i - 2].kind == .upright
@@ -333,8 +345,9 @@ struct FormulaLayout {
     private func lowered(_ box: Box, _ size: CGFloat) -> Box {
         let drop = size * 0.18  // as low as the row of a line reaches: v₀ makes it no higher
         return Box(
-            width: box.width, ascent: max(0, box.ascent - drop), descent: box.descent + drop
-        ) { cg, p in box.draw(cg, CGPoint(x: p.x, y: p.y + drop)) }
+            width: box.width, ascent: max(0, box.ascent - drop), descent: box.descent + drop,
+            draw: { cg, p in box.draw(cg, CGPoint(x: p.x, y: p.y + drop)) },
+            stops: box.stops(at: CGPoint(x: 0, y: drop)))
     }
 
     /// Fraction lines go at the height of the middle of + and −.
@@ -413,6 +426,37 @@ struct FormulaLayout {
                 inside.draw(cg, CGPoint(x: p.x + open.width, y: p.y))
                 close.draw(cg, CGPoint(x: p.x + end, y: p.y + shift))
             }, stops: inside.stops(at: CGPoint(x: open.width, y: 0)))
+    }
+
+    /// 10 nCr 3 as in a textbook: the 10 above the 3 between parentheses. And 10 nPr 3: both
+    /// lowered, on the two sides of a P. `part(0, size)` is the 10, `part(1, size)` the 3. If
+    /// (10 nCr 3) was typed, one pair of parentheses is enough.
+    private func choice(
+        _ sign: String, _ size: CGFloat, inParentheses: Bool = false,
+        _ part: (Int, CGFloat) -> Box
+    ) -> Box {
+        if sign == "P" {
+            let small = smaller(size)
+            return join([
+                padded(lowered(part(0, small), size), 0, size * 0.03), italic(sign, size),
+                lowered(part(1, small), size),
+            ])
+        }
+        let inner = fractionSize(size)
+        let (top, bottom) = (part(0, inner), part(1, inner))
+        let gap = size * 0.1
+        let axis = axis(size)
+        let half = (top.height + gap + bottom.height) / 2
+        let width = max(top.width, bottom.width)
+        let above = CGPoint(x: (width - top.width) / 2, y: -axis - half + top.ascent)
+        let below = CGPoint(x: (width - bottom.width) / 2, y: -axis + half - bottom.descent)
+        let both = Box(
+            width: width, ascent: axis + half, descent: half - axis,
+            draw: { cg, p in
+                top.draw(cg, CGPoint(x: p.x + above.x, y: p.y + above.y))
+                bottom.draw(cg, CGPoint(x: p.x + below.x, y: p.y + below.y))
+            }, stops: top.stops(at: above) + bottom.stops(at: below))
+        return inParentheses ? both : parentheses(both, size, closing: style.ink)
     }
 
     private func bars(_ inside: Box, _ size: CGFloat, closing: CGColor) -> Box {
@@ -495,6 +539,17 @@ struct FormulaLayout {
         return Box(width: sign.width, ascent: reach, descent: reach) { cg, p in
             sign.draw(cg, CGPoint(x: p.x, y: p.y + size * 0.25))
         }
+    }
+
+    /// P( ) with an empty box.
+    static func probabilitySign(size: CGFloat, color: CGColor, emptyBox: CGColor) -> Box {
+        var style = FormulaStyle(ink: color)
+        style.emptyBox = emptyBox
+        let layout = FormulaLayout(base: size, style: style)
+        let inside = layout.emptyBox(0, size)
+        return layout.join([
+            layout.italic("P", size), layout.parentheses(inside, size, closing: color),
+        ])
     }
 
     private func join(_ boxes: [Box]) -> Box {

@@ -127,6 +127,18 @@ std::vector<Point> trace(const Prepared& f, expr::AngleMode angle_mode, double f
     return tracer.take();
 }
 
+std::vector<Point> dots(const Prepared& f, expr::AngleMode angle_mode, double from, double to,
+                        std::size_t most) {
+    const double step = std::max(1.0, std::ceil((to - from) / static_cast<double>(most)));
+    std::vector<Point> points;
+    for (double x = std::ceil(from / step) * step; x <= to; x += step) {
+        if (points.size() >= most || x + step == x) break;  // so large that x has no more digits
+        // Without the - of -0
+        if (const auto y = evaluate(f, angle_mode, x + 0.0)) points.push_back({x + 0.0, *y});
+    }
+    return points;
+}
+
 std::optional<Range> good_range(const Prepared& f, expr::AngleMode angle_mode, double from,
                                 double to) {
     constexpr int kSamples = 500;

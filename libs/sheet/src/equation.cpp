@@ -210,6 +210,7 @@ class Expander {
             case Kind::Power:
                 return power(pointer, binding);
             case Kind::Builtin:
+            case Kind::Special:
                 return evaluated(pointer, binding);
             case Kind::Call: {
                 const Binding inner{.argument = &e.parts[0], .outer = binding};
@@ -1178,6 +1179,7 @@ ShownValue check(const Prepared& left, const Prepared& right, expr::AngleMode an
     if (equal) return text_row("true");
     const std::string a_text = expr::format_for_display(a);
     const std::string b_text = expr::format_for_display(b);
+    if (a_text == b_text) return text_row("true, but for rounding");  // 1/3 = 0.3333333333
     return {.formula = row({{.kind = FormulaKind::Text, .text = "false: "},
                             number_formula(a),
                             sign("≠"),

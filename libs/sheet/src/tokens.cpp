@@ -134,6 +134,8 @@ std::optional<TokenKind> sign_kind(char32_t c) {
             return TokenKind::Equals;
         case U'~':
             return TokenKind::Tilde;
+        case U'!':
+            return TokenKind::Factorial;
         default:
             return std::nullopt;
     }
@@ -148,7 +150,7 @@ constexpr char32_t kIntegral = 0x222B;      // ∫
 constexpr char32_t kDegree = 0x00B0;        // °
 
 // What later steps of docs/07-mac-app.md will give a meaning.
-constexpr std::u32string_view kLater = U"!%≠[]{}∞∑∏";
+constexpr std::u32string_view kLater = U"%≠[]{}∞∑∏";
 
 class Tokenizer {
   public:
@@ -175,6 +177,7 @@ class Tokenizer {
         }
         add(TokenKind::End);
         tokens_.back().from = tokens_.back().to = size_;
+        join_chi_squared();
         all.tokens = std::move(tokens_);
         return all;
     }
@@ -370,6 +373,32 @@ class Tokenizer {
         add(TokenKind::Word, std::move(text));
     }
 
+    // Makes one word of the name in X ~ χ²(3) and X ~ chi^2(3), which is that of a distribution.
+    void join_chi_squared() {
+        const auto kind = [this](std::size_t k) {
+            return k < tokens_.size() ? tokens_[k].kind : TokenKind::End;
+        };
+        for (std::size_t k = 1; k < tokens_.size(); ++k) {
+            Token& name = tokens_[k];
+            if (kind(k - 1) != TokenKind::Tilde || kind(k + 1) != TokenKind::Caret ||
+                (name.text != "χ" && name.text != "chi" && name.text != "Chi")) {
+                continue;
+            }
+            const bool raised = kind(k + 2) == TokenKind::Open;  // ² is ^(2)
+            const std::size_t two = k + (raised ? 3 : 2);
+            const std::size_t open = two + (raised ? 2 : 1);
+            if (kind(two) != TokenKind::Number || tokens_[two].text != "2" ||
+                kind(open - 1) != (raised ? TokenKind::Close : TokenKind::Number) ||
+                kind(open) != TokenKind::Open) {
+                continue;
+            }
+            name.text = "chi2";
+            name.to = tokens_[open - 1].to;
+            tokens_.erase(tokens_.begin() + static_cast<std::ptrdiff_t>(k) + 1,
+                          tokens_.begin() + static_cast<std::ptrdiff_t>(open));
+        }
+    }
+
     // The ² of x² is ^(2), and the ⁻³ of 10⁻³ is ^(-3).
     std::optional<Problem> read_raised() {
         add(TokenKind::Caret);
@@ -407,6 +436,11 @@ Tokens tokenize(std::string_view line) { return Tokenizer(line, false).tokens();
 
 std::vector<Token> all_tokens(std::string_view line) {
     return std::move(Tokenizer(line, true).tokens().tokens);
+}
+
+bool is_comparison(TokenKind kind) {
+    return kind == TokenKind::Less || kind == TokenKind::LessEqual || kind == TokenKind::Greater ||
+           kind == TokenKind::GreaterEqual;
 }
 
 }  // namespace calc::sheet

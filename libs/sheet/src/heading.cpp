@@ -10,6 +10,7 @@
 #include "calc/sheet/derivative.hpp"
 #include "calc/sheet/expression.hpp"
 #include "names.hpp"
+#include "probability.hpp"
 
 namespace calc::sheet {
 namespace {
@@ -99,7 +100,9 @@ struct Known {
     bool builtin = false;    // it has a function such as ln
     Uses uses{};
 
-    bool has_names() const { return !uses.variables.empty() || !uses.functions.empty(); }
+    bool has_names() const {
+        return !uses.variables.empty() || !uses.functions.empty() || !uses.randoms.empty();
+    }
 };
 
 bool has_builtin(const Expression& e) {
@@ -132,6 +135,9 @@ Known known_in(std::string_view text, const Names& names) {
         const std::string_view function = split_derivative_name(name).function;
         const bool curve = is_curve_of_y(function) || (names.y && function == "y");
         count(curve || names.functions.contains(function), function);
+    }
+    for (const std::string& name : known.uses.randoms) {
+        count(is_random(name, names), name);
     }
     return known;
 }
@@ -198,8 +204,16 @@ std::optional<Cut> cut_words(std::string_view text) {
     return Cut{name, trimmed(text.substr(space)), {}};
 }
 
-// The place of the = of p = 1/u, or npos.
-std::size_t equals_in(std::string_view text) { return text.find('='); }
+// The place of the = of p = 1/u, or npos. The = of P(X = x) is not one.
+std::size_t equals_in(std::string_view text) {
+    int depth = 0;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '(') ++depth;
+        if (text[i] == ')') --depth;
+        if (text[i] == '=' && depth <= 0) return i;
+    }
+    return std::string_view::npos;
+}
 
 // The name of the column that a heading says for sure, whatever else the table and the sheet have:
 // v, v (m/s), v [any words], v / s, p = 1/u.
@@ -300,6 +314,9 @@ Heading read_heading(std::string_view text, bool typed, const std::set<std::stri
                              !names.functions.contains(name_of(all));
         return product ? formula(all, "") : Heading{.name = name_of(all)};
     }
+
+    // P(X = x) also if nothing says yet what X is. Above numbers it is P, with a note.
+    if (!typed && whole.readable && !whole.uses.randoms.empty()) return formula(all, "");
 
     const std::optional<Cut> brackets = cut_brackets(all);
     const std::optional<Cut> slash = cut_slash(all);

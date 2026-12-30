@@ -19,8 +19,11 @@ bool is_in_name(const TypedItem& item);
 // (x+1) or |x|.
 bool is_group(const TypedItem& item);
 
-// A denominator, an exponent or a root that nobody has closed with a ).
+// A denominator, an exponent, a root or the k of n nCr k that nobody has closed with a ).
 bool is_open_part(const TypedItem& item);
+
+// Whether this is nCr(10, 3 without its ), which is not left before that is typed.
+bool is_open_call(const TypedItem& item);
 
 // Not one of the signs that are between two things, or in front of one, such as + and =.
 bool is_operand(const TypedItem& item);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <limits>
 #include <map>
@@ -17,7 +18,9 @@
 #include "calc/sheet/points.hpp"
 #include "calc/sheet/problem.hpp"
 #include "calc/sheet/reader.hpp"
+#include "calc/sheet/special.hpp"
 #include "calc/sheet/table.hpp"
+#include "calc/stats/distribution.hpp"
 
 namespace calc::sheet {
 
@@ -34,7 +37,8 @@ enum class LineKind {
     Points,      // (2, 3), P = (2, 3), or (1, 2), (3, 4), which the graph shows (step 22)
     // v = u + a t, where v and t are columns of a table: `fit` and `rows` say what u and a are
     // (step 22). If the graph has a curve of it, the kind is Function or Curve instead.
-    Fit
+    Fit,
+    Distribution  // X ~ N(100, 15): `name` is a random variable (step 23)
 };
 
 // A line that is just an integral, as ∫(x^2, 0, 1) or A = ∫(x^2, 0, 1) are: what the graph needs
@@ -105,6 +109,35 @@ struct LineFit {
     std::string unsuitable{};
 };
 
+// A line that is just a probability, as P(85 < X < 115), p = P(X > 130), 1 - P(X = 0) and
+// P(X < a) = 0.95 are: what the graph needs to shade it (step 23).
+struct LineProbability {
+    stats::Distribution distribution{};  // of the random variable
+    std::string variable{};              // "X"
+    // The line that says how it is distributed. Nothing for Z, which is N(0, 1) without one.
+    std::optional<std::size_t> line{};
+    stats::Range range{};  // the X that count
+    bool outside = false;  // 1 - P( ): all the others count
+    bool exactly = false;  // P(X = 3)
+    // Where the ends are in the text of the line, and whether they can be dragged, as for a
+    // LineIntegral. For P(|X| < 2), the 2 is the end `to`.
+    std::size_t from_start = 0;
+    std::size_t from_end = 0;
+    std::size_t to_start = 0;
+    std::size_t to_end = 0;
+    bool from_draggable = false;
+    bool to_draggable = false;
+};
+
+// What to know about a line that is right, and what else could have been meant (step 23): "mean
+// 100, standard deviation 15", and a button "15 Is the Variance". A click on that makes the line
+// `written`. Both are empty if there is no button.
+struct LineNote {
+    std::string message{};
+    std::string button{};
+    std::string written{};
+};
+
 // One line of a sheet, and everything that the app shows for it.
 struct Line {
     std::string text{};  // as it was typed
@@ -161,8 +194,21 @@ struct Line {
     // The curve, a side of the equation or what the integral integrates has sin, cos or tan of
     // something that changes with x: in degrees, that can only be seen from −360 to 360.
     bool wave = false;
+    // Whether the curve jumps, as y = P(X <= x) can do, or is only dots, as y = 10 nCr x is.
+    CurveShape shape = CurveShape::Line;
+    // Distribution: with the values of its numbers. If X is always a whole number, the graph shows
+    // it as bars, or else as a curve.
+    std::optional<stats::Distribution> distribution{};
+    std::optional<LineProbability> probability{};
+    std::optional<LineNote> note{};
+    // A line that would give this one what it needs: "X ~ N(0, 1)" for P(X < 3). Or empty.
+    std::string added{};
 
-    bool has_curve() const { return kind == LineKind::Function || kind == LineKind::Curve; }
+    bool has_curve() const {
+        return kind == LineKind::Function || kind == LineKind::Curve ||
+               (kind == LineKind::Distribution && distribution &&
+                !stats::is_discrete(distribution->kind));
+    }
 };
 
 // A sheet of lines, as the Mac app shows it. The rules for what a line can say are in
@@ -190,14 +236,23 @@ class Sheet {
     // What to type on a line below line `i`, which has a curve, for the derivative of that curve:
     // "f'(x)" below f(x) = x^2 and "f''(x)" below f'(x), "y'" below y = x^2, and "(x^2)'" below
     // x^2. And what to type in an integral for the curve itself: "f(x)", "y" or "x^2". Empty if
-    // there is no such text, as for a derivative after the ninth.
+    // there is no such text, as for a derivative after the ninth, or for a curve of steps or dots.
     std::string derivative_text(std::size_t i) const;
     std::string integrand_text(std::size_t i) const;
+    // What to type below X ~ N(100, 15) for a first probability: "P(85 < X < 115)", from one
+    // standard deviation below the mean to one above it. Empty for other lines.
+    std::string probability_text(std::size_t i) const;
+    // What to type for a new random variable, for the list of distributions to choose from:
+    // "X ~ N(0, 1)" and "P(-1 < X < 1)". With another letter if X means something already.
+    std::array<std::string, 2> random_texts(stats::DistributionKind kind) const;
     // The headings of a table with the values of that curve: "x" and "f(x)", "t" and "f(t)" for
-    // f(t) = t^2, "x" and "y(x)" for y = x^2. Empty if line `i` has no curve.
+    // f(t) = t^2, "x" and "y(x)" for y = x^2. For X ~ B(10, 1/4) "x", "P(X=x)" and "P(X<=x)", from
+    // 0 to 10. Empty if line `i` has neither.
     struct TableHeadings {
         std::string x{};
         std::string curve{};
+        std::string second{};
+        std::optional<TypedSteps> steps{};  // if it is not the graph that says where it begins
     };
     TableHeadings table_headings(std::size_t i) const;
     // Lines that fit a formula to a column of a table, for a list to choose from: first
@@ -214,7 +269,8 @@ class Sheet {
     // The slope of that curve at one x, from its derivative (derivative.hpp). NaN if there is
     // none, as for |x| at 0.
     double slope_at(std::size_t i, double x) const;
-    // See trace() and good_range() in curve.hpp. Nothing if the line has no curve.
+    // See trace() and good_range() in curve.hpp. Nothing if the line has no curve. If its shape is
+    // Dots, the points are those with a whole number x, to be shown as they are.
     std::vector<Point> curve(std::size_t i, double from, double to, std::size_t count,
                              double smallest_jump) const;
     std::optional<Range> good_range(std::size_t i, double from, double to) const;
@@ -226,7 +282,8 @@ class Sheet {
     // The zeros, maxima and minima of the curves of `lines`, and where they cross the curves of
     // `others`, each pair once (see points.hpp). For a line with an integral, the zeros, maxima
     // and minima of what it integrates, where a dragged end of the integral stops. Other lines
-    // without a curve are left out.
+    // without a curve are left out, and curves that jump or are only dots. The curve of X ~ N(0, 1)
+    // has only crossings.
     std::vector<SpecialPoint> points(std::span<const std::size_t> lines,
                                      std::span<const std::size_t> others,
                                      const Search& search) const;
