@@ -28,6 +28,7 @@
 #include "calc/sheet/reader.hpp"
 #include "calc/sheet/sheet.hpp"
 #include "calc_sheet.h"
+#include "seed.hpp"
 
 using namespace calc;
 using Catch::Matchers::WithinAbs;
@@ -409,7 +410,7 @@ TEST_CASE("Sheet: what cannot be read, and what is only not finished") {
 
 TEST_CASE("Sheet: one expression gives the same value as in the terminal program") {
     // Expressions with every sign written out, which both programs read in the same way.
-    std::mt19937_64 random(20261217);
+    std::mt19937_64 random(test_seed(20261217));
     const auto choose = [&random](int count) {
         return std::uniform_int_distribution<int>(0, count - 1)(random);
     };
@@ -838,7 +839,7 @@ TEST_CASE("Angles: pi in sin, cos or tan, where angles are in degrees") {
 
 TEST_CASE("Angles: with the ° that a hint writes, a line is what it is in degrees") {
     // Sums, products and quotients of sin, cos and tan of whole numbers of degrees.
-    std::mt19937_64 random(20261225);
+    std::mt19937_64 random(test_seed(20261225));
     const auto choose = [&random](int low, int high) {
         return std::uniform_int_distribution<int>(low, high)(random);
     };
@@ -1003,7 +1004,7 @@ TEST_CASE("Sheet: whatever is typed, each line has what its kind promises") {
         ", 0 ≤ x ≤ 9", "∫(",      "int(", "dx",   " dt", "t",    "30",   "°",   "sin 45", "y'",
         ")'",          "y''(",    "%",    "[",    "]",   ":",    "==",   "0/",  "1,000",  "sec",
         "log2(",       "d/dx ",   "∞",    "(1, ", "P(",  "P = ", "), (", ", 2)"};
-    std::mt19937_64 random(20261218);
+    std::mt19937_64 random(test_seed(20261218));
     const auto choose = [&random](std::size_t count) {
         return std::uniform_int_distribution<std::size_t>(0, count - 1)(random);
     };
@@ -1069,7 +1070,13 @@ TEST_CASE("Sheet: whatever is typed, each line has what its kind promises") {
             CHECK((line.kind == LineKind::Points || line.points.empty() ||
                    !line.problem.message.empty()));
             if (line.has_curve()) {
-                CHECK(sheet.curve(k, -10, 10, 50, 0.1).size() >= 50);
+                const std::vector<Point> points = sheet.curve(k, -10, 10, 50, 0.1);
+                if (line.shape == sheet::CurveShape::Dots) {  // of x!, from 0! to 10!
+                    CHECK(std::ranges::all_of(
+                        points, [](const Point& point) { return std::trunc(point.x) == point.x; }));
+                } else {
+                    CHECK(points.size() >= 50);
+                }
                 const auto range = sheet.good_range(k, -10, 10);
                 CHECK((!range || range->low <= range->high));
             }
@@ -1887,7 +1894,7 @@ TEST_CASE("Exact: the numbers that a textbook writes exactly") {
 
     // Random decimals are almost never taken for such a number: about 1 in 100000, from the
     // fractions, as with >Frac.
-    std::mt19937_64 random(20261221);
+    std::mt19937_64 random(test_seed(20261221));
     std::uniform_real_distribution<double> between(-10, 10);
     int found = 0;
     for (int i = 0; i < 20000; ++i) found += sheet::find_exact(between(random)).has_value();

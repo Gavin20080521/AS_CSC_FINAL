@@ -124,6 +124,7 @@ class RowReader {
                         item_for(r.operand ? TypedKind::Operator : TypedKind::Sign, token,
                                  plus ? "+" : "−", plus ? "+" : "-"));
                     if (starts) r.term = r.row.items.size();
+                    r.value = r.row.items.size();
                     r.operand = false;
                     ++next_;
                     break;
@@ -132,6 +133,7 @@ class RowReader {
                     TypedItem dot = item_for(TypedKind::Operator, token, "·", "*");
                     dot.added = std::ranges::contains(added_->dots, token.from);
                     r.row.items.push_back(std::move(dot));
+                    r.value = r.row.items.size();
                     r.operand = false;
                     ++next_;
                     break;
@@ -280,7 +282,7 @@ class RowReader {
 
     // After an =, a comma or a ) without a (: what comes now is a new expression.
     void start_term(Row& r) {
-        r.term = r.row.items.size();
+        r.term = r.value = r.row.items.size();
         r.operand = false;
         ++next_;
     }
@@ -469,6 +471,7 @@ class RowReader {
     // Adds a fraction or 10 nCr 3, whose upper row are the items from `first` on, and whose lower
     // one comes after the / or nCr that is next.
     void add_with_two_rows(Row& r, TypedItem item, std::size_t first, std::size_t limit) {
+        first = std::min(first, r.row.items.size());
         TypedRow above{.from = item.from, .to = item.from};
         const auto begin = r.row.items.begin() + static_cast<std::ptrdiff_t>(first);
         above.items.assign(std::make_move_iterator(begin),

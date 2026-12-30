@@ -22,6 +22,7 @@
 #include "calc/sheet/sheet.hpp"
 #include "calc/sheet/typed.hpp"
 #include "calc_sheet.h"
+#include "seed.hpp"
 
 namespace {
 
@@ -409,6 +410,9 @@ TEST_CASE("Typed: factorials, nCr, and random variables") {
         {"10 nCr 3", "C[10;3¦]", "nCr(10,3)"},
         {"10nCr3", "C[10;3¦]", "nCr(10,3)"},
         {"10C3", "C[10;3¦]", "nCr(10,3)"},
+        {"1/C1→+1/C2", "{1/C₋1}+{1/C₋2¦}", "1/C1+1/C2"},  // names, for nothing is before the C
+        {"3+C2/3", "3+{C₋2/3¦}", "3+C2/3"},
+        {"2*P1V1/T1", "{2·P₋1V₋1/T₋1¦}", "2*P1V1/T1"},
         {"nCr(10,3)", "C[10;3]¦", "nCr(10,3)"},
         {"nCr(10,3", "C[10;3¦]", "nCr(10,3)"},
         {"10 nCr 3+1", "C[10;3]+1¦", "nCr(10,3)+1"},
@@ -931,7 +935,7 @@ TEST_CASE("Typed: any keys in any order") {
         "|x|/2",    "root(8,3)",   "y=x^2,0<x<1",  "(1/2)^2",
         "f(x,a)",   "2radius",     "nCr(10,3)^2",  "1-P(X<3)",
         "X~N(0,1)", "2x!+nPr(n,2)"};
-    std::mt19937 random(21);  // the same keys each time
+    std::mt19937 random(test_seed(21));  // the same keys each time
     const auto one_of = [&random](const auto& all) { return all[random() % all.size()]; };
     for (int round = 0; round < 1500; ++round) {
         Names names = ::names();

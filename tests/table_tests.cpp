@@ -20,6 +20,7 @@
 #include "calc/expr/trig.hpp"
 #include "calc/graph/table.hpp"
 #include "calc/graph/x_values.hpp"
+#include "seed.hpp"
 
 using namespace calc;
 using graph::Range;
@@ -87,7 +88,7 @@ TEST_CASE("The x values of a table are the decimals that a person expects (T2)")
     CHECK(x_of({1e20, 1.3e20, 1e19}) == std::vector<double>{1e20, 1.1e20, 1.2e20, 1.3e20});
 
     // Many other decimals: a/10^places + i * b/10^places, written as one quotient.
-    std::mt19937 random(16);
+    std::mt19937 random(test_seed(16));
     for (int n = 0; n < 2000; ++n) {
         const double power = std::pow(10, std::uniform_int_distribution(0, 6)(random));
         const int a = std::uniform_int_distribution(-100000, 100000)(random);

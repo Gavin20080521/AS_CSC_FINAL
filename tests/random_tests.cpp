@@ -22,6 +22,7 @@
 #include "calc/sheet/sheet.hpp"
 #include "calc/stats/distribution.hpp"
 #include "calc_sheet.h"
+#include "seed.hpp"
 
 using namespace calc;
 using Catch::Matchers::WithinRel;
@@ -681,7 +682,7 @@ TEST_CASE("Random: whatever is typed, each line has what its kind promises") {
                                           " ",
                                           "∫(",
                                           "1E99"};
-    std::mt19937_64 random(20261229);
+    std::mt19937_64 random(test_seed(20261229));
     const auto choose = [&random](std::size_t count) {
         return std::uniform_int_distribution<std::size_t>(0, count - 1)(random);
     };

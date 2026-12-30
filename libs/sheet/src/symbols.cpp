@@ -255,12 +255,12 @@ class NameFinder {
                                    ? next.kind == TokenKind::Number ||
                                          (next.kind == TokenKind::Word && is_value(next.text))
                                    : is_digits(after) || is_value(after);
+            // Not in 1/C1 + 1/C2, and not behind a letter that no line defines.
             const bool has_n = before.empty() ? ends_with_value(symbols) &&
-                                                    symbols.back().meaning != Meaning::Unknown
+                                                    (symbols.back().token.kind != TokenKind::Word ||
+                                                     symbols.back().meaning != Meaning::Unknown)
                                               : is_value(before);
-            const bool number =
-                before.empty() && !symbols.empty() && symbols.back().token.kind != TokenKind::Word;
-            if (!has_k || !(has_n || number)) continue;
+            if (!has_k || !has_n) continue;
             if (!before.empty()) symbols.push_back(symbol(part_of(word, 0, c), false));
             add(c, 1, text[c] == 'C' ? SpecialId::Combinations : SpecialId::Permutations,
                 Meaning::Choice);

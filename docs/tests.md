@@ -25,6 +25,16 @@ runs the tests at the same time, which takes about half as long.
 GitHub Actions runs the same tests on every push: on Ubuntu and macOS, and on Ubuntu also
 with AddressSanitizer and UBSan.
 
+Tests with random lines, keys or numbers use the same ones each time, but the standard libraries of
+macOS and Linux make different ones. `CALC_TEST_SEED=5` adds 5 to the seeds
+([seed.hpp](../tests/seed.hpp)), and any other number has to pass too:
+
+```bash
+CALC_TEST_SEED=5 build/debug/tests/calc_tests "Typed: any keys in any order"
+```
+
+After a change to how lines are read or typed, try some 50 of them.
+
 On a Mac, `ctest` also runs `mac_app.1` to `mac_app.9`: the Mac app's own check (`Calc
 --self-test`, in [SelfTest.swift](../apps/mac/Sources/SelfTest.swift)) in nine shares,
 so that they can run at the same time (`ctest --preset debug -j 14` takes about 30

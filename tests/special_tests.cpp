@@ -100,6 +100,15 @@ TEST_CASE("Special: nCr and nPr") {
     const Sheet sheet({"C3 = 5", "10C3", "10 nCr 3"}, expr::AngleMode::Radians);
     CHECK(sheet.lines()[1].result_text == "50");
     CHECK(sheet.lines()[2].result_text == "120");
+    // Without a number before them, C1 and P2 are names, as of capacitors and pressures.
+    for (const std::string_view line : {"1/C1 + 1/C2", "2 + C1", "2*C1", "(C1)", "-C1", "x^C1"}) {
+        const std::string problem = problem_of(line);
+        CHECK(
+            (problem.starts_with("C1 is not defined") || problem.starts_with("C1 and C2 are not")));
+    }
+    CHECK(Sheet({"C1 = 2", "C2 = 3", "1/C1 + 1/C2"}, expr::AngleMode::Radians)
+              .lines()[2]
+              .result_text == "5/6 ≈ 0.8333333333");
 }
 
 TEST_CASE("Special: the functions of a TI-84 for distributions") {

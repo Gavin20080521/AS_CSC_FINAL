@@ -17,6 +17,7 @@
 
 #include "calc/expr/display.hpp"
 #include "calc/expr/fraction.hpp"
+#include "seed.hpp"
 
 using namespace calc::expr;
 
@@ -119,7 +120,7 @@ TEST_CASE("Fraction: within 1e-14 of the value (choice B1)") {
 TEST_CASE("Fraction: every fraction within the limits is found, after rounding errors") {
     // Random fractions p/q, the same every run, each moved a few steps from the nearest
     // double, as a calculation with a few rounding errors could leave it.
-    std::mt19937_64 random(20261212);
+    std::mt19937_64 random(test_seed(20261212));
     std::uniform_int_distribution<std::int64_t> numerators(-kMaxNumerator, kMaxNumerator);
     std::uniform_int_distribution<std::int64_t> denominators(1, kMaxDenominator);
     std::uniform_int_distribution<int> steps(-8, 8);
@@ -156,7 +157,7 @@ TEST_CASE("Fraction: the same answer as trying every denominator") {
     };
     // Numbers of every size from 1e-5 to 1e7, the same every run. Most are not near any
     // fraction; the typed decimals among them, with 1 to 4 decimals, are.
-    std::mt19937_64 random(20261212);
+    std::mt19937_64 random(test_seed(20261212));
     std::uniform_real_distribution<double> exponent(-5, 7);
     std::uniform_int_distribution<int> decimals(1, 4);
     for (int i = 0; i < 3'000; ++i) {

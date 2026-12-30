@@ -635,6 +635,7 @@
    - App：`Distributions.swift` 是和 C 接口之间的转换；`DistributionModel.swift` 是能做的事：只涂一行、图自己移过去和 “Find on Graph”（`findLost`）、Distribution 的列表、⌘I；`GraphDistributions.swift` 算柱子和涂色；`DistributionView.swift` 是样子；`OpenList.swift` 是两个列表（分布、公式）共用的。
    - 测试：`tests/distribution_tests.cpp`、`special_tests.cpp`、`random_tests.cpp`，App 检查的 `distributions`、`chances`、`list`（`SelfTestDistributions.swift`），`anything` 也随机用这些按钮。截图用 `--distributions K` 打开列表，指着第 K 种。
    - 选项写错时（比如 `Calc --help`），以前会打开用户的那一页；现在说一句有哪些选项就结束。
+   - 改正（2026-12-30，App 0.23.1）：`1/C1 + 1/C2`、`3 + C2` 里的 C 前面没有数，0.23 里却也当成 10C3 那样的组合数，接着打字还可能让 App 退出。是 CI 的失败引出来的：Linux 的随机数和 Mac 的不一样，换种子再跑才找到。随机测试现在都能换种子（`CALC_TEST_SEED`，见 [tests.md](tests.md)）。
 2. **列表和统计**：现在 `evaluate()` 给的是一个 `double`。一行的结果要能是实数、复数、列表或矩阵；画曲线、拟合、积分和解方程照旧走只有实数的那条路，才不会变慢。
 3. **复数**：Aberth 的方法一次找出全部的解，最后各用两次牛顿法。`z^3 = 8`、`z^6 = 64`、`z^2 = 3 + 4i`、`z^3 = 8i` 的解用 `find_exact()` 都认得出准确形式 [已验证，草稿目录]。两个解靠得近时会差到 5 × 10⁻¹²（2 到 8 次、解是整数的随机多项式 2 万个 [已验证，草稿目录]），光看“够不够近”认不出来，要拿准确形式去除一下多项式。重根先用现成的 `square_free()`（`equation.cpp`）去掉，这一点还没试。整数次方用重复乘法（01 文档 §3.2 的实验 [5]）。
 4. **方程组和矩阵**：分数的上下两个数用 128 位整数，每一步都检查放不放得下。数不到 100 的随机矩阵，每种大小试了 400 个求逆：两位小数的 5 × 5 都放得下，6 × 6 大多放不下；整数的 8 × 8 都放得下，10 × 10 放得下三分之二 [已验证，草稿目录]。放不下时换成部分选主元的消元，判断是不是 0 要用相对于范数的容差（01 文档 §3.5）。`__int128` 前面写 `__extension__`，不然 CI 的 GCC 会有 `-Wpedantic` 警告 [公认]。
