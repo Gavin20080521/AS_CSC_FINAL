@@ -211,7 +211,7 @@ final class TableGrid: NSView, NSMenuItemValidation, NSTextFieldDelegate, NSView
     }
 
     /// Scrolls until the cell that the keyboard is at can be seen.
-    private func reveal() {
+    func reveal() {
         guard let cells = model?.chosenCells, cells.table == tableID, let content else { return }
         if cells.toColumn > 0, let column = content.layout.columns[safe: cells.toColumn] {
             let first = content.layout.columns[0].width

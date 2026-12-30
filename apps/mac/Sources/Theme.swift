@@ -46,6 +46,33 @@ struct Theme: Equatable {
     var ruleCG: CGColor { Theme.cgColor(pick(0xE6ECE5, 0x26322B)) }
     var majorGridCG: CGColor { Theme.cgColor(pick(0xD0E0CE, 0x283830)) }
     var selectionCG: CGColor { Theme.cgColor(pick(0xDCE9F8, 0x243A52)) }
+    /// The keypad, and its keys: those with the signs of a formula, the digits, those that do
+    /// something, and Return.
+    var keypad: Color { color(0xE3EAE1, 0x0E1411) }
+    var keypadList: Color { color(0xE3EAE1, 0x1A241F) }  // over the graph, with functions
+    enum KeyState { case normal, hovered, pressed }
+    func keyCG(_ tone: KeypadKey.Tone, _ state: KeyState) -> CGColor {
+        let colors: (normal: UInt32, hovered: UInt32, pressed: UInt32)
+        switch tone {
+        case .sign:
+            colors = dark ? (0x27332D, 0x303E37, 0x415249) : (0xFFFFFF, 0xF2F6F1, 0xCAD6C7)
+        case .digit:
+            colors = dark ? (0x35433C, 0x3E4E46, 0x4F6158) : (0xF3F7F2, 0xE9F0E7, 0xC4D1C1)
+        case .command:
+            colors = dark ? (0x1B2520, 0x25312B, 0x384840) : (0xCEDACB, 0xC4D2C1, 0xAFC0AB)
+        case .enter:
+            colors = dark ? (0x2A7AD2, 0x3388E4, 0x5AA3F0) : (0x257DE0, 0x1C70CF, 0x145AAA)
+        }
+        switch state {
+        case .normal: return Theme.cgColor(colors.normal)
+        case .hovered: return Theme.cgColor(colors.hovered)
+        case .pressed: return Theme.cgColor(colors.pressed)
+        }
+    }
+    func keyInkCG(_ tone: KeypadKey.Tone) -> CGColor {
+        tone == .enter ? Theme.cgColor(0xFFFFFF) : inkCG
+    }
+    var keyShadowCG: CGColor { CGColor(gray: 0, alpha: dark ? 0.5 : 0.22) }
     var ringCG: CGColor {
         Theme.cgColor(Theme.pick(0, from: dark ? Theme.darkCurves : Theme.lightCurves))
     }

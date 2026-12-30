@@ -653,7 +653,7 @@ extension SelfTestRun {
             let table = model.table(id)
             let column = dice((table?.typed.columns.count ?? 1))
             let row = dice(table?.shownRows ?? 1)
-            let what = dice(5) == 0 ? 99 : dice(tables.isEmpty ? 6 : 57)
+            let what = dice(5) == 0 ? 99 : dice(tables.isEmpty ? 7 : 61)
             let drawing = Drawing(id: id, column: column)
             log.append("\(what) at \(i): \(column), \(row); chosen \(chosen)")
             trace(log[log.count - 1])
@@ -666,7 +666,8 @@ extension SelfTestRun {
             case 3: for _ in 0...dice(3) { model.undo() }
             case 4: model.redo()
             case 5: keys(dice.pick(typed), wait: 0)
-            case 6, 7: click(i, column, row - 1)
+            case 6, 57, 58, 59, 60: pressAnyKeys(&dice)
+            case 7: click(i, column, row - 1)
             case 8: click(i, column, row - 1, clicks: 2)
             case 9: model.addColumn(id)
             case 10: model.setHeading(id, column, to: dice.pick(formulas))

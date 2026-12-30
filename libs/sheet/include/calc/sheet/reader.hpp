@@ -70,8 +70,10 @@ struct Tokens {
 };
 Tokens tokenize(std::string_view line);
 
-// All the tokens of a line, also those after a problem: for showing a line that is wrong.
-std::vector<Token> all_tokens(std::string_view line);
+// All the tokens of a line, also those after a problem: for showing a line that is wrong. A new
+// name begins at each of `cuts`, in bytes, without a space before it: with a cut at 1, asin is a
+// and sin.
+std::vector<Token> all_tokens(std::string_view line, std::span<const std::size_t> cuts = {});
 
 // What the sheet around a line says about what is in it: the names that its lines define, and what
 // 30° is, 30 in degrees and π/6 in radians.

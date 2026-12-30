@@ -117,6 +117,7 @@ final class SheetModel: ObservableObject {
     @Published private(set) var redoName: String?
 
     let viewport = Viewport()
+    let keypad = Keypad()
     let curves = CurveCache()
     let namePlaces = NamePlaces()
     let points = PointCache()
@@ -192,6 +193,7 @@ final class SheetModel: ObservableObject {
                 zip(entries, saved.lines).filter { $1.hintClosed == true }.map(\.0.id))
             degrees = saved.degrees ?? false
             if let view = saved.view { viewport.plane = view.clamped() }
+            keypad.isOpen = saved.keypad ?? false
         } else {
             entries = (texts ?? SheetModel.welcome).map { Entry(id: takeID(), text: $0) }
         }
@@ -238,6 +240,12 @@ final class SheetModel: ObservableObject {
         }
         if !taken { NSSound.beep() }
         offerNames(after: old)
+    }
+
+    /// A name that has a key of its own on the keypad, such as "x" or "sin(".
+    func typeName(_ name: String) {
+        if !edit("Typing", continuing: true, { $0.typeName(name) }) { NSSound.beep() }
+        closeNames()
     }
 
     /// A command of the keyboard, such as ⌫ or →. False if there is nothing to do.
@@ -1178,7 +1186,8 @@ final class SheetModel: ObservableObject {
                     hintClosed: closedHints.contains($0.id) ? true : nil,
                     slider: $0.slider.map(SavedSlider.init),
                     fitsItself: $0.fitsItself ? true : nil, table: $0.table.map(SavedTable.init))
-            }, degrees: degrees, view: viewport.moved ? viewport.plane : nil)
+            }, degrees: degrees, view: viewport.moved ? viewport.plane : nil,
+            keypad: keypad.isOpen ? true : nil)
     }
 
     // MARK: Calculating
@@ -1187,6 +1196,7 @@ final class SheetModel: ObservableObject {
         closeNames()
         closeFormulas()
         closeDistributions()
+        keypad.closeFunctions()
         recalculate()
         scheduleSave()
     }

@@ -3,8 +3,8 @@
 import Foundation
 
 /// What is saved. `view` is nil until the graph is moved. A file without `degrees`, `view`,
-/// `hidden` or `hintClosed` still opens; a file with a newer `version` is kept aside, because this
-/// app cannot know what is in it.
+/// `keypad`, `hidden` or `hintClosed` still opens; a file with a newer `version` is kept aside,
+/// because this app cannot know what is in it.
 struct SavedSheet: Codable {
     static let currentVersion = 2
 
@@ -14,12 +14,16 @@ struct SavedSheet: Codable {
     var lines: [SavedLine]
     var degrees: Bool?
     var view: Plane?
+    var keypad: Bool?  // it is open
 
-    init(lines: [SavedLine], degrees: Bool? = nil, view: Plane? = nil) {
+    init(
+        lines: [SavedLine], degrees: Bool? = nil, view: Plane? = nil, keypad: Bool? = nil
+    ) {
         version = lines.contains { $0.table != nil } ? SavedSheet.currentVersion : 1
         self.lines = lines
         self.degrees = degrees
         self.view = view
+        self.keypad = keypad
     }
 }
 

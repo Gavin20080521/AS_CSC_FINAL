@@ -27,16 +27,16 @@ with AddressSanitizer and UBSan.
 
 On a Mac, `ctest` also runs `mac_app.1` to `mac_app.9`: the Mac app's own check (`Calc
 --self-test`, in [SelfTest.swift](../apps/mac/Sources/SelfTest.swift)) in nine shares,
-so that they can run at the same time (`ctest --preset debug -j 14` takes about 30
+so that they can run at the same time (`ctest --preset debug -j 14` takes about 40
 seconds: these tests mostly wait). It opens the app's window without showing it and
 works it with key, mouse and trackpad events: typing in formulas and the keys of the
-sheet, the names that are offered while typing, functions in functions, both angle modes
+sheet, the keypad, the names that are offered while typing, functions in functions, both angle modes
 and the hints about them, sliders with their ends, steps and ▶, tables and what is pasted
 into them, points and scatter plots, fits and the list of formulas to choose from,
 distributions with their curves, bars and shaded probabilities, undo, the
 graph's dragging, zooming and pointer, hiding curves, messages with the part of a line that is
 wrong, saving and reopening, a sheet that cannot be saved, hundreds of random keys and clicks,
-and the layout of long lines and narrow windows, 693 checks in all on 2026-12-30.
+and the layout of long lines and narrow windows, 755 checks in all on 2026-12-30.
 `Calc --self-test undo` runs one part of them.
 The app's system log is printed too, and SwiftUI's warnings about the window, such as "Cycle
 detected", fail the test. How the app feels to use (the trackpad, the look, a Chinese input

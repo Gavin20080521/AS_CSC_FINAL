@@ -3,6 +3,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -344,4 +345,37 @@ TEST_CASE("Completion: through the C interface") {
 
     calc_editor_destroy(editor);
     calc_sheet_destroy(sheet);
+}
+
+TEST_CASE("Completion: names that have a key of their own, through the C interface") {
+    CalcEditor* editor = calc_editor_create("a");
+    CHECK(calc_editor_type_name(editor, "sin("));
+    CHECK(std::string_view(calc_editor_state(editor).text) == "a sin()");
+    CHECK(calc_editor_type_name(editor, "x"));
+    CHECK(std::string_view(calc_editor_state(editor).text) == "a sin(x)");
+    calc_editor_destroy(editor);
+
+    const std::string full(calc::expr::kMaxInputLength, '1');
+    editor = calc_editor_create(full.c_str());
+    CHECK_FALSE(calc_editor_type_name(editor, "sin("));
+    CHECK(calc_editor_state(editor).text == full);
+    calc_editor_destroy(editor);
+
+    // The names, for the list of functions: each can be typed.
+    std::set<std::string_view> names;
+    for (std::size_t i = 0; i < calc_known_name_count(); ++i) {
+        const CalcKnownName name = calc_known_name(i);
+        CAPTURE(name.typed);
+        CHECK_FALSE(std::string_view(name.detail).empty());
+        CHECK(names.insert(name.typed).second);
+        if (!name.takes_parentheses) continue;
+        editor = calc_editor_create("");
+        CHECK(calc_editor_type_name(editor, (std::string(name.typed) + "(").c_str()));
+        const std::string_view text = calc_editor_state(editor).text;
+        CHECK(text.starts_with(name.typed));
+        CHECK((text.ends_with("()") || text.ends_with("(,)")));  // nCr has two numbers
+        calc_editor_destroy(editor);
+    }
+    CHECK(names.contains("normalcdf"));
+    CHECK(names.contains("nCr"));
 }

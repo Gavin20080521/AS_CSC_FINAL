@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <format>
 #include <optional>
+#include <span>
 #include <utility>
 
 #include "calc/expr/number.hpp"
@@ -155,8 +156,11 @@ constexpr std::u32string_view kLater = U"%≠[]{}∞∑∏";
 class Tokenizer {
   public:
     // `to_the_end` says whether to go on after a problem.
-    Tokenizer(std::string_view line, bool to_the_end)
-        : characters_(characters_of(line)), size_(line.size()), to_the_end_(to_the_end) {}
+    Tokenizer(std::string_view line, bool to_the_end, std::span<const std::size_t> cuts = {})
+        : characters_(characters_of(line)),
+          size_(line.size()),
+          to_the_end_(to_the_end),
+          cuts_(cuts) {}
 
     Tokens tokens() {
         Tokens all;
@@ -188,6 +192,10 @@ class Tokenizer {
         return next_ + ahead < characters_.size() ? characters_[next_ + ahead].code : 0;
     }
     bool raised() const { return next_ < characters_.size() && characters_[next_].raised; }
+    // Whether a new name begins with the next character.
+    bool is_cut() const {
+        return next_ < characters_.size() && std::ranges::contains(cuts_, characters_[next_].at);
+    }
 
     void add(TokenKind kind, std::string text = {}, double value = 0) {
         tokens_.push_back({kind, std::move(text), value});
@@ -333,7 +341,7 @@ class Tokenizer {
         // An e is an exponent only if digits follow it: 2e5 and 2e-3 are numbers, but 2e^x is 2
         // times e^x, and 2e is 2 times e.
         const bool sign = peek(1) == U'+' || peek(1) == U'-';
-        if ((peek() == U'e' || peek() == U'E') && is_digit(peek(sign ? 2 : 1))) {
+        if ((peek() == U'e' || peek() == U'E') && is_digit(peek(sign ? 2 : 1)) && !is_cut()) {
             take();
             text.back() = 'e';
             if (sign) take();
@@ -359,7 +367,8 @@ class Tokenizer {
     // Letters, then letters, digits and _: radius, v0, v_max. v_0 is v0, which looks the same.
     void read_word() {
         std::string text;
-        while ((is_letter(peek()) || is_digit(peek()) || peek() == U'_') && !raised()) {
+        while ((is_letter(peek()) || is_digit(peek()) || peek() == U'_') && !raised() &&
+               (text.empty() || !is_cut())) {
             const Character& c = characters_[next_++];
             // A letter stays as it was typed, except for the full-width ones such as ｘ.
             text +=
@@ -426,6 +435,7 @@ class Tokenizer {
     std::vector<Character> characters_;
     std::size_t size_;  // of the line, in bytes
     bool to_the_end_;
+    std::span<const std::size_t> cuts_;
     std::size_t next_ = 0;  // index of the next character to read
     std::vector<Token> tokens_;
 };
@@ -434,8 +444,8 @@ class Tokenizer {
 
 Tokens tokenize(std::string_view line) { return Tokenizer(line, false).tokens(); }
 
-std::vector<Token> all_tokens(std::string_view line) {
-    return std::move(Tokenizer(line, true).tokens().tokens);
+std::vector<Token> all_tokens(std::string_view line, std::span<const std::size_t> cuts) {
+    return std::move(Tokenizer(line, true, cuts).tokens().tokens);
 }
 
 bool is_comparison(TokenKind kind) {

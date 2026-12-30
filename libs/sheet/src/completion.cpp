@@ -1,7 +1,9 @@
 #include "calc/sheet/completion.hpp"
 
 #include <algorithm>
+#include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -18,12 +20,6 @@ constexpr std::size_t kMost = 5;
 
 // The names that every sheet knows. Those of two letters, such as ln, are typed already when they
 // could be in the list.
-struct KnownName {
-    std::string_view typed;
-    std::string_view shown;
-    std::string_view detail;
-    bool takes_parentheses;  // √, root and ∫ have boxes instead
-};
 constexpr KnownName kKnownNames[] = {
     {"sqrt", "√", "Square root", false},
     {"cbrt", "∛", "Cube root", false},
@@ -71,8 +67,16 @@ constexpr KnownName kMoments[] = {
     {"Var", "Var", "Variance, as in Var(X)", true},
     {"stdev", "stdev", "Standard deviation, as in stdev(X)", true},
 };
-constexpr std::string_view kDegrees = "degrees";
-constexpr std::string_view kFactorial = "factorial";
+// Between two numbers, or in front of parentheses with both
+constexpr KnownName kChoices[] = {
+    {"nCr", "nCr", "Ways to choose, as in 10 nCr 3", true},
+    {"nPr", "nPr", "Ways to choose in order, as in 10 nPr 3", true},
+};
+// Signs that go behind a number
+constexpr KnownName kMarks[] = {
+    {"degrees", "°", "Degrees, as in 30°", false},
+    {"factorial", "!", "Factorial, as in 5!", false},
+};
 
 char lower(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
 
@@ -180,11 +184,11 @@ class Finder {
                                                         item.typed == "=";
                                              });
 
-        const std::string text = editor.text_before_caret();
-        const std::vector<Token> tokens = all_tokens(text);
+        const TypedText text = editor.text_before_caret();
+        const std::vector<Token> tokens = all_tokens(text.text, text.added.wholes);
         if (tokens.size() < 2) return {};
         const Token& word = tokens[tokens.size() - 2];
-        if (word.kind != TokenKind::Word || word.to != text.size()) return {};
+        if (word.kind != TokenKind::Word || word.to != text.text.size()) return {};
         // The name that the line itself defines is a new one.
         if (defines && tokens.size() == 2) return {};
         if (tokens.size() == 4 && tokens[1].kind == TokenKind::Tilde) {  // X ~ Bin
@@ -251,9 +255,10 @@ class Finder {
                 }
             }
         }
-        // Between two numbers, or in front of parentheses with both
-        add(word, {"nCr", "nCr", "Ways to choose, as in 10 nCr 3", !after_operand_});
-        add(word, {"nPr", "nPr", "Ways to choose in order, as in 10 nPr 3", !after_operand_});
+        for (KnownName choice : kChoices) {
+            choice.takes_parentheses = !after_operand_;
+            add(word, choice);
+        }
         if (!names_.randoms.empty()) {
             for (const KnownName& known : kMoments) add(word, known);
         }
@@ -261,11 +266,10 @@ class Finder {
         if (word.size() > 2) {
             for (const KnownName& known : kOfDistributions) add(word, known);
         }
-        if (after_operand_ && starts_with_any_case(kDegrees, word)) {
-            add(word, "°", false, {.name = "°", .detail = "Degrees, as in 30°"});
-        }
-        if (after_operand_ && starts_with_any_case(kFactorial, word)) {
-            add(word, "!", false, {.name = "!", .detail = "Factorial, as in 5!"});
+        for (const KnownName& mark : kMarks) {
+            if (!after_operand_ || !starts_with_any_case(mark.typed, word)) continue;
+            add(word, mark.shown, false,
+                {.name = std::string(mark.shown), .detail = std::string(mark.detail)});
         }
         return !found_.empty();
     }
@@ -364,6 +368,85 @@ bool complete(Editor& editor, const Completion& completion) {
     if (completion.step_back) changed.move(false);
     editor = std::move(changed);
     return true;
+}
+
+namespace {
+
+// Whether what is before the cursor is a number, or anything else that can be the 10 of 10 nCr 3.
+bool is_behind_value(const Editor& editor) {
+    const TypedText text = editor.text_before_caret();
+    const std::vector<Token> tokens = all_tokens(text.text, text.added.wholes);
+    return tokens.size() > 1 && can_have_degrees(tokens[tokens.size() - 2].kind);
+}
+
+// Whether what is selected can go into the parentheses of a function: one value, or for P( ) a
+// condition too.
+bool fits_in(std::string_view name, const Editor& editor, const Selection& chosen) {
+    const std::span<const TypedItem> items = row_of(editor, {.way = chosen.way}).items;
+    return std::ranges::none_of(
+        items.subspan(chosen.first, chosen.last - chosen.first), [&](const TypedItem& item) {
+            return item.kind == TypedKind::Comma || item.kind == TypedKind::Wrong ||
+                   (item.kind == TypedKind::Relation && name != "P(");
+        });
+}
+
+// Types a function around `inside`, and goes to a box that is still empty, such as the one for the
+// 3 of root(8, 3).
+bool type_around(Editor& editor, std::string_view name, const std::string& inside) {
+    const std::size_t start = editor.number_of(editor.caret());
+    if (!editor.type_name(name)) return false;
+    if (name == "∫" && !editor.type("(")) return false;  // to what is integrated
+    if (!editor.paste(inside)) return false;
+    if (name != "∫" && !editor.type(")")) return false;
+    const std::size_t end = editor.number_of(editor.caret());
+    for (std::size_t i = start; i < end; ++i) {
+        const Place place = editor.place(i);
+        if (!place.way.empty() && row_of(editor, place).items.empty()) {
+            editor.put_caret(place);
+            break;
+        }
+    }
+    return true;
+}
+
+}  // namespace
+
+bool type_name(Editor& editor, std::string_view name) {
+    Editor changed = editor;
+    const bool is_call = name.ends_with('(');
+    const std::optional<Selection> chosen = editor.selection();
+    if (chosen && chosen->first < chosen->last && (is_call || name == "∫")) {
+        changed.erase();
+        if (fits_in(name, editor, *chosen)) {
+            if (!type_around(changed, name, editor.copy())) return false;
+            editor = std::move(changed);
+            return true;
+        }
+    }
+
+    const std::string_view word = is_call ? name.substr(0, name.size() - 1) : name;
+    if (is_call && std::ranges::contains(kChoices, word, &KnownName::typed) &&
+        is_behind_value(changed)) {
+        name = word;  // 10 nCr 3
+    }
+    // A ( takes all that is behind it. That is not meant here: before +1, it is sin()+1. And the 3
+    // of root(8, 3) comes first, as one reads it.
+    const bool at_end = changed.caret().at == row_of(changed, changed.caret()).items.size();
+    const bool closed = name.ends_with('(') && (!at_end || name == "root(");
+    if (!(closed ? type_around(changed, name, "") : changed.type_name(name))) return false;
+    editor = std::move(changed);
+    return true;
+}
+
+std::span<const KnownName> known_names() {
+    static const std::vector<KnownName> all = [] {
+        std::vector<KnownName> names;
+        const std::span<const KnownName> parts[] = {kKnownNames, kChoices, kMarks, kMoments,
+                                                    kOfDistributions};
+        for (const auto& part : parts) names.insert(names.end(), part.begin(), part.end());
+        return names;
+    }();
+    return all;
 }
 
 }  // namespace calc::sheet

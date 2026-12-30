@@ -74,6 +74,7 @@ class RowReader {
                 .text = std::string(text),
                 .typed = std::string(typed),
                 .space = is_after_space(token),
+                .whole = std::ranges::contains(added_->wholes, token.from),
                 .from = token.from,
                 .to = token.to};
     }
@@ -309,6 +310,7 @@ class RowReader {
             TypedItem item = item_for(kind, token, letter == "-" ? "−" : letter, letter);
             item.joined = goes_on || i > begin;
             item.space = item.space && !item.joined;
+            item.whole = item.whole && !item.joined;
             if (plain) {
                 item.from = token.from + i;
                 item.to = item.from + length;
@@ -746,7 +748,7 @@ TypedRow sign_by_sign(std::string_view text) {
 TypedRow read_typed(std::string_view text, const Names& names, std::string_view parameter,
                     bool line, const AddedSigns& added) {
     if (text.size() > kLongestRead) return sign_by_sign(text);
-    const std::vector<Token> tokens = all_tokens(text);
+    const std::vector<Token> tokens = all_tokens(text, added.wholes);
     const std::vector<Symbol> symbols = symbols_of(tokens, names, parameter);
     const TokenKind first = tokens.front().kind;
     const bool after_result =

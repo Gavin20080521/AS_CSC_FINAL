@@ -615,6 +615,10 @@ CalcEditorState calc_editor_state(CalcEditor* editor);
 
 // Types what one key gives, such as "x", "(" or " ". False if the line is full (1000 bytes).
 bool calc_editor_type(CalcEditor* editor, const char* key);
+// Types a name that has a key of its own on the keypad: "x", or a function with its (, such as
+// "sin(", or "∫". Unlike the letters of a word, it is always that name: after an a, it is a sin( ),
+// and not asin( ). What is selected goes into its parentheses.
+bool calc_editor_type_name(CalcEditor* editor, const char* name);
 // The cursor is behind the text then, or else before it, as when the next line joins this one.
 bool calc_editor_paste(CalcEditor* editor, const char* text, bool caret_behind);
 
@@ -679,6 +683,16 @@ bool calc_editor_complete(CalcEditor* editor, size_t name);
 // For ↑ and ↓: the first place of the row above or below the cursor, such as the denominator below
 // a numerator. False if there is none.
 bool calc_editor_row_beside(const CalcEditor* editor, bool above, size_t* place);
+
+// A name that every sheet knows, for the list of functions on the keypad. The texts are always
+// valid.
+typedef struct CalcKnownName {
+    const char* typed;       // "sin", "sqrt", "nCr"
+    const char* detail;      // "Sine", "Square root"
+    bool takes_parentheses;  // sin(x), but not √x, 30° or Ans
+} CalcKnownName;
+size_t calc_known_name_count(void);
+CalcKnownName calc_known_name(size_t i);
 
 // ---- Numbers ----
 

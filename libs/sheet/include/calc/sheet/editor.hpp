@@ -53,7 +53,7 @@ class Editor {
     std::size_t same_step() const { return step_.changes; }
     // The text that the next key goes on from: what is before the cursor, from the start of the
     // line, or of the parentheses that the cursor is in. 1/2a if that was typed, not 1/2 a.
-    std::string text_before_caret() const { return before_caret().text.text; }
+    TypedText text_before_caret() const { return before_caret().text; }
 
     // The names that the sheet defines can change with each key.
     void set_names(Names names, std::string parameter);
@@ -63,6 +63,9 @@ class Editor {
 
     // One key, such as "x", "(" or " ". False if the line is full: it can have 1000 bytes.
     bool type(std::string_view key);
+    // A name that has a key of its own, as on the keypad of the app: "x", "e", or "sin(" with its
+    // parenthesis. It goes where a letter goes, but it begins a new name (TypedItem::whole).
+    bool type_name(std::string_view name);
     // The cursor is behind the text then, or else before it, as when the next line joins this one.
     bool paste(std::string_view text, bool caret_behind = true);
     std::string copy() const;  // the text of what is selected
@@ -139,11 +142,13 @@ class Editor {
     };
     Before before_caret() const;
 
-    void type_key(std::string_view key);
-    void type_sign(std::string_view key, bool fresh = false);
+    bool press(std::string_view key, bool whole);
+    void type_key(std::string_view key, bool whole);
+    void type_sign(std::string_view key, bool fresh = false, bool whole = false);
     static Place end_of_typing(const TypedRow& row, std::vector<std::size_t> way,
                                std::string_view key);
     void type_space();
+    bool is_behind_power() const;
     void type_behind(std::string_view key, TokenKind sign, bool closed);
     void type_closing();
     void close_group(std::size_t level);
