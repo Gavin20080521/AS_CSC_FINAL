@@ -657,9 +657,17 @@ final class TableGrid: NSView, NSMenuItemValidation, NSTextFieldDelegate, NSView
 
     /// The field is over its cell, and wider if what is typed needs that.
     private func placeEditor() {
-        guard let editing, let content else { return }
-        guard editing.row < content.layout.rows, editing.column < content.layout.columns.count
-        else { return finishEditing(taking: false) }
+        guard let editing else { return }
+        guard isThere(editing) else {
+            // Undo took the column or the row away. Later, not now: this comes while SwiftUI updates
+            // the window, and the table gets the keyboard, which changes the model.
+            onMain { [weak self] in
+                guard let self, let now = self.editing, now.box === editing.box, !isThere(now)
+                else { return }
+                finishEditing()
+            }
+            return
+        }
         var frame = rect(editing.column, editing.row)
         let needed = min(editing.box.neededWidth, bounds.width)
         if needed > frame.width {
@@ -669,10 +677,16 @@ final class TableGrid: NSView, NSMenuItemValidation, NSTextFieldDelegate, NSView
         if editing.box.frame != frame { editing.box.frame = frame }
     }
 
-    /// What was typed counts, unless `taking` is false. The table has the keyboard then, if the
-    /// field had it.
+    private func isThere(_ editing: Editing) -> Bool {
+        guard let layout = content?.layout else { return true }
+        return editing.row < layout.rows && editing.column < layout.columns.count
+    }
+
+    /// What was typed counts, unless `taking` is false or its cell is not there any more. The table
+    /// has the keyboard then, if the field had it.
     private func finishEditing(taking: Bool = true) {
         guard let editing, let model else { return }
+        let taking = taking && isThere(editing)
         let field = editing.box.field
         let text = field.currentEditor()?.string ?? field.stringValue
         let hadKeyboard = hasKeyboard

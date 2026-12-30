@@ -285,6 +285,20 @@ extension SelfTestRun {
             "Esc takes it away again, and there is nothing to undo",
             headings(1) == ["x", "f(x)"] && model.undoName == "Table Range"
                 && window.firstResponder === grid(1), "\(headings(1)), \(model.undoName ?? "")")
+        // The column goes away under the field while the window is updated, and the keyboard goes to
+        // another line. The table once took it in between, which changed the model during the
+        // update: SwiftUI warns of that.
+        model.requestFocus(id(0), caret: .place(1))
+        settle()
+        clickPlus(1)
+        check("the + while the cursor is in a line", grid(1)?.field != nil, "\(headings(1))")
+        model.undo()
+        settle()
+        check(
+            "Undo puts the cursor back where it was in the line",
+            headings(1) == ["x", "f(x)"] && grid(1)?.field == nil && model.openCell == nil
+                && model.focusedID == id(0) && model.editor?.state.caret == 1 && chosen == "none",
+            "\(headings(1)), \(chosen), \(String(describing: model.editor?.state.caret))")
         clickPlus(1)
         keys("f'(x)⏎")
         check(
