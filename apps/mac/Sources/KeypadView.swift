@@ -20,7 +20,8 @@ struct KeypadView: View {
     }
 }
 
-/// The list over the functions key: as high as there is room for, and it scrolls.
+/// The list over the functions key: as wide and as high as there is room for. It scrolls if that is
+/// too little.
 struct FunctionListView: View {
     let model: SheetModel
     let theme: Theme

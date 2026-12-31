@@ -151,15 +151,23 @@ extension KeypadKey {
     private static let cos = known("cos")
     private static let tan = known("tan")
     private static let deviation = function("stdev", "Standard deviation of a sample, or of X")
+    private static let integral = KeypadKey(
+        face: .sign("∫"), action: .type([.name("∫")]), name: "Integral", help: "Integral: type int")
+    private static let prime = sign(
+        "'", "Prime", "Derivative, as in f′(x): ' on the keyboard", face: .line("f'"))
+    private static let list = sign(
+        "[", "List", "A list, as in [3, 5, 8] or [1...10]", face: .sign("[ ]"))
+    private static let imaginaryUnit = variable("i", "The imaginary unit: i² = −1")
 
-    /// Rows of groups of keys. All rows of a page are as wide as each other.
+    /// Rows of groups of keys. All rows of a page are as wide as each other. A key stays where it is
+    /// and is always the same, so that one finds it without looking.
     static func rows(_ page: Keypad.Page, shift: Bool) -> [[[KeypadKey]]] {
         page == .numbers ? numbers : letters(shift)
     }
 
     private static let numbers: [[[KeypadKey]]] = [
         [
-            [variable("x"), variable("y"), square, power, root],
+            [variable("x"), variable("y"), square, power, root, integral],
             digits("789") + [sign("÷", "Divided by", "Divide: / on the keyboard", tone: .digit)],
             [
                 KeypadKey(
@@ -170,7 +178,7 @@ extension KeypadKey {
         [
             [
                 sign("(", "Left parenthesis"), sign(")", "Right parenthesis"), bars,
-                sign("<", "Less than"), sign(">", "Greater than"),
+                sign("<", "Less than"), sign(">", "Greater than"), list,
             ],
             digits("456") + [sign("×", "Times", "Times: * on the keyboard", tone: .digit)],
             [
@@ -181,7 +189,7 @@ extension KeypadKey {
         [
             [
                 sin, cos, tan, sign("≤", "At most", "At most: <= on the keyboard"),
-                sign("≥", "At least", "At least: >= on the keyboard"),
+                sign("≥", "At least", "At least: >= on the keyboard"), prime,
             ],
             digits("123") + [sign("−", "Minus", tone: .digit)],
             [erase(width: 2)],
@@ -192,7 +200,7 @@ extension KeypadKey {
                 variable("e", "The number e = 2.718…"),
                 KeypadKey(
                     face: .sign("π"), action: .type([.name("π")]), name: "pi",
-                    help: "Pi: pi on the keyboard"), sign(",", "Comma"),
+                    help: "Pi: pi on the keyboard"), imaginaryUnit, sign(",", "Comma"),
             ],
             digits("0") + [
                 sign(".", "Point", tone: .digit), sign("=", "Equals", tone: .digit),
@@ -231,7 +239,7 @@ extension KeypadKey {
         var keys: [KeypadKey]
     }
 
-    /// The list that the functions key opens, in rows of three.
+    /// The list that the functions key opens: groups of keys, in rows of three.
     static let functions: [Section] = [
         Section(
             title: "Trigonometry",
@@ -247,14 +255,7 @@ extension KeypadKey {
                     face: .line("e^x"), action: .type([.name("e"), .sign("^")]),
                     name: "Power of e", help: "Power of e"), ln, known("log"),
             ]),
-        Section(
-            title: "Calculus",
-            keys: [
-                KeypadKey(
-                    face: .sign("∫"), action: .type([.name("∫")]), name: "Integral",
-                    help: "Integral: type int"),
-                sign("'", "Prime", "Derivative, as in f′(x): ' on the keyboard", face: .line("f'")),
-            ]),
+        Section(title: "Calculus", keys: [integral, prime]),
         Section(
             title: "Numbers",
             keys: [
@@ -268,14 +269,13 @@ extension KeypadKey {
         Section(
             title: "Complex Numbers",
             keys: [
-                variable("i", "The imaginary unit: i² = −1"), bars, known("arg"), known("conj"),
-                known("real", face: "re"), known("imag", face: "im"),
+                imaginaryUnit, bars, known("arg"), known("conj"), known("real", face: "re"),
+                known("imag", face: "im"),
             ]),
         Section(
             title: "Lists",
             keys: [
-                sign("[", "List", "A list, as in [3, 5, 8] or [1...10]", face: .sign("[ ]")),
-                known("sum"), known("prod"), known("count"), known("min"), known("max"),
+                list, known("sum"), known("prod"), known("count"), known("min"), known("max"),
             ]),
         Section(
             title: "Statistics",
@@ -333,8 +333,8 @@ struct KeypadLayout: Equatable {
         letterSize = isLow ? 17 : 19
         self.gap = gap
 
-        // A page of digits: 11 keys in 3 groups. The page of letters is as wide.
-        let widest = 11 * KeypadLayout.widestKey + 8 * gap + 2 * groupGap
+        // A page of digits: 12 keys in 3 groups. The page of letters is as wide.
+        let widest = 12 * KeypadLayout.widestKey + 9 * gap + 2 * groupGap
         let width = min(max(window.width - 2 * margin, 0), widest)
         var places: [KeyPlace] = []
         var y = margin
@@ -367,7 +367,7 @@ struct KeypadLayout: Equatable {
     }
 }
 
-/// The list of functions.
+/// The list of functions, in one to three columns.
 struct FunctionLayout: Equatable {
     struct Title: Equatable {
         var text: String
@@ -377,45 +377,78 @@ struct FunctionLayout: Equatable {
     let places: [KeyPlace]
     let titles: [Title]
     static let gap: CGFloat = 5
+    private static let titleHeight: CGFloat = 22
+    private static let row: CGFloat = 35  // a key and the gap under it
+    private static let narrowestColumn: CGFloat = 185  // the longest names can be read there
+    private static let widestKey: CGFloat = 95
 
     /// How high the list is if there is less room than for all of it: it ends in the middle of a
     /// row, so that one sees that it goes on.
     func height(in space: CGFloat) -> CGFloat {
         guard size.height > space else { return size.height }
-        return places.map { $0.frame.midY + 1 }.last { $0 <= space } ?? max(space, 60)
+        return places.map { $0.frame.midY + 1 }.filter { $0 <= space }.max() ?? max(space, 60)
     }
 
+    /// The list for this room: as many columns as fit next to each other.
     init(width: CGFloat) {
         let margin: CGFloat = 10
-        let titleHeight: CGFloat = 22
-        let height: CGFloat = 30
+        let between: CGFloat = 16  // two columns
         let gap = FunctionLayout.gap
-        let width = min(width, 306)
-        let unit = (width - 2 * margin - 2 * gap) / 3
+        let room = width - 2 * margin + between
+        let count = max(1, min(3, Int(room / (FunctionLayout.narrowestColumn + between))))
+        let unit = min(
+            (room / CGFloat(count) - between - 2 * gap) / 3, FunctionLayout.widestKey)
+        let column = 3 * unit + 2 * gap
+
+        let heights = KeypadKey.functions.map { section in
+            FunctionLayout.titleHeight + CGFloat((section.keys.count + 2) / 3) * FunctionLayout.row
+                + 3
+        }
         var places: [KeyPlace] = []
         var titles: [Title] = []
-        var y: CGFloat = 5
-        for section in KeypadKey.functions {
+        var ends = Array(repeating: CGFloat(5), count: count)
+        for (i, c) in FunctionLayout.columns(heights, count).enumerated() {
+            let section = KeypadKey.functions[i]
+            let left = margin + CGFloat(c) * (column + between)
+            let top = ends[c]
             titles.append(
                 Title(
                     text: section.title,
                     frame: CGRect(
-                        x: margin + 2, y: y, width: width - 2 * margin, height: titleHeight)))
-            y += titleHeight
-            for (i, key) in section.keys.enumerated() {
-                let x = margin + CGFloat(i % 3) * (unit + gap)
+                        x: left + 2, y: top, width: column, height: FunctionLayout.titleHeight)))
+            for (k, key) in section.keys.enumerated() {
+                let x = left + CGFloat(k % 3) * (unit + gap)
+                let y = top + FunctionLayout.titleHeight + CGFloat(k / 3) * FunctionLayout.row
                 places.append(
                     KeyPlace(
                         key: key,
                         frame: CGRect(
-                            x: x.rounded(), y: y + CGFloat(i / 3) * (height + gap),
-                            width: (x + unit).rounded() - x.rounded(), height: height)))
+                            x: x.rounded(), y: y, width: (x + unit).rounded() - x.rounded(),
+                            height: FunctionLayout.row - gap)))
             }
-            y += CGFloat((section.keys.count + 2) / 3) * (height + gap) + 3
+            ends[c] += heights[i]
         }
         self.places = places
         self.titles = titles
-        size = CGSize(width: width, height: y - 3 - gap + margin)
+        size = CGSize(
+            width: (2 * margin + CGFloat(count) * (column + between) - between).rounded(.down),
+            height: (ends.max() ?? 0) - 3 - gap + margin)
+    }
+
+    /// The column of each group: they go down one column after the other, in their order, and the
+    /// list is as low as that allows.
+    private static func columns(_ heights: [CGFloat], _ count: Int) -> [Int] {
+        func columns(_ limit: CGFloat) -> [Int] {
+            var (column, used) = (0, CGFloat(0))
+            return heights.map { height in
+                if used > 0, used + height > limit { (column, used) = (column + 1, 0) }
+                used += height
+                return column
+            }
+        }
+        var limit = heights.max() ?? 0
+        while (columns(limit).last ?? 0) >= count { limit += 1 }
+        return columns(limit)
     }
 }
 

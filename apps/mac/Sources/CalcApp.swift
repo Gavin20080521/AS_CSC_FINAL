@@ -120,6 +120,12 @@ struct ContentView: View {
     static func sheetWidth(for width: CGFloat) -> CGFloat {
         min(max((width * 0.36).rounded(), 340), 480)
     }
+    /// How much room the list of functions has. If the sheet is beside the graph, its lines stay in
+    /// sight.
+    static func functionsWidth(for width: CGFloat) -> CGFloat {
+        let sheet = width >= sideBySideWidth ? sheetWidth(for: width) + 1 : 0
+        return width - sheet - 2 * OpenListPlace.margin
+    }
     /// Over the graph: a half, or more if the keypad leaves only a few lines of the sheet then.
     static func sheetHeight(for height: CGFloat) -> CGFloat {
         max(height * 0.5, min(190, height - 100)).rounded()
@@ -160,7 +166,7 @@ struct ContentView: View {
             FunctionListView(
                 model: model, theme: theme,
                 space: CGSize(
-                    width: size.width - 2 * OpenListPlace.margin,
+                    width: ContentView.functionsWidth(for: size.width),
                     height: size.height - 2 * OpenListPlace.margin))
         }
     }

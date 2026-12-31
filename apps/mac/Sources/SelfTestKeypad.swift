@@ -43,9 +43,19 @@ extension SelfTestRun {
         tap(place, clicks: clicks)
     }
 
+    /// Keys that type nothing themselves.
+    private static let commands: [String: KeypadKey.Action] = [
+        "ABC": .page(.letters), "123": .page(.numbers), "Functions": .functions, "→": .right,
+        "⏎": .enter,
+    ]
+
     /// Clicks the keys that type these texts, one after the other: "x ² + 1".
     private func tap(_ texts: String) {
         for text in texts.split(separator: " ").map(String.init) {
+            if let command = SelfTestRun.commands[text] {
+                tap(command)
+                continue
+            }
             guard let place = place(where: { $0.typed.joined() == text }) else {
                 check("the key \(text) is there", false)
                 continue
@@ -55,8 +65,8 @@ extension SelfTestRun {
     }
 
     /// Opens a sheet with the keypad, and the cursor at the end of the last line.
-    private func openWithKeypad(_ texts: [String]) {
-        open(texts)
+    private func openWithKeypad(_ texts: [String], height: CGFloat = 760) {
+        open(texts, height: height)
         showFarAway()
         model.requestFocus(id(texts.count - 1), caret: .end)
         model.toggleKeypad()
@@ -74,6 +84,7 @@ extension SelfTestRun {
         typingOnTheKeypad()
         keysOfTheKeypad()
         functionsOfTheKeypad()
+        examplesOnTheKeypad()
         keypadInFields()
         keypadBesideTheSheet()
     }
@@ -295,12 +306,51 @@ extension SelfTestRun {
             }
         }
         check("the keys fit into every window", bad.isEmpty, "\(bad)")
+
+        bad = []
+        for width in stride(from: 380.0, through: 1900, by: 20) {
+            let room = ContentView.functionsWidth(for: width)
+            let layout = FunctionLayout(width: room)
+            let all = CGRect(origin: .zero, size: layout.size)
+            let frames = layout.places.map(\.frame) + layout.titles.map(\.frame)
+            let overlap = frames.indices.contains { i in
+                frames[(i + 1)...].contains { $0.intersects(frames[i]) }
+            }
+            if overlap || frames.contains(where: { !all.contains($0) || $0.width < 57 })
+                || layout.size.width > room
+                || layout.places.map(\.key) != KeypadKey.functions.flatMap(\.keys)
+            {
+                bad.append("\(width): \(layout.size)")
+            }
+        }
+        check("and so do the functions, beside the lines", bad.isEmpty, "\(bad)")
+
+        // One finds a key without looking, because it is always there.
+        let places = KeypadKey.rows(.numbers, shift: false).map { row in
+            row.map { $0.map(\.name).joined(separator: ", ") }.joined(separator: " | ")
+        }
+        check(
+            "the keys of the first page are where they always are",
+            places == [
+                "x, y, Square, Power, Square root, Integral | 7, 8, 9, Divided by | Functions",
+                "Left parenthesis, Right parenthesis, Absolute value, Less than, Greater than, "
+                    + "List | 4, 5, 6, Times | Left, Right",
+                "Sine, Cosine, Tangent, At most, At least, Prime | 1, 2, 3, Minus | Delete",
+                "Letters, Natural logarithm, e, pi, i, Comma | 0, Point, Equals, Plus | Return",
+            ], "\(places)")
     }
 
     private func functionsOfTheKeypad() {
         openWithKeypad([""])
         tap(.functions)
         check("the functions key opens a list", grids.count == 2 && model.keypad.showsFunctions)
+        let list = grids.first.map { $0.convert($0.bounds, to: host) } ?? .zero
+        let seen = grids.first.map { $0.convert($0.visibleRect, to: host) } ?? .zero
+        let graph = graphView.map { $0.convert($0.bounds, to: host) } ?? .zero
+        check(
+            "one sees all of it, and all lines beside it",
+            list == seen && list.width > 500 && graph.contains(list),
+            "\(list), \(seen), \(graph)")
         tap("arcsin(")
         check(
             "a click types a function, and closes the list",
@@ -310,10 +360,6 @@ extension SelfTestRun {
         check("the cursor is in its parentheses", text(0) == "arcsin(1)", text(0))
         check("and it is calculated", model.lines[safe: 0]?.resultText.hasPrefix("π/2") == true)
         tap(.functions)
-        tap("poissonpdf(")
-        check(
-            "the list scrolls to its end", text(0).hasSuffix("poissonpdf())"), text(0))
-        tap(.functions)
         tap(.functions)
         check("a second click on the key closes the list", !model.keypad.showsFunctions)
         tap(.functions, clicks: 2)
@@ -322,9 +368,15 @@ extension SelfTestRun {
         check(
             "Esc closes it, and the cursor stays",
             !model.keypad.showsFunctions && cursorLine == id(0))
-        tap(.functions)
-        click(CGPoint(x: 700, y: 200))
-        check("so does a click beside it", !model.keypad.showsFunctions && cursorLine == id(0))
+        let line = text(0)
+        for place in [CGPoint(x: 200, y: 400), CGPoint(x: graph.midX, y: 100)] {
+            tap(.functions)
+            click(place)
+            check(
+                "so does a click beside it, which does nothing else",
+                !model.keypad.showsFunctions && cursorLine == id(0) && text(0) == line,
+                "\(place): \(text(0))")
+        }
         tap(.functions)
         type("2")
         check("or a key of the keyboard", !model.keypad.showsFunctions)
@@ -343,6 +395,38 @@ extension SelfTestRun {
             "[ ] is a key for lists, and two points are the dots in one",
             text(0) == "mean([1...9])" && model.lines[safe: 0]?.resultText == "5",
             "\(text(0)) is \(model.lines[safe: 0]?.resultText ?? "")")
+
+        openWithKeypad([""], height: 500)
+        tap(.functions)
+        let isLong = grids.first.map { $0.visibleRect.height < $0.bounds.height } == true
+        tap("poissonpdf(")
+        check(
+            "in a low window, the list scrolls", isLong && text(0) == "poissonpdf()",
+            "\(isLong), \(text(0))")
+    }
+
+    /// Examples of docs/07-mac-app.md, section 3, typed with the mouse alone.
+    private func examplesOnTheKeypad() {
+        /// The lines after these keys, each as "TEXT: RESULT".
+        func lines(_ keys: String) -> [String] {
+            openWithKeypad([""])
+            tap(keys)
+            settle(0.2)
+            return model.lines.enumerated().map { i, line in
+                let results = line.rows.isEmpty ? [line.resultText] : line.rows.map(\.text)
+                return "\(text(i)): \(results.joined(separator: "; "))"
+            }
+        }
+        let numbers = lines(
+            "( 2 + 3 i ) ( 1 − i ) ⏎ ABC w 123 = 3 + 4 i ⏎ | ABC w 123 | ⏎ Functions arg( ABC w ⏎ "
+                + "123 √ − 4 ⏎ e ^ π i ⏎ x ² + 2 x + 5 = 0 ⏎ ABC z 123 ^ 3 → = 8")
+        check(
+            "the keypad has all that complex numbers need",
+            numbers == [
+                "(2+3i)(1-i): 5 + i", "w=3+4i: ", "abs(w): 5", "arg(w): 0.927295218 ≈ 53.13010235°",
+                "√(-4): 2i", "e^(π i): -1", "x^2+2x+5=0: No real solution; x = -1 ± 2i",
+                "z^3=8: z = 2; z = -1 ± √3 i ≈ -1 ± 1.732050808i", ": ",
+            ], "\(numbers)")
     }
 
     private func keypadInFields() {
