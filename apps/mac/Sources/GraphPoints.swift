@@ -154,15 +154,19 @@ final class DotCache {
         return (best.series, best.dot)
     }
 
-    /// What a dot says: "(2, 4.27)", and below it "v, row 5" or nothing.
+    /// What a dot says: "(2, 4.27)", and below it "v, row 5" or nothing; or "w = 3 + 4i".
     func words(of series: Series, _ dot: Dot, in model: SheetModel) -> [String] {
         let source = series.points.source
         guard let c = source.column else {
             guard let line = model.lines[safe: series.points.line],
                 let p = line.points[safe: dot.row]
             else { return [] }
+            if line.hasComplexPoints {
+                let name = line.kind == .equation ? line.unknown : line.name
+                return ["\(name) = \(NumberText.complex(p, unless: line.decimal))"]
+            }
             let texts = [p.x, p.y].map {
-                (line.decimal ? nil : Sheet.exactLabel($0)) ?? NumberText.short($0, digits: 6)
+                NumberText.exact($0, unless: line.decimal, digits: 6)
             }
             let name = line.name.isEmpty ? "" : "\(line.name) = "
             return ["\(name)(\(texts[0]), \(texts[1]))"]

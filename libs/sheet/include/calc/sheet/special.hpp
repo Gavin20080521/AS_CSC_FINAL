@@ -9,6 +9,7 @@
 #include <string_view>
 #include <vector>
 
+#include "calc/expr/trig.hpp"
 #include "calc/stats/distribution.hpp"
 
 namespace calc::sheet {
@@ -35,6 +36,11 @@ enum class SpecialId {
     Density,     // normalpdf(x, 0, 1), binompdf(10, 1/4, 3)
     Cumulative,  // normalcdf(85, 115, 100, 15), binomcdf(10, 1/4, 3)
     Inverse,     // invNorm(0.95, 100, 15)
+    // Of a complex number
+    Angle,          // arg(1 + i)
+    Conjugate,      // conj(3 + 4i)
+    RealPart,       // re(3 + 4i)
+    ImaginaryPart,  // im(3 + 4i)
     // Of a list, as in mean(L), or of several numbers, as in mean(3, 5, 8)
     Sum,
     Product,
@@ -73,8 +79,13 @@ const SpecialFunction* find_special(std::string_view name);
 
 // Whether it takes a list, as mean and histogram do.
 bool takes_list(SpecialId id);
-// Q1 and Q3, which are names of charges and such too.
-bool is_quartile(SpecialId id);
+// Whether it takes a complex number: arg, conj, re and im.
+bool takes_complex(SpecialId id);
+// Whether a line can give its name to a number, as in mean = 5 and re = 6.37e6: that of a function
+// of lists or of complex numbers. Q1, Q3, arg, conj, re and im can also name a function, as in
+// Q1(t) = 5t.
+bool can_be_variable(SpecialId id);
+bool can_be_any_name(SpecialId id);
 // Whether it is all of a line, as stats(L) is.
 bool is_whole_line(SpecialId id);
 // What to say to mean(5): "mean takes a list, as in mean([3, 5, 8])".
@@ -134,7 +145,8 @@ std::optional<stats::Parts> probability_of(const Expression& special,
 
 // The value of a Special whose parts have these values, each finite, but for the ends of a P( ).
 // Nothing if there is none.
-std::optional<double> special_value(const Expression& special, std::span<const double> values);
+std::optional<double> special_value(const Expression& special, std::span<const double> values,
+                                    expr::AngleMode angle_mode);
 
 // Why there is none, and which of its parts is to blame; as many as it has if that is all of it.
 struct SpecialReason {

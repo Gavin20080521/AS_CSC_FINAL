@@ -604,6 +604,11 @@ class Parser {
                             first);
             case Meaning::Ans:
                 return make(Kind::Ans, {}, first);
+            case Meaning::Imaginary:
+                return make(
+                    Expression{
+                        .kind = Kind::Complex, .imaginary = 1, .name = std::string(kImaginaryUnit)},
+                    first);
             case Meaning::Builtin:
                 return read_builtin(name, first);
             case Meaning::Function:
@@ -833,9 +838,10 @@ class Parser {
                                       ? std::to_string(function.least)
                                       : std::format("{} to {}", function.least, function.most);
         const bool list = takes_list(function.id);
-        const std::string needs = list ? why_not_a_list(function)
-                                       : std::format("{} takes {} values, as in {}", function.name,
-                                                     count, function.example);
+        const std::string needs =
+            list ? why_not_a_list(function)
+                 : std::format("{} takes {} value{}, as in {}", function.name, count,
+                               function.most == 1 ? "" : "s", function.example);
         if (list && peek().kind == TokenKind::OpenBracket) {  // mean[3, 5, 8]
             const std::size_t open = next_;
             Parts items = read_items();
@@ -1058,7 +1064,8 @@ class Parser {
         }
         const bool four = parts.size() == 4;  // ∫(x^2, x, 0, 1)
         if (parts.size() > 4 ||
-            (four && parts[1]->kind != Kind::Variable && parts[1]->kind != Kind::Parameter)) {
+            (four && parts[1]->kind != Kind::Variable && parts[1]->kind != Kind::Parameter &&
+             parts[1]->kind != Kind::Complex)) {
             return wrong(std::format("An integral has three parts, as in {}", kExample));
         }
         std::optional<std::string> variable = written;
@@ -1094,6 +1101,10 @@ class Parser {
                                 "the integral is over",
                                 undefined[0], undefined[1]));
             }
+        }
+        if (*variable == kImaginaryUnit) {  // ∫(i^2 di, 0, 1), where it is only a name
+            integrand = with_name_as(integrand, Kind::Complex, *variable,
+                                     make_name(Kind::Variable, *variable));
         }
         if (*variable != parameter_) {
             if (has_parameter(*integrand)) {

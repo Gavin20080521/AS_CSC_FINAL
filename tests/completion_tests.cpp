@@ -109,9 +109,11 @@ TEST_CASE("Completion: the names for the letters before the cursor") {
         {"sq", "√ Square root"},
         {"SQ", "√ Square root"},
         {"in", "∫ Integral"},
-        {"ar", "arcsin Inverse sine, arccos Inverse cosine, arctan Inverse tangent"},
+        {"ar",
+         "arcsin Inverse sine, arccos Inverse cosine, arctan Inverse tangent, arg Angle, as in "
+         "arg(1 + i)"},
         {"as", "asin Inverse sine"},
-        {"co", "cos Cosine, count How many numbers there are"},
+        {"co", "cos Cosine, conj Conjugate, as in conj(3 + 4i), count How many numbers there are"},
         {"ab", "|x| Absolute value"},
         {"lo", "log Logarithm with base 10"},
         {"An", "Ans The result above"},
@@ -376,7 +378,10 @@ TEST_CASE("Completion: names that have a key of their own, through the C interfa
         editor = calc_editor_create("");
         CHECK(calc_editor_type_name(editor, (std::string(name.typed) + "(").c_str()));
         const std::string_view text = calc_editor_state(editor).text;
-        CHECK(text.starts_with(name.typed));
+        // real(z) and imag(z) are written as re(z) and im(z).
+        const std::string_view typed = name.typed;
+        const bool is_part = typed == "real" || typed == "imag";
+        CHECK(text.starts_with(is_part ? typed.substr(0, 2) : typed));
         CHECK((text.ends_with("()") || text.ends_with("(,)")));  // nCr has two numbers
         calc_editor_destroy(editor);
     }

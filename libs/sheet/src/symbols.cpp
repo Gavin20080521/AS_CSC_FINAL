@@ -9,6 +9,7 @@
 #include "calc/expr/limits.hpp"
 #include "calc/expr/number.hpp"
 #include "calc/expr/utf8.hpp"
+#include "calc/sheet/complex.hpp"
 #include "names.hpp"
 #include "probability.hpp"
 
@@ -115,12 +116,16 @@ class NameFinder {
             symbols.push_back(symbol(token, called));
             return;
         }
-        const std::vector<std::size_t> lengths = cut(word.text, called, raised);
+        const SpecialFunction* const special = find_special(word.text);  // NormalCDF, Re, dim
+        const bool is_function =
+            special != nullptr && (!can_be_variable(special->id) ||
+                                   function_with_free_name(word.text, called) != nullptr);
+        // Re(z) is the real part of z, also if R has a value.
+        const std::vector<std::size_t> lengths =
+            is_function && called ? std::vector<std::size_t>{} : cut(word.text, called, raised);
         if (lengths.empty()) {
             symbols.push_back(whole);
-            const SpecialFunction* const special = find_special(word.text);  // NormalCDF
-            if (special != nullptr &&
-                (!takes_list(special->id) || list_function(word.text, called) != nullptr)) {
+            if (is_function) {
                 symbols.back().meaning = Meaning::Special;
                 symbols.back().special = special;
                 // Var stays as it is, because it can still become the one of Var(X).
@@ -291,23 +296,29 @@ class NameFinder {
         return false;
     }
 
-    // The function of a list with this name, such as mean, or null. In mean(v) it is one also where
-    // mean is a name of the sheet, as in mean = mean(v); but Q1(a + b) is a product if the sheet
-    // has a Q1. Without a (, Q1 is more likely a name that is not defined yet, and so is whatever
-    // is a column. Before the ( is typed, dim can still become dimension, and Sum Summer.
-    const SpecialFunction* list_function(std::string_view name, bool called) const {
+    // The function with this name, if it is one that a sheet can use too, such as mean and re; or
+    // null. In mean(v) it is one also where mean is a name of the sheet, as in mean = mean(v); but
+    // Q1(a + b) is a product if the sheet has a Q1. Without a (, Q1 and re are more likely names
+    // that are not defined yet, and so is whatever is a column. Before the ( is typed, dim can
+    // still become dimension, and Sum Summer.
+    const SpecialFunction* function_with_free_name(std::string_view name, bool called) const {
         const SpecialFunction* const function = find_special(name);
-        if (function == nullptr || !takes_list(function->id)) return nullptr;
+        if (function == nullptr || !can_be_variable(function->id)) return nullptr;
         if (!called && function->name != name) return nullptr;
-        const bool quartile = is_quartile(function->id);
-        if (called) return quartile && names_->variables.contains(name) ? nullptr : function;
-        return quartile || names_->columns.contains(name) ? nullptr : function;
+        const bool any_name = can_be_any_name(function->id);
+        if (called) return any_name && names_->variables.contains(name) ? nullptr : function;
+        return any_name || names_->columns.contains(name) ? nullptr : function;
+    }
+
+    // Whether this is the i of 3 + 4i.
+    bool is_imaginary_unit(std::string_view name) const {
+        return name == kImaginaryUnit && names_->imaginary && !names_->columns.contains(name);
     }
 
     Symbol symbol(const Token& token, bool called) const {
         if (called && names_->functions.contains(token.text)) return {token, Meaning::Function};
         if (called) {
-            const SpecialFunction* const function = list_function(token.text, true);
+            const SpecialFunction* const function = function_with_free_name(token.text, true);
             if (function != nullptr && function->name == token.text) {
                 return {.token = token, .meaning = Meaning::Special, .special = function};
             }
@@ -324,11 +335,12 @@ class NameFinder {
         if (names_->randoms.contains(token.text)) {
             return {.token = token, .meaning = Meaning::Random, .random = token.text};
         }
+        if (is_imaginary_unit(token.text)) return {token, Meaning::Imaginary};
         const expr::BuiltinInfo* builtin = find_known_name(token.text);
         if (builtin == nullptr) {
             const SpecialFunction* const special = find_special(token.text);
             if (special == nullptr || special->name != token.text ||
-                (takes_list(special->id) && !list_function(token.text, called))) {
+                (can_be_variable(special->id) && !function_with_free_name(token.text, called))) {
                 return {token, Meaning::Unknown};
             }
             return {.token = token, .meaning = Meaning::Special, .special = special};
@@ -369,7 +381,7 @@ class NameFinder {
             const bool is_called = called && begin + length == size;
             const Symbol found = symbol(part, is_called);
             // xmax is most likely a name, and only xmax(…) is x times max(…).
-            const bool alone = found.special != nullptr && takes_list(found.special->id);
+            const bool alone = found.special != nullptr && can_be_variable(found.special->id);
             return alone && !is_called ? Meaning::Unknown : found.meaning;
         };
         std::vector<std::size_t> cost(size + 1, kNever);  // from here to the end: 1 for each name
@@ -398,7 +410,9 @@ class NameFinder {
         if (cost[0] == kNever || cost[0] >= 2 * kLeftOver) return {};
 
         std::vector<std::size_t> lengths;
-        bool next_to_value = false;  // whether x, a variable, pi, θ, v0 or a number is in the word
+        // Whether x, a variable, pi, θ, v0 or a number is in the word; or an i before the letter,
+        // as in e^(it). vi can be a name, but bi is the one of a + bi.
+        bool next_to_value = word == "bi";
         Meaning last = Meaning::Unknown;
         for (std::size_t i = 0; i < size; i += first[i] + digits[i]) {
             last = meaning(i, first[i]);
@@ -406,7 +420,7 @@ class NameFinder {
             const bool power_of_e =
                 raised && part == "e" && last == Meaning::Constant && i + 1 == size;
             next_to_value |= last == Meaning::Variable || last == Meaning::Parameter ||
-                             part == "pi" || power_of_e ||
+                             part == "pi" || power_of_e || (last == Meaning::Imaginary && i == 0) ||
                              looks_like_name(part, letter_with_digits(word, i));
             lengths.push_back(first[i]);
             if (digits[i] > 0) {
@@ -809,6 +823,7 @@ class EndFinder {
             case Meaning::Parameter:
             case Meaning::Constant:
             case Meaning::Ans:
+            case Meaning::Imaginary:
                 return true;
             case Meaning::Unknown:
                 return !is_called();

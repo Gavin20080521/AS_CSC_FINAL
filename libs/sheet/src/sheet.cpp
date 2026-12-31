@@ -26,6 +26,7 @@
 #include "calc/sheet/lists.hpp"
 #include "calc/sheet/reader.hpp"
 #include "calc/sheet/special.hpp"
+#include "complex_evaluator.hpp"
 #include "conditions.hpp"
 #include "fit_curve.hpp"
 #include "fit_letters.hpp"
@@ -217,9 +218,11 @@ RandomVariable random_variable(const stats::Distribution& distribution) {
 class Calculation {
   public:
     Calculation(const std::vector<std::string>& texts, const std::vector<PlacedTable>& tables,
-                expr::AngleMode angle_mode, const std::vector<std::size_t>& fitted_itself)
+                expr::AngleMode angle_mode, const std::vector<std::size_t>& fitted_itself,
+                const std::vector<std::size_t>& all_solutions)
         : angle_mode_(angle_mode),
           fitted_itself_(fitted_itself),
+          all_solutions_(all_solutions),
           curves_(texts.size()),
           integrands_(texts.size()),
           work_(texts.size()),
@@ -530,13 +533,14 @@ class Calculation {
                               "x is the horizontal axis. Use another name for the function");
         }
         if (name == "x") return false;  // a vertical line
-        // Neither sin(x) = 1/2 nor mean(v) = 5 says what something is. But mean = 5 and Q1(t) = 5t
-        // do.
+        // Neither sin(x) = 1/2 nor mean(v) = 5 says what something is. But mean = 5, re = 6.37e6
+        // and Q1(t) = 5t do, and re(t) = 5t, but not re(z) = 3: that is about the real part of z.
         const SpecialFunction* const special = find_special(name);
         const bool is_special = special != nullptr && special->name == name;
         if (find_known_name(name) || is_special) {
-            if (function && !(is_special && is_quartile(special->id))) return false;
-            if (!is_special || !takes_list(special->id)) {
+            if (function && !(is_special && can_be_any_name(special->id))) return false;
+            if (function && takes_complex(special->id) && left[2].text == "z") return false;
+            if (!is_special || !can_be_variable(special->id)) {
                 return wrong_word(
                     left[0],
                     std::format("{} already has a meaning, so it cannot be defined", name));
@@ -1605,8 +1609,10 @@ class Calculation {
             return std::unexpected(
                 Problem{.message = "This derivative takes too long to calculate"});
         }
-        if (derived == prepared.expression) return prepared;
-        return measured(derived);
+        const ExpressionPtr found =
+            prepared.complex ? with_real_constants(derived, angle_mode_) : derived;
+        if (found == prepared.expression) return prepared;
+        return measured(found);
     }
     // Puts the values of the integrals in the expressions of a list.
     WithIntegrals integrals() const {
@@ -1840,8 +1846,8 @@ class Calculation {
     // Whether line `other`, which is calculated, has what line `i` needs. If not, line `i` says so.
     bool has_value(std::size_t i, std::size_t other, std::string_view name) {
         if (lines_[i].kind == LineKind::Wrong) return false;  // they need each other
-        if (lines_[other].value || lines_[other].list || curves_[other].expression ||
-            lines_[other].distribution) {
+        if (lines_[other].value || lines_[other].complex || lines_[other].list ||
+            curves_[other].expression || lines_[other].distribution) {
             return true;
         }
         if (!work_[other].letters.empty() && lines_[other].problem.message.empty()) {
@@ -1897,10 +1903,12 @@ class Calculation {
                 continue;
             }
             if (!need(i, other)) return false;
-            const auto last = values_.lists.find(kAns);
-            if (last != values_.lists.end()) values_.lists.erase(last);
+            values_.lists.erase(std::string(kAns));
+            values_.complex.erase(std::string(kAns));
             if (lines_[other].list) {
                 values_.lists.emplace(kAns, lines_[other].list);
+            } else if (lines_[other].complex) {
+                values_.complex.emplace(kAns, *lines_[other].complex);
             } else {
                 values_.ans = *lines_[other].value;
             }
@@ -1980,12 +1988,24 @@ class Calculation {
             if (work_[i].starts_with_y) values_.functions[curve_of_y(i)] = prepared;
             line.curve_name = curve_name_of(i);
             line.wave = is_wave(*prepared.expression);
+            if (line.problem.message.empty() && is_never_real(prepared, angle_mode_)) {
+                line.note =
+                    LineNote{.message = "Its values are not real numbers, so there is no curve"};
+            }
             curves_[i] = std::move(prepared);
             show_derivative(i);
             return;
         }
-        const auto value = evaluate(prepared, angle_mode_);
-        if (!value) return set_problem(i, why_no_value(prepared, angle_mode_));
+        auto value = evaluate(prepared, angle_mode_);
+        if (!value) {
+            const auto any = evaluate_complex(prepared, angle_mode_);
+            if (!any) return set_problem(i, any.error());
+            if (!any->value.is_real()) return show_complex(i, *any, prepared.complex);
+            // sqrt(-4)^2 is -4, but only because √-4 has a value.
+            value = any->value.re;
+            line.note =
+                LineNote{.message = "Calculated with complex numbers, because " + any->because};
+        }
         line.value = *value;
         work_[i].angle = angle_of(expression, i);
         describe_probability(i, expression, values_, 0);
@@ -1994,9 +2014,7 @@ class Calculation {
             line.adjustable =
                 is_plain_number(expression) &&
                 !std::ranges::contains(work_[i].tokens, TokenKind::Degree, &Token::kind);
-            const Uses uses = uses_of(expression);
-            line.constant =
-                uses.variables.empty() && uses.functions.empty() && !uses.ans && !uses.integral;
+            line.constant = stands_alone(uses_of(expression));
         }
         if (line.adjustable) return;
         const Formula typed = formula_of(expression);
@@ -2005,6 +2023,40 @@ class Calculation {
         line.result = std::move(shown.formula);
         line.result_text = std::move(shown.text);
         line.copies = std::move(shown.copies);
+    }
+
+    // A number that no other line has a part in, and that needs no integral
+    static bool stands_alone(const Uses& uses) {
+        return uses.variables.empty() && uses.functions.empty() && !uses.ans && !uses.integral;
+    }
+
+    // The value of line `i` is not a real number. Whether that was to be expected, because there is
+    // an i in the line, or a w that is 3 + 4i.
+    void show_complex(std::size_t i, const ComplexValue& found, bool expected) {
+        Line& line = lines_[i];
+        const Complex& value = found.value;
+        line.complex = value;
+        if (line.kind == LineKind::Variable) {
+            values_.complex[line.name] = value;
+            line.points = {{value.re, value.im}};
+            line.constant = stands_alone(uses_of(*work_[i].expression));
+        }
+        const Formula typed = formula_of(*work_[i].expression);
+        auto shown = shown_complex({.value = value}, line.decimal, &typed);
+        // 5 has the result 5, but a = 5 has none.
+        if (!shown && line.kind == LineKind::Number) {
+            shown = shown_complex({.value = value}, line.decimal);
+        }
+        if (shown) {
+            line.result = std::move(shown->formula);
+            line.result_text = std::move(shown->text);
+            line.copies = std::move(shown->copies);
+        }
+        if (expected) {
+            line.polar = shown_polar(value, line.decimal, &typed);
+        } else {
+            line.note = LineNote{.message = "Not a real number, because " + found.because};
+        }
     }
 
     // ---- Results that are lists (step 23) ----
@@ -2462,7 +2514,15 @@ class Calculation {
                 .kind = Kind::Builtin, .builtin = expr::find_builtin("ln"), .parts = {y}});
         }
         shown.unsuitable = answer.unsuitable;
-        if (!answer.problem.message.empty()) return set_problem(i, answer.problem);
+        if (!answer.problem.message.empty()) {
+            const std::vector<double> any(places.size(), 0.7319);  // for each column and letter
+            for (const Prepared* const side : {&*left, &*right}) {
+                if (is_never_real(*side, angle_mode_, any)) {
+                    return set_problem(i, not_real_in_fit(*side->expression));
+                }
+            }
+            return set_problem(i, answer.problem);
+        }
         if (!std::isnan(answer.unexplained)) {
             shown.r_squared = 1 - answer.unexplained;
             shown.r_squared_text = part_of_one(shown.r_squared, answer.unexplained);
@@ -2480,6 +2540,30 @@ class Calculation {
         find_curve_of_fit(i);
         write_fit(i);
         add_notes(i, answer.notes);
+    }
+
+    // The first part of a side that is not a real number: i, or a w that is 3 + 4i.
+    static const Expression* complex_part(const Expression& e) {
+        if (e.kind == Kind::Complex) return &e;
+        for (const ExpressionPtr& part : e.parts) {
+            if (const Expression* const found = complex_part(*part)) return found;
+        }
+        return nullptr;
+    }
+    static Problem not_real_in_fit(const Expression& side) {
+        const Expression& part = *complex_part(side);
+        Problem problem{
+            .message = part.name == kImaginaryUnit
+                           ? "i is the imaginary unit, so it cannot be a number to look "
+                             "for. Use another letter"
+                           : "A fit needs real numbers, but this is not one",
+            .from = part.from,
+            .to = part.to};
+        if (part.name != kImaginaryUnit && !part.name.empty()) {
+            problem.message =
+                std::format("A fit needs real numbers, but {} is not one", shown_name(part.name));
+        }
+        return problem;
     }
 
     static std::vector<std::size_t> columns_used(const Uses& uses, const ColumnPlaces& places) {
@@ -2918,6 +3002,11 @@ class Calculation {
             if (std::optional<Problem> problem = why_never_a_value(integrand, angle_mode_)) {
                 return std::unexpected(std::move(*problem));
             }
+            if (is_never_real(integrand, angle_mode_)) {
+                return std::unexpected(Problem{
+                    .message = "The values are not real numbers, so this integral cannot be "
+                               "calculated yet"});
+            }
             // A long expression takes longer for each value: about 0.1 s at most in all.
             const std::size_t most_values =
                 std::clamp<std::size_t>(20'000'000 / integrand.steps, 20'000, kMostIntegrandValues);
@@ -3181,6 +3270,8 @@ class Calculation {
                 return e.builtin->id == expr::Builtin::Pi ? Angle::Pi : Angle::None;
             case Kind::Builtin:
                 return gives_angle(*e.builtin) ? Angle::Inverse : Angle::None;
+            case Kind::Special:
+                return e.special->id == SpecialId::Angle ? Angle::Inverse : Angle::None;
             case Kind::Variable:
                 return work_[defined_in_.find(e.name)->second].angle;
             case Kind::Ans:
@@ -3408,13 +3499,18 @@ class Calculation {
             return wrong(i, "This takes too long to calculate");
         }
         std::optional<LineIntegral> none;
+        std::optional<Problem> not_real;  // why a side has no value among the real numbers
         for (Prepared* side : {&*left, &*right}) {
             const auto computed = with_integrals(side->expression, none);
             if (!computed) return set_problem(i, computed.error());
             *side = measure(*computed);
-            if (const auto problem = why_never_a_value(*side, angle_mode_)) {
-                return set_problem(i, *problem);
-            }
+            const auto problem = why_never_a_value(*side, angle_mode_);
+            if (!problem) continue;
+            // But z^2 = sqrt(-4) is z^2 = 2i.
+            if (side->complex) return set_problem(i, *problem);
+            side->complex = true;
+            if (why_never_a_value(*side, angle_mode_)) return set_problem(i, *problem);
+            if (!not_real) not_real = problem;
         }
         if (line.unknown.empty()) {
             return show_rows(i, {check(*left, *right, angle_mode_)});
@@ -3432,7 +3528,7 @@ class Calculation {
             !(range.from == range.to && range.from_included && range.to_included)) {
             return wrong(i, "There is no number in this range");
         }
-        const Solutions solved = solve(*left, *right, angle_mode_, range);
+        Solutions solved = solve(*left, *right, angle_mode_, range);
         if (solved.outcome == Solutions::Outcome::TooMany) {
             return set_problem(i, {.message = too_many(line.unknown, range), .unfinished = true});
         }
@@ -3441,14 +3537,84 @@ class Calculation {
                                         "{} axis, which cannot be shown yet",
                                         line.unknown));
         }
+        if (solved.outcome == Solutions::Outcome::NotSolved) {
+            if (not_real) return set_problem(i, *not_real);
+            return wrong(i, solved.polynomial
+                                ? "The solutions of this equation cannot be calculated accurately"
+                                : "An equation with complex numbers can only be solved if it is a "
+                                  "polynomial");
+        }
         line.solutions = solved.list;
         line.wave = is_wave(*left->expression) || is_wave(*right->expression);
-        // x = 2 says its solution itself.
-        if (work.expression->kind == Kind::Parameter && is_plain_number(*work.right) &&
-            !work.range_formula) {
+        // A z in normalpdf(z) = 0.1 is always a real number.
+        const bool only_real =
+            !solved.polynomial && (needs_real(*left->expression) || needs_real(*right->expression));
+        if (!only_real && (line.unknown == "z" || left->complex || right->complex)) {
+            show_all_solutions(i, solved);
+        } else {
+            offer_complex_solutions(i, solved);
+        }
+        if (!says_solution(i, solved)) {
+            show_rows(i, solution_rows(solved, line.unknown, line.decimal));
+        }
+    }
+
+    // Whether a function in it only takes real numbers, as nCr and normalcdf do.
+    static bool needs_real(const Expression& e) {
+        return (e.kind == Kind::Special && !takes_complex(e.special->id)) ||
+               std::ranges::any_of(e.parts,
+                                   [](const ExpressionPtr& part) { return needs_real(*part); });
+    }
+
+    // Most users only want the real solutions of an equation about x. If it has others too, a
+    // button shows them; if it has only others, they are below "No real solution".
+    void offer_complex_solutions(std::size_t i, Solutions& solved) {
+        if (solved.list.empty() || solved.complex.empty()) return;
+        Line& line = lines_[i];
+        if (std::ranges::contains(all_solutions_, i)) {
+            line.complex_button = "Show Only Real Solutions";
             return;
         }
-        show_rows(i, solution_rows(solved, line.unknown, line.decimal));
+        std::size_t count = 0;
+        for (const ComplexSolution& solution : solved.complex) count += solution.count();
+        line.complex_button = std::format("Show {} Complex Solutions", count);
+        solved.complex.clear();
+    }
+
+    // An equation about z, or with complex numbers in it, has all its solutions, and those for z
+    // are points on the graph.
+    void show_all_solutions(std::size_t i, Solutions& solved) {
+        using Outcome = Solutions::Outcome;
+        Line& line = lines_[i];
+        if (solved.has_complex) {
+            if (!solved.complex.empty()) solved.outcome = Outcome::Found;
+        } else if (solved.outcome != Outcome::Every && !work_[i].from && !work_[i].to) {
+            if (solved.outcome == Outcome::None) solved.outcome = Outcome::NoReal;
+            line.note = LineNote{
+                .message = solved.polynomial
+                               ? "The solutions that are not real cannot be calculated accurately"
+                               : "Only real solutions are looked for here, because this is not a "
+                                 "polynomial"};
+        }
+        const auto is_periodic = [](const Solution& solution) { return solution.period != 0; };
+        if (line.unknown != "z" || std::ranges::any_of(solved.list, is_periodic)) return;
+        for (const Solution& solution : solved.list) line.points.push_back({solution.value, 0});
+        for (const ComplexSolution& solution : solved.complex) {
+            const auto [re, im] = solution.value;
+            line.points.push_back({re, im});
+            if (solution.both) line.points.push_back({re, -im});
+        }
+        line.constant = stands_alone(uses_of_line(i));
+    }
+
+    // Whether equation `i` is nothing but its solution, as x = 2 and x = 2i are.
+    bool says_solution(std::size_t i, const Solutions& solved) const {
+        const Work& work = work_[i];
+        if (work.expression->kind != Kind::Parameter || work.range_formula) return false;
+        if (is_plain_number(*work.right)) return true;
+        if (!solved.list.empty() || solved.complex.size() != 1) return false;
+        const Formula typed = formula_of(*work.right);
+        return !shown_complex({.value = solved.complex.front().value}, lines_[i].decimal, &typed);
     }
 
     static std::string too_many(const std::string& unknown, const Interval& range) {
@@ -3496,6 +3662,7 @@ class Calculation {
 
     expr::AngleMode angle_mode_;
     const std::vector<std::size_t>& fitted_itself_;  // the lines that fit y and not ln y
+    const std::vector<std::size_t>& all_solutions_;  // those that show complex solutions too
     std::vector<Line> lines_;
     std::vector<Prepared> curves_;
     std::vector<Prepared> integrands_;
@@ -3517,9 +3684,10 @@ class Calculation {
 }  // namespace
 
 Sheet::Sheet(const std::vector<std::string>& texts, expr::AngleMode angle_mode,
-             const std::vector<PlacedTable>& tables, const std::vector<std::size_t>& fitted_itself)
+             const std::vector<PlacedTable>& tables, const std::vector<std::size_t>& fitted_itself,
+             const std::vector<std::size_t>& all_solutions)
     : angle_mode_(angle_mode) {
-    Calculation calculation(texts, tables, angle_mode, fitted_itself);
+    Calculation calculation(texts, tables, angle_mode, fitted_itself, all_solutions);
     uses_angles_ = calculation.uses_angles();
     fit_names_ = calculation.take_fit_names();
     names_ = calculation.take_names();

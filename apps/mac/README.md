@@ -38,6 +38,7 @@ shows things and handles the keyboard, mouse and trackpad:
 | `Statistics.swift` | What `stats(v)`, `histogram(v, 5)` and `boxplot(v)` show, as Swift sees it (`StatisticsInfo`, `HistogramInfo`, `BoxPlotInfo`), and, as an extension of `SheetModel`, what the buttons do that add such lines (`addStatistics`, `addHistogram`, `addBoxPlot`) |
 | `StatisticsView.swift` | How that looks: the numbers under `stats(v)` with the buttons Histogram and Box Plot (`StatisticsNote`), the button under a table, x̄ beside a list, what is said about chosen cells (`CellsSummary`) |
 | `GraphStatistics.swift` | Box plots on the graph, one under the other below the x axis (`BoxRows`, `BoxPicture`), and their cards |
+| `ComplexNumbers.swift` | The button "Show 2 Complex Solutions" (`SolutionsButton`) and what it does (`showSolutions`), and how a complex number is written on the graph |
 | `GraphPlaces.swift` | Where the graph goes for random variables, histograms and box plots, as an extension of `SheetModel` (`placesInView`), and when a line offers "Find on Graph" (`findLost`) |
 | `OpenList.swift` | What the two lists that a button opens over the window have in common: their place, their keys, and what closes them |
 | `Keypad.swift` | The keypad: which keys it has (`KeypadKey.rows`, `KeypadKey.functions`), where they are (`KeypadLayout`, `FunctionLayout`), and what they do in a line, a table or a field (`SheetModel.press`) |
@@ -58,6 +59,7 @@ shows things and handles the keyboard, mouse and trackpad:
 | `SelfTestDistributions.swift` | The checks of distributions and of counting |
 | `SelfTestKeypad.swift` | The checks of the keypad, with real clicks on its keys |
 | `SelfTestStatistics.swift` | The checks of lists, statistics, histograms and box plots |
+| `SelfTestComplex.swift` | The checks of complex numbers |
 | `Snapshot.swift` | `--snapshot`, a picture of the window without showing it |
 
 ## Build, look, test

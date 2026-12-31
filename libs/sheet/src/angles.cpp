@@ -143,7 +143,9 @@ std::vector<WrittenAngle> angles_in(std::span<const Token> tokens, const Names& 
 bool uses_angles(std::span<const Token> tokens, const Names& names, std::string_view parameter) {
     return std::ranges::any_of(symbols_of(tokens, names, parameter), [](const Symbol& symbol) {
         if (symbol.token.kind == TokenKind::Degree) return true;
-        return symbol.token.kind == TokenKind::Word && symbol.meaning == Meaning::Builtin &&
+        if (symbol.token.kind != TokenKind::Word) return false;
+        if (symbol.meaning == Meaning::Special) return symbol.special->id == SpecialId::Angle;
+        return symbol.meaning == Meaning::Builtin &&
                (takes_angle(symbol.builtin->id) || gives_angle(*symbol.builtin));
     });
 }

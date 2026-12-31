@@ -481,6 +481,15 @@ DistributionNames made_names() {
     return made;
 }
 
+CalcRow c_row(const sheet::ShownValue& row, CalcSheet& made) {
+    std::vector<const char*>& copies = made.names.emplace_back();
+    for (const std::string& copy : row.copies) copies.push_back(copy.c_str());
+    return {.formula = c_formula_kept(row.formula, made.formulas),
+            .text = row.text.c_str(),
+            .copies = copies.data(),
+            .copy_count = copies.size()};
+}
+
 CalcFit c_fit(const sheet::LineFit& fit, CalcSheet& made) {
     std::vector<const char*>& notes = made.names.emplace_back();
     for (const std::string& note : fit.notes) notes.push_back(note.c_str());
@@ -523,11 +532,13 @@ void calc_table_destroy(CalcTable* table) { delete table; }
 
 CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degrees,
                              const CalcPlacedTable* tables, size_t table_count,
-                             const bool* fitted_itself) {
+                             const CalcLineChoice* choices) {
     const std::vector<std::string> lines(texts, texts + count);
-    std::vector<std::size_t> itself;
-    for (std::size_t i = 0; fitted_itself != nullptr && i < count; ++i) {
-        if (fitted_itself[i]) itself.push_back(i);
+    std::vector<std::size_t> fitted_itself;
+    std::vector<std::size_t> all_solutions;
+    for (std::size_t i = 0; choices != nullptr && i < count; ++i) {
+        if (choices[i].fitted_itself) fitted_itself.push_back(i);
+        if (choices[i].all_solutions) all_solutions.push_back(i);
     }
     std::vector<sheet::PlacedTable> placed;
     for (std::size_t t = 0; t < table_count; ++t) {
@@ -536,7 +547,7 @@ CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degree
     const auto mode = degrees ? calc::expr::AngleMode::Degrees : calc::expr::AngleMode::Radians;
     sheet::GuardedSheet calculated =
         sheet::guarded_sheet(lines, placed, [&](const auto& some_lines, const auto& some_tables) {
-            return sheet::Sheet(some_lines, mode, some_tables, itself);
+            return sheet::Sheet(some_lines, mode, some_tables, fitted_itself, all_solutions);
         });
     auto* made = new CalcSheet{.sheet = std::move(calculated.sheet)};
     for (const sheet::Table& table : made->sheet.tables()) {
@@ -570,14 +581,9 @@ CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degree
         std::vector<const char*>& copies = made->names.emplace_back();
         for (const std::string& copy : line.copies) copies.push_back(copy.c_str());
         std::vector<CalcRow>& rows = made->rows.emplace_back();
-        for (const sheet::ShownValue& row : line.rows) {
-            std::vector<const char*>& row_copies = made->names.emplace_back();
-            for (const std::string& copy : row.copies) row_copies.push_back(copy.c_str());
-            rows.push_back({.formula = c_formula_kept(row.formula, made->formulas),
-                            .text = row.text.c_str(),
-                            .copies = row_copies.data(),
-                            .copy_count = row_copies.size()});
-        }
+        for (const sheet::ShownValue& row : line.rows) rows.push_back(c_row(row, *made));
+        const CalcRow* polar = nullptr;
+        if (line.polar) polar = &made->rows.emplace_back(1, c_row(*line.polar, *made)).front();
         std::vector<CalcSolution>& solutions = made->solutions.emplace_back();
         for (const sheet::Solution& solution : line.solutions) {
             solutions.push_back({.value = solution.value, .period = solution.period});
@@ -690,6 +696,7 @@ CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degree
              .copies = copies.data(),
              .copy_count = copies.size(),
              .value = line.value.value_or(std::numeric_limits<double>::quiet_NaN()),
+             .polar = polar,
              .has_curve = line.has_curve(),
              .adjustable = line.adjustable,
              .constant = line.constant,
@@ -699,6 +706,7 @@ CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degree
              .solutions = solutions.data(),
              .solution_count = solutions.size(),
              .unknown = line.unknown.c_str(),
+             .complex_button = line.complex_button.c_str(),
              .points = points.data(),
              .point_count = points.size(),
              .integral = integral,

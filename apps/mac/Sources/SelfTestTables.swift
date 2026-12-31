@@ -667,7 +667,7 @@ extension SelfTestRun {
                 }
             }
             return troubleWithDots() ?? troubleWithFits() ?? troubleWithDistributions()
-                ?? troubleWithPictures()
+                ?? troubleWithPictures() ?? troubleWithComplexNumbers()
         }
         var found: String?
         for _ in 0..<250 {
@@ -677,7 +677,7 @@ extension SelfTestRun {
             let table = model.table(id)
             let column = dice((table?.typed.columns.count ?? 1))
             let row = dice(table?.shownRows ?? 1)
-            let what = dice(4) == 0 ? 98 + dice(2) : dice(tables.isEmpty ? 7 : 61)
+            let what = dice(4) == 0 ? 97 + dice(3) : dice(tables.isEmpty ? 7 : 61)
             let drawing = Drawing(id: id, column: column)
             log.append("\(what) at \(i): \(column), \(row); chosen \(chosen)")
             trace(log[log.count - 1])
@@ -725,6 +725,7 @@ extension SelfTestRun {
                 settle(0.01)
                 type(dice.pick(["(a, a^2)", "P = (2, 3)", "(1, 2), (3, 40", "(50, -70)", "(1, "]))
             case 44, 45, 46, 47, 48, 49, 50, 51, 52, 53: fitAnything(id, &dice)
+            case 97: anythingComplex(&dice)
             case 98: anythingStatistical(&dice)
             case 99: anythingRandom(&dice)
             default: for _ in 0...dice(4) { keys(dice.pick(typed), wait: 0) }

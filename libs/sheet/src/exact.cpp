@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <format>
+#include <iterator>
 #include <numbers>
 #include <numeric>
 #include <string_view>
@@ -305,6 +306,149 @@ ShownValue shown_value(double value, bool decimal, const Formula* typed,
             {text, decimal_text}};
 }
 
+namespace {
+
+// Whether an i can stand right behind it: 2.5i, but √3 i and 1/3 i
+bool has_only_digits(std::string_view number) {
+    return number.find_first_not_of("0123456789.") == std::string_view::npos;
+}
+
+// A formula, and the same as text
+struct Written {
+    Formula formula{};
+    std::string text{};
+};
+Written operator+(const Written& a, const Written& b) {
+    return {row({a.formula, b.formula}), a.text + b.text};
+}
+const Written kMinus{minus(), "-"};
+const Written kThinSpace{{.kind = FormulaKind::Space}, " "};
+
+bool is_whole(const ExactNumber& number) {
+    return number.form == Form::Fraction && number.below == 1;
+}
+
+// A positive number: exactly if `exact` is one.
+Written written(double value, const std::optional<ExactNumber>& exact) {
+    if (exact) return {exact_formula(*exact), exact_text(*exact)};
+    return {number_formula(value), expr::format_for_display(value)};
+}
+
+// 3 in front of e or i: nothing for 1, and (1 + √5) with parentheses.
+Written as_factor(double value, const std::optional<ExactNumber>& exact) {
+    Written number = written(value, exact);
+    if (number.text == "1") return {};
+    if (exact && exact->form == Form::RootSum && exact->below == 1) {
+        number = {parentheses(std::move(number.formula)), "(" + number.text + ")"};
+    }
+    return has_only_digits(number.text) ? number : number + kThinSpace;
+}
+
+// Its value without its sign. Only the sign of 1 − √5 stays, because √5 − 1 has two too.
+std::optional<ExactNumber> without_sign(std::optional<ExactNumber> number) {
+    if (number && number->form != Form::RootSum) number->whole = std::llabs(number->whole);
+    return number;
+}
+bool has_sign(double value, const std::optional<ExactNumber>& exact) {
+    return value < 0 && !(exact && exact->form == Form::RootSum);
+}
+
+// "−1 + 2i", "√3 i", "−1 ± 2i"
+Written written(const ComplexParts& number, const std::optional<ExactNumber>& re,
+                const std::optional<ExactNumber>& im) {
+    const auto [x, y] = number.value;
+    Written all;
+    if (x != 0) {
+        all = written(std::fabs(x), without_sign(re));
+        if (has_sign(x, re)) all = kMinus + all;
+    }
+    const bool minus_i = has_sign(y, im);
+    if (number.both) {
+        all = all + (x != 0 ? Written{sign("±"), " ± "}
+                            : Written{{.kind = FormulaKind::Number, .text = "±"}, "±"});
+    } else if (x != 0) {
+        all = all + (minus_i ? Written{sign("−"), " - "} : Written{sign("+"), " + "});
+    } else if (minus_i) {
+        all = kMinus;
+    }
+    const Written i{name_formula(kImaginaryUnit), std::string(kImaginaryUnit)};
+    return all + as_factor(std::fabs(y), without_sign(im)) + i;
+}
+
+}  // namespace
+
+std::optional<ShownValue> shown_complex(const ComplexParts& number, bool decimal,
+                                        const Formula* typed) {
+    const auto exact_part = [decimal](double value, const std::optional<ExactNumber>& known) {
+        return decimal ? std::nullopt : known ? known : find_exact(value);
+    };
+    std::optional<ExactNumber> re = exact_part(number.value.re, number.known_re);
+    std::optional<ExactNumber> im = exact_part(number.value.im, number.known_im);
+    const bool is_exact = re && im;
+    if (!is_exact) re = im = std::nullopt;
+    // What a copy gives: numbers that can be typed, so the two of −1 ± 2i one by one
+    const auto copies = [&number](const std::optional<ExactNumber>& exact_re,
+                                  const std::optional<ExactNumber>& exact_im) {
+        ComplexParts one{.value = number.value};
+        std::vector<std::string> texts{written(one, exact_re, exact_im).text};
+        if (number.both) {
+            one.value.im = -one.value.im;
+            std::optional<ExactNumber> other = exact_im;
+            if (other) {
+                other->whole = -other->whole;
+                other->times = -other->times;
+            }
+            texts.push_back(written(one, exact_re, other).text);
+        }
+        return texts;
+    };
+    const Written plain = written(number, std::nullopt, std::nullopt);
+    ShownValue decimals{plain.formula, plain.text, copies(std::nullopt, std::nullopt)};
+    const Written exact = written(number, re, im);
+    const bool is_typed = typed != nullptr && same_formula(exact.formula, *typed);
+    if (!is_exact || (is_whole(*re) && is_whole(*im))) {
+        if (is_typed) return std::nullopt;
+        return decimals;
+    }
+    if (is_typed) return decimals;
+    const bool equal = shows_exactly(*re) && shows_exactly(*im);
+    ShownValue shown{row({exact.formula, sign(equal ? "=" : "≈"), std::move(decimals.formula)}),
+                     exact.text + (equal ? " = " : " ≈ ") + decimals.text, copies(re, im)};
+    std::ranges::move(decimals.copies, std::back_inserter(shown.copies));
+    return shown;
+}
+
+std::optional<ShownValue> shown_polar(const Complex& value, bool decimal, const Formula* typed) {
+    const double size = std::hypot(value.re, value.im);
+    const double angle = std::atan2(value.im, value.re);
+    const std::optional<ExactNumber> exact_size = decimal ? std::nullopt : find_exact(size);
+    std::optional<ExactNumber> turns = decimal ? std::nullopt : find_exact(angle);
+    if (turns && turns->form != Form::Pi) turns.reset();  // 0.5i, not i/2
+    const Written i{name_formula(kImaginaryUnit), std::string(kImaginaryUnit)};
+    Written exponent;
+    if (turns) {  // 3πi/4
+        const std::int64_t times = std::llabs(turns->whole);
+        exponent = {row({times_symbol(times, pi()), i.formula}),
+                    (times == 1 ? "" : std::to_string(times)) + "π" + i.text};
+        if (turns->below != 1) {
+            exponent = {fraction(std::move(exponent.formula), whole_number(turns->below)),
+                        exponent.text + "/" + std::to_string(turns->below)};
+        }
+    } else {
+        exponent = as_factor(std::fabs(angle), std::nullopt) + i;
+    }
+    if (angle < 0) exponent = kMinus + exponent;
+    const Written power{{.kind = FormulaKind::Power,
+                         .parts = {{.kind = FormulaKind::Name, .text = "e"}, exponent.formula}},
+                        exponent.text == i.text ? "e^i" : "e^(" + exponent.text + ")"};
+    const Written polar = as_factor(size, exact_size) + power;
+    if (typed != nullptr && same_formula(polar.formula, *typed)) return std::nullopt;
+    const std::string_view relation = exact_size && turns ? "=" : "≈";
+    return ShownValue{row({sign(relation), polar.formula}),
+                      std::string(relation) + " " + polar.text,
+                      {polar.text}};
+}
+
 std::optional<ShownValue> shown_point(double x, double y, bool decimal, const Formula& typed_x,
                                       const Formula& typed_y) {
     const auto point = [](const std::array<Formula, 2>& parts) {
@@ -501,6 +645,19 @@ std::string shown_number(double value) {
         text += c == '-' ? std::string_view("−") : std::string_view(&c, 1);
     }
     return text;
+}
+
+std::string shown_number(const Complex& value) {
+    if (value.is_real()) return shown_number(value.re);
+    const double size = std::fabs(value.im);
+    std::string text = value.re == 0 ? "" : shown_number(value.re);
+    if (value.im < 0) text += text.empty() ? "−" : " − ";
+    if (value.im > 0 && !text.empty()) text += " + ";
+    if (size == 1) return text + "i";
+    const std::string times = shown_number(size);
+    const bool is_sum = times.contains(" + ") || times.contains(" − ");
+    if (is_sum) return std::format("{}({}) i", text, times);
+    return text + times + (has_only_digits(times) ? "i" : " i");
 }
 
 }  // namespace calc::sheet

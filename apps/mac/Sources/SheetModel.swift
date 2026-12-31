@@ -25,6 +25,7 @@ final class SheetModel: ObservableObject {
         var hidden = false  // the graph does not draw it, until a click on its dot shows it again
         var slider: SliderSettings?  // nil until its slider is used
         var fitsItself = false  // its fit goes by y itself where it could go by ln y
+        var allSolutions = false  // the equation also shows the solutions that are not real
         var table: TypedTable?  // then there is a table in its place, and it has no text
 
         var isEmpty: Bool { text.isEmpty && table == nil }
@@ -192,7 +193,8 @@ final class SheetModel: ObservableObject {
                     color: Theme.known(line.color),
                     hidden: line.hidden ?? false,
                     slider: line.slider?.settings(degrees: saved.degrees ?? false),
-                    fitsItself: line.fitsItself ?? false, table: table)
+                    fitsItself: line.fitsItself ?? false,
+                    allSolutions: line.allSolutions ?? false, table: table)
             }
             closedHints = Set(
                 zip(entries, saved.lines).filter { $1.hintClosed == true }.map(\.0.id))
@@ -1200,7 +1202,9 @@ final class SheetModel: ObservableObject {
                     text: $0.text, color: $0.color, hidden: $0.hidden ? true : nil,
                     hintClosed: closedHints.contains($0.id) ? true : nil,
                     slider: $0.slider.map(SavedSlider.init),
-                    fitsItself: $0.fitsItself ? true : nil, table: $0.table.map(SavedTable.init))
+                    fitsItself: $0.fitsItself ? true : nil,
+                    allSolutions: $0.allSolutions ? true : nil,
+                    table: $0.table.map(SavedTable.init))
             }, degrees: degrees, view: viewport.moved ? viewport.plane : nil,
             keypad: keypad.isOpen ? true : nil)
     }
@@ -1239,6 +1243,7 @@ final class SheetModel: ObservableObject {
         for i in colored.indices where colored[i].isEmpty {
             if colored[i].hidden { colored[i].hidden = false }
             if colored[i].fitsItself { colored[i].fitsItself = false }
+            if colored[i].allSolutions { colored[i].allSolutions = false }
         }
         SheetModel.shadeOne(&colored, sheet.lines, chosen: selectedID)
         if colored != entries { entries = colored }
@@ -1270,7 +1275,8 @@ final class SheetModel: ObservableObject {
     var typed: TypedSheet {
         TypedSheet(
             texts: entries.map(\.text), degrees: degrees, tables: placedTables(),
-            fitsItself: Set(entries.indices.filter { entries[$0].fitsItself }))
+            fitsItself: Set(entries.indices.filter { entries[$0].fitsItself }),
+            allSolutions: Set(entries.indices.filter { entries[$0].allSolutions }))
     }
 
     /// The tables between the lines. Those that nobody typed in are the same as before.

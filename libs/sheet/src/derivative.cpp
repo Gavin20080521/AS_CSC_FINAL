@@ -111,7 +111,8 @@ bool equal(const Expression& a, const Expression& b) {
             break;
         case Kind::Column:
         case Kind::NamedList:
-            if (a.name != b.name || a.value != b.value) return false;
+        case Kind::Complex:
+            if (a.name != b.name || a.value != b.value || a.imaginary != b.imaginary) return false;
             break;
         default:
             break;
@@ -120,6 +121,38 @@ bool equal(const Expression& a, const Expression& b) {
         if (!equal(*a.parts[i], *b.parts[i])) return false;
     }
     return true;
+}
+
+// Whether the value can be another number than a real one, if x is real. If the expression is not
+// prepared, `values` says which names stand for such numbers.
+bool can_be_complex(const Expression& e, const Values* values) {
+    const auto is_complex = [values](std::string_view name) {
+        return values != nullptr && values->complex.contains(name);
+    };
+    switch (e.kind) {
+        case Kind::Complex:
+            return true;
+        case Kind::Variable:
+            return is_complex(e.name);
+        case Kind::Ans:
+            return is_complex(kAns);
+        case Kind::Special:
+            if (e.special->id != SpecialId::Conjugate) return false;
+            break;
+        case Kind::Builtin:
+            if (e.builtin->id == Builtin::Abs) return false;
+            break;
+        case Kind::Call:
+            if (e.parts.size() == 1 && values != nullptr) {
+                const auto f = values->functions.find(split_derivative_name(e.name).function);
+                if (f != values->functions.end() && f->second.complex) return true;
+            }
+            break;
+        default:
+            break;
+    }
+    return std::ranges::any_of(
+        e.parts, [values](const ExpressionPtr& part) { return can_be_complex(*part, values); });
 }
 
 bool is_e(const Expression& e) { return e.kind == Kind::Constant && e.builtin->id == Builtin::E; }
@@ -166,6 +199,7 @@ class Deriver {
             case Kind::Variable:
             case Kind::Column:
             case Kind::NamedList:
+            case Kind::Complex:
             case Kind::Dots:
                 return integer(0);
             case Kind::Parameter:
@@ -244,6 +278,11 @@ class Deriver {
                 return div(mul(d(u), e), mul(n, u));  // u^(1/n) has the derivative u'·u^(1/n)/(n·u)
             }
             case Builtin::Abs:
+                if (can_be_complex(*u, values_)) {  // |u|^2 is the sum of re(u)^2 and im(u)^2
+                    return div(
+                        part_of(SpecialId::RealPart, mul(part_of(SpecialId::Conjugate, u), d(u))),
+                        e);
+                }
                 return div(mul(u, d(u)), e);
             case Builtin::Exp:
                 return mul(e, d(u));
@@ -351,6 +390,11 @@ class Deriver {
     ExpressionPtr special_rule(const ExpressionPtr& e) {
         if (!depends(*e)) return integer(0);
         if (takes_list(e->special->id)) return list_function_rule(e);
+        if (takes_complex(e->special->id)) {
+            const ExpressionPtr& u = e->parts[0];
+            if (e->special->id != SpecialId::Angle) return part_of(e->special->id, d(u));
+            return mul(inverse_factor(), part_of(SpecialId::ImaginaryPart, div(d(u), u)));
+        }
         const ExpressionPtr none = none_of(e);
         const auto kind = distribution_kind(*e);
         if (!kind || stats::is_discrete(*kind)) return none;
@@ -373,6 +417,16 @@ class Deriver {
             default:
                 return mul(slope_of_curve(e, *kind), d(e->parts[0]));
         }
+    }
+
+    // conj(u), re(u) or im(u)
+    ExpressionPtr part_of(SpecialId id, const ExpressionPtr& u) {
+        if (exact(*u)) return id == SpecialId::ImaginaryPart ? integer(0) : u;
+        if (id == SpecialId::RealPart && u->kind == Kind::Special &&
+            u->special->id == SpecialId::Conjugate) {
+            return part_of(id, u->parts[0]);
+        }
+        return make({.kind = Kind::Special, .special = &special(id), .parts = {u}});
     }
 
     // How high the curve of the distribution that `e` is about is at u: normalpdf(u, 100, 15).
@@ -754,6 +808,7 @@ class Gaps {
             case Kind::Ans:
             case Kind::Variable:
             case Kind::Parameter:
+            case Kind::Complex:
             case Kind::Integral:
                 return;
             case Kind::Divide: {
@@ -792,6 +847,9 @@ class Gaps {
                     case SpecialId::Cumulative:
                     case SpecialId::Least:
                     case SpecialId::Greatest:
+                    case SpecialId::Conjugate:
+                    case SpecialId::RealPart:
+                    case SpecialId::ImaginaryPart:
                         for (const ExpressionPtr& part : e.parts) look(part);
                         return;
                     default:
@@ -940,6 +998,7 @@ std::string input_text(const Expression& e) {
         case Kind::Parameter:
         case Kind::Column:
         case Kind::NamedList:
+        case Kind::Complex:
             return e.name;
         case Kind::List:
             return list_text(e, input_text);

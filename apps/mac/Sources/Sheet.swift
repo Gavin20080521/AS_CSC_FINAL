@@ -168,10 +168,12 @@ struct LineInfo: Equatable {
     var result: Formula?
     var resultText = ""
     var copies: [String] = []  // what a copy of the result gives: "3√2", then "4.242640687"
-    var value = Double.nan
+    var value = Double.nan  // of a real number
+    var polar: ResultRow?  // for 3 + 4i: "≈ 5e^(0.927295218i)"
     var hasCurve = false
     var adjustable = false  // a = 3: a slider can change it
-    // So can one that goes in steps of pi/6 change a = pi/6. Or points that no other line can move
+    // So can one that goes in steps of pi/6 change a = pi/6. Or points that no other line can move,
+    // as (2, 3) and w = 3 + 4i
     var constant = false
     var decimal = false  // the line uses a number such as 2.5, so its values are only decimals
     // An equation: the rows it shows instead of `result`, its solutions from small to large, and
@@ -180,7 +182,10 @@ struct LineInfo: Equatable {
     var rows: [ResultRow] = []
     var solutions: [Solution] = []
     var unknown = ""
-    var points: [XY] = []  // (2, 3), or (1, 2), (3, 4)
+    // "Show 2 Complex Solutions" or "Show Only Real Solutions"; "" if there is nothing to choose
+    var complexButton = ""
+    // (2, 3), or (1, 2), (3, 4); or a number that is not real, or the solutions for z (step 23)
+    var points: [XY] = []
     var integral: IntegralInfo?
     var fit: FitInfo?
     var distribution: Distribution?  // of X ~ N(100, 15)
@@ -209,6 +214,8 @@ struct LineInfo: Equatable {
     }
     /// Also those of a line such as (1, 2), (3, 4), ( that is not finished.
     var hasPoints: Bool { kind == .points || !points.isEmpty }
+    /// Its points are complex numbers: 3 + 4i is at (3, 4).
+    var hasComplexPoints: Bool { !points.isEmpty && (kind == .variable || kind == .equation) }
     /// The graph has something of this line, unless it is hidden.
     var isDrawn: Bool {
         drawsMore || distribution != nil || probability != nil || histogram != nil || boxPlot != nil
@@ -229,6 +236,7 @@ struct LineInfo: Equatable {
             && a.typed == b.typed && a.formula == b.formula && a.result == b.result
             && a.resultText == b.resultText
             && a.copies == b.copies && (a.value == b.value || (a.value.isNaN && b.value.isNaN))
+            && a.polar == b.polar && a.complexButton == b.complexButton
             && a.hasCurve == b.hasCurve && a.adjustable == b.adjustable
             && a.constant == b.constant && a.decimal == b.decimal
             && a.rows == b.rows && a.solutions == b.solutions && a.unknown == b.unknown
@@ -249,12 +257,15 @@ struct TypedSheet {
     var tables: [(line: Int, source: TableSource)] = []
     /// The lines whose fit goes by y itself where it could go by ln y too (FitInfo.lnY).
     var fitsItself: Set<Int> = []
+    /// The equations that also show the solutions that are not real (LineInfo.complexButton).
+    var allSolutions: Set<Int> = []
 
     /// Puts other lines below line `i`, to see what they would be.
     mutating func insert(_ lines: [String], below i: Int) {
         texts.insert(contentsOf: lines, at: i + 1)
         for t in tables.indices where tables[t].line > i { tables[t].line += lines.count }
         fitsItself = Set(fitsItself.map { $0 > i ? $0 + lines.count : $0 })
+        allSolutions = Set(allSolutions.map { $0 > i ? $0 + lines.count : $0 })
     }
 }
 
@@ -274,10 +285,14 @@ final class Sheet {
         defer { copies.forEach { free($0) } }
         let pointers = copies.map { UnsafePointer($0) }
         let placed = Sheet.placed(typed.tables)
-        let itself = typed.texts.indices.map(typed.fitsItself.contains)
+        let choices = typed.texts.indices.map {
+            CalcLineChoice(
+                fitted_itself: typed.fitsItself.contains($0),
+                all_solutions: typed.allSolutions.contains($0))
+        }
         let sheet: OpaquePointer = pointers.withUnsafeBufferPointer {
             calc_sheet_create(
-                $0.baseAddress, $0.count, typed.degrees, placed, placed.count, itself)
+                $0.baseAddress, $0.count, typed.degrees, placed, placed.count, choices)
         }
         pointer = sheet
         lines = typed.texts.indices.map { i in
@@ -372,21 +387,17 @@ final class Sheet {
         info.resultText = String(cString: line.result_text)
         info.copies = (0..<line.copy_count).map { String(cString: line.copies[$0]!) }
         info.value = line.value
+        info.polar = line.polar.map { row($0.pointee) }
         info.hasCurve = line.has_curve
         info.adjustable = line.adjustable
         info.constant = line.constant
         info.decimal = line.decimal
-        info.rows = (0..<line.row_count).map { i in
-            let row = line.rows[i]
-            let text = String(cString: row.text)
-            return ResultRow(
-                formula: row.formula.map { formula($0) } ?? Formula(kind: .text, text: text),
-                text: text, copies: (0..<row.copy_count).map { String(cString: row.copies[$0]!) })
-        }
+        info.rows = (0..<line.row_count).map { row(line.rows[$0]) }
         info.solutions = (0..<line.solution_count).map {
             Solution(value: line.solutions[$0].value, period: line.solutions[$0].period)
         }
         info.unknown = String(cString: line.unknown)
+        info.complexButton = String(cString: line.complex_button)
         info.points = (0..<line.point_count).map {
             XY(x: line.points[$0].x, y: line.points[$0].y)
         }
@@ -423,6 +434,13 @@ final class Sheet {
         info.wave = line.wave
         info.shape = line.shape
         return info
+    }
+
+    private static func row(_ row: CalcRow) -> ResultRow {
+        let text = String(cString: row.text)
+        return ResultRow(
+            formula: row.formula.map { formula($0) } ?? Formula(kind: .text, text: text),
+            text: text, copies: (0..<row.copy_count).map { String(cString: row.copies[$0]!) })
     }
 
     private static func info(_ fit: CalcFit) -> FitInfo {

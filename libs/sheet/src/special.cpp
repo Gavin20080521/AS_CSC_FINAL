@@ -44,6 +44,11 @@ constexpr SpecialFunction kTyped[] = {
     // Not on a TI-84: these two are easy to calculate, but the slope of P(X < x) needs a name.
     {SpecialId::Density, "uniformpdf", 3, 3, "uniformpdf(3, 2, 6)", Uniform},
     {SpecialId::Density, "exponpdf", 2, 2, "exponpdf(3, 1/2)", Exponential},
+    // Of a complex number
+    {SpecialId::Angle, "arg", 1, 1, "arg(1 + i)"},
+    {SpecialId::Conjugate, "conj", 1, 1, "conj(3 + 4i)"},
+    {SpecialId::RealPart, "re", 1, 1, "re(3 + 4i)"},
+    {SpecialId::ImaginaryPart, "im", 1, 1, "im(3 + 4i)"},
     // Of a list
     {SpecialId::Sum, "sum", 1, kAny, "sum([3, 5, 8])"},
     {SpecialId::Product, "prod", 1, kAny, "prod([3, 5, 8])"},
@@ -67,7 +72,8 @@ constexpr SpecialFunction kTyped[] = {
 // What others call them: the names of a TI-84, and those of spreadsheets
 constexpr std::pair<std::string_view, std::string_view> kSecondNames[] = {
     {"stdDev", "stdev"}, {"variance", "var"}, {"average", "mean"},   {"avg", "mean"},
-    {"dim", "count"},    {"product", "prod"}, {"hist", "histogram"},
+    {"dim", "count"},    {"product", "prod"}, {"hist", "histogram"}, {"angle", "arg"},
+    {"real", "re"},      {"imag", "im"},      {"conjugate", "conj"},
 };
 
 constexpr SpecialFunction kOthers[] = {
@@ -145,8 +151,12 @@ stats::DistributionKind kind_of(const Expression& e) {
 std::span<const SpecialFunction> special_functions() { return kTyped; }
 
 bool takes_list(SpecialId id) { return id >= SpecialId::Sum; }
-bool is_quartile(SpecialId id) {
-    return id == SpecialId::LowerQuartile || id == SpecialId::UpperQuartile;
+bool takes_complex(SpecialId id) {
+    return id >= SpecialId::Angle && id <= SpecialId::ImaginaryPart;
+}
+bool can_be_variable(SpecialId id) { return takes_list(id) || takes_complex(id); }
+bool can_be_any_name(SpecialId id) {
+    return id == SpecialId::LowerQuartile || id == SpecialId::UpperQuartile || takes_complex(id);
 }
 
 bool is_whole_line(SpecialId id) {
@@ -168,7 +178,7 @@ const SpecialFunction* find_special(std::string_view name) {
 }
 
 const SpecialFunction& special(SpecialId id) {
-    if (takes_list(id)) return *std::ranges::find(kTyped, id, &SpecialFunction::id);
+    if (can_be_variable(id)) return *std::ranges::find(kTyped, id, &SpecialFunction::id);
     return *std::ranges::find(kOthers, id, &SpecialFunction::id);
 }
 
@@ -298,8 +308,15 @@ std::optional<stats::Parts> probability_of(const Expression& e, std::span<const 
     return stats::probability(*d, {values[0], values[0]});
 }
 
-std::optional<double> special_value(const Expression& e, std::span<const double> values) {
+std::optional<double> special_value(const Expression& e, std::span<const double> values,
+                                    expr::AngleMode angle_mode) {
     const SpecialId id = e.special->id;
+    if (id == SpecialId::Angle) {  // of a real number: 0 or half a turn
+        if (values[0] == 0) return std::nullopt;
+        return values[0] > 0 ? 0 : 2 * expr::arcsine(1, angle_mode);
+    }
+    if (id == SpecialId::ImaginaryPart) return 0;
+    if (takes_complex(id)) return values[0];
     if (id == SpecialId::Least) return std::min(values[0], values[1]);
     if (id == SpecialId::Greatest) return std::max(values[0], values[1]);
     if (id == SpecialId::Factorial) {
@@ -344,6 +361,8 @@ SpecialReason why_no_special_value(const Expression& e, std::span<const double> 
     const std::string_view name = e.special->name;
     const std::size_t all = e.parts.size();
     switch (e.special->id) {
+        case SpecialId::Angle:
+            return {"0 has no angle", 0};
         case SpecialId::Factorial:
             if (counted(values[0])) {
                 return {"Factorials go up to 170!, because numbers go up to about 1.8·10^308", all};

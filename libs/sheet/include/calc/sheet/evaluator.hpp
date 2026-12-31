@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <expected>
 #include <functional>
 #include <map>
 #include <memory>
@@ -11,6 +12,7 @@
 #include <vector>
 
 #include "calc/expr/trig.hpp"
+#include "calc/sheet/complex.hpp"
 #include "calc/sheet/expression.hpp"
 #include "calc/sheet/problem.hpp"
 #include "calc/stats/distribution.hpp"
@@ -23,6 +25,7 @@ struct Prepared {
     ExpressionPtr expression{};
     std::size_t steps = 0;  // the parts to calculate for one value, with those of functions
     std::size_t depth = 0;  // the parts that are inside each other
+    bool complex = false;   // whether there is an i in it, or a name whose value has one
 };
 
 // The most steps for one value. Functions can use each other, so without a limit a few short lines
@@ -53,9 +56,11 @@ struct Values {
     std::map<std::string, double, std::less<>> variables{};
     std::map<std::string, ListPtr, std::less<>> lists{};  // variables too, and kAns
     std::map<ColumnCode, ListPtr> columns{};
+    // Those that are not real numbers: variables too, and kAns
+    std::map<std::string, Complex, std::less<>> complex{};
     std::map<std::string, Prepared, std::less<>> functions{};
     std::map<std::string, RandomVariable, std::less<>> randoms{};
-    double ans = 0;  // if there is no list with the name kAns
+    double ans = 0;  // if neither `lists` nor `complex` has one with the name kAns
 };
 inline constexpr std::string_view kAns = "Ans";
 
@@ -73,7 +78,8 @@ Prepared prepare(const Expression& expression, const Values& values,
 // prepared expression (derivative.hpp).
 Prepared measure(const ExpressionPtr& expression);
 
-// The value with `parameter` for x, always a finite number and never -0. Nothing if there is none.
+// The value with `parameter` for x, always a finite number and never -0. Nothing if there is none,
+// or if it is not a real number, as i + 1; but |3 + 4i| is 5.
 // `row` has a number for each column of the table that the expression belongs to.
 std::optional<double> evaluate(const Prepared& prepared, expr::AngleMode angle_mode,
                                double parameter = 0, std::span<const double> row = {});
@@ -86,6 +92,23 @@ Problem why_no_value(const Prepared& prepared, expr::AngleMode angle_mode, doubl
 // The same for an expression that has no value for any x, because a part without x has none, as
 // the 1/0 of x + 1/0. Nothing if there is no such part.
 std::optional<Problem> why_never_a_value(const Prepared& prepared, expr::AngleMode angle_mode);
+
+// The value where it can be any complex number, as that of 2i + 1. And of √-4, which is 2i: in a
+// line, but not in a curve, a square root of a negative number is one too.
+struct ComplexValue {
+    Complex value{};
+    // Which number is negative, if there is an even root of one: "−4 is negative", or "b^2 − 4a c
+    // is −16". Or empty.
+    std::string because{};
+};
+std::expected<ComplexValue, Problem> evaluate_complex(const Prepared& prepared,
+                                                      expr::AngleMode angle_mode,
+                                                      const Complex& parameter = {});
+
+// Whether the curve of the expression is nowhere, as that of x + 2i, because its values are no real
+// numbers. If some are, or if it has no values at all, this is false. `row` is as in evaluate().
+bool is_never_real(const Prepared& prepared, expr::AngleMode angle_mode,
+                   std::span<const double> row = {});
 
 // Whether there is no value because a number on the way is too large for a double, as x^-2 is in
 // ln(x^-2) at 10^-200.

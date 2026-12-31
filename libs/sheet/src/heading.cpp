@@ -303,6 +303,7 @@ Heading read_heading(std::string_view text, bool typed, const std::set<std::stri
     }
 
     Names names = sheet;
+    names.imaginary = false;  // i is a current here, or the number of a row
     for (const std::string& name : others) names.variables.insert(name);
     const auto formula = [&](std::string_view quantity, std::string_view note) {
         return Heading{.formula = std::string(quantity), .note = std::string(note)};

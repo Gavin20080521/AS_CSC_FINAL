@@ -37,12 +37,17 @@ typedef struct CalcPlacedTable {
     const CalcTable* table;
 } CalcPlacedTable;
 
+// What the user has chosen for a line with its button.
+typedef struct CalcLineChoice {
+    bool fitted_itself;  // y itself is fitted where that would be ln y (CalcFit.has_choice)
+    bool all_solutions;  // the solutions that are not real are shown too (CalcLine.complex_button)
+} CalcLineChoice;
+
 // Reads and calculates the lines, and the tables between them. Angles are in degrees or else in
-// radians. `fitted_itself` says for each line whether y itself is fitted where that would be ln y
-// (CalcFit.has_choice), or it is NULL if no line has that.
+// radians. `choices` has one for each line, or it is NULL if nothing is chosen.
 CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degrees,
                              const CalcPlacedTable* tables, size_t table_count,
-                             const bool* fitted_itself);
+                             const CalcLineChoice* choices);
 void calc_sheet_destroy(CalcSheet* sheet);
 
 typedef enum CalcFormulaKind {
@@ -386,11 +391,14 @@ typedef struct CalcLine {
     const char* result_text;     // the same as plain text, or ""
     const char* const* copies;   // the result as a copy gives it: "3√2", then "4.242640687"
     size_t copy_count;           // how many texts `copies` has
-    double value;                // of a number or a variable, or else NaN
+    double value;  // of a number or a variable; NaN for others, and if it is not real, as 2i
+    // The result of such a one with its angle: "≈ 5e^(0.927295218i)" for 3 + 4i. NULL if there is
+    // none, or if the line has it already.
+    const CalcRow* polar;
     bool has_curve;
     bool adjustable;  // a = 3: a slider can change it
-    // a = 3 and a = pi/6: so can a slider that goes in steps of pi/6. Or points such as (2, 3)
-    // that no other line can move.
+    // a = 3 and a = pi/6: so can a slider that goes in steps of pi/6. Or `points` that no other
+    // line can move, as (2, 3) and w = 3 + 4i.
     bool constant;
     bool decimal;  // the line uses a number such as 2.5: its values are only decimals
     // An equation: the rows that it shows instead of `result`, its solutions, sorted, and what it
@@ -401,8 +409,12 @@ typedef struct CalcLine {
     const CalcSolution* solutions;
     size_t solution_count;
     const char* unknown;
+    // What the button says that adds the solutions that are not real to `rows`, "Show 2 Complex
+    // Solutions", or takes them away: see CalcLineChoice. "" if there is nothing to choose.
+    const char* complex_button;
     // The points that the line is, which can have `rows` too: "(2, 4)" for (a, a^2). If there is a
-    // problem with one, as in (1, 2), (3, those before it.
+    // problem with one, as in (1, 2), (3, those before it. For w = 3 + 4i it is (3, 4), and for an
+    // equation about z its solutions.
     const CalcPoint* points;
     size_t point_count;
     const CalcIntegral* integral;          // NULL if the line is not just an integral

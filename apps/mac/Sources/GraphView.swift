@@ -588,8 +588,9 @@ struct GraphPainter {
 
     /// The name of a curve on the graph: f for f(x) = …, f′ for the line f'(x), y′ for y', the
     /// formula for y = x^2, and y = … for a line such as x^2 − 2, and for (x^2)', which is y = 2x.
-    /// For a fit such as v = u + a t, v = 0.3071 + 1.937t. And P for P = (2, 3), X for
-    /// X ~ N(100, 15), Z for P(Z > 1.96), if no line says what Z is, and v for histogram(v, 5).
+    /// For a fit such as v = u + a t, v = 0.3071 + 1.937t. And P for P = (2, 3), w for w = 3 + 4i,
+    /// X for X ~ N(100, 15), Z for P(Z > 1.96), if no line says what Z is, and v for
+    /// histogram(v, 5). The solutions for z have none.
     static func name(of line: LineInfo) -> Formula? {
         if let label = line.fit?.label { return label }
         if line.distribution != nil { return line.formula?.parts.first }
@@ -598,8 +599,8 @@ struct GraphPainter {
             return Formula(kind: .name, text: variable.name)
         }
         guard let formula = line.formula else { return nil }
-        if line.kind == .points && line.name.isEmpty { return nil }
-        if line.kind == .function || line.kind == .points {
+        if line.hasPoints && line.name.isEmpty { return nil }
+        if line.kind == .function || line.hasPoints {
             return formula.kind == .row ? formula.parts.first : nil
         }
         // f(x) or f′(x): a name, with its primes, and (x)

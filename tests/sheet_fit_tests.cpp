@@ -661,9 +661,9 @@ TEST_CASE("Fit line: in the C interface") {
     CalcTable* const table = calc_table_create(columns, std::size(columns), nullptr);
     const CalcPlacedTable placed[] = {{.line = 0, .table = table}};
     const char* const texts[] = {"", "y = a b^x", "y = m x + b", "y = c + s", "x + 1"};
-    const bool itself[] = {false, false, false, false, false};
+    CalcLineChoice choices[std::size(texts)] = {};
     CalcSheet* const sheet =
-        calc_sheet_create(texts, std::size(texts), false, placed, std::size(placed), itself);
+        calc_sheet_create(texts, std::size(texts), false, placed, std::size(placed), choices);
     const CalcLine line = calc_sheet_line(sheet, 1);
     REQUIRE(line.fit != nullptr);
     CHECK(line.kind == CalcLineCurve);
@@ -695,9 +695,9 @@ TEST_CASE("Fit line: in the C interface") {
     CHECK(count == 0);
     calc_sheet_destroy(sheet);
 
-    const bool by_y[] = {false, true, false, false, false};
+    choices[1].fitted_itself = true;
     CalcSheet* const other =
-        calc_sheet_create(texts, std::size(texts), false, placed, std::size(placed), by_y);
+        calc_sheet_create(texts, std::size(texts), false, placed, std::size(placed), choices);
     CHECK_FALSE(calc_sheet_line(other, 1).fit->of_ln);
     calc_sheet_destroy(other);
     calc_table_destroy(table);

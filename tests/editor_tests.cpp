@@ -772,6 +772,11 @@ TEST_CASE("Typed: names that have a key of their own") {
         // Those of lists: max can also be the end of a name.
         {"x⟦max(⟧2,3)+1", "x'max(2,3)+1¦", "x max(2,3)+1"},
         {"a⟦mean(⟧[3,5", "a'mean([3,5¦⟩⟩", "a mean([3,5])"},
+        // The imaginary unit
+        {"a⟦i⟧", "ai¦", "a i"},
+        {"2⟦i⟧+1", "2i+1¦", "2i+1"},
+        {"⟦e⟧^⟦i⟧⟦π⟧", "e^{iπ¦}", "e^(i π)"},
+        {"a⟦conj(⟧3+4⟦i⟧", "a'conj(3+4i¦⟩", "a conj(3+4i)"},
         // Deleting what is between two names does not join them either.
         {"a+⟦sin(⟧x)←←←←←←⌫", "a¦'sin(x)", "a sin(x)"},
         {"a+⟦x⟧←⌫", "a¦x", "a x"},

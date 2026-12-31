@@ -509,6 +509,7 @@ struct RowView: View, Equatable {
         var fit = false  // how well a formula fits a table
         var statistics = false  // the numbers of stats(v)
         var note = false  // "mean 100, standard deviation 15"
+        var solutions = false  // "Show 2 Complex Solutions"
     }
     /// Those at the right end of the line
     private enum Buttons {
@@ -542,6 +543,7 @@ struct RowView: View, Equatable {
     static let dotColumn: CGFloat = 34
     static let deleteColumn: CGFloat = 30
     static let mathSize: CGFloat = 20
+    private static let polarSize: CGFloat = 17
 
     var body: some View {
         let content = max(60, row.width - RowView.dotColumn - RowView.deleteColumn)
@@ -573,7 +575,8 @@ struct RowView: View, Equatable {
                 : Rest(
                     slider: row.slider != nil, buttons: Buttons(line),
                     words: problem != nil || row.angleHint != nil || row.endsHint != nil,
-                    fit: line.fit != nil, statistics: line.statistics != nil, note: hasNote),
+                    fit: line.fit != nil, statistics: line.statistics != nil, note: hasNote,
+                    solutions: !line.complexButton.isEmpty),
             initial: true
         ) {
             if let now = $1 { rest = now }
@@ -652,7 +655,8 @@ struct RowView: View, Equatable {
     }
 
     /// What the line shows on the right: its result, or the rows of an equation, of points or of a
-    /// list, one under the other (step 20). A right click on one copies it.
+    /// list, one under the other (step 20). A right click on one copies it. Below 5 + i, the same
+    /// number with its angle is in gray (step 23).
     private struct Shown {
         var box: Box
         var text: String
@@ -667,12 +671,17 @@ struct RowView: View, Equatable {
                     text: $0.text, copies: $0.copies)
             }
         }
-        guard let result = line.result else { return [] }
-        return [
+        let result = line.result.map {
             Shown(
-                box: FormulaLayout.box(result, size: RowView.mathSize, color: theme.inkCG),
+                box: FormulaLayout.box($0, size: RowView.mathSize, color: theme.inkCG),
                 text: line.resultText, copies: line.copies)
-        ]
+        }
+        let polar = line.polar.map {
+            Shown(
+                box: FormulaLayout.box($0.formula, size: RowView.polarSize, color: theme.quietCG),
+                text: $0.text, copies: $0.copies)
+        }
+        return [result, polar].compactMap { $0 }
     }
 
     /// The line as a formula, and its result: beside it if there is room, or else under it. The
@@ -747,6 +756,12 @@ struct RowView: View, Equatable {
                 angles(hint).padding(.vertical, 2).frame(width: width, alignment: .leading)
             }
             if set.beside == nil || hint != nil { results(set.others, maxWidth: width) }
+            if !line.complexButton.isEmpty, !still || rest.solutions {
+                SolutionsButton(
+                    model: model, id: entry.id, title: line.complexButton,
+                    showsAll: entry.allSolutions, theme: theme
+                ).padding(.top, 2)
+            }
         }
     }
 

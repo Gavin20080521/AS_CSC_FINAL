@@ -49,7 +49,10 @@ enum class Kind {
     Index,  // L[2]: the list, and which number of it; or a List of those
     // All of a column of a table, as the v of mean(v): `value` says which one (column_code()). And
     // after prepare(), a variable whose value is a list, as the L of 2L: then `value` is -1.
-    NamedList
+    NamedList,
+    // The imaginary unit i, whose name is "i". And after prepare(), a variable or Ans whose value
+    // is not a real number, as the w of |w| for w = 3 + 4i: `value` + `imaginary`·i.
+    Complex
 };
 
 struct SpecialFunction;
@@ -66,6 +69,7 @@ struct Expression {
     std::uint16_t to = 0;
     double value = 0;                            // Number and Constant; after prepare()
                                                  // (evaluator.hpp) also Variable and Ans
+    double imaginary = 0;                        // Complex
     std::string name{};                          // Variable, Parameter, Call and Integral:
                                                  // "radius". Derivative: "'" or "''" and so on.
                                                  // Number: its digits as they were

@@ -94,7 +94,7 @@ extension KeypadKey {
             name: letter == letter.uppercased() ? "Capital \(letter)" : letter)
     }
 
-    /// x, y and e: always a name of their own.
+    /// x, y, e and i: always a name of their own.
     private static func variable(_ letter: String, _ help: String = "") -> KeypadKey {
         KeypadKey(face: .letter(letter), action: .type([.name(letter)]), name: letter, help: help)
     }
@@ -264,6 +264,12 @@ extension KeypadKey {
                 KeypadKey(
                     face: .sign("Ans"), action: .type([.name("Ans")]), name: "Ans",
                     help: "The result above"),
+            ]),
+        Section(
+            title: "Complex Numbers",
+            keys: [
+                variable("i", "The imaginary unit: i² = −1"), bars, known("arg"), known("conj"),
+                known("real", face: "re"), known("imag", face: "im"),
             ]),
         Section(
             title: "Lists",

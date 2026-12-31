@@ -550,6 +550,7 @@ class Search {
 std::optional<std::vector<double>> special_places(const Prepared& f, expr::AngleMode angle_mode,
                                                   double from, double to) {
     if (!(from < to) || !std::isfinite(to - from)) return std::vector<double>{};
+    if (f.complex) return std::nullopt;
     return Search(angle_mode, from, to).run(f.expression);
 }
 

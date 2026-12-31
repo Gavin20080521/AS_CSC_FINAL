@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <format>
+#include <functional>
 #include <limits>
 #include <numbers>
 #include <numeric>
@@ -453,6 +454,8 @@ TEST_CASE("Sheet: one expression gives the same value as in the terminal program
         INFO("text: " << text);
         const auto expected = expr::evaluate_line(text, {});
         const Line line = last_line({text});
+        // The app also calculates with the roots of negative numbers, and says so.
+        if (!expected && (line.complex || line.note)) continue;
         REQUIRE(line.value.has_value() == expected.has_value());
         if (!expected) continue;
         CHECK(*line.value == expected->value);
@@ -524,9 +527,9 @@ TEST_CASE("Sheet: the kinds of lines") {
         {"1/0", "wrong: Division by zero"},
         {"a = 1/0", "wrong: Division by zero"},
         {"10^400", "wrong: This is too large. Numbers go up to about 1.8·10^308"},
-        {"sqrt(-4)", "wrong: A negative number has no real square root"},
-        {"(-8)^0.5", "wrong: A negative number to this power is not a real number"},
-        {"(-8)^(1/2)", "wrong: An even root of a negative number is not a real number"},
+        {"sqrt(-4)", "number 2i"},
+        {"(-8)^0.5", "number 2.828427125i"},
+        {"(-8)^(1/2)", "number 2√2 i ≈ 2.828427125i"},
     };
     for (const Example& example : examples) {
         INFO("line: " << example.text);
@@ -1002,37 +1005,31 @@ TEST_CASE("Sheet: nothing takes forever, and nothing overflows the stack") {
     CHECK(describe(last_line({sum + "+1"})) == "wrong: This line is too complicated");
 }
 
-TEST_CASE("Sheet: whatever is typed, each line has what its kind promises") {
-    const std::vector<std::string> pieces{
-        "a",    "b",       "x",           "f",      "y",          "(",       ")",      "=",
-        "+",    "-",       "*",           "/",      "^",          ",",       "|",      " ",
-        "1",    "2",       ".",           "e",      "pi",         "√",       "²",      "'",
-        "\"",   "sin",     "!",           "（",     "f(",         "x)",      "Ans",    "_0",
-        "ln",   "θ",       "0",           "∛",      "root",       "\n",      "\xff",   "\xe5",
-        "a = ", "f(x) = ", "f(2)",        "y = ",   "角",         "<",       "≤",      ">=",
-        "tan",  "cos",     ", 0 ≤ x ≤ 9", "∫(",     "int(",       "dx",      " dt",    "t",
-        "30",   "°",       "sin 45",      "y'",     ")'",         "y''(",    "%",      "[",
-        "]",    ":",       "==",          "0/",     "1,000",      "sec",     "log2(",  "d/dx ",
-        "∞",    "(1, ",    "P(",          "P = ",   "), (",       ", 2)",    "[1, 2]", "{",
-        "}",    "...",     "[1, ",        "...4]",  "L = ",       "L",       "L[2]",   "[x, ",
-        "sum(", "max(",    "mean(L)",     "stats(", "histogram(", "boxplot("};
-    std::mt19937_64 random(test_seed(20261218));
-    const auto choose = [&random](std::size_t count) {
+// A place in a list, or another number below `count`, by chance.
+using Choose = std::function<std::size_t(std::size_t count)>;
+
+// Checks random sheets of lines that `line` makes.
+void check_random_sheets(const std::function<std::string(const Choose&)>& line_of, int sheets,
+                         std::uint32_t seed) {
+    std::mt19937_64 random(seed);
+    const Choose choose = [&random](std::size_t count) {
         return std::uniform_int_distribution<std::size_t>(0, count - 1)(random);
     };
-    for (int i = 0; i < 4000; ++i) {
+    for (int i = 0; i < sheets; ++i) {
         Texts texts(1 + choose(4));
-        for (std::string& text : texts) {
-            for (std::size_t k = choose(12); k > 0; --k) text += pieces[choose(pieces.size())];
-        }
+        for (std::string& text : texts) text = line_of(choose);
         const Sheet sheet = sheet_of(texts);
         REQUIRE(sheet.lines().size() == texts.size());
         for (std::size_t k = 0; k < texts.size(); ++k) {
             const Line& line = sheet.lines()[k];
             INFO("line: " << line.text << " is " << describe(line));
             const bool number = line.kind == LineKind::Number || line.kind == LineKind::Variable;
-            CHECK(line.value.has_value() == number);
+            CHECK((line.value || line.complex) == number);
             CHECK((!line.value || std::isfinite(*line.value)));
+            CHECK((!line.complex ||
+                   (!line.value && !line.complex->is_real() && std::isfinite(line.complex->re) &&
+                    std::isfinite(line.complex->im))));
+            CHECK((!line.polar || line.complex));
             CHECK((line.kind != LineKind::Wrong || !line.problem.message.empty()));
             CHECK((!(number || line.has_curve()) || line.formula));
             check_problem(texts, k);
@@ -1090,7 +1087,17 @@ TEST_CASE("Sheet: whatever is typed, each line has what its kind promises") {
             // A line such as (1, 2), ( has the points before what is wrong.
             CHECK((line.kind != LineKind::Points || !line.points.empty()));
             CHECK((line.kind == LineKind::Points || line.points.empty() ||
-                   !line.problem.message.empty()));
+                   !line.problem.message.empty() ||
+                   (line.kind == LineKind::Variable && line.complex) ||
+                   (line.kind == LineKind::Equation && line.unknown == "z")));
+            if (!line.complex_button.empty()) {
+                // The other solutions are below the ones that are there already.
+                const Sheet all(texts, expr::AngleMode::Radians, {}, {}, {k});
+                const Line& more = all.lines()[k];
+                CHECK(line.complex_button != "Show Only Real Solutions");
+                CHECK(more.complex_button == "Show Only Real Solutions");
+                CHECK(more.rows.size() > line.rows.size());
+            }
             if (line.has_curve()) {
                 const std::vector<Point> points = sheet.curve(k, -10, 10, 50, 0.1);
                 if (line.shape == sheet::CurveShape::Dots) {  // of x!, from 0! to 10!
@@ -1104,6 +1111,64 @@ TEST_CASE("Sheet: whatever is typed, each line has what its kind promises") {
             }
         }
     }
+}
+
+TEST_CASE("Sheet: whatever is typed, each line has what its kind promises") {
+    const std::vector<std::string> pieces{
+        "a",    "b",       "x",           "f",      "y",          "(",       ")",      "=",
+        "+",    "-",       "*",           "/",      "^",          ",",       "|",      " ",
+        "1",    "2",       ".",           "e",      "pi",         "√",       "²",      "'",
+        "\"",   "sin",     "!",           "（",     "f(",         "x)",      "Ans",    "_0",
+        "ln",   "θ",       "0",           "∛",      "root",       "\n",      "\xff",   "\xe5",
+        "a = ", "f(x) = ", "f(2)",        "y = ",   "角",         "<",       "≤",      ">=",
+        "tan",  "cos",     ", 0 ≤ x ≤ 9", "∫(",     "int(",       "dx",      " dt",    "t",
+        "30",   "°",       "sin 45",      "y'",     ")'",         "y''(",    "%",      "[",
+        "]",    ":",       "==",          "0/",     "1,000",      "sec",     "log2(",  "d/dx ",
+        "∞",    "(1, ",    "P(",          "P = ",   "), (",       ", 2)",    "[1, 2]", "{",
+        "}",    "...",     "[1, ",        "...4]",  "L = ",       "L",       "L[2]",   "[x, ",
+        "sum(", "max(",    "mean(L)",     "stats(", "histogram(", "boxplot("};
+    const auto line = [&pieces](const Choose& choose) {
+        std::string text;
+        for (std::size_t k = choose(12); k > 0; --k) text += pieces[choose(pieces.size())];
+        return text;
+    };
+    check_random_sheets(line, 4000, test_seed(20261218));
+}
+
+TEST_CASE("Sheet: whatever is typed with complex numbers, each line has what its kind promises") {
+    const Texts starts{
+        "", "", "", "", "w = ", "z = ", "a = ", "f(z) = ", "f(x) = ", "y = ", "i = "};
+    const Texts operands{"i",     "2i",   "(3 + 4i)", "(1 - i)", "z",  "z",       "x",
+                         "w",     "a",    "3",        "0.5",     "0",  "1/3",     "pi",
+                         "Ans",   "30°",  "1e300",    "√-4",     "√2", "e^(i x)", "x^2",
+                         "f(2i)", "f(x)", "f'(1)",    "[1, 2]"};
+    const Texts signs{" + ", " - ", "*", "/", " ", " + i ", " = ", ", "};
+    const Texts functions{"arg(",  "conj(", "re(",  "im(", "abs(", "sqrt(",  "ln(",   "sin(",
+                          "atan(", "f(",    "sum(", "e^(", "2^(",  "P(Z < ", "asin(", "("};
+    const Texts ends{"^2", "^3", "^-1", "^i", "^(1/2)", "^(1/3)", "^0.5", "!", "'"};
+    const Texts rests{"",        "",  "", " = 0", " = 0", " = i", " = 5", " = 0, z > 0",
+                      ", 0, 1)", ")", "+"};
+    const auto line = [&](const Choose& choose) {
+        const auto one_of = [&choose](const Texts& all) { return all[choose(all.size())]; };
+        const auto make = [&](const auto& self, int depth) -> std::string {
+            if (depth == 0) return one_of(operands);
+            switch (choose(6)) {
+                case 0:
+                    return one_of(functions) + self(self, depth - 1) + ")";
+                case 1:
+                    return "(" + self(self, depth - 1) + ")" + one_of(ends);
+                case 2:
+                    return "|" + self(self, depth - 1) + "|";
+                case 3:
+                    return self(self, depth - 1) + one_of(ends);
+                default:
+                    return self(self, depth - 1) + one_of(signs) + self(self, depth - 1);
+            }
+        };
+        const std::string start = one_of(starts);
+        return start + make(make, static_cast<int>(choose(4))) + one_of(rests);
+    };
+    check_random_sheets(line, 1000, test_seed(20261230));
 }
 
 TEST_CASE("Formula: lines are set as in a textbook") {
@@ -2078,8 +2143,11 @@ TEST_CASE("Equation: a polynomial has all its real solutions, exact where they c
         {"(x-1)^2 (x+2) = 0", "equation x = -2; x = 1"},
         {"(x^2-2)^2 = 0", "equation x = -√2 ≈ -1.414213562; x = √2 ≈ 1.414213562"},
         // No solution, or every x
-        {"x^2 = -1", "equation No real solution"},
-        {"x^4 + 1 = 0", "equation No real solution"},
+        {"x^2 = -1", "equation No real solution; x = ±i"},
+        {"x^4 + 1 = 0",
+         "equation No real solution; x = √2/2 ± √2/2 i ≈ 0.7071067812 ± 0.7071067812i; "
+         "x = -√2/2 ± √2/2 i ≈ -0.7071067812 ± 0.7071067812i"},
+        {"x^2 = -1, x > 0", "equation No real solution"},
         {"x + 1 = x", "equation No solution"},
         {"2(x + 1) = 2x + 2", "equation Every x is a solution"},
         // With a decimal in the line, only decimals; π makes the numbers decimals too.

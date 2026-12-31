@@ -48,6 +48,7 @@ enum SelfTest {
             ("chances", test.chances), ("tables", test.tables), ("undo", test.undo),
             ("data", test.tableData), ("messages", test.messages), ("equations", test.equations),
             ("changes", test.changes), ("rows", test.calmRows), ("buttons", test.curveButtons),
+            ("complex", test.complexNumbers),
             ("formulas", test.formulas), ("derivatives", test.derivatives), ("keys", test.keys),
         ]
         let known = Set(parts.map(\.name))

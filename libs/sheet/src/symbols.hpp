@@ -26,11 +26,12 @@ enum class Meaning {
     Integral,      // the word int
     Differential,  // d, and then x: the dx of ∫(x^2 dx, 0, 1)
     // Step 23
-    Special,      // normalcdf, the nCr of nCr(10, 3), and the E of E(X)
-    Choice,       // the nCr of 10 nCr 3, or the C of 10C3
-    Probability,  // the P of P(X < 3)
-    Random,       // its X, or a small x that means X
-    Distribution  // the N of X ~ N(0, 1)
+    Special,       // normalcdf, the nCr of nCr(10, 3), and the E of E(X)
+    Choice,        // the nCr of 10 nCr 3, or the C of 10C3
+    Probability,   // the P of P(X < 3)
+    Random,        // its X, or a small x that means X
+    Distribution,  // the N of X ~ N(0, 1)
+    Imaginary      // the i of 3 + 4i
 };
 
 struct Symbol {

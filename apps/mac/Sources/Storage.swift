@@ -34,6 +34,7 @@ struct SavedLine: Codable, Equatable {
     var hintClosed: Bool?  // the user closed the line's hint about angles
     var slider: SavedSlider?
     var fitsItself: Bool?  // its fit goes by y itself, not by ln y
+    var allSolutions: Bool?  // the equation also shows the solutions that are not real
     var table: SavedTable?  // then the text is empty
 }
 

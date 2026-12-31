@@ -208,9 +208,10 @@ class Integrator {
     }
 
     // The value at place + distance, also where the distance is much smaller than a digit of the
-    // place (near.hpp).
+    // place (near.hpp). With complex numbers, as in |x + 2i|, only as evaluate() does it.
     double near(double place, double distance, Place kind = Place::Meant) {
         ++values_;
+        if (f_.complex) return evaluate(f_, angle_mode_, place + distance).value_or(kNoValue);
         return evaluate_near(f_, angle_mode_, place, distance, kind, TooSmall::Zero);
     }
 
@@ -251,7 +252,12 @@ class Integrator {
     // Looks at the curve in kSamples + 1 places, and finds where to cut it. Returns false if the
     // integral cannot be calculated; then problem_ says why.
     bool look() {
-        const auto places = special_places(f_, angle_mode_, a_, b_);
+        std::optional<std::vector<double>> places;
+        if (f_.complex) {
+            places.emplace();  // not known
+        } else {
+            places = special_places(f_, angle_mode_, a_, b_);
+        }
         if (places) places_ = *places;
         known_ = places_;
         known_.insert(known_.end(), {a_, b_});

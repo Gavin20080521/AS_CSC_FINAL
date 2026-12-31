@@ -14,6 +14,7 @@ FetchContent_MakeAvailable(Catch2)
 add_executable(calc_tests
     bounds_tests.cpp
     completion_tests.cpp
+    complex_tests.cpp
     display_tests.cpp
     distribution_tests.cpp
     editor_tests.cpp
@@ -34,6 +35,7 @@ add_executable(calc_tests
     repl_tests.cpp
     session_path_tests.cpp
     session_tests.cpp
+    sheet_complex_tests.cpp
     sheet_fit_tests.cpp
     sheet_point_tests.cpp
     sheet_table_tests.cpp
@@ -46,8 +48,9 @@ add_executable(calc_tests
 )
 target_link_libraries(calc_tests PRIVATE
     calc_repl calc_session calc_sheet calc_stats calc_graph calc_expr Catch2::Catch2WithMain)
-# For wide_functions.hpp, which only calc_stats uses
-target_include_directories(calc_tests PRIVATE ${PROJECT_SOURCE_DIR}/libs/stats/src)
+# For wide_functions.hpp, which only calc_stats uses, and complex_math.hpp, which only calc_sheet uses
+target_include_directories(calc_tests PRIVATE
+    ${PROJECT_SOURCE_DIR}/libs/stats/src ${PROJECT_SOURCE_DIR}/libs/sheet/src)
 calc_enable_warnings(calc_tests)
 
 # The Catch2 program is five CTest tests, which can run at the same time (ctest --parallel 8): the

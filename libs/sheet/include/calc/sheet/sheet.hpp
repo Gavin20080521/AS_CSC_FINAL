@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "calc/expr/trig.hpp"
+#include "calc/sheet/complex.hpp"
 #include "calc/sheet/curve.hpp"
 #include "calc/sheet/equation.hpp"
 #include "calc/sheet/evaluator.hpp"
@@ -157,7 +158,11 @@ struct Line {
     // The names without a value in the line, if all that is missing is a line such as a = 1 for
     // each of them.
     std::vector<std::string> missing{};
-    std::optional<double> value{};     // Number and Variable
+    std::optional<double> value{};  // Number and Variable
+    // Number and Variable: the value, if it is not a real number, as 3 + 4i is not; `value` is
+    // empty then. `polar` is the same number with its angle, "≈ 5e^(0.927295218i)" (step 23).
+    std::optional<Complex> complex{};
+    std::optional<ShownValue> polar{};
     std::optional<Formula> formula{};  // the line as a textbook sets it, once it can be read
     // The value for the user. Nothing if the line only says the value itself, as a = 3 does.
     std::optional<Formula> result{};
@@ -167,8 +172,8 @@ struct Line {
     std::vector<std::string> copies{};
     bool adjustable = false;  // a = 3: a name and a plain number, so a slider can change it
     // a = 3 and a = pi/6: a name and a number that no other line has a part in. A slider that goes
-    // in steps of pi/6 can change it as well (step 22). Points such as (2, 3), too, that no other
-    // line can move.
+    // in steps of pi/6 can change it as well (step 22). `points` too that no other line can move,
+    // such as (2, 3), and those of w = 3 + 4i and z^2 = -4.
     bool constant = false;
     // The line, or a line that it uses, has a number with a decimal point, such as 2.5, or one
     // with an exponent, such as 2e5: its results are only decimals, never 3√2 or 1/3 (step 20).
@@ -177,11 +182,15 @@ struct Line {
     // solution", "true"; or nothing if the line says it already, as x = 2 does. `result_text`
     // has them all, with "; " between them.
     std::vector<ShownValue> rows{};
-    std::vector<Solution> solutions{};  // Equation: sorted
+    std::vector<Solution> solutions{};  // Equation: the real ones, sorted
     std::string unknown{};  // Equation: "x", or the one name without a value; "" if there is none
+    // Equation with real solutions and others: what the button says that adds the others to `rows`,
+    // "Show 2 Complex Solutions", or takes them away, "Show Only Real Solutions" (step 23).
+    std::string complex_button{};
     // Points: where they are. `rows` has them too, "(2, 4)" for (a, a^2), if the line does not say
     // their numbers itself. If there is a problem with one, as in (1, 2), (3, the line has those
-    // before it, for the graph.
+    // before it, for the graph. The one of w = 3 + 4i is (3, 4), and the solutions of z^2 = -4 are
+    // at (0, 2) and (0, -2).
     std::vector<Point> points{};
     std::optional<LineIntegral> integral{};
     // The line of the y in y', y(2) or ∫(y, 0, 1): the nearest one above that starts with y =, as
@@ -230,10 +239,12 @@ class Sheet {
   public:
     // Reads and calculates all the lines, and the tables between them. The line of a table has no
     // text; it is only the place of the table. `fitted_itself` are the lines that should fit y and
-    // not ln y (LineFit::of_ln).
+    // not ln y (LineFit::of_ln), and `all_solutions` those that should also show solutions that are
+    // not real (Line::complex_button).
     Sheet(const std::vector<std::string>& texts, expr::AngleMode angle_mode,
           const std::vector<PlacedTable>& tables = {},
-          const std::vector<std::size_t>& fitted_itself = {});
+          const std::vector<std::size_t>& fitted_itself = {},
+          const std::vector<std::size_t>& all_solutions = {});
 
     const std::vector<Line>& lines() const { return lines_; }
     const std::vector<Table>& tables() const { return tables_; }  // in the order they were given

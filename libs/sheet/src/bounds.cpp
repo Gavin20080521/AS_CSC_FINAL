@@ -170,6 +170,8 @@ class BoundsFinder {
                 return special(e, x);
             case Kind::Derivative:  // the sheet calculates them first
             case Kind::Integral:
+            case Kind::Complex:  // the functions below do not come here with one
+                gap_ = true;
                 return kAnything;
             default:
                 break;
@@ -340,6 +342,7 @@ class BoundsFinder {
 
 bool can_be_equal(const Prepared& left, const Prepared& right, expr::AngleMode angle_mode,
                   double from, double to) {
+    if (left.complex || right.complex) return true;
     const BoundsFinder finder(angle_mode);
     const MaybeBounds a = finder.of(*left.expression, {from, to});
     const MaybeBounds b = finder.of(*right.expression, {from, to});
@@ -350,6 +353,7 @@ bool can_be_equal(const Prepared& left, const Prepared& right, expr::AngleMode a
 }
 
 bool has_no_gap(const Prepared& f, expr::AngleMode angle_mode, double from, double to) {
+    if (f.complex) return false;
     const BoundsFinder finder(angle_mode);
     return finder.of(*f.expression, {from, to}) && finder.all_have_values();
 }

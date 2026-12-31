@@ -12,7 +12,7 @@ extension SelfTestRun {
     private func points(_ i: Int, _ column: Int? = nil) -> [XY]? {
         series.first { $0.points.source == Drawing(id: id(i), column: column) }?.points.at
     }
-    private func isSeen(_ x: Double, _ y: Double) -> Bool {
+    func isSeen(_ x: Double, _ y: Double) -> Bool {
         CGRect(origin: .zero, size: size).contains(plane.point(x, y, in: size))
     }
     /// All points of the table at line i can be seen, and they fill the graph.
@@ -29,7 +29,7 @@ extension SelfTestRun {
         settle()
     }
     /// What the graph says beside the pointer about the dot there.
-    private func words(_ x: Double, _ y: Double) -> [String] {
+    func words(_ x: Double, _ y: Double) -> [String] {
         let p = plane.point(x, y, in: size)
         let mark = model.points.mark(near: p, of: model, plane: plane, size: size, within: 9)
         return model.dots.dot(at: p, before: mark, of: model, plane: plane, size: size, within: 9)

@@ -7,6 +7,7 @@
 #include "calc/expr/display.hpp"
 #include "calc/expr/utf8.hpp"
 #include "calc/sheet/derivative.hpp"
+#include "calc/sheet/evaluator.hpp"
 #include "calc/sheet/special.hpp"
 #include "names.hpp"
 
@@ -83,6 +84,8 @@ class Typesetter {
                            : text(FormulaKind::Name, e.builtin->name);
             case Kind::Ans:
                 return text(FormulaKind::Function, "Ans");
+            case Kind::Complex:
+                return e.name == kAns ? text(FormulaKind::Function, "Ans") : name_formula(e.name);
             case Kind::Variable:
             case Kind::Parameter:
             case Kind::Column:
@@ -136,6 +139,7 @@ class Typesetter {
             case Kind::Variable:
             case Kind::Parameter:
             case Kind::Ans:
+            case Kind::Complex:
             case Kind::Call:
             case Kind::List:
             case Kind::Index:
@@ -283,8 +287,9 @@ class Typesetter {
         const bool alone = (is_number(base) && !is_scientific(base)) ||  // (2 × 10^5)^2
                            base.kind == Kind::Constant || base.kind == Kind::Variable ||
                            base.kind == Kind::Parameter || base.kind == Kind::Ans ||
-                           base.kind == Kind::Call || base.kind == Kind::List ||
-                           base.kind == Kind::Index || base.kind == Kind::NamedList ||
+                           base.kind == Kind::Complex || base.kind == Kind::Call ||
+                           base.kind == Kind::List || base.kind == Kind::Index ||
+                           base.kind == Kind::NamedList ||
                            (base.kind == Kind::Special && !is_lowered_choice(base) &&
                             base.special->id != SpecialId::Factorial) ||
                            (base.kind == Kind::Builtin &&

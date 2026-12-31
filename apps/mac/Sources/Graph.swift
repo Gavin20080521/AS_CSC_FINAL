@@ -825,9 +825,9 @@ enum NumberText {
     }
 
     /// "√2" or "−π/2" if there is such a form, unless the number comes from a decimal such as 2.5;
-    /// otherwise with at most 5 digits.
-    static func exact(_ value: Double, unless decimal: Bool) -> String {
-        (decimal ? nil : Sheet.exactLabel(value)) ?? short(value, digits: 5)
+    /// otherwise with at most `digits` digits.
+    static func exact(_ value: Double, unless decimal: Bool, digits: Int = 5) -> String {
+        (decimal ? nil : Sheet.exactLabel(value)) ?? short(value, digits: digits)
     }
 
     /// An x under the pointer, as exact as one point on the screen at `scale` points per unit.

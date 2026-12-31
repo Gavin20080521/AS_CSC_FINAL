@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "calc/sheet/complex.hpp"
 #include "calc/sheet/formula.hpp"
 
 namespace calc::sheet {
@@ -72,6 +73,24 @@ struct ShownValue {
 ShownValue shown_value(double value, bool decimal, const Formula* typed = nullptr,
                        const std::optional<ExactNumber>& known = std::nullopt);
 
+// A number that is not real as a result of the sheet (step 23): "1/2 + √3/2 i ≈ 0.5 +
+// 0.8660254038i", exact only if both of its parts are. Nothing if it is `typed` like this already,
+// as 3 + 4i is. With `both`, it is this number and the one with the other sign before its i:
+// "−1 ± 2i". `known_re` and `known_im` are the exact numbers, if they were calculated exactly.
+struct ComplexParts {
+    Complex value{};
+    std::optional<ExactNumber> known_re{};
+    std::optional<ExactNumber> known_im{};
+    bool both = false;
+};
+std::optional<ShownValue> shown_complex(const ComplexParts& number, bool decimal,
+                                        const Formula* typed = nullptr);
+// The same number by its distance from 0 and its angle, which is always in radians: "≈ √26
+// e^(0.1973955598i)" for 5 + i, "= 2e^(πi/3)" for 1 + √3 i. A copy has no = or ≈. Nothing if it is
+// `typed` like this already, as e^(2i) is.
+std::optional<ShownValue> shown_polar(const Complex& value, bool decimal,
+                                      const Formula* typed = nullptr);
+
 // A point as a result of the sheet: "(√2/2, 1/2)", exact where there is an exact number; or if the
 // line says that already, "(0.7071067812, 0.5)". `typed_x` and `typed_y` are what it says. Nothing
 // if it says the decimals already, as (2, 3) does.
@@ -97,5 +116,6 @@ std::optional<std::string> exact_label(double value);
 // A number in a sentence: "π/2", "−3" or "0.7390851332". An exact number only if it is short: not
 // "501π/500".
 std::string shown_number(double value);
+std::string shown_number(const Complex& value);  // "3 + 4i", "−√3 i"
 
 }  // namespace calc::sheet

@@ -312,6 +312,13 @@ these numbers. Two buttons under it draw them. `histogram(v, 5)` has bars that a
 compare them, and numbers far away from the box are points of their own. When some cells of a
 table are chosen, their count, sum and mean are below it.
 
+`i` is the imaginary unit, unless a line or a column has that name. `(2 + 3i)(1 - i)` is 5 + i, and
+the gray line below says the same in polar form. `sqrt(-4)` is 2i, with a note that it is not a real
+number. `|z|`, `arg(z)`, `conj(z)`, `re(z)` and `im(z)` work as in a textbook. A polynomial
+equation without real solutions shows the complex ones: `x^2 + 2x + 5 = 0` gives x = −1 ± 2i. If it
+has both, as `x^3 = 8` does, a button shows the others too. An equation about z shows all of them at
+once, and the graph has a point for each, as it has for `w = 3 + 4i`.
+
 On a Mac, the build commands above also build the app, as `build/debug/apps/mac/Calc.app`.
 To put the faster release version into Applications and open it:
 
@@ -356,6 +363,7 @@ open /Applications/Calc.app
 | drag on a curve | moves the point along the curve |
 | the dots on the graph | zeros, maxima, minima and crossings of the chosen curve, or of all curves when no line is chosen (small dots when there are many curves); the pointer on a dot says what it is and where, a click keeps that label on the graph |
 | a point of a table | the pointer on it says its coordinates and its row, and a click chooses that row |
+| a point of `w = 3 + 4i`, or of a solution for z | the pointer on it shows the number |
 | a dashed line | a solution of an equation; the pointer on it says which, as x = √2 ≈ 1.414214, and a click chooses its line |
 | the curve or the bars of `X ~ …` | the pointer shows P(X < 110) and P(X > 110), or for a bar P(X = 3), P(X ≤ 3) and P(X ≥ 3) |
 | a histogram or a box plot | the pointer on a bar shows its range and how many numbers are in it, and on a box its five numbers |
@@ -373,8 +381,9 @@ with Latin letters, even if a Chinese input method is on, and switches back afte
 
 `Calc.app/Contents/MacOS/Calc --self-test` opens the window without showing it and checks
 typing in formulas, the names that are offered, the keys, the keypad, sliders, tables, fits,
-undo, exact results, equations, derivatives, integrals, probabilities, the graph's mouse and
-trackpad handling, its points and saving; `ctest` runs it as the tests `mac_app.1` to `mac_app.9`.
+undo, exact results, equations, derivatives, integrals, probabilities, lists, complex numbers, the
+graph's mouse and trackpad handling, its points and saving; `ctest` runs it as the tests
+`mac_app.1` to `mac_app.9`.
 `--snapshot picture.png` draws the window into a picture.
 
 The app is signed only on the Mac that built it. Copied to another Mac, it is blocked the

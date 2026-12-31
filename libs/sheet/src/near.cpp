@@ -604,6 +604,7 @@ class NearEvaluator {
             case Kind::Dots:
             case Kind::Index:
             case Kind::NamedList:
+            case Kind::Complex:
                 break;
         }
         return {};
@@ -684,7 +685,7 @@ class NearEvaluator {
                 values[i] = number(parts[i]);
                 if (std::isnan(values[i])) return kNoValue;
             }
-            return special_value(e, {values.data(), count}).value_or(kNoValue);
+            return special_value(e, {values.data(), count}, angle_mode()).value_or(kNoValue);
         };
         const double value = value_with([](const Near& a) { return a.value; });
         if (std::isnan(value)) return {};

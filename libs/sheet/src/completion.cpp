@@ -38,6 +38,10 @@ constexpr KnownName kKnownNames[] = {
     {"exp", "exp", "Power of e", true},
     {"int", "∫", "Integral", false},
     {"Ans", "Ans", "The result above", false},
+    {"arg", "arg", "Angle, as in arg(1 + i)", true},
+    {"conj", "conj", "Conjugate, as in conj(3 + 4i)", true},
+    {"real", "real", "Real part, also re(3 + 4i)", true},
+    {"imag", "imag", "Imaginary part, also im(3 + 4i)", true},
 };
 // Those of a TI-84 for distributions, from three letters on: tc is more likely t times c.
 constexpr KnownName kOfDistributions[] = {
@@ -226,9 +230,9 @@ class Finder {
 
         const std::string_view all = word.text;
         if (add_all(all)) return {std::move(found_), start_of(all, editor)};
-        // pi and the x of the curve need no space behind them: 2pi radius, xsqrt(2).
+        // pi, i and the x of the curve need no space behind them: 2pi radius, xsqrt(2).
         for (std::size_t i = 1; i < all.size(); ++i) {
-            if (expr::is_continuation_byte(all[i]) || !is_pi_or_parameter(all.substr(0, i))) {
+            if (expr::is_continuation_byte(all[i]) || !needs_no_space(all.substr(0, i))) {
                 continue;
             }
             after_operand_ = true;
@@ -241,9 +245,9 @@ class Finder {
   private:
     const std::string& parameter() const { return sheet_->lines()[line_].parameter; }
 
-    bool is_pi_or_parameter(std::string_view word) const {
+    bool needs_no_space(std::string_view word) const {
         return std::ranges::all_of(meanings(word, names_, parameter()), [](const Symbol& symbol) {
-            return symbol.meaning == Meaning::Parameter ||
+            return symbol.meaning == Meaning::Parameter || symbol.meaning == Meaning::Imaginary ||
                    (symbol.meaning == Meaning::Constant && symbol.builtin->id == expr::Builtin::Pi);
         });
     }
@@ -355,8 +359,9 @@ class Finder {
     // list is, as it is typed.
     std::string detail(std::size_t line) const {
         const Line& defined = sheet_->lines()[line];
-        if (!defined.value && !defined.has_curve() && !defined.list) return "";
-        if (defined.value && !defined.copies.empty()) return defined.copies[0];
+        const bool number = defined.value || defined.complex;
+        if (!number && !defined.has_curve() && !defined.list) return "";
+        if (number && !defined.copies.empty()) return defined.copies[0];
         std::string_view text = defined.text;
         const std::size_t equals = text.find('=');
         if (equals == std::string_view::npos) return "";

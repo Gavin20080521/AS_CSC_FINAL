@@ -96,6 +96,8 @@ struct Names {
     std::set<std::string, std::less<>> columns{};
     // Whether a line such as y = x^2 says what y is in y', y(2) and ∫(y, 0, 1).
     bool y = false;
+    // Whether i is the imaginary unit, if no line and no column is called i.
+    bool imaginary = true;
     expr::AngleMode angle_mode = expr::AngleMode::Radians;
 };
 

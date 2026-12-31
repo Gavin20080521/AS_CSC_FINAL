@@ -17,6 +17,8 @@
 #include "calc/sheet/derivative.hpp"
 #include "calc/sheet/formula.hpp"
 #include "calc/sheet/points.hpp"
+#include "complex_evaluator.hpp"
+#include "complex_roots.hpp"
 #include "identity.hpp"
 #include "rational.hpp"
 #include "zeros_beside.hpp"
@@ -134,8 +136,66 @@ std::optional<Polynomial> product(const Polynomial& a, const Polynomial& b) {
     return trimmed(std::move(result));
 }
 
+Polynomial negative(Polynomial p) {
+    for (Coefficient& c : p) c = negative(c);
+    return p;
+}
+
+Coefficient first_of(const Polynomial& p) { return p.empty() ? kZero : p.front(); }
+
+// Divided by a number that is not 0
+Polynomial quotient(Polynomial above, const Coefficient& d) {
+    const double size = std::fabs(d.value.high);
+    for (Coefficient& c : above) {
+        if (c.exact && d.exact) {
+            if (const auto exact = rational::quotient(*c.exact, *d.exact)) {
+                c = exact_coefficient(*exact);
+                continue;
+            }
+        }
+        const Wide value = c.value / d.value;
+        const double error = std::fabs(value.high) * (d.error / size + kLastDigits);
+        c = {value, std::nullopt, c.error / size + error};
+    }
+    return trimmed(std::move(above));
+}
+
+// A polynomial whose numbers can be complex: re + im·i.
+struct Expanded {
+    Polynomial re{};
+    Polynomial im{};
+
+    std::size_t size() const { return std::max(re.size(), im.size()); }  // the degree and 1, or 0
+    bool is_number() const { return size() <= 1; }
+    bool is_real() const { return im.empty(); }
+    Complex number() const { return {first_of(re).value.high, first_of(im).value.high}; }
+};
+
+Expanded sum(const Expanded& a, const Expanded& b) { return {sum(a.re, b.re), sum(a.im, b.im)}; }
+Expanded negative(const Expanded& a) { return {negative(a.re), negative(a.im)}; }
+
+std::optional<Expanded> product(const Expanded& a, const Expanded& b) {
+    const auto re = product(a.re, b.re);
+    const auto less = product(a.im, b.im);
+    const auto im = product(a.re, b.im);
+    const auto more = product(a.im, b.re);
+    if (!re || !less || !im || !more) return std::nullopt;
+    if (less->empty() && im->empty() && more->empty()) return Expanded{*re, {}};
+    return Expanded{sum(*re, negative(*less)), sum(*im, *more)};
+}
+
+// Divided by a number that is not 0
+Expanded quotient(const Expanded& above, const Expanded& below) {
+    const Coefficient re = first_of(below.re);
+    if (below.is_real()) return {quotient(above.re, re), quotient(above.im, re)};
+    const Coefficient im = first_of(below.im);
+    const Expanded turned = *product(above, Expanded{below.re, negative(below.im)});
+    const Coefficient square = sum(product(re, re), product(im, im));
+    return {quotient(turned.re, square), quotient(turned.im, square)};
+}
+
 // An expression as a polynomial in the unknown. Nothing if it is none, as sin(x) and 2^x.
-using Expansion = std::optional<Polynomial>;
+using Expansion = std::optional<Expanded>;
 
 // While the expression of a function is looked at, what its parameter stands for: the argument of
 // the call, which is part of the expression around the call. Without one, the parameter is the
@@ -157,10 +217,12 @@ bool has_parameter(const Expression& e) {
                                [](const ExpressionPtr& part) { return has_parameter(*part); });
 }
 
-// Writes an expression as a polynomial in the unknown, if it is one, such as (x + 1)^2 - x.
+// Writes an expression as a polynomial in the unknown, if it is one, such as (x + 1)^2 - x. With
+// `complex`, there is an i in it.
 class Expander {
   public:
-    explicit Expander(expr::AngleMode angle_mode) : angle_mode_(angle_mode) {}
+    Expander(expr::AngleMode angle_mode, bool complex)
+        : angle_mode_(angle_mode), complex_(complex) {}
 
     Expansion expand(const ExpressionPtr& pointer, const Binding* binding) {
         const Expression& e = *pointer;
@@ -168,42 +230,31 @@ class Expander {
             case Kind::Number: {
                 std::optional<Rational> exact = exact_number(e.name, e.value);
                 if (!exact) exact = rational_of(e.value);
-                return trimmed({constant(e.value, exact)});
+                return Expanded{trimmed({constant(e.value, exact)})};
             }
             case Kind::Constant:  // π and e
-                return trimmed({constant(e.value)});
+                return Expanded{trimmed({constant(e.value)})};
             case Kind::Ans:
             case Kind::Variable:
-                return trimmed({constant(e.value, rational_of(e.value))});
+                return number({e.value, 0});
+            case Kind::Complex:
+                return number({e.value, e.imaginary});
             case Kind::Parameter:
-                if (binding == nullptr) return Polynomial{kZero, kOne};  // the unknown
+                if (binding == nullptr) return Expanded{{kZero, kOne}};  // the unknown
                 return argument_of(*binding);
             case Kind::Negate: {
-                Expansion inner = expand(e.parts[0], binding);
-                if (inner) {
-                    for (Coefficient& c : *inner) c = negative(c);
-                }
-                return inner;
+                const Expansion inner = expand(e.parts[0], binding);
+                return inner ? Expansion(negative(*inner)) : inner;
             }
             case Kind::Add:
-            case Kind::Subtract: {
-                const Expansion a = expand(e.parts[0], binding);
-                if (!a) return a;
-                Expansion b = expand(e.parts[1], binding);
-                if (!b) return b;
-                if (e.kind == Kind::Subtract) {
-                    for (Coefficient& c : *b) c = negative(c);
-                }
-                return sum(*a, *b);
-            }
+            case Kind::Subtract:
             case Kind::Multiply: {
                 const Expansion a = expand(e.parts[0], binding);
                 if (!a) return a;
                 const Expansion b = expand(e.parts[1], binding);
                 if (!b) return b;
-                std::optional<Polynomial> result = product(*a, *b);
-                if (!result) return std::nullopt;
-                return *result;
+                if (e.kind == Kind::Multiply) return product(*a, *b);
+                return sum(*a, e.kind == Kind::Subtract ? negative(*b) : *b);
             }
             case Kind::Divide:
                 return quotient(pointer, binding);
@@ -235,74 +286,85 @@ class Expander {
     }
 
   private:
+    // One that the sheet calculated
+    static Expanded number(const Complex& z) {
+        return {trimmed({constant(z.re, rational_of(z.re))}),
+                trimmed({constant(z.im, rational_of(z.im))})};
+    }
+
     Expansion quotient(const ExpressionPtr& pointer, const Binding* binding) {
-        Expansion above = expand(pointer->parts[0], binding);
+        const Expansion above = expand(pointer->parts[0], binding);
         if (!above) return above;
         const Expansion below = expand(pointer->parts[1], binding);
         if (!below) return below;
-        if (below->size() > 1) return std::nullopt;              // 1/x
-        if (below->empty()) return evaluated(pointer, binding);  // the evaluator says why not
-        const Coefficient& d = below->front();
-        const double size = std::fabs(d.value.high);
-        for (Coefficient& c : *above) {
-            if (c.exact && d.exact) {
-                if (const auto exact = rational::quotient(*c.exact, *d.exact)) {
-                    c = exact_coefficient(*exact);
-                    continue;
-                }
-            }
-            const Wide value = c.value / d.value;
-            const double error = std::fabs(value.high) * (d.error / size + kLastDigits);
-            c = {value, std::nullopt, c.error / size + error};
-        }
-        return trimmed(std::move(*above));
+        if (!below->is_number()) return std::nullopt;                // 1/x
+        if (below->size() == 0) return evaluated(pointer, binding);  // the evaluator says why not
+        return sheet::quotient(*above, *below);
     }
 
     Expansion power(const ExpressionPtr& pointer, const Binding* binding) {
         const Expansion exponent = expand(pointer->parts[1], binding);
         if (!exponent) return exponent;
-        if (exponent->size() > 1) return std::nullopt;  // 2^x
+        if (!exponent->is_number()) return std::nullopt;  // 2^x
         const Expansion base = expand(pointer->parts[0], binding);
         if (!base) return base;
-        const Coefficient k = exponent->empty() ? kZero : exponent->front();
+        const Coefficient k = first_of(exponent->re);
         const double n = k.value.high;
-        const bool whole = k.exact ? k.exact->below == 1 : std::trunc(n) == n;
-        if (whole && base->size() <= 1 && std::fabs(n) <= 1000) {
-            // A number to a whole power, exactly if it can be: 2^10, 3^-2.
-            const Coefficient b = base->empty() ? kZero : base->front();
-            if (b.exact && (n >= 0 || b.exact->above != 0)) {
-                if (const auto exact = rational::power(*b.exact, static_cast<std::int64_t>(n))) {
-                    return trimmed({exact_coefficient(*exact)});
-                }
-            }
-            return evaluated(pointer, binding);
+        const bool whole =
+            exponent->is_real() && (k.exact ? k.exact->below == 1 : std::trunc(n) == n);
+        if (base->is_number()) {  // 2^10, 3^-2 and (1 + i)^4 exactly; (-8)^(1/3), 2^0.5
+            const std::optional<Expanded> exact = whole ? whole_power(*base, n) : std::nullopt;
+            return exact ? exact : evaluated(pointer, binding);
         }
-        if (base->size() <= 1) return evaluated(pointer, binding);  // a number: (-8)^(1/3), 2^0.5
-        if (!whole || n < 0) return std::nullopt;                   // x^0.5, x^-1
+        if (!whole || n < 0) return std::nullopt;  // x^0.5, x^-1
         if (n * static_cast<double>(base->size() - 1) > static_cast<double>(kMostDegree)) {
             return std::nullopt;
         }
-        Polynomial result{kOne};
+        Expanded result{{kOne}};
         for (int i = 0; i < static_cast<int>(n); ++i) result = *product(result, *base);
         return result;
     }
 
+    // A number to a whole power, if that can be calculated exactly
+    static std::optional<Expanded> whole_power(const Expanded& base, double n) {
+        if (base.is_real()) {
+            const Coefficient b = first_of(base.re);
+            if (std::fabs(n) > 1000 || !b.exact || (n < 0 && b.exact->above == 0)) {
+                return std::nullopt;
+            }
+            const auto exact = rational::power(*b.exact, static_cast<std::int64_t>(n));
+            if (!exact) return std::nullopt;
+            return Expanded{trimmed({exact_coefficient(*exact)})};
+        }
+        if (std::fabs(n) > 100) return std::nullopt;
+        Expanded result{{kOne}};
+        for (int i = 0; i < static_cast<int>(std::fabs(n)); ++i) result = *product(result, base);
+        for (const Polynomial* const part : {&result.re, &result.im}) {
+            if (!first_of(*part).exact) return std::nullopt;
+        }
+        return n < 0 ? sheet::quotient(Expanded{{kOne}}, result) : result;
+    }
+
     // A part that is a number, such as sqrt(2), calculated as the evaluator does.
     Expansion evaluated(const ExpressionPtr& pointer, const Binding* binding) {
-        double parameter = 0;
+        Complex parameter;
         if (has_parameter(*pointer)) {
             if (binding == nullptr) return std::nullopt;  // the unknown inside sin, sqrt …
             const Expansion argument = argument_of(*binding);
             if (!argument) return argument;
-            if (argument->size() > 1) return std::nullopt;
-            parameter = argument->empty() ? 0 : argument->front().value.high;
+            if (!argument->is_number()) return std::nullopt;
+            parameter = argument->number();
         }
-        const auto value = evaluate(Prepared{.expression = pointer}, angle_mode_, parameter);
-        if (!value) return std::nullopt;
-        return trimmed({constant(*value, rational_of(*value))});
+        if (complex_) {
+            const auto value = calculate_complex(*pointer, angle_mode_, parameter).value;
+            return value ? Expansion(number(value->value)) : std::nullopt;
+        }
+        const auto value = evaluate(Prepared{.expression = pointer}, angle_mode_, parameter.re);
+        return value ? Expansion(number({*value, 0})) : std::nullopt;
     }
 
     expr::AngleMode angle_mode_;
+    bool complex_;
 };
 
 double at(const Polynomial& p, double x) {
@@ -714,11 +776,99 @@ std::optional<std::vector<Solution>> numeric_roots(Polynomial p,
     return roots;
 }
 
-// The solutions of p = 0, where p is a polynomial: exactly where they can be. Nothing if they
-// cannot be calculated accurately from its coefficients.
+// ---- Solutions that are not real ----
+
+// All roots of re + im·i, each once. Nothing if they cannot be calculated accurately.
+std::optional<std::vector<Complex>> all_roots(const Expanded& p) {
+    std::vector<ComplexCoefficient> numbers;
+    for (std::size_t i = 0; i < p.size(); ++i) {
+        const Coefficient& re = i < p.re.size() ? p.re[i] : kZero;
+        const Coefficient& im = i < p.im.size() ? p.im[i] : kZero;
+        numbers.push_back({re.value, im.value, re.error + im.error, re.exact, im.exact});
+    }
+    return complex_roots(std::move(numbers));
+}
+
+// By their angles, from 0 on, as the roots of z^3 = 8i are counted
+void sort(std::vector<ComplexSolution>& solutions) {
+    const auto place = [](const ComplexSolution& solution) {
+        const auto [re, im] = solution.value;
+        const double angle = std::atan2(im, re);
+        const double turned = angle < 0 ? angle + 2 * std::numbers::pi : angle;
+        return std::pair{std::round(turned * 1e9), std::hypot(re, im)};
+    };
+    std::ranges::sort(solutions, {}, place);
+}
+
+// The two roots of a parabola that is never 0: −b/2a ± √(−D)/2a i, exactly.
+std::optional<ComplexSolution> exact_pair(const Exact& q) {
+    const auto two_a = rational::product(q[2], Rational{2, 1, false});
+    const auto middle = two_a ? rational::quotient(negated(q[1]), *two_a) : std::nullopt;
+    const auto product = rational::quotient(q[0], q[2]);  // of the two
+    const auto square = middle ? rational::product(*middle, *middle) : std::nullopt;
+    if (!product || !square) return std::nullopt;
+    const auto rest = plus(*product, negated(*square));  // the square of the part with i
+    if (!rest || rest->above <= 0) return std::nullopt;
+    const auto roots = exact_quadratic({negated(*rest), Rational{0, 1, false}, kOne.exact.value()});
+    if (!roots) return std::nullopt;
+    const Solution& im = roots->back();
+    return ComplexSolution{.value = {value_of(*middle), im.value},
+                           .exact_re = exact_fraction(*middle),
+                           .exact_im = im.exact,
+                           .both = true};
+}
+
+// The other solutions of a polynomial with real numbers, of which `solutions` has the real ones:
+// they come in pairs a ± b i. `distinct` is the polynomial with each root once, if it is exact.
+void add_pairs(Solutions& solutions, const Polynomial& p, const std::optional<Exact>& distinct) {
+    solutions.has_complex = true;
+    const std::vector<Solution>& real = solutions.list;
+    std::optional<Exact> rest = distinct;
+    if (real.size() == (rest ? rest->size() : p.size()) - 1) return;  // all are real
+    for (const Solution& root : real) {
+        if (!rest || !root.exact || root.exact->form != Form::Fraction) continue;
+        rest = divided(*rest, Exact{Rational{-root.exact->whole, root.exact->below}, *kOne.exact});
+    }
+    if (rest && rest->size() == 3) {
+        if (const auto pair = exact_pair(*rest)) return solutions.complex.push_back(*pair);
+    }
+    const auto roots = all_roots({p, {}});
+    const auto is_real = [](const Complex& z) { return z.is_real(); };
+    if (!roots ||
+        std::ranges::count_if(*roots, is_real) != static_cast<std::ptrdiff_t>(real.size())) {
+        solutions.has_complex = false;
+        return;
+    }
+    for (const Complex& root : *roots) {
+        if (root.im > 0) solutions.complex.push_back({.value = root, .both = true});
+    }
+    sort(solutions.complex);
+}
+
+// The solutions of p = 0, where some numbers of p are not real. Nothing if they cannot be
+// calculated accurately.
+std::optional<Solutions> solve_complex_polynomial(const Expanded& p, const Interval& range) {
+    const auto roots = all_roots(p);
+    if (!roots) return std::nullopt;
+    Solutions solutions{.has_complex = true};
+    const bool everywhere = !std::isfinite(range.from) && !std::isfinite(range.to);
+    for (const Complex& root : *roots) {
+        if (root.is_real()) {
+            if (range.contains(root.re)) solutions.list.push_back({root.re});
+        } else if (everywhere) {
+            solutions.complex.push_back({.value = root});
+        }
+    }
+    std::ranges::sort(solutions.list, {}, &Solution::value);
+    sort(solutions.complex);
+    const bool none = solutions.list.empty() && solutions.complex.empty();
+    solutions.outcome = none ? Outcome::None : Outcome::Found;
+    return solutions;
+}
+
+// The solutions of p = 0, where p is a polynomial with real numbers: exactly where they can be.
+// Nothing if they cannot be calculated accurately from its coefficients.
 std::optional<Solutions> solve_polynomial(const Polynomial& p, const Interval& range) {
-    if (p.empty()) return Solutions{.outcome = Outcome::Every};
-    if (p.size() == 1) return Solutions{.outcome = Outcome::None};
     const std::optional<Exact> exact = exact_of(p);
     std::optional<Exact> distinct = exact ? square_free(*exact) : std::nullopt;
     if (exact && !distinct && exact->size() <= 3) distinct = exact;  // its numbers grew too large
@@ -727,10 +877,31 @@ std::optional<Solutions> solve_polynomial(const Polynomial& p, const Interval& r
     if (distinct && distinct->size() == 3) found = exact_quadratic(*distinct);
     if (!found) found = numeric_roots(p, distinct);
     if (!found) return std::nullopt;
-    if (found->empty()) return Solutions{.outcome = Outcome::NoReal};
-    std::erase_if(*found, [&range](const Solution& s) { return !range.contains(s.value); });
-    if (found->empty()) return Solutions{.outcome = Outcome::None};
-    return Solutions{.outcome = Outcome::Found, .list = std::move(*found)};
+    Solutions solutions{.outcome = found->empty() ? Outcome::NoReal : Outcome::Found,
+                        .list = std::move(*found)};
+    if (!std::isfinite(range.from) && !std::isfinite(range.to)) {
+        add_pairs(solutions, p, distinct);
+        return solutions;
+    }
+    std::erase_if(solutions.list, [&range](const Solution& s) { return !range.contains(s.value); });
+    if (solutions.outcome == Outcome::Found && solutions.list.empty()) {
+        solutions.outcome = Outcome::None;
+    }
+    return solutions;
+}
+
+std::optional<Solutions> solve_polynomial(const Expanded& p, const Interval& range) {
+    if (p.size() == 0) return Solutions{.outcome = Outcome::Every, .has_complex = true};
+    if (p.size() == 1) return Solutions{.outcome = Outcome::None, .has_complex = true};
+    if (p.is_real()) return solve_polynomial(p.re, range);
+    // 2i x^2 + 8i has the solutions of x^2 + 4.
+    const auto number_at = [](const Polynomial& part, std::size_t i) {
+        return i < part.size() ? trimmed({part[i]}) : Polynomial{};
+    };
+    const std::size_t last = p.size() - 1;
+    const Expanded divided_by_last = quotient(p, {number_at(p.re, last), number_at(p.im, last)});
+    if (divided_by_last.is_real()) return solve_polynomial(divided_by_last.re, range);
+    return solve_complex_polynomial(p, range);
 }
 
 // ---- Other equations ----
@@ -739,7 +910,8 @@ Prepared difference_of(const Prepared& left, const Prepared& right) {
     return {.expression = std::make_shared<const Expression>(
                 Expression{.kind = Kind::Subtract, .parts = {left.expression, right.expression}}),
             .steps = left.steps + right.steps + 1,
-            .depth = std::max(left.depth, right.depth) + 1};
+            .depth = std::max(left.depth, right.depth) + 1,
+            .complex = left.complex || right.complex};
 }
 
 // The derivative of the difference of the sides: with it, where they only touch is found to the
@@ -887,13 +1059,13 @@ class PeriodFinder {
         }
         if (e.kind == Kind::Builtin && is_periodic(e.builtin->id)) {
             const Expansion argument = expander_.expand(e.parts[0], binding);
-            if (!argument || argument->size() > 2) {
+            if (!argument || argument->size() > 2 || !argument->is_real()) {
                 periodic_ = false;
                 walk(e.parts[0], binding);
             } else if (argument->size() == 2) {
                 const double turn =
                     angle_mode_ == expr::AngleMode::Degrees ? 360 : 2 * std::numbers::pi;
-                const double frequency = std::fabs(argument->back().value.high);
+                const double frequency = std::fabs(argument->re.back().value.high);
                 periods_.push_back((e.builtin->id == expr::Builtin::Tan ? turn / 2 : turn) /
                                    frequency);
             }
@@ -1126,6 +1298,13 @@ ShownValue times_k(double period, bool decimal) {
     return {.formula = std::move(formula), .text = text, .copies = {}};
 }
 
+// "x = −√2 ≈ −1.414213562" for a solution
+ShownValue solution_row(std::string_view unknown, ShownValue value) {
+    return {.formula = row({name_formula(unknown), sign("="), std::move(value.formula)}),
+            .text = std::format("{} = {}", unknown, value.text),
+            .copies = std::move(value.copies)};
+}
+
 // A solution and its period: "π/6 + 2kπ", "30 + 360k"; only "kπ" for 0.
 ShownValue periodic_value(const Solution& solution, bool decimal) {
     ShownValue k_part = times_k(solution.period, decimal);
@@ -1143,11 +1322,18 @@ ShownValue periodic_value(const Solution& solution, bool decimal) {
 
 Solutions solve(const Prepared& left, const Prepared& right, expr::AngleMode angle_mode,
                 const Interval& range) {
-    Expander expander(angle_mode);
     const Prepared difference = difference_of(left, right);
+    Expander expander(angle_mode, difference.complex);
     const Expansion polynomial = expander.expand(difference.expression, nullptr);
     if (polynomial) {
-        if (std::optional<Solutions> found = solve_polynomial(*polynomial, range)) return *found;
+        if (std::optional<Solutions> found = solve_polynomial(*polynomial, range)) {
+            found->polynomial = true;
+            return *found;
+        }
+    }
+    // The search below needs values with all their digits (near.hpp), and |x + 2i| has none.
+    if (difference.complex) {
+        return {.outcome = Outcome::NotSolved, .polynomial = polynomial.has_value()};
     }
 
     PeriodFinder finder(expander, angle_mode);
@@ -1174,21 +1360,31 @@ Solutions solve(const Prepared& left, const Prepared& right, expr::AngleMode ang
 }
 
 ShownValue check(const Prepared& left, const Prepared& right, expr::AngleMode angle_mode) {
-    const double a = evaluate(left, angle_mode).value_or(0);
-    const double b = evaluate(right, angle_mode).value_or(0);
-    Expander expander(angle_mode);
-    const Expansion difference = expander.expand(difference_of(left, right).expression, nullptr);
-    const bool equal = difference ? difference->empty()  // 0 but for rounding
-                                  : std::fabs(a - b) <= kRelative * (std::fabs(a) + std::fabs(b));
+    const auto value_of_side = [angle_mode](const Prepared& side) {
+        if (const auto value = evaluate(side, angle_mode)) return Complex{*value, 0};
+        return evaluate_complex(side, angle_mode).value_or(ComplexValue{}).value;
+    };
+    const Complex a = value_of_side(left);
+    const Complex b = value_of_side(right);
+    const Prepared both = difference_of(left, right);
+    Expander expander(angle_mode, both.complex);
+    const Expansion difference = expander.expand(both.expression, nullptr);
+    const bool equal = difference
+                           ? difference->size() == 0  // 0 but for rounding
+                           : std::hypot(a.re - b.re, a.im - b.im) <=
+                                 kRelative * (std::hypot(a.re, a.im) + std::hypot(b.re, b.im));
     if (equal) return text_row("true");
-    const std::string a_text = expr::format_for_display(a);
-    const std::string b_text = expr::format_for_display(b);
-    if (a_text == b_text) return text_row("true, but for rounding");  // 1/3 = 0.3333333333
+    const auto shown = [](const Complex& z) {
+        return z.is_real() ? shown_value(z.re, true) : *shown_complex({.value = z}, true);
+    };
+    ShownValue first = shown(a);
+    ShownValue second = shown(b);
+    if (first.text == second.text) return text_row("true, but for rounding");  // 1/3 = 0.3333333333
     return {.formula = row({{.kind = FormulaKind::Text, .text = "false: "},
-                            number_formula(a),
+                            std::move(first.formula),
                             sign("≠"),
-                            number_formula(b)}),
-            .text = "false: " + a_text + " ≠ " + b_text,
+                            std::move(second.formula)}),
+            .text = "false: " + first.text + " ≠ " + second.text,
             .copies = {}};
 }
 
@@ -1197,17 +1393,18 @@ std::vector<ShownValue> solution_rows(const Solutions& solutions, std::string_vi
     switch (solutions.outcome) {
         case Outcome::None:
             return {text_row("No solution")};
-        case Outcome::NoReal:
-            return {text_row("No real solution")};
         case Outcome::Every:
             return {text_row(std::format("Every {} is a solution", unknown))};
         case Outcome::TooMany:
         case Outcome::Along:
+        case Outcome::NotSolved:
             return {};
+        case Outcome::NoReal:
         case Outcome::Found:
             break;
     }
     std::vector<ShownValue> rows;
+    if (solutions.outcome == Outcome::NoReal) rows.push_back(text_row("No real solution"));
     bool periodic = false;
     const std::size_t shown = std::min(solutions.list.size(), kShownSolutions);
     for (std::size_t i = 0; i < shown; ++i) {
@@ -1217,16 +1414,21 @@ std::vector<ShownValue> solution_rows(const Solutions& solutions, std::string_vi
                                ? shown_value(solution.value, decimal || solution.is_rounded,
                                              nullptr, decimal ? std::nullopt : solution.exact)
                                : periodic_value(solution, decimal);
-        const std::string start = std::string(unknown) + " = ";
-        if (value.copies.empty()) value.copies = {start + value.text};
-        rows.push_back(
-            {.formula = row({name_formula(unknown), sign("="), std::move(value.formula)}),
-             .text = start + value.text,
-             .copies = std::move(value.copies)});
+        if (value.copies.empty()) value.copies = {std::format("{} = {}", unknown, value.text)};
+        rows.push_back(solution_row(unknown, std::move(value)));
     }
-    if (solutions.list.size() > shown) {
-        rows.push_back(text_row(std::format("and {} more", solutions.list.size() - shown)));
+    std::size_t more = solutions.list.size() - shown;
+    for (std::size_t i = 0; i < solutions.complex.size(); ++i) {
+        const ComplexSolution& solution = solutions.complex[i];
+        if (shown + i >= kShownSolutions) {
+            more += solution.count();
+            continue;
+        }
+        const ComplexParts parts{solution.value, solution.exact_re, solution.exact_im,
+                                 solution.both};
+        rows.push_back(solution_row(unknown, *shown_complex(parts, decimal)));
     }
+    if (more > 0) rows.push_back(text_row(std::format("and {} more", more)));
     if (periodic) {
         rows.push_back({.formula = row({name_formula("k"), sign("∈"), number_text("ℤ")}),
                         .text = "k ∈ ℤ",

@@ -19,7 +19,7 @@ namespace calc::sheet {
 // to have a value. sin(x) + sin(3x)/3 has none: nothing in it can be narrow.
 //
 // Nothing if there are too many to look at each of them: more than 1000, as for |sin(x)| from 0 to
-// 10000.
+// 10000. Nor if there is a complex number in `f`.
 std::optional<std::vector<double>> special_places(const Prepared& f, expr::AngleMode angle_mode,
                                                   double from, double to);
 

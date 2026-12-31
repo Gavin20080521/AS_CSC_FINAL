@@ -21,6 +21,9 @@
 # a of P(X < a) = 0.95 (conditions.cpp). Lists such as [3, 5, 8], and what their numbers have in
 # common, such as the mean (lists.cpp); which columns of tables are the lists in a line
 # (list_names.cpp); and the lines stats(v), histogram(v, 5) and boxplot(v) (statistics.cpp).
+# Complex numbers such as 3 + 4i: how to calculate with them (complex_math.cpp), what a line with
+# them is worth (complex_evaluator.cpp), and all roots of a polynomial (complex_roots.cpp). Why a
+# line has no value, real or not, is said by failure.cpp.
 # c_interface/ is the same for Swift, which can call C but not this C++. A mistake in Calc that ends
 # with an exception must not end the app (guarded.cpp).
 # Depends on calc_expr for the arithmetic, and on calc_graph for the numbers from 0 in steps of 0.1,
@@ -31,6 +34,9 @@ add_library(calc_sheet STATIC
     src/bounds.cpp
     src/c_interface.cpp
     src/completion.cpp
+    src/complex_evaluator.cpp
+    src/complex_math.cpp
+    src/complex_roots.cpp
     src/conditions.cpp
     src/curve.cpp
     src/derivative.cpp
@@ -39,6 +45,7 @@ add_library(calc_sheet STATIC
     src/evaluator.cpp
     src/exact.cpp
     src/expression.cpp
+    src/failure.cpp
     src/fit_curve.cpp
     src/fit_letters.cpp
     src/fit_line.cpp
