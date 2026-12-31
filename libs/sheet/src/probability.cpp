@@ -111,7 +111,9 @@ std::optional<RandomPlace> random_in(std::span<const Token> tokens, const Probab
     }
     auto x = first_with(
         [&](std::string_view name) { return names.randoms.contains(with_capital(name)); });
-    if (!x) x = first_with([](std::string_view name) { return name == "x"; });
+    if (!x && !is_defined("X", names)) {
+        x = first_with([](std::string_view name) { return name == "x"; });
+    }
     if (x) x->name = with_capital(x->name);
     return x;
 }

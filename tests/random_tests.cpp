@@ -250,6 +250,14 @@ TEST_CASE("Random: notes and buttons beside a line") {
     CHECK(last_said({"P(X < 3)"}) == "unfinished: X has no distribution yet [Add X ~ N(0, 1)]");
     CHECK(last_said({"P(x < 3)"}) == "unfinished: X has no distribution yet [Add X ~ N(0, 1)]");
     CHECK(last_said({"y = P(X < x)"}) == "unfinished: X has no distribution yet [Add X ~ N(0, 1)]");
+    // No button that does not help: X is a number, or a function, already.
+    for (const std::string line : {"X = 3", "X(t) = 3t", "X(t) ="}) {
+        INFO(line);
+        const Sheet sheet = sheet_of({line, "P(x < 3)"});
+        CHECK(sheet.lines()[1].added.empty());
+        CHECK(sheet.lines()[1].problem.message ==
+              "One side has to be a random variable, as in P(X < 3)");
+    }
     CHECK(last_said({"X ~ N(100, 225)"}) ==
           "(mean 100, standard deviation 225) [225 Is the Variance: X ~ N(100, sqrt(225))]");
     CHECK(last_said({"X ~ N(100, sqrt(225))"}) == "(mean 100, standard deviation 15)");
