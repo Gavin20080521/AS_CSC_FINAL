@@ -409,6 +409,10 @@ TEST_CASE("Fit line: columns with only a formula at their top") {
     CHECK(sheet.lines()[1].fit->residuals == "s - s(t^2)");
     CHECK(sheet.tables()[0].cell(2, 0).text == "0.05");
     CHECK(sheet.lines()[2].result_text == "19.62142857");
+    // The x of a line is no such column and no letter to look for, so this is a curve.
+    const Sheet curve = below({{"3x", "0 1"}, {"y'", ""}}, {"y = (x^2)'"});
+    CHECK(curve.lines()[1].kind == LineKind::Curve);
+    CHECK(curve.tables()[0].cell(1, 0).text == "2");
 }
 
 TEST_CASE("Fit line: curves of formulas that are solved for the column") {

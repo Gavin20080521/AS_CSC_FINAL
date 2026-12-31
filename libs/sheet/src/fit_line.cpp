@@ -300,7 +300,8 @@ class FitReader {
         const bool nothing = right_.size() == 1 && !problem_;
         const auto is_unknown = [&](const Symbol& symbol) {
             if (!is_word(symbol.token)) return false;
-            return symbol.meaning == Meaning::Unknown || symbol.meaning == Meaning::Parameter ||
+            if (symbol.meaning == Meaning::Unknown) return !is_strange(symbol.token.text, reading);
+            return symbol.meaning == Meaning::Parameter ||
                    (symbol.meaning == Meaning::Variable && reading.table->find(symbol.token.text));
         };
         if (!tilde_ &&
