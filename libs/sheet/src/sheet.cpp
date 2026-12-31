@@ -36,6 +36,7 @@
 #include "pairs.hpp"
 #include "probability.hpp"
 #include "random_line.hpp"
+#include "solved_for.hpp"
 #include "symbols.hpp"
 #include "table_maker.hpp"
 #include "table_names.hpp"
@@ -164,6 +165,7 @@ Uses uses_of_all(std::span<const Expression* const> expressions) {
         }
         all.parameter = all.parameter || uses.parameter;
         all.ans = all.ans || uses.ans;
+        all.integral = all.integral || uses.integral;
     }
     return all;
 }
@@ -262,10 +264,11 @@ class Calculation {
         integrands_.resize(texts.size());
     }
 
-    std::map<std::size_t, Names> take_fit_names() {
+    std::map<std::size_t, Names> take_own_names() {
         std::map<std::size_t, Names> all;
         for (std::size_t i = 0; i < lines_.size(); ++i) {
             if (work_[i].fit) all.emplace(i, std::move(work_[i].fit->names));
+            if (work_[i].y_is_name) all.emplace(i, names_with_y_);
         }
         return all;
     }
@@ -309,6 +312,11 @@ class Calculation {
         std::vector<Token> tokens{};
         std::string parameter = "x";  // for an equation, its unknown
         bool starts_with_y = false;   // y = x^2
+        // 2x + y = 5, whose curve is that of y = 5 - 2x (step 23): `tokens` and `right_tokens` are
+        // its sides, and `expression` is 5 - 2x.
+        bool solved_for_y = false;
+        std::vector<std::string> names_in_order{};  // the names in its sides, as they are typed
+        bool y_is_name = false;                     // the y(x + 1) of y(x + 1) = 3 is y times x + 1
         ExpressionPtr expression{};
         State state = State::New;
 
@@ -532,7 +540,8 @@ class Calculation {
             return wrong_word(left[0],
                               "x is the horizontal axis. Use another name for the function");
         }
-        if (name == "x") return false;  // a vertical line
+        if (name == "x") return false;                                  // a vertical line
+        if (!function && (name == "xy" || name == "yx")) return false;  // xy = 6 is x·y = 6
         // Neither sin(x) = 1/2 nor mean(v) = 5 says what something is. But mean = 5, re = 6.37e6
         // and Q1(t) = 5t do, and re(t) = 5t, but not re(z) = 3: that is about the real part of z.
         const SpecialFunction* const special = find_special(name);
@@ -913,7 +922,8 @@ class Calculation {
         return !work.letters.empty();
     }
 
-    // Finds the lines that say what the y of other lines is.
+    // Finds the lines that say what the y of other lines is: those such as y = x^2, and then those
+    // such as 2x + y = 5.
     void find_curves_of_y(std::size_t count) {
         names_.y = true;
         const auto is_y = [](const Symbol& symbol) {
@@ -927,9 +937,64 @@ class Calculation {
                 continue;
             }
             y_lines_.push_back(i);
-            defined_in_.emplace(curve_of_y(i), i);
         }
         names_.y = !y_lines_.empty();
+        names_with_y_ = names_;
+        names_with_y_.y = false;
+        names_with_y_.variables.insert("y");
+        std::vector<std::size_t> equations;
+        for (std::size_t i = 0; i < count; ++i) {
+            if (is_equation_in_y(i)) equations.push_back(i);
+        }
+        y_lines_.insert(y_lines_.end(), equations.begin(), equations.end());
+        std::ranges::sort(y_lines_);
+        for (const std::size_t i : y_lines_) defined_in_.emplace(curve_of_y(i), i);
+        names_.y = !y_lines_.empty();
+    }
+
+    // Finds out whether line `i` is an equation with x and y, or one that starts with y =, and has
+    // a y behind the = too. Returns whether it has a curve, because y is only to the first power.
+    bool is_equation_in_y(std::size_t i) {
+        Work& work = work_[i];
+        if (std::ranges::contains(y_lines_, i) || work.fit || work.tokens.empty() ||
+            !work.conditions.empty() || !lines_[i].problem.message.empty() ||
+            !(work.equation || work.starts_with_y)) {
+            return false;
+        }
+        std::vector<Token> left_tokens = work.tokens;
+        std::vector<Token> right_tokens = work.right_tokens;
+        if (work.starts_with_y) {  // y = 3 - x y
+            right_tokens = std::exchange(
+                left_tokens, {tokenize(lines_[i].text).tokens.front(), {TokenKind::End}});
+        }
+        auto left = read_expression(left_tokens, names_);
+        auto right = read_expression(right_tokens, names_);
+        if (!left || !right) return false;
+        const auto uses = [&] {
+            const std::array<const Expression*, 2> sides{left->get(), right->get()};
+            return uses_of_all(sides);
+        };
+        if (work.equation && !uses().parameter) return false;  // 2y = 5
+        if (std::ranges::contains(uses().functions, "y")) {
+            left = read_expression(left_tokens, names_with_y_);
+            right = read_expression(right_tokens, names_with_y_);
+            if (!left || !right) return false;
+            work.y_is_name = true;
+        }
+        if (!std::ranges::contains(
+                work.starts_with_y ? uses_of(**right).variables : uses().variables, "y")) {
+            return false;
+        }
+        const bool has_curve = work.range_tokens.empty() &&
+                               !std::ranges::any_of(uses().functions, is_curve_of_y) &&
+                               solved_for("y", *left, *right).has_value();
+        lines_[i].kind = has_curve ? LineKind::Curve : LineKind::Equation;
+        work.tokens = std::move(left_tokens);
+        work.right_tokens = std::move(right_tokens);
+        work.equation = !has_curve;
+        work.starts_with_y = has_curve;
+        work.solved_for_y = has_curve;
+        return has_curve;
     }
 
     // The line that says what y is in line `i`.
@@ -984,6 +1049,7 @@ class Calculation {
     // The names that line `i` can use.
     const Names& names_of(std::size_t i) const {
         if (work_[i].fit) return work_[i].fit->names;
+        if (work_[i].y_is_name) return names_with_y_;
         return work_[i].calculated ? tables_[*work_[i].table].names : names_;
     }
 
@@ -1061,6 +1127,7 @@ class Calculation {
         if (work.fit) return read_fit(i);
         if (work.random) return read_numbers(i);
         if (work.tokens.empty() || !work.letters.empty()) return;
+        if (work.solved_for_y) return read_equation_in_y(i);
         if (work.equation) return read_equation(i);
         if (work.are_points) return read_points(i);
         Line& line = lines_[i];
@@ -1079,6 +1146,36 @@ class Calculation {
             return wrong(i, line.kind == LineKind::Function
                                 ? "An integral cannot be used in a function yet"
                                 : "An integral cannot be used in a curve yet");
+        }
+    }
+
+    // 2x + y = 5, whose curve is that of y = 5 - 2x.
+    void read_equation_in_y(std::size_t i) {
+        Work& work = work_[i];
+        if (!read_sides(i)) return;
+        const auto y = solved_for("y", work.expression, work.right);
+        const std::array<const Expression*, 2> sides{work.expression.get(), work.right.get()};
+        const Uses uses = uses_of_all(sides);
+        work.names_in_order = uses.variables;
+        lines_[i].formula = row({formula_of(*work.expression), sign("="), formula_of(*work.right)});
+        work.right.reset();
+        work.expression = y && !uses.integral ? *y : nullptr;
+        if (uses.integral) return wrong(i, "An integral cannot be used in a curve yet");
+        if (!y) wrong(i, why_not_solved(y.error()).message);
+    }
+    // What to say to an equation with x and y that cannot be drawn.
+    static Problem why_not_solved(const NotSolvedFor& why) {
+        switch (why.reason) {
+            case NotSolvedFor::Reason::Cancels:
+                return {.message = "y cancels out in this equation. Write it without y"};
+            case NotSolvedFor::Reason::TooLong:
+                return {.message = "This takes too long to calculate"};
+            default:
+                return {.message =
+                            "Only equations with y to the first power can be drawn yet. "
+                            "Write it as y = …",
+                        .from = why.part->from,
+                        .to = why.part->to};
         }
     }
 
@@ -1418,8 +1515,14 @@ class Calculation {
             }
         }
         if (!undefined.empty()) {
+            if (work_[i].solved_for_y) {  // the a, b and c of a x + b y = c, and not c, a and b
+                const std::vector<std::string>& typed = work_[i].names_in_order;
+                std::ranges::sort(undefined, {}, [&typed](const std::string& name) {
+                    return std::ranges::find(typed, name) - typed.begin();
+                });
+            }
             if (work_[i].equation && uses.parameter && std::ranges::contains(undefined, "y")) {
-                wrong(i, "An equation with both x and y cannot be drawn yet. Write it as y = …");
+                set_problem(i, why_not_drawn(i));
                 return false;
             }
             set_problem(i, not_defined(i, undefined, only_variables));
@@ -1444,6 +1547,18 @@ class Calculation {
             }
         }
         return true;
+    }
+
+    // What to say to equation `i`, which has both x and y.
+    Problem why_not_drawn(std::size_t i) const {
+        const Work& work = work_[i];
+        if (work.range_formula) {
+            return {.message =
+                        "A curve cannot have a range yet. Leave out what is after the comma"};
+        }
+        const auto y = solved_for("y", work.expression, work.right);
+        if (!y) return why_not_solved(y.error());
+        return {.message = "An equation with both y and y' cannot be drawn yet"};
     }
 
     // Calculates the lines of the names, which are all defined.
@@ -3672,6 +3787,7 @@ class Calculation {
     std::vector<std::vector<NamelessColumn>> nameless_;  // of each table, for lists
     std::set<std::string, std::less<>> defined_twice_;   // the letters and curves of two fits
     Names names_;
+    Names names_with_y_;  // where y is the name of a number, as in y(x + 1) = 3
     bool uses_angles_ = false;
     std::map<std::string, std::size_t, std::less<>> defined_in_;  // the line of each name
     std::vector<std::size_t> y_lines_;  // those such as y = x^2, which say what y is in y'
@@ -3689,7 +3805,7 @@ Sheet::Sheet(const std::vector<std::string>& texts, expr::AngleMode angle_mode,
     : angle_mode_(angle_mode) {
     Calculation calculation(texts, tables, angle_mode, fitted_itself, all_solutions);
     uses_angles_ = calculation.uses_angles();
-    fit_names_ = calculation.take_fit_names();
+    own_names_ = calculation.take_own_names();
     names_ = calculation.take_names();
     lines_ = calculation.take_lines();
     tables_ = calculation.take_tables();
@@ -3699,8 +3815,8 @@ Sheet::Sheet(const std::vector<std::string>& texts, expr::AngleMode angle_mode,
 }
 
 const Names& Sheet::names(std::size_t i) const {
-    const auto found = fit_names_.find(i);
-    return found == fit_names_.end() ? names_ : found->second;
+    const auto found = own_names_.find(i);
+    return found == own_names_.end() ? names_ : found->second;
 }
 
 double Sheet::value_at(std::size_t i, double x) const {

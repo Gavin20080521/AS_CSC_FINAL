@@ -55,8 +55,10 @@ std::string Sheet::body_text(std::size_t i) const {
     const std::size_t at =
         std::min(first_sign(tokens, TokenKind::Equals), first_sign(tokens, TokenKind::Tilde));
     if (at < last) {
-        const bool y = tokens[0].kind == TokenKind::Word && tokens[0].text == "y";
-        (y ? first : last) = y ? at + 1 : at;  // y = x^2, and x^2 = with nothing behind it
+        const bool alone = at == 1 || (at == 4 && tokens[2].kind == TokenKind::Word);
+        const bool y = tokens[0].kind == TokenKind::Word && tokens[0].text == "y" && alone;
+        // y = x^2 and y(t) = t^2, but also x^2 = and y(2) x = with nothing behind the =
+        (y ? first : last) = y ? at + 1 : at;
     }
     if (first >= last) return "";
     std::string text =

@@ -336,7 +336,8 @@ class Sheet {
     expr::AngleMode angle_mode_;
     bool uses_angles_ = false;
     Names names_;
-    std::map<std::size_t, Names> fit_names_;  // for the lines with a fit
+    // For the lines that know other names: those with a fit, and equations such as x y = 6
+    std::map<std::size_t, Names> own_names_;
     std::vector<Line> lines_;
     std::vector<Table> tables_;
     std::vector<Prepared> curves_;      // for each line, what its curve shows

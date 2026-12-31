@@ -189,10 +189,10 @@ TEST_CASE("Problem: the sign or the word that is wrong") {
         {"(1, 2) + 3", "(1, 2)"},
         {"(1, 2), (3, 4, 5)", "(3, 4, 5)"},
         {"(1, 2)(3, 4)", "(1, 2)(3, 4)"},
+        {"x^2 + y^2 = 4", "y^2"},
         // Nothing can be pointed at.
         {"2 3", ""},
         {"= 2", ""},
-        {"x^2 + y^2 = 4", ""},
         {"(x, 2)", ""},
     };
     for (const Example& example : examples) {

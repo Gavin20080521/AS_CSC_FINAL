@@ -38,6 +38,7 @@ add_executable(calc_tests
     sheet_complex_tests.cpp
     sheet_fit_tests.cpp
     sheet_point_tests.cpp
+    sheet_system_tests.cpp
     sheet_table_tests.cpp
     sheet_tests.cpp
     special_tests.cpp

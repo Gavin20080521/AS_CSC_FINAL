@@ -587,7 +587,8 @@ struct GraphPainter {
     }
 
     /// The name of a curve on the graph: f for f(x) = …, f′ for the line f'(x), y′ for y', the
-    /// formula for y = x^2, and y = … for a line such as x^2 − 2, and for (x^2)', which is y = 2x.
+    /// formula for y = x^2 and 2x + y = 5, and y = … for a line such as x^2 − 2, and for (x^2)',
+    /// which is y = 2x.
     /// For a fit such as v = u + a t, v = 0.3071 + 1.937t. And P for P = (2, 3), w for w = 3 + 4i,
     /// X for X ~ N(100, 15), Z for P(Z > 1.96), if no line says what Z is, and v for
     /// histogram(v, 5). The solutions for z have none.
@@ -611,8 +612,9 @@ struct GraphPainter {
         {
             return formula.parts[0]
         }
-        if formula.kind == .row, let first = formula.parts.first, first.kind == .name,
-            first.text == "y"
+        if formula.kind == .row, let first = formula.parts.first,
+            first.kind == .name && first.text == "y"
+                || formula.parts.contains(where: { $0.kind == .operatorSign && $0.text == "=" })
         {
             return formula
         }

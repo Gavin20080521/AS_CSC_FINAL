@@ -501,9 +501,7 @@ TEST_CASE("Sheet: the kinds of lines") {
         {"2a", "unfinished: a is not defined"},
         {"x2", "unfinished: x2 is not defined"},
         {"s(t) = x", "unfinished: x has no value here, because s is a function of t"},
-        {"∫(t, 0, 1) + x = y + s",
-         "wrong: An equation with both x and y cannot be drawn yet. "
-         "Write it as y = …"},
+        {"∫(t, 0, 1) + x = y + s", "wrong: An integral cannot be used in a curve yet"},
         {"2y", "unfinished: y can only be at the start of a line, as in y = x^2"},
         {"*2", "unfinished: There is no result above to go on from"},
         // Names that cannot be defined
@@ -1171,6 +1169,25 @@ TEST_CASE("Sheet: whatever is typed with complex numbers, each line has what its
     check_random_sheets(line, 1000, test_seed(20261230));
 }
 
+TEST_CASE("Sheet: whatever is typed with x and y, each line has what its kind promises") {
+    const Texts starts{"", "", "", "", "y = ", "x = ", "a = ", "f(x) = ", "y(t) = "};
+    const Texts operands{"x",  "y",    "y",    "x y", "2y",   "y(x + 1)", "(x - 1)y", "y/3",
+                         "5",  "0",    "1/3",  "a",   "b",    "x^2",      "y^2",      "1/x",
+                         "xy", "f(x)", "f(y)", "y'",  "y(2)", "sin(x)",   "√y",       "t"};
+    const Texts signs{" + ", " - ", "*", "/", " = ", " = ", " = ", " "};
+    const Texts rests{"", "", "", "", " = 5", " = 0", "'", ", 0 ≤ x ≤ 3", ",", "="};
+    const auto line = [&](const Choose& choose) {
+        const auto one_of = [&choose](const Texts& all) { return all[choose(all.size())]; };
+        std::string text = one_of(starts) + one_of(operands);
+        for (std::size_t k = choose(4); k > 0; --k) {
+            const std::string more = one_of(operands);
+            text += one_of(signs) + (choose(6) == 0 ? "(" + more + " + y)" : more);
+        }
+        return text + one_of(rests);
+    };
+    check_random_sheets(line, 1500, test_seed(20261231));
+}
+
 TEST_CASE("Formula: lines are set as in a textbook") {
     struct Example {
         std::string_view text;
@@ -1239,6 +1256,10 @@ TEST_CASE("Derivative: formulas as a textbook writes them") {
         {{"a = 3", "f(x) = sin(a x)"}, "a\\,\\operatorname{cos}(ax)"},
         {{"f(x) = x^2 sin(x)"}, "2x\\,\\operatorname{sin}(x) + x^{2}\\,\\operatorname{cos}(x)"},
         {{"f(x) = 1/x"}, "-\\frac{1}{x^{2}}"},
+        {{"f(x) = 6/x^2"}, "-\\frac{12}{x^{3}}"},  // and not -12x/x^4
+        {{"f(x) = 5/(2x^2)"}, "-\\frac{5}{x^{3}}"},
+        {{"a = 2", "n = 3", "f(x) = a/x^n"}, "-\\frac{an}{x^{n + 1}}"},
+        {{"f(x) = 1/(3 - 2x)^4"}, "\\frac{8}{(3 - 2x)^{5}}"},
         {{"f(x) = sqrt(x)"}, "\\frac{1}{2\\,\\sqrt{x}}"},
         {{"f(x) = sqrt(x^2+1)"}, "\\frac{x}{\\sqrt{x^{2} + 1}}"},
         {{"f(x) = (x+1)/(x-1)"}, "-\\frac{2}{(x - 1)^{2}}"},
@@ -1601,6 +1622,7 @@ TEST_CASE("Derivative: a new line for the derivative or the integral of a curve"
         {{"y = x^2", "y = y' + 1"}, "(y' + 1)'", "y' + 1"},
         {{"x^2 - 2"}, "(x^2 - 2)'", "x^2 - 2"},
         {{" x^2 = "}, "(x^2)'", "x^2"},
+        {{"y = x^2", "y(2) x = "}, "(y(2) x)'", "y(2) x"},
         {{"sin(x"}, "(sin(x))'", "sin(x)"},
         {{"(x+1)(x-1)"}, "((x+1)(x-1))'", "(x+1)(x-1)"},
         {{"(x+1)"}, "(x+1)'", "(x+1)"},
@@ -2825,8 +2847,6 @@ TEST_CASE("Equation: the unknown, the other lines, and a range") {
     const Line two = last_line({"a r = b"});
     CHECK(describe(two) == "unfinished: a, r and b are not defined");
     CHECK(two.missing == Texts{"a", "r", "b"});
-    CHECK(describe(last_line({"x^2 + y^2 = 25"})) ==
-          "wrong: An equation with both x and y cannot be drawn yet. Write it as y = …");
 
     // A slider changes the solutions.
     CHECK(describe(sheet_of({"a = 2", "x^2 = a"})).back() ==

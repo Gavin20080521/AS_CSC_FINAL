@@ -1,7 +1,8 @@
 # calc_sheet: a sheet of lines, as the Mac app shows it (docs/07-mac-app.md, section 3). How a line
 # is read (tokens.cpp, symbols.cpp, reader.cpp), what it is worth (evaluator.cpp), how a textbook
 # would set it (formula.cpp), exact results such as 3√2 (exact.cpp), where its curve goes (curve.cpp),
-# derivatives (derivative.cpp), the points that a graph marks (points.cpp), equations
+# derivatives (derivative.cpp) and the y of 2x + y = 5 (solved_for.cpp), both as simple as a textbook
+# writes them (simplify.cpp), the points that a graph marks (points.cpp), equations
 # (equation.cpp, with zeros_beside.cpp for solutions that are very small, very large or right next
 # to a pole, bounds.cpp for where there can be none, and identity.cpp for equations that are true
 # for every x), integrals (integral.cpp), and the sheet itself, whose lines can use each other's
@@ -67,6 +68,8 @@ add_library(calc_sheet STATIC
     src/random_line.cpp
     src/reader.cpp
     src/sheet.cpp
+    src/simplify.cpp
+    src/solved_for.cpp
     src/special.cpp
     src/statistics.cpp
     src/symbols.cpp

@@ -1961,6 +1961,31 @@ final class SelfTestRun {
                 && near(lines(of: 7), [-1, 0, 1]),
             "\(model.lines[safe: 7]?.rows.map(\.text) ?? [])")
         pressEscape()
+
+        open(["2x + y = 5", "x - y = 1"])
+        let curves = model.lines.prefix(2)
+        check(
+            "an equation with x and y has a curve and its buttons, and no result",
+            curves.allSatisfy {
+                $0.kind == .curve && $0.resultText.isEmpty && $0.problem.message.isEmpty
+            } && model.entries.prefix(2).allSatisfy { $0.color != nil },
+            "\(curves.map(\.problem.message))")
+        let names = curves.compactMap(GraphPainter.name)
+        check(
+            "the graph calls it by the equation",
+            names.count == 2 && names == curves.compactMap(\.formula))
+        let marks = model.points.marks(of: model, plane: model.viewport.plane, size: size)
+        let crossing = marks.first { $0.kinds == [.crossing] }
+        check(
+            "and has the point where two of them meet",
+            crossing?.title == "Intersection" && crossing?.coordinates == "(2, 1)",
+            "\(marks.map(\.coordinates))")
+        model.addDerivative(of: id(0))
+        settle()
+        check(
+            "its derivative is y′ on the next line",
+            texts == ["2x + y = 5", "y'", "x - y = 1", ""]
+                && model.lines[safe: 1]?.resultText == "-2", "\(texts)")
     }
 
     // MARK: Derivatives
