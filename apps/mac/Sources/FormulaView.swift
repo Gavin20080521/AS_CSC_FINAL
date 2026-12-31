@@ -256,6 +256,7 @@ struct FormulaLayout {
         let item = items[i]
         let previous = i > 0 ? items[i - 1] : nil
         let thin = size * 0.16
+        let behindIntegral = size * 0.3  // so that the r of ∫ x dx r is no part of the dx
         switch item.kind {
         case .operatorSign:
             let pad = operatorPad(item.text, size)
@@ -276,6 +277,7 @@ struct FormulaLayout {
             return (size * 0.03, size * 0.03)
         // An italic f leans over to the (, more so to a tall one.
         case .parentheses, .brackets, .bars:
+            if previous?.kind == .integral { return (behindIntegral, 0) }
             guard let previous, previous.kind == .letter || previous.kind == .word else {
                 return (0, 0)
             }
@@ -289,8 +291,10 @@ struct FormulaLayout {
                 switch previous.kind {
                 case .word, .upright, .mark:
                     before = thin
+                case .integral:
+                    before = behindIntegral
                 case .letter, .digit, .lowered, .parentheses, .brackets, .bars, .fraction, .root,
-                    .choice, .integral:
+                    .choice:
                     if item.kind == .word || item.kind == .upright { before = thin }
                 case .power:  // sin²x, and x² sin x
                     let function = i > 1 && items[i - 2].kind == .upright

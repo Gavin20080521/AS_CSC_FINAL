@@ -422,6 +422,15 @@ final class SelfTestRun {
             "Tab goes through the boxes of ∫",
             model.lines[safe: 2]?.resultText == "1/3 ≈ 0.3333333333"
                 && editing.row.items.first?.rows.count == 3, "\(texts)")
+        let widths = ["∫(x,0,1)r", "∫(x,0,1)", "r"].map { text in
+            FormulaLayout.box(
+                LineEditor(id: 0, text: text).state.row, size: RowView.mathSize,
+                style: FormulaStyle(Theme(dark: false))
+            ).width
+        }
+        check(
+            "what is behind an integral does not look like a part of its dx",
+            widths[0] > widths[1] + widths[2] + 4, "\(widths)")
         pressReturn()
         check(
             "Return in an exponent only goes on to a new line",

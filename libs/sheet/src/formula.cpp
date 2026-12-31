@@ -242,10 +242,10 @@ class Typesetter {
         std::vector<Formula> parts{in_parentheses(left, is_sum(left))};
         // y′ · (x + 1), because y′(x + 1) is y′ at x + 1
         const bool like_call = is_bare_call(before) && (is_sum(right) || negative(e, 1));
-        // 2 · [3, 5], because a[3, 5] is some of the numbers of a list
+        // 2 · [3, 5], because a[3, 5] is some of the numbers of a list, and ∫ x dx · r
         if (is_number(after) || after.kind == Kind::Divide || after.kind == Kind::Negate ||
             after.kind == Kind::List || (is_word(before) && is_word(after)) || like_call ||
-            is_lowered_choice(after)) {
+            is_lowered_choice(after) || before.kind == Kind::Integral) {
             parts.push_back(sign("·"));
         } else if (!is_sum(right) && (starts_with_function(after) || after.kind == Kind::Ans ||
                                       starts_with_function(before) || is_word(before) ||

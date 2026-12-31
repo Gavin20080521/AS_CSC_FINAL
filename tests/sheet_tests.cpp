@@ -2877,6 +2877,9 @@ TEST_CASE("Integral: how it is written") {
           "\\int_{0}^{1} (x^{2} - x) \\,dx");
     CHECK(sheet::latex(*last_line({"A = ∫(4.9t^2, 0, 2)"}).formula) ==
           "A = \\int_{0}^{2} 4.9t^{2} \\,dt");
+    // The r does not belong to the dx.
+    CHECK(sheet::latex(*last_line({"r = 3", "∫(x^2, 0, 1) r"}).formula) ==
+          "\\int_{0}^{1} x^{2} \\,dx \\cdot r");
 }
 
 TEST_CASE("Integral: its value in a line") {
