@@ -261,19 +261,29 @@ final class LineView: NSView, NSTextInputClient, NSMenuItemValidation {
         }
         scrollToCaret()
         guard let start = rect(of: names.start) else { return }
-        let field = convert(bounds, to: nil)  // y goes up in a window
-        let seen = enclosingScrollView.map { $0.convert($0.bounds, to: nil) } ?? field
+        let seen = seen
         model.placeNames(
-            x: start.midX, below: field.minY - seen.minY, above: seen.maxY - field.maxY)
+            x: start.midX, below: seen.maxY - bounds.maxY, above: bounds.minY - seen.minY)
+    }
+
+    /// What can be seen of the sheet, in the coordinates of this view, without the edge below that
+    /// is behind the button of the keypad.
+    private var seen: CGRect {
+        guard let sheet = enclosingScrollView else { return bounds }
+        var seen = convert(sheet.bounds, from: sheet)
+        seen.size.height -= sheet.contentInsets.bottom
+        return seen
     }
 
     /// Shows the cursor, and lets it blink from now on. After each key it is there at once, also if
     /// the sheet was scrolled away from it.
-    private func showCaret() {
+    func showCaret() {
         placeNames()
         caretShown = true
         needsDisplay = true
-        if let caret = caretRect, !visibleRect.contains(caret.insetBy(dx: 1, dy: 1)) {
+        if let caret = caretRect,
+            !visibleRect.intersection(seen).contains(caret.insetBy(dx: 1, dy: 1))
+        {
             scrollToVisible(CGRect(x: 0, y: caret.minY - 10, width: 1, height: caret.height + 20))
         }
         blinker?.invalidate()
@@ -396,6 +406,13 @@ final class LineView: NSView, NSTextInputClient, NSMenuItemValidation {
         } else {
             model?.type(LineView.keys(in: text))
         }
+        showCaret()
+    }
+
+    /// A name that has a key of its own on the keypad, such as "x" or "sin(".
+    func typeName(_ name: String) {
+        marked = ""
+        model?.typeName(name)
         showCaret()
     }
 

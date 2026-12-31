@@ -40,6 +40,8 @@ shows things and handles the keyboard, mouse and trackpad:
 | `GraphStatistics.swift` | Box plots on the graph, one under the other below the x axis (`BoxRows`, `BoxPicture`), and their cards |
 | `GraphPlaces.swift` | Where the graph goes for random variables, histograms and box plots, as an extension of `SheetModel` (`placesInView`), and when a line offers "Find on Graph" (`findLost`) |
 | `OpenList.swift` | What the two lists that a button opens over the window have in common: their place, their keys, and what closes them |
+| `Keypad.swift` | The keypad: which keys it has (`KeypadKey.rows`, `KeypadKey.functions`), where they are (`KeypadLayout`, `FunctionLayout`), and what they do in a line, a table or a field (`SheetModel.press`) |
+| `KeypadView.swift` | How that looks: the keys (`KeyGrid`, one `NSView` that never takes the keyboard), the list of functions, the button in the lower left corner (`KeypadToggle`) |
 | `LineEditor.swift` | The line with the cursor: the C++ editor (`CalcEditor`), which decides what a key does in a formula, and what is seen after it (`State`) |
 | `NameList.swift` | The names offered for the letters before the cursor: what the keys do with the list (`NameList`), and how it looks (`NameListView`). Which names there are is decided in C++ (`completion.cpp`) |
 | `LineField.swift` | `LineView`, the view of a line, whether it has the cursor or not: draws the formula, the cursor and what is selected; takes the keyboard, the mouse, the clipboard and the input method |
@@ -54,6 +56,7 @@ shows things and handles the keyboard, mouse and trackpad:
 | `SelfTestPoints.swift` | The checks of points and scatter plots |
 | `SelfTestFits.swift` | The checks of fits, with clicks and keys that go through the app as real ones do (`post`) |
 | `SelfTestDistributions.swift` | The checks of distributions and of counting |
+| `SelfTestKeypad.swift` | The checks of the keypad, with real clicks on its keys |
 | `SelfTestStatistics.swift` | The checks of lists, statistics, histograms and box plots |
 | `Snapshot.swift` | `--snapshot`, a picture of the window without showing it |
 
@@ -67,14 +70,14 @@ needed: the Command Line Tools have `swiftc`, which `apps/mac/CMakeLists.txt` ca
 cmake --preset debug
 cmake --build --preset debug          # also builds build/debug/apps/mac/Calc.app
 ctest --preset debug -j 14            # all tests; the app's own check is mac_app.1 to mac_app.9
-ctest --preset debug -j 9 -R mac_app  # only the app, about 30 seconds
+ctest --preset debug -j 9 -R mac_app  # only the app, about 35 seconds
 ```
 
 The executable inside the app has three modes besides the normal one:
 
 ```bash
 APP=build/debug/apps/mac/Calc.app/Contents/MacOS/Calc
-$APP --self-test                       # one line per check, "ok" or "FAIL"; about 4 minutes
+$APP --self-test                       # one line per check, "ok" or "FAIL"; about 5 minutes
 $APP --self-test keys undo             # only these parts (`SelfTest.run` lists them)
 $APP --self-test 2/9                   # the second of nine shares of the parts, as in CTest
 $APP --snapshot window.png --lines lines.txt --focus 1 --hover 1.5,-1 --pin -1,2 --dark
@@ -89,6 +92,7 @@ open build/debug/apps/mac/Calc.app --args --data-folder /tmp/calc-try
   these keys, ⇧ is for the arrow behind it, and ⌘D ⌘I ⌘T ⌘Z are these commands), so that a list of
   names is in the picture too, `--formulas N,K` opens the list of "Fit a Curve" under the table in
   line N with the pointer on formula K, `--distributions K` the list of distributions,
+  `--keypad numbers` (or `letters`, `functions`) the keypad,
   `--hover X,Y` puts the pointer on the point (X, Y) of the graph, `--pin X,Y` fixes the label
   of the marked point nearest to (X, Y) as a click does, `--size 1180x760`, `--dark` and
   `--degrees` are what they say. Look at the picture after every change to the window.
@@ -164,6 +168,9 @@ ditto build/release/apps/mac/Calc.app /Applications/Calc.app
   be in its field, and a click on a button does not end the typing.
 - A click on a small button (`Chip`) counts once, also a double click (`isSecondClick`): after the
   first click, another button can be under the pointer.
+- A key of the keypad does what the keyboard does, through the first responder (`SheetModel.typist`).
+  One that types a name uses `typeName`, not the letters one by one: after an a, sin( must not
+  become asin(. A new name in `libs/sheet` needs a key, or the self-test fails.
 - The cells of a table are worked out in C++ when they are drawn. A column or a row that is not there
   ends the app, so all ways to them in `Sheet` look first (`has`). A key can change a table before
   the window shows it: a click can come for a column that was just deleted.
@@ -195,7 +202,14 @@ ditto build/release/apps/mac/Calc.app /Applications/Calc.app
   of sight, AppKit takes the keyboard away from a view that is hidden, and the keys typed after
   scrolling would go nowhere.
 - A hidden window does not take mouse events that go through `NSWindow.sendEvent`. For those, the
-  self-test opens its window far outside the screen (`showFarAway`).
+  self-test opens its window far outside the screen (`showFarAway`). The window then gives the
+  keyboard to the first line: ask for the cursor after it (`requestFocus`).
+- An `NSAccessibilityElement` says where it is with y going up (`accessibilityFrameInParentSpace`),
+  also in a view that is flipped: until 0.23.2, VoiceOver looked for the cells of a table upside
+  down. `NSView.placeForVoiceOver` turns a place around.
+- What `.contentMargins` leaves free in a `ScrollView`, for the button of the keypad, is in
+  `contentInsets` of the `NSScrollView`. Its `visibleRect` still has that part, so a line behind the
+  button counted as seen: `LineView.seen` takes it off.
 - An event monitor (the keys in the list of "Fit a Curve"), and `NSApp.currentEvent` with its
   `clickCount`, are there only for events that come out of the app's queue: `post` in
   `SelfTestFits.swift` puts them in and takes them out. The app takes a first event before it opens a

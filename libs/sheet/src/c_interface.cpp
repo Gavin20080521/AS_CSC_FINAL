@@ -1095,6 +1095,11 @@ bool calc_editor_type(CalcEditor* editor, const char* key) {
     return change_guarded(editor->editor, [&](sheet::Editor& e) { return e.type(key); });
 }
 
+bool calc_editor_type_name(CalcEditor* editor, const char* name) {
+    return change_guarded(editor->editor,
+                          [&](sheet::Editor& e) { return sheet::type_name(e, name); });
+}
+
 bool calc_editor_paste(CalcEditor* editor, const char* text, bool caret_behind) {
     return change_guarded(editor->editor,
                           [&](sheet::Editor& e) { return e.paste(text, caret_behind); });
@@ -1162,6 +1167,16 @@ bool calc_editor_row_beside(const CalcEditor* editor, bool above, size_t* place)
     const auto way = guarded([&] { return editor->editor.row_beside(above); });
     if (way) *place = editor->editor.number_of({.way = *way});
     return way.has_value();
+}
+
+size_t calc_known_name_count(void) { return sheet::known_names().size(); }
+
+CalcKnownName calc_known_name(size_t i) {
+    const sheet::KnownName& name = sheet::known_names()[i];
+    // They are written in the program, each with a 0 at its end.
+    return {.typed = name.typed.data(),
+            .detail = name.detail.data(),
+            .takes_parentheses = name.takes_parentheses};
 }
 
 bool calc_exact_input(double value, char* text, size_t size) {

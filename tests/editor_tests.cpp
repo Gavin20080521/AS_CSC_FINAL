@@ -17,7 +17,9 @@
 #include <string_view>
 #include <vector>
 
+#include "calc/expr/limits.hpp"
 #include "calc/expr/utf8.hpp"
+#include "calc/sheet/completion.hpp"
 #include "calc/sheet/editor.hpp"
 #include "calc/sheet/sheet.hpp"
 #include "calc/sheet/typed.hpp"
@@ -116,12 +118,17 @@ std::string shown(const Editor& editor) {
 
 // Presses keys. ⌫ ⌦ ← → are these keys, ⇥ is Tab, ⇤ ⇧Tab, ⇐ and ⇒ are ← and → with ⇧, and
 // ⏎ stands for leaving the line. ⇓ selects the first number, as when the line comes from a list.
+// ⟦sin(⟧ is one key of the app's keypad, for a whole name.
 void press(Editor& editor, std::string_view keys) {
     for (std::size_t i = 0; i < keys.size();) {
         const std::size_t length = calc::expr::decode_utf8(keys, i).length;
         const std::string_view key = keys.substr(i, length);
         i += length;
-        if (key == "⌫") {
+        if (key == "⟦") {
+            const std::size_t end = keys.find("⟧", i);
+            type_name(editor, keys.substr(i, end - i));
+            i = end + std::string_view("⟧").size();
+        } else if (key == "⌫") {
             editor.erase();
         } else if (key == "⌦") {
             editor.erase_next();
@@ -436,6 +443,12 @@ TEST_CASE("Typed: factorials, nCr, and random variables") {
         {"10 nPrice", "10\"nPrice¦", "10 nPrice"},
         {"nCk", "C[n;k¦]", "nCr(n,k)"},
         {"nCr", "C[n;r¦]", "nCr(n,r)"},
+        // A C is a letter where nothing is before it to choose from, as in Q = CV.
+        {"Q=Ck", "Q=Ck¦", "Q=Ck"},
+        {"1-Ck", "1−Ck¦", "1-Ck"},
+        {"y=/Ck", "y={Ck¦/□}", "y=Ck/()"},
+        // In a line that is wrong anyway, nCr takes only what is behind the last sign.
+        {"x*x*x*x/2→*!nCr", "{x·x·x·x/2}·C[!;¦□]", "x*x*x*x/2*nCr(!,)"},
         {"P(X<a=0.95", "P(X<a)=0.95¦", "P(X<a)=0.95"},
         {"P(X=3=0.25", "P(X=3)=0.25¦", "P(X=3)=0.25"},
         {"P(85<X<115", "P(85<X<115¦⟩", "P(85<X<115)"},
@@ -712,6 +725,145 @@ TEST_CASE("Typed: with something selected") {
     CHECK(words.copy() == "radius");
     words.select_word({.at = 9});
     CHECK(words.copy() == "125");
+}
+
+TEST_CASE("Typed: names that have a key of their own") {
+    struct Example {
+        std::string_view keys;
+        std::string_view seen;
+        std::string_view text;
+    };
+    const Example examples[] = {
+        // The same letters one by one would be asin(x), 2e-3 and the name of another variable.
+        {"a⟦sin(⟧x)", "a'sin(x)¦", "a sin(x)"},
+        {"asin(x)", "'asin(x)¦", "asin(x)"},
+        {"2⟦e⟧-3", "2e−3¦", "2 e-3"},
+        {"2⟦e⟧^x", "2e^{x¦}", "2e^x"},
+        {"ra⟦x⟧", "rax¦", "ra x"},
+        {"a⟦x⟧²+b⟦x⟧+c", "ax^{2}+bx+c¦", "a x^2+b x+c"},
+        {"radius⟦π⟧", "\"radiusπ¦", "radius π"},
+        {"⟦x⟧⟦y⟧", "xy¦", "x y"},
+        {"v0⟦x⟧", "v₋0x¦", "v0 x"},
+        // What comes behind goes on with it, as with any letter.
+        {"⟦x⟧1", "x₋1¦", "x1"},
+        {"⟦x⟧'", "x′¦", "x'"},
+        // Fractions, exponents and roots go as far as if they were typed letter by letter.
+        {"1/⟦x⟧⟦sin(⟧x)+1", "{1/x'sin(x)}+1¦", "1/(x sin(x))+1"},
+        {"1/a⟦sin(⟧x)", "{1/a'sin(x)¦}", "1/(a sin(x))"},
+        {"⟦e⟧^2⟦x⟧", "e^{2x¦}", "e^(2x)"},
+        {"⟦e⟧^-⟦x⟧⟦sin(⟧x", "e^{~−x}'sin(x¦⟩", "e^(-x)sin(x)"},
+        {"⟦e⟧^a⟦sin(⟧x", "e^{a}'sin(x¦⟩", "e^a sin(x)"},
+        {"√⟦x⟧+1", "√{x}+1¦", "√x+1"},
+        {"⟦sin(⟧⟦π⟧/6", "'sin({π/6¦}⟩", "sin(π/6)"},
+        // What is behind the cursor stays there.
+        {"x+1←←⟦sin(⟧x", "x'sin(x¦)+1", "x sin(x)+1"},
+        {"radius←←←←←←⟦x⟧", "x¦\"radius", "x radius"},
+        {"rat←←←⟦x⟧", "x¦rat", "x rat"},
+        {"speed←←←←←⟦x⟧", "x¦\"speed", "x speed"},
+        {"+1←←⟦root(⟧3⇥8", "[3]√{8¦}+1", "root(8,3)+1"},
+        {"+1←←⟦nCr(⟧8⇥3", "C[8;3¦]+1", "nCr(8,3)+1"},
+        // Functions with boxes, and nCr between two numbers
+        {"a⟦root(⟧3⇥8→+1", "a[3]√{8}+1¦", "a root(8,3)+1"},
+        {"a⟦∫⟧0⇥1⇥x", "a∫{0,1}{x¦ dx}", "a∫(x,0,1)"},
+        {"⟦nCr(⟧10⇥3", "C[10;3¦]", "nCr(10,3)"},
+        {"10⟦nCr(⟧3+1", "C[10;3]+1¦", "nCr(10,3)+1"},
+        {"2(k+1)⟦nCr(⟧3", "2C[k+1;3¦]", "2nCr(k+1,3)"},
+        {"a⟦abs(⟧x", "a|x¦⟩", "a abs(x)"},
+        // Those of lists: max can also be the end of a name.
+        {"x⟦max(⟧2,3)+1", "x'max(2,3)+1¦", "x max(2,3)+1"},
+        {"a⟦mean(⟧[3,5", "a'mean([3,5¦⟩⟩", "a mean([3,5])"},
+        // Deleting what is between two names does not join them either.
+        {"a+⟦sin(⟧x)←←←←←←⌫", "a¦'sin(x)", "a sin(x)"},
+        {"a+⟦x⟧←⌫", "a¦x", "a x"},
+        {"a⟦sin(⟧⌫⌫⌫⌫b", "ab¦", "ab"},
+    };
+    for (const Example& example : examples) {
+        INFO(example.keys);
+        Editor editor("", names());
+        press(editor, example.keys);
+        CHECK(shown(editor) == example.seen);
+        CHECK(editor.text() == example.text);
+        // The text alone says the same.
+        CHECK(look_same(read_typed(editor.text(), names()), editor.row()));
+    }
+
+    // What is selected goes into the parentheses.
+    const Example selected[] = {
+        {"x+1⇐⇐⇐⟦sin(⟧", "'sin(x+1)¦", "sin(x+1)"},
+        {"2x+1←←⇐⟦sin(⟧²", "2'sin(x)^{2}¦+1", "2sin(x)^2+1"},
+        {"x+1⇐⇐⇐⟦root(⟧3", "[3¦]√{x+1}", "root(x+1,3)"},
+        {"x+1⇐⇐⇐⟦∫⟧0", "∫{0¦,□}{x+1 dx}", "∫(x+1,0,)"},
+        {"5⇐⟦nCr(⟧2", "C[5;2¦]", "nCr(5,2)"},
+        {"x+1⇐⇐⇐⟦abs(⟧", "|x+1|¦", "abs(x+1)"},
+        {"x+1⇐⟦x⟧", "x+x¦", "x+x"},
+        // But what is not one value is replaced, as if any letter was typed.
+        {"y=x⇐⇐⇐⟦sin(⟧", "'sin(¦□⟩", "sin()"},
+        {"3,5⇐⇐⇐⟦sin(⟧", "'sin(¦□⟩", "sin()"},
+        {"X<3⇐⇐⇐⟦P(⟧", "P(X<3)¦", "P(X<3)"},
+        {"3,5,8⇐⇐⇐⇐⇐⟦mean(⟧", "'mean(3,5,8)¦", "mean(3,5,8)"},
+        {"[3,5]⇐⟦sum(⟧", "'sum([3,5])¦", "sum([3,5])"},
+    };
+    for (const Example& example : selected) {
+        INFO(example.keys);
+        Editor editor("", names());
+        press(editor, example.keys);
+        CHECK(shown(editor) == example.seen);
+        CHECK(editor.text() == example.text);
+    }
+
+    // Names that the sheet defines later do not join them.
+    Editor later("", {});
+    press(later, "a⟦x⟧");
+    later.set_names({.variables = {"ax", "a"}}, "x");
+    CHECK(later.text() == "a x");
+    CHECK(shown(later) == "ax¦");
+    press(later, "+1");
+    CHECK(later.text() == "a x+1");
+
+    // A full line stays as it is.
+    Editor full(std::string(calc::expr::kMaxInputLength - 2, '1'));
+    const std::string before = full.text();
+    CHECK_FALSE(type_name(full, "sin("));
+    CHECK_FALSE(type_name(full, "normalcdf("));
+    CHECK(full.text() == before);
+}
+
+TEST_CASE("Typed: a square is a finished exponent") {
+    struct Example {
+        std::string_view keys;
+        std::string_view seen;
+        std::string_view text;
+    };
+    const Example examples[] = {
+        {"x²", "x^{2}¦", "x^2"},
+        {"x²3", "x^{2}•3¦", "x^2*3"},
+        {"x²a", "x^{2}a¦", "x^2 a"},
+        {"x²²", "(x^{2})^{2}¦", "(x^2)^2"},
+        {"2x²²", "2(x^{2})^{2}¦", "2(x^2)^2"},
+        {"(x+1)²", "(x+1)^{2}¦", "(x+1)^2"},
+        {"(1/2)²", "({1/2})^{2}¦", "(1/2)^2"},
+        {"1/2→²", "({1/2})^{2}¦", "(1/2)^2"},
+        // Below a line or in an exponent it is there, as in the text e^x²
+        {"1/x²+1", "{1/x^{2}}+1¦", "1/(x^2)+1"},
+        {"1/(2x)²", "{1/(2x)^{2}¦}", "1/((2x)^2)"},
+        {"e^-x²", "e^{~−x^{2}¦}", "e^(-x^2)"},
+        {"√x²", "√{x^{2}¦}", "√(x^2)"},
+        {"x_max²", "x₋m₋a₋x^{2}¦", "x_max^2"},
+        {"f'²", "f′^{2}¦", "f'^2"},
+        {"30°²", "30°^{2}¦", "30°^2"},
+        {"sin²x", "'sin^{2}x¦", "sin^2 x"},
+        {"x²⌫⌫", "x¦", "x"},
+        {"x+1⇐⇐⇐²", "(x+1)^{2}¦", "(x+1)^2"},
+        {"2+x⇐²", "2+x^{2}¦", "2+x^2"},
+        {"x+1⇐⇐⇐³", "(x+1)^{3}¦", "(x+1)^3"},
+    };
+    for (const Example& example : examples) {
+        INFO(example.keys);
+        Editor editor("", names());
+        press(editor, example.keys);
+        CHECK(shown(editor) == example.seen);
+        CHECK(editor.text() == example.text);
+    }
 }
 
 TEST_CASE("Typed: from one end of an integral to the other") {
@@ -1003,11 +1155,15 @@ TEST_CASE("Typed: in the middle of a line, nothing else moves") {
 
 TEST_CASE("Typed: any keys in any order") {
     const std::vector<std::string_view> keys{
-        "x", "a", "b", "2", "3", ".", "e", "p", "i",  "n",     "t",         "s", "q",  "r",  "f",
-        "+", "-", "*", "/", "/", "^", "^", "(", "(",  ")",     ")",         "|", ",",  "=",  "<",
-        "'", "°", "√", "∫", " ", " ", "⌫", "⌫", "⌦",  "←",     "←",         "→", "⇐",  "⇒",  "⇥",
-        "⇤", "⏎", "_", "0", "$", "y", "~", "!", "C",  "nCr",   "nPr(",      "X", "P(", "N(", "⇓",
-        "[", "[", "]", "{", "}", "…", ".", "L", "L[", "mean(", "histogram("};
+        "x",          "a",      "b", "2",   "3",   ".",    "e",      "p",   "i",       "n",
+        "t",          "s",      "q", "r",   "f",   "+",    "-",      "*",   "/",       "/",
+        "^",          "^",      "(", "(",   ")",   ")",    "|",      ",",   "=",       "<",
+        "'",          "°",      "√", "∫",   " ",   " ",    "⌫",      "⌫",   "⌦",       "←",
+        "←",          "→",      "⇐", "⇒",   "⇥",   "⇤",    "⏎",      "_",   "0",       "$",
+        "y",          "~",      "!", "C",   "nCr", "nPr(", "X",      "P(",  "N(",      "⇓",
+        "[",          "[",      "]", "{",   "}",   "…",    ".",      "L",   "L[",      "mean(",
+        "histogram(", "²",      "²", "⟦x⟧", "⟦e⟧", "⟦π⟧",  "⟦sin(⟧", "⟦∫⟧", "⟦root(⟧", "⟦nCr(⟧",
+        "⟦abs(⟧",     "⟦mean(⟧"};
     const std::vector<std::string_view> starts{
         "",         "(x+1)/(2x)",   "int(x^2,0,1)",  "e^2x",
         "|x|/2",    "root(8,3)",    "y=x^2,0<x<1",   "(1/2)^2",

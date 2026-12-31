@@ -7,6 +7,7 @@ struct SheetView: View {
     @ObservedObject var model: SheetModel
     let theme: Theme
     let width: CGFloat
+    var covered: CGFloat = 0  // from below, by the button of the keypad
 
     var body: some View {
         VStack(spacing: 0) {
@@ -42,6 +43,7 @@ struct SheetView: View {
                             }
                         }
                 }
+                .contentMargins(.bottom, covered, for: .scrollContent)
                 .onChange(of: model.focusRequest) { _, request in
                     // A table can be higher than the window: it scrolls to its chosen cell itself.
                     if let request, model.chosenCells?.table != request.id {

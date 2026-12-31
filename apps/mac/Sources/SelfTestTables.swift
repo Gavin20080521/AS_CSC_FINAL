@@ -124,6 +124,16 @@ extension SelfTestRun {
         check(
             "numbers are typed in with Tab and Return, row by row",
             cells(1) == ["0 0.5", "0.31 1.22"] && chosen == "0, 2", "\(cells(1)), \(chosen)")
+        let cell = grid(1)?.accessibilityChildren()?.compactMap { $0 as? TableGrid.CellElement }
+            .first { ($0.column, $0.row) == (1, 0) }
+        let place = grid(1).map { window.convertToScreen($0.convert($0.rect(1, 0), to: nil)) }
+        check(
+            "VoiceOver reads a cell where it is",
+            cell?.accessibilityLabel() == "y, row 1"
+                && cell?.accessibilityValue() as? String == "0.31"
+                && cell?.accessibilityFrame() == place,
+            "\(cell?.accessibilityLabel() ?? ""), \(cell?.accessibilityValue() ?? ""), "
+                + "\(cell?.accessibilityFrame() ?? .zero), \(place ?? .zero)")
         check(
             "the next x is offered in gray", grid(1)?.content?.nextX == "1",
             grid(1)?.content?.nextX)
@@ -600,9 +610,13 @@ extension SelfTestRun {
     func anything() {
         let environment = ProcessInfo.processInfo.environment
         let seed = environment["CALC_SEED"].flatMap(UInt64.init) ?? 1
-        let rounds = environment["CALC_ROUNDS"].flatMap(Int.init) ?? 2
+        let rounds = environment["CALC_ROUNDS"].flatMap(Int.init) ?? 1
         for round in 0..<rounds { anything(seed &+ UInt64(round)) }
     }
+
+    /// The same with other numbers. It is a part of its own, because on GitHub's Mac each of the two
+    /// takes longer than any other part.
+    func anythingElse() { anything(2) }
 
     func trace(_ action: String) {
         if ProcessInfo.processInfo.environment["CALC_TRACE"] != nil { print("      \(action)") }
@@ -627,6 +641,13 @@ extension SelfTestRun {
         func trouble() -> String? {
             if let request = model.focusRequest {
                 return "nobody takes the keyboard for \(request)"
+            }
+            // An exception in the C++ part no longer ends the app (guarded.cpp), so it is looked for.
+            let columns = model.sheet.tables.flatMap(\.columns)
+            if (model.lines.map(\.message) + columns.map(\.problem)).contains(where: {
+                $0.contains("a mistake in the app")
+            }) {
+                return "a line or a table ended with an exception"
             }
             let tables = model.entries.filter { $0.table != nil }
             if model.sheet.tables.count != tables.count { return "a table has no values" }
@@ -656,7 +677,7 @@ extension SelfTestRun {
             let table = model.table(id)
             let column = dice((table?.typed.columns.count ?? 1))
             let row = dice(table?.shownRows ?? 1)
-            let what = dice(4) == 0 ? 98 + dice(2) : dice(tables.isEmpty ? 6 : 57)
+            let what = dice(4) == 0 ? 98 + dice(2) : dice(tables.isEmpty ? 7 : 61)
             let drawing = Drawing(id: id, column: column)
             log.append("\(what) at \(i): \(column), \(row); chosen \(chosen)")
             trace(log[log.count - 1])
@@ -669,7 +690,8 @@ extension SelfTestRun {
             case 3: for _ in 0...dice(3) { model.undo() }
             case 4: model.redo()
             case 5: keys(dice.pick(typed), wait: 0)
-            case 6, 7: click(i, column, row - 1)
+            case 6, 57, 58, 59, 60: pressAnyKeys(&dice)
+            case 7: click(i, column, row - 1)
             case 8: click(i, column, row - 1, clicks: 2)
             case 9: model.addColumn(id)
             case 10: model.setHeading(id, column, to: dice.pick(formulas))

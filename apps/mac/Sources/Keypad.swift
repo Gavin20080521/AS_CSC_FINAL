@@ -1,0 +1,507 @@
+// The keypad under the sheet and the graph (docs/07-mac-app.md, section 3, "The keypad"): which keys
+// it has, where they are, and what they do. How they look is in KeypadView.swift.
+import AppKit
+import CalcSheetC
+import SwiftUI
+
+/// Whether the keypad is open, and what it shows. It is an object of its own, so that the lines are
+/// not looked at again when a page is turned.
+@MainActor
+final class Keypad: ObservableObject {
+    enum Page: Equatable { case numbers, letters }
+
+    @Published var isOpen = false
+    @Published var page = Page.numbers
+    @Published var shift = false  // the next letter is a capital
+    @Published var showsFunctions = false
+    /// Where it types.
+    weak var window: NSWindow?
+
+    func closeFunctions() { if showsFunctions { showsFunctions = false } }
+
+    fileprivate func turn(to page: Page) {
+        self.page = page
+        shift = false
+        closeFunctions()
+    }
+}
+
+struct KeypadKey: Equatable {
+    enum Action: Equatable {
+        case type([Stroke])
+        case erase, left, right, enter  // the same as on the keyboard
+        case page(Keypad.Page)
+        case shift, functions
+    }
+    /// A sign is what the keyboard gives. A name stands for itself, whatever is before it: with an a
+    /// there, sin( is a times sin( ), and not asin( ).
+    enum Stroke: Equatable {
+        case sign(String)
+        case name(String)
+    }
+    /// What is on it.
+    enum Face: Equatable {
+        case sign(String)  // upright, as in a formula: "7", "sin"
+        case letter(String)  // in italics
+        case line(String)  // a formula as the sheet shows it: "a^2"
+        case words(String)
+        case symbol(String)  // of SF Symbols
+    }
+    enum Tone { case sign, digit, command, enter }
+
+    var face: Face
+    var action: Action
+    var name: String  // for VoiceOver
+    var help = ""  // under the pointer, if one can wonder what it is or how to type it
+    var tone = Tone.sign
+    var width: CGFloat = 1  // of a wide key: how many others fit there
+
+    /// One that is held down goes on.
+    var repeats: Bool { [.erase, .left, .right].contains(action) }
+    /// It changes only the keypad itself.
+    var isSwitch: Bool {
+        switch action {
+        case .page, .shift, .functions: return true
+        default: return false
+        }
+    }
+    /// What it types, as the text of a line has it.
+    var typed: [String] {
+        guard case .type(let strokes) = action else { return [] }
+        return strokes.map { stroke in
+            switch stroke {
+            case .sign(let text), .name(let text): return text
+            }
+        }
+    }
+}
+
+// MARK: The keys
+
+extension KeypadKey {
+    /// A sign that the keyboard has too, or something that is typed with several of its keys.
+    private static func sign(
+        _ sign: String, _ name: String, _ help: String = "", face: Face? = nil, tone: Tone = .sign
+    ) -> KeypadKey {
+        KeypadKey(
+            face: face ?? .sign(sign), action: .type([.sign(sign)]), name: name, help: help,
+            tone: tone)
+    }
+
+    private static func letter(_ letter: String) -> KeypadKey {
+        KeypadKey(
+            face: .letter(letter), action: .type([.sign(letter)]),
+            name: letter == letter.uppercased() ? "Capital \(letter)" : letter)
+    }
+
+    /// x, y and e: always a name of their own.
+    private static func variable(_ letter: String, _ help: String = "") -> KeypadKey {
+        KeypadKey(face: .letter(letter), action: .type([.name(letter)]), name: letter, help: help)
+    }
+
+    private static func function(_ name: String, _ help: String, face: String? = nil) -> KeypadKey {
+        KeypadKey(
+            face: .sign(face ?? name), action: .type([.name(name + "(")]), name: help, help: help)
+    }
+
+    /// A function with the words that libs/sheet has for it.
+    private static func known(_ name: String, face: String? = nil) -> KeypadKey {
+        function(name, details[name] ?? name, face: face)
+    }
+    private static let details: [String: String] = Dictionary(
+        (0..<calc_known_name_count()).map { i in
+            let known = calc_known_name(i)
+            return (String(cString: known.typed), String(cString: known.detail))
+        }, uniquingKeysWith: { first, _ in first })
+
+    private static func digits(_ digits: String) -> [KeypadKey] {
+        digits.map { sign(String($0), String($0), tone: .digit) }
+    }
+    private static func command(
+        _ symbol: String, _ action: Action, _ name: String, _ help: String = "", width: CGFloat = 1
+    ) -> KeypadKey {
+        KeypadKey(
+            face: .symbol(symbol), action: action, name: name, help: help,
+            tone: action == .enter ? .enter : .command, width: width)
+    }
+    private static func turn(to page: Keypad.Page, _ words: String, _ name: String, width: CGFloat)
+        -> KeypadKey
+    {
+        KeypadKey(
+            face: .words(words), action: .page(page), name: name, help: name, tone: .command,
+            width: width)
+    }
+    private static func erase(width: CGFloat) -> KeypadKey {
+        command("delete.left", .erase, "Delete", width: width)
+    }
+    private static func enter(width: CGFloat) -> KeypadKey {
+        command("return", .enter, "Return", "A new line, as Return", width: width)
+    }
+
+    private static let square = sign(
+        "²", "Square", "Square: ^2 on the keyboard", face: .line("a^2"))
+    private static let power = sign("^", "Power", "Power: ^ on the keyboard", face: .line("a^b"))
+    private static let root = sign(
+        "√", "Square root", "Square root: type sqrt", face: .line("sqrt(a)"))
+    private static let bars = sign(
+        "|", "Absolute value", "Absolute value: | on the keyboard, before and after",
+        face: .line("|a|"))
+    private static let ln = function("ln", "Natural logarithm")
+    private static let sin = known("sin")
+    private static let cos = known("cos")
+    private static let tan = known("tan")
+    private static let deviation = function("stdev", "Standard deviation of a sample, or of X")
+
+    /// Rows of groups of keys. All rows of a page are as wide as each other.
+    static func rows(_ page: Keypad.Page, shift: Bool) -> [[[KeypadKey]]] {
+        page == .numbers ? numbers : letters(shift)
+    }
+
+    private static let numbers: [[[KeypadKey]]] = [
+        [
+            [variable("x"), variable("y"), square, power, root],
+            digits("789") + [sign("÷", "Divided by", "Divide: / on the keyboard", tone: .digit)],
+            [
+                KeypadKey(
+                    face: .words("Functions"), action: .functions, name: "Functions",
+                    help: "More functions", tone: .command, width: 2)
+            ],
+        ],
+        [
+            [
+                sign("(", "Left parenthesis"), sign(")", "Right parenthesis"), bars,
+                sign("<", "Less than"), sign(">", "Greater than"),
+            ],
+            digits("456") + [sign("×", "Times", "Times: * on the keyboard", tone: .digit)],
+            [
+                command("arrow.left", .left, "Left", "Cursor to the left"),
+                command("arrow.right", .right, "Right", "Cursor to the right"),
+            ],
+        ],
+        [
+            [
+                sin, cos, tan, sign("≤", "At most", "At most: <= on the keyboard"),
+                sign("≥", "At least", "At least: >= on the keyboard"),
+            ],
+            digits("123") + [sign("−", "Minus", tone: .digit)],
+            [erase(width: 2)],
+        ],
+        [
+            [
+                turn(to: .letters, "ABC", "Letters", width: 1), ln,
+                variable("e", "The number e = 2.718…"),
+                KeypadKey(
+                    face: .sign("π"), action: .type([.name("π")]), name: "pi",
+                    help: "Pi: pi on the keyboard"), sign(",", "Comma"),
+            ],
+            digits("0") + [
+                sign(".", "Point", tone: .digit), sign("=", "Equals", tone: .digit),
+                sign("+", "Plus", tone: .digit),
+            ],
+            [enter(width: 2)],
+        ],
+    ]
+
+    private static func letters(_ shift: Bool) -> [[[KeypadKey]]] {
+        func row(_ letters: String) -> [KeypadKey] {
+            letters.map { letter(shift ? $0.uppercased() : String($0)) }
+        }
+        let shiftKey = command(
+            shift ? "shift.fill" : "shift", .shift, "Shift", "The next letter is a capital",
+            width: 1.5)
+        let signs = [
+            sign("(", "Left parenthesis"), sign(")", "Right parenthesis"), sign("=", "Equals"),
+            sign(",", "Comma"),
+            sign("'", "Prime", "Derivative, as in f′(x): ' on the keyboard", face: .sign("′")),
+            sign("~", "Is distributed as", "As in X ~ N(100, 15)", face: .sign("∼")),
+            sign("_", "Index", "The next letters are lower, as in v_max", face: .line("a_b")),
+        ]
+        return [
+            [row("qwertyuiop")], [row("asdfghjklθ")],
+            [[shiftKey] + row("zxcvbnm") + [erase(width: 1.5)]],
+            [
+                [turn(to: .numbers, "123", "Numbers and signs", width: 1.5)] + signs
+                    + [enter(width: 1.5)]
+            ],
+        ]
+    }
+
+    struct Section: Equatable {
+        var title: String
+        var keys: [KeypadKey]
+    }
+
+    /// The list that the functions key opens, in rows of three.
+    static let functions: [Section] = [
+        Section(
+            title: "Trigonometry",
+            keys: [sin, cos, tan, known("arcsin"), known("arccos"), known("arctan")]),
+        Section(
+            title: "Powers and Logarithms",
+            keys: [
+                root, sign("∛", "Cube root", "Cube root: type cbrt", face: .line("cbrt(a)")),
+                KeypadKey(
+                    face: .line("root(a, n)"), action: .type([.name("root(")]), name: "Any root",
+                    help: "Any root: first the small number, then what is in it"),
+                KeypadKey(
+                    face: .line("e^x"), action: .type([.name("e"), .sign("^")]),
+                    name: "Power of e", help: "Power of e"), ln, known("log"),
+            ]),
+        Section(
+            title: "Calculus",
+            keys: [
+                KeypadKey(
+                    face: .sign("∫"), action: .type([.name("∫")]), name: "Integral",
+                    help: "Integral: type int"),
+                sign("'", "Prime", "Derivative, as in f′(x): ' on the keyboard", face: .line("f'")),
+            ]),
+        Section(
+            title: "Numbers",
+            keys: [
+                bars, sign("!", "Factorial", "Factorial, as in 5!", face: .line("n!")),
+                sign("°", "Degrees", "Degrees, as in 30°: type deg", face: .line("a°")),
+                known("nCr"), known("nPr"),
+                KeypadKey(
+                    face: .sign("Ans"), action: .type([.name("Ans")]), name: "Ans",
+                    help: "The result above"),
+            ]),
+        Section(
+            title: "Lists",
+            keys: [
+                sign("[", "List", "A list, as in [3, 5, 8] or [1...10]", face: .sign("[ ]")),
+                known("sum"), known("prod"), known("count"), known("min"), known("max"),
+            ]),
+        Section(
+            title: "Statistics",
+            keys: [
+                known("mean"), known("median"), known("mode"),
+                deviation, known("stdevp"), function("Q1", "Lower quartile"),
+                known("var"), known("varp"), function("Q3", "Upper quartile"),
+                known("stats"), known("histogram"), known("boxplot"),
+            ]),
+        Section(
+            title: "Random Variables",
+            keys: [
+                function("P", "Probability, as in P(X < 3)", face: "P( )"),
+                function("E", "Mean, as in E(X)", face: "E( )"), known("Var"), deviation,
+                sign(
+                    "~", "Is distributed as", "As in X ~ N(100, 15)", face: .line("X~N")),
+            ]),
+        Section(
+            title: "Distributions of a TI-84",
+            keys: [
+                "normalcdf", "normalpdf", "invNorm", "binomcdf", "binompdf", "invBinom", "tcdf",
+                "tpdf", "invT", "chi2cdf", "chi2pdf", "invChi2", "Fcdf", "Fpdf", "invF",
+                "geometcdf", "geometpdf", "poissoncdf", "poissonpdf",
+            ].map { known($0) }),
+    ]
+}
+
+// MARK: Where they are
+
+/// A key at its place.
+struct KeyPlace: Equatable {
+    var key: KeypadKey
+    var frame: CGRect
+    var isOn = false  // the ⇧ that waits for a letter, and the key whose list is open
+}
+
+/// A page of the keypad in a window.
+struct KeypadLayout: Equatable {
+    let size: CGSize
+    let places: [KeyPlace]
+    let gap: CGFloat  // between keys; a click there is for the nearest one
+    let letterSize: CGFloat
+
+    /// The keys do not become wider than this in a wide window: they stay together.
+    private static let widestKey: CGFloat = 72
+
+    @MainActor
+    init(_ keypad: Keypad, in window: CGSize) {
+        let isLow = window.height < 600
+        let isNarrow = window.width < 560
+        let gap: CGFloat = isNarrow || isLow ? 4 : 5
+        let height: CGFloat = isLow ? 30 : 36
+        let margin: CGFloat = isLow || isNarrow ? 7 : 9
+        let groupGap: CGFloat = isNarrow ? 9 : 14
+        letterSize = isLow ? 17 : 19
+        self.gap = gap
+
+        // A page of digits: 11 keys in 3 groups. The page of letters is as wide.
+        let widest = 11 * KeypadLayout.widestKey + 8 * gap + 2 * groupGap
+        let width = min(max(window.width - 2 * margin, 0), widest)
+        var places: [KeyPlace] = []
+        var y = margin
+        for row in KeypadKey.rows(keypad.page, shift: keypad.shift) {
+            let units: CGFloat = row.joined().reduce(0) { $0 + $1.width }
+            let gaps = (units - CGFloat(row.count)) * gap + CGFloat(row.count - 1) * groupGap
+            let unit = max(0, (width - gaps) / units)
+            var x = (window.width - width) / 2
+            for group in row {
+                for key in group {
+                    let end = x + key.width * unit + (key.width - 1) * gap
+                    let frame = CGRect(
+                        x: x.rounded(), y: y, width: end.rounded() - x.rounded(), height: height)
+                    let isOn =
+                        key.action == .shift && keypad.shift
+                        || key.action == .functions && keypad.showsFunctions
+                    places.append(KeyPlace(key: key, frame: frame, isOn: isOn))
+                    x = end + gap
+                }
+                x += groupGap - gap
+            }
+            y += height + gap
+        }
+        self.places = places
+        size = CGSize(width: window.width, height: y - gap + margin)
+    }
+
+    func frame(of action: KeypadKey.Action) -> CGRect? {
+        places.first { $0.key.action == action }?.frame
+    }
+}
+
+/// The list of functions.
+struct FunctionLayout: Equatable {
+    struct Title: Equatable {
+        var text: String
+        var frame: CGRect
+    }
+    let size: CGSize
+    let places: [KeyPlace]
+    let titles: [Title]
+    static let gap: CGFloat = 5
+
+    /// How high the list is if there is less room than for all of it: it ends in the middle of a
+    /// row, so that one sees that it goes on.
+    func height(in space: CGFloat) -> CGFloat {
+        guard size.height > space else { return size.height }
+        return places.map { $0.frame.midY + 1 }.last { $0 <= space } ?? max(space, 60)
+    }
+
+    init(width: CGFloat) {
+        let margin: CGFloat = 10
+        let titleHeight: CGFloat = 22
+        let height: CGFloat = 30
+        let gap = FunctionLayout.gap
+        let width = min(width, 306)
+        let unit = (width - 2 * margin - 2 * gap) / 3
+        var places: [KeyPlace] = []
+        var titles: [Title] = []
+        var y: CGFloat = 5
+        for section in KeypadKey.functions {
+            titles.append(
+                Title(
+                    text: section.title,
+                    frame: CGRect(
+                        x: margin + 2, y: y, width: width - 2 * margin, height: titleHeight)))
+            y += titleHeight
+            for (i, key) in section.keys.enumerated() {
+                let x = margin + CGFloat(i % 3) * (unit + gap)
+                places.append(
+                    KeyPlace(
+                        key: key,
+                        frame: CGRect(
+                            x: x.rounded(), y: y + CGFloat(i / 3) * (height + gap),
+                            width: (x + unit).rounded() - x.rounded(), height: height)))
+            }
+            y += CGFloat((section.keys.count + 2) / 3) * (height + gap) + 3
+        }
+        self.places = places
+        self.titles = titles
+        size = CGSize(width: width, height: y - 3 - gap + margin)
+    }
+}
+
+// MARK: What they do
+
+extension SheetModel {
+    /// ⌘K, and the button in the lower left corner. The keypad types where the cursor is; if there
+    /// is none, a line gets it.
+    func toggleKeypad() {
+        keypad.turn(to: .numbers)
+        keypad.isOpen.toggle()
+        scheduleSave()
+        guard keypad.isOpen else { return }
+        _ = typist()
+        // The keypad takes a part of the window: the cursor stays in sight above it.
+        onMain { [weak self] in
+            self?.keypad.window?.contentView?.layoutSubtreeIfNeeded()
+            self?.showCursor()
+        }
+    }
+
+    /// Esc closes the list of functions. All other keys are for the line, and close it that way.
+    func pressInFunctions(_ event: NSEvent) -> Bool {
+        guard ListKey(event) == .close else { return false }
+        keypad.closeFunctions()
+        return true
+    }
+
+    /// A key of the keypad does what the keyboard would do, in a line, in a cell of a table or in
+    /// the field of a slider.
+    func press(_ key: KeypadKey) {
+        switch key.action {
+        case .page(let page): return keypad.turn(to: page)
+        case .shift: return keypad.shift.toggle()
+        case .functions: return keypad.showsFunctions.toggle()
+        default: break
+        }
+        keypad.closeFunctions()
+        guard let typist = typist() else { return NSSound.beep() }
+        // An accent that waits for its letter, as ^ does on some keyboards, is typed before.
+        (typist as? NSTextInputClient)?.unmarkText()
+        (typist as? NSView)?.inputContext?.discardMarkedText()
+        switch key.action {
+        case .type(let strokes):
+            for stroke in strokes { type(stroke) }
+            if keypad.shift { keypad.shift = false }
+        case .erase: typist.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
+        case .left: typist.doCommand(by: #selector(NSResponder.moveLeft(_:)))
+        case .right: typist.doCommand(by: #selector(NSResponder.moveRight(_:)))
+        case .enter: typist.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        default: break
+        }
+    }
+
+    private func type(_ stroke: KeypadKey.Stroke) {
+        // After the first one, it can be the field that came over a cell.
+        guard let typist = typist() else { return }
+        switch (stroke, typist) {
+        case (.name(let name), let line as LineView): line.typeName(name)
+        case (.sign(let text), let input as NSTextInputClient),
+            (.name(let text), let input as NSTextInputClient):
+            // In a field, an integral is a function like the others.
+            input.insertText(
+                text == "∫" ? "∫(" : text,
+                replacementRange: NSRange(location: NSNotFound, length: 0))
+        case (.sign(let text), _), (.name(let text), _):
+            typist.insertText(text)  // the chosen cell of a table: a field comes over it
+        }
+    }
+
+    /// What has the keyboard: a line, a table, or a field for a number or a cell. If nothing has it,
+    /// the chosen line gets it, or else the last one.
+    private func typist() -> NSResponder? {
+        guard let window = keypad.window, let content = window.contentView else { return nil }
+        let now = window.firstResponder
+        if now is LineView || now is TableGrid || now is NSTextView { return now }
+        let lines = Offscreen.views(LineView.self, in: content)
+        guard
+            let line = lines.first(where: { $0.lineID == selectedID })
+                ?? lines.first(where: { $0.lineID == entries.last?.id }),
+            window.makeFirstResponder(line)
+        else { return nil }
+        return line
+    }
+
+    /// Scrolls to the cursor if it is out of sight.
+    private func showCursor() {
+        var view = keypad.window?.firstResponder as? NSView
+        while let now = view {
+            if let line = now as? LineView { return line.showCaret() }
+            if let table = now as? TableGrid { return table.reveal() }
+            view = now.superview
+        }
+    }
+}

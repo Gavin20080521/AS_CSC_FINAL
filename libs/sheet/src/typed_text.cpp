@@ -88,14 +88,14 @@ bool must_be_apart(const Items& items, std::size_t i) {
     std::size_t first = i;
     for (std::size_t k = i; k-- > 0 && (is_caret(items[k]) || is_in_name(items[k]));) {
         first = k;
-        if (items[k].space) break;
+        if (items[k].space || items[k].whole) break;
     }
     std::size_t letters = 0;
     bool only_letters = true;
     for (std::size_t k = first; k < items.size(); ++k) {
         const TypedItem& item = items[k];
         if (is_caret(item)) continue;
-        if (!is_in_name(item) || (k > i && item.space)) break;
+        if (!is_in_name(item) || (k > i && (item.space || item.whole))) break;
         if (item.kind == TypedKind::Letter && item.typed != item.text) return true;  // θ
         only_letters = only_letters && (item.kind == TypedKind::Letter ||
                                         (item.kind == TypedKind::Lowered && item.text != "_"));
@@ -168,6 +168,7 @@ class Writer {
                     put(" ");
                 }
             }
+            if (item.whole) text_.added.wholes.push_back(text_.text.size());
             write_item(row.items, i);
         }
     }
@@ -185,12 +186,14 @@ class Writer {
         if (item.kind == TypedKind::Dots && previous.text == ".") return true;
         if (is_open_part(previous) && !item.right_behind && is_in_name(item)) return true;
         if (previous.typed == "*" && item.typed == "*") return true;  // ** is ^
+        // While a line is typed, `wholes` says where such a name begins.
+        const bool apart = item.whole ? !typing_ : names_apart_ && !item.joined;
         if (is_digit(previous)) {
-            return names_apart_ && !item.space && is_in_name(item) && looks_like_exponent(items, i);
+            return apart && !item.space && is_in_name(item) && looks_like_exponent(items, i);
         }
         if (!is_in_name(previous)) return false;
         if (is_in_name(item)) {
-            return names_apart_ && !item.joined && !item.space && must_be_apart(items, i);
+            return apart && !item.space && (item.whole || must_be_apart(items, i));
         }
         switch (item.kind) {  // these start with a word: a sqrt(2) is not asqrt(2)
             case TypedKind::Root:

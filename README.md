@@ -203,6 +203,11 @@ button that writes the ° and one that switches to degrees; in degrees, `sin(pi/
 opposite. `asin(1/2)` gives π/6 ≈ 0.5235987756 = 30°. In degrees, a graph with `sin(x)` shows x
 from −360 to 360 until you move it.
 
+The button in the lower left corner, or Command-K, opens a keypad like that of Desmos: the signs
+and functions one needs most, the digits, and ABC for the letters. Its key Functions lists the
+others, down to those of a TI-84. The keys type where the cursor is, also in a table and at the
+ends of a slider, and each is a sign or a name of its own: sin behind an a is a times sin.
+
 Every line is set as in a textbook, also the one you are typing: what you see is what is
 calculated. `/` opens a fraction, `^` an exponent, `sqrt` a root and `int` an integral, with an
 empty box where something is missing. `+`, `-`, `=` and `,` leave them by themselves, so
@@ -331,6 +336,7 @@ open /Applications/Calc.app
 | Command-D | the derivative of the curve on this line, on a new line below |
 | Command-I | the integral of the curve on this line, between two zeros that the graph shows, on a new line below; on `X ~ N(100, 15)`, a probability |
 | Command-T | a table of the curve on this line, or an empty table, below |
+| Command-K, or the button in the lower left corner | opens and closes the keypad |
 | Option-Up, Option-Down | on a line with a slider: one step more or less, or a hundredth of its range |
 | the arrows, Tab, Return in a table | to another cell; Return in the last row adds a row |
 | typing in a table | replaces the cell; a double click changes a part of it, and Backspace empties it |
@@ -366,9 +372,9 @@ works again, and until then quitting asks first. While a line has the cursor, th
 with Latin letters, even if a Chinese input method is on, and switches back afterwards.
 
 `Calc.app/Contents/MacOS/Calc --self-test` opens the window without showing it and checks
-typing in formulas, the names that are offered, the keys, sliders, tables, fits, undo, exact
-results, equations, derivatives, integrals, probabilities, the graph's mouse and trackpad handling,
-its points and saving; `ctest` runs it as the tests `mac_app.1` to `mac_app.9`.
+typing in formulas, the names that are offered, the keys, the keypad, sliders, tables, fits,
+undo, exact results, equations, derivatives, integrals, probabilities, the graph's mouse and
+trackpad handling, its points and saving; `ctest` runs it as the tests `mac_app.1` to `mac_app.9`.
 `--snapshot picture.png` draws the window into a picture.
 
 The app is signed only on the Mac that built it. Copied to another Mac, it is blocked the

@@ -44,7 +44,7 @@ struct CalcApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1180, height: 760)
-        .commands { CalcCommands(model: model) }
+        .commands { CalcCommands(model: model, keypad: model.keypad) }
     }
 }
 
@@ -103,9 +103,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 struct ContentView: View {
     @ObservedObject var model: SheetModel
+    @ObservedObject private var keypad: Keypad
     /// Light or dark for pictures; nil follows the system.
     var dark: Bool?
     @Environment(\.colorScheme) private var colorScheme
+
+    init(model: SheetModel, dark: Bool? = nil) {
+        self.model = model
+        keypad = model.keypad
+        self.dark = dark
+    }
 
     /// Narrower windows show the sheet above the graph.
     static let sideBySideWidth: CGFloat = 700
@@ -113,17 +120,49 @@ struct ContentView: View {
     static func sheetWidth(for width: CGFloat) -> CGFloat {
         min(max((width * 0.36).rounded(), 340), 480)
     }
+    /// Over the graph: a half, or more if the keypad leaves only a few lines of the sheet then.
+    static func sheetHeight(for height: CGFloat) -> CGFloat {
+        max(height * 0.5, min(190, height - 100)).rounded()
+    }
 
     var body: some View {
         let theme = Theme(dark: dark ?? (colorScheme == .dark))
         GeometryReader { geometry in
-            panes(geometry.size, theme)
-                .overlayPreferenceValue(OpenListPlace.self) { place in
-                    if let place { openList(geometry[place], in: geometry.size, theme) }
-                }
+            let window = geometry.size
+            let keys = keypad.isOpen ? KeypadLayout(keypad, in: window) : nil
+            let size = CGSize(
+                width: window.width, height: max(0, window.height - (keys?.size.height ?? 0)))
+            VStack(spacing: 0) {
+                panes(size, theme)
+                    .frame(width: size.width, height: size.height)
+                    .overlay {
+                        if keypad.showsFunctions, let key = keys?.frame(of: .functions) {
+                            functionList(over: key.offsetBy(dx: 0, dy: size.height), size, theme)
+                        }
+                    }
+                    .overlay(alignment: .bottomLeading) {
+                        KeypadToggle(isOpen: keypad.isOpen, theme: theme) { model.toggleKeypad() }
+                    }
+                if let keys { KeypadView(model: model, layout: keys, theme: theme) }
+            }
+            .overlayPreferenceValue(OpenListPlace.self) { place in
+                if let place { openList(geometry[place], in: window, theme) }
+            }
         }
         .ignoresSafeArea()
         .background(shortcuts)
+        .background(KeypadWindow(keypad: keypad))
+    }
+
+    /// The keys of the keypad stay free: they type, and close the list.
+    private func functionList(over key: CGRect, _ size: CGSize, _ theme: Theme) -> some View {
+        OpenList(button: key, press: model.pressInFunctions, close: keypad.closeFunctions) {
+            FunctionListView(
+                model: model, theme: theme,
+                space: CGSize(
+                    width: size.width - 2 * OpenListPlace.margin,
+                    height: size.height - 2 * OpenListPlace.margin))
+        }
     }
 
     /// The list that a button opened: there is one at most.
@@ -150,7 +189,9 @@ struct ContentView: View {
             if size.width >= ContentView.sideBySideWidth {
                 let width = ContentView.sheetWidth(for: size.width)
                 HStack(spacing: 0) {
-                    SheetView(model: model, theme: theme, width: width)
+                    SheetView(
+                        model: model, theme: theme, width: width,
+                        covered: KeypadToggle.height(isOpen: keypad.isOpen))
                     theme.majorGrid.frame(width: 1)
                     GraphView(
                         model: model, viewport: model.viewport, points: model.points, theme: theme)
@@ -158,7 +199,7 @@ struct ContentView: View {
             } else {
                 VStack(spacing: 0) {
                     SheetView(model: model, theme: theme, width: size.width)
-                        .frame(height: (size.height * 0.5).rounded())
+                        .frame(height: ContentView.sheetHeight(for: size.height))
                     theme.majorGrid.frame(height: 1)
                     GraphView(
                         model: model, viewport: model.viewport, points: model.points, theme: theme)
@@ -182,6 +223,7 @@ struct ContentView: View {
 
 struct CalcCommands: Commands {
     @ObservedObject var model: SheetModel
+    @ObservedObject var keypad: Keypad
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {}
@@ -235,6 +277,9 @@ struct CalcCommands: Commands {
                     set: { _ in model.drawnSource.map(model.connectPoints) })
             )
             .disabled(model.drawnSource?.column == nil)
+            Divider()
+            Button(keypad.isOpen ? "Hide Keypad" : "Show Keypad") { model.toggleKeypad() }
+                .keyboardShortcut("k", modifiers: .command)
             Divider()
             Picker(
                 "Angles", selection: Binding(get: { model.degrees }, set: { model.setDegrees($0) })

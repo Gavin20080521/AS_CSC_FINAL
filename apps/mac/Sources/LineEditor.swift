@@ -63,6 +63,13 @@ final class LineEditor {
         return calc_editor_type(pointer, key)
     }
 
+    /// A name that has a key of its own on the keypad, such as "x" or "sin(". False if the line is
+    /// full.
+    func typeName(_ name: String) -> Bool {
+        defer { look() }
+        return calc_editor_type_name(pointer, name)
+    }
+
     /// The names that the letters before the cursor can become, if this is line `line` of the
     /// sheet. `old` is the list before the last letter.
     func names(from sheet: Sheet, line: Int, after old: NameList?) -> NameList? {

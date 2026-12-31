@@ -51,7 +51,11 @@ struct TypedItem {
     // How it is typed: "x", "-", "pi"; for a Root "√" or "sqrt"; for a Choice "nCr", or "nCr(" as
     // long as there is a ( but no ).
     std::string typed{};
-    bool space = false;   // whether the user has typed a space before it
+    bool space = false;  // whether the user has typed a space before it
+    // It begins a name that was typed with one key, such as the sin of the app's keypad. So it
+    // never goes on with a name or a number before it, also without a space: a sin(x) is not
+    // asin(x).
+    bool whole = false;
     bool joined = false;  // it goes on with the name or the number of the item before it
     // Nothing in the text says where it ends. Parentheses, Brackets and Bars: the ) is not typed
     // yet, so it is gray. Fraction, Power, Root and Choice: there are no parentheses, as in 1/2, so
@@ -85,6 +89,7 @@ struct AddedSigns {
     // ( of those around a denominator, an exponent, a root or a fraction, and of the nCr(10,3) for
     // 10 nCr 3
     std::vector<std::size_t> around{};
+    std::vector<std::size_t> wholes{};  // where the names begin that are TypedItem::whole
 };
 
 // The rows of an item from left to right, as the cursor goes through them: the k-th one. The 3 of

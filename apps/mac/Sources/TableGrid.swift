@@ -211,7 +211,7 @@ final class TableGrid: NSView, NSMenuItemValidation, NSTextFieldDelegate, NSView
     }
 
     /// Scrolls until the cell that the keyboard is at can be seen.
-    private func reveal() {
+    func reveal() {
         guard let cells = model?.chosenCells, cells.table == tableID, let content else { return }
         if cells.toColumn > 0, let column = content.layout.columns[safe: cells.toColumn] {
             let first = content.layout.columns[0].width
@@ -964,7 +964,7 @@ final class TableGrid: NSView, NSMenuItemValidation, NSTextFieldDelegate, NSView
             return content.sheet.cell(content.place, column, row).text
         }
         override func accessibilityFrameInParentSpace() -> NSRect {
-            grid?.rect(column, row) ?? .zero
+            grid.map { $0.placeForVoiceOver($0.rect(column, row)) } ?? .zero
         }
         override func isAccessibilityFocused() -> Bool {
             grid?.isChosen(column, row) ?? false
@@ -1128,4 +1128,14 @@ struct GridField: NSViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: TableGrid, context: Context)
         -> CGSize?
     { CGSize(width: content.layout.width, height: content.layout.height) }
+}
+
+extension NSView {
+    /// Where an `NSAccessibilityElement` for a part of this view is: `accessibilityFrameInParentSpace`
+    /// counts from the lower edge, also in a view that counts from the upper one.
+    func placeForVoiceOver(_ part: CGRect) -> CGRect {
+        guard isFlipped else { return part }
+        return CGRect(
+            x: part.minX, y: bounds.height - part.maxY, width: part.width, height: part.height)
+    }
 }

@@ -2,7 +2,9 @@
 
 #include <cstddef>
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "calc/sheet/editor.hpp"
@@ -38,5 +40,21 @@ Completions completions(const Sheet& sheet, std::size_t line, const Editor& edit
 // Types a name of that list. The cursor is in its parentheses then, or in its box, if it is a
 // function. False if the line is full; then nothing has changed.
 bool complete(Editor& editor, const Completion& completion);
+
+// Types a name that has a key of its own (Editor::type_name): "x", or a function with its (, as
+// "sin(", or "∫". What is selected goes into its parentheses, and what is behind the cursor stays
+// behind them. Behind a number, "nCr(" is the nCr of 10 nCr 3. False if the line is full; then
+// nothing has changed.
+bool type_name(Editor& editor, std::string_view name);
+
+// A name that every sheet knows. It is offered while one types, and the keypad has it too.
+struct KnownName {
+    std::string_view typed;   // "sin", "sqrt"
+    std::string_view shown;   // "sin", "√"
+    std::string_view detail;  // "Sine", "Square root"
+    // √, root and ∫ have boxes instead, and Ans, ° and ! take nothing.
+    bool takes_parentheses = false;
+};
+std::span<const KnownName> known_names();
 
 }  // namespace calc::sheet

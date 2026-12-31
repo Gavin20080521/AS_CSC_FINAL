@@ -257,6 +257,17 @@ TokenKind sign_of(std::string_view key) {
                                 : TokenKind::Unknown;
 }
 
+// Whether a key gives a finished exponent, as the ² of some keyboards and of the app's keypad does.
+bool is_raised(std::string_view key) {
+    const std::vector<Token> tokens = all_tokens(key);
+    return tokens.size() == 5 && tokens[0].kind == TokenKind::Caret &&
+           tokens[1].kind == TokenKind::Open && tokens[2].kind == TokenKind::Number &&
+           tokens[3].kind == TokenKind::Close;
+}
+
+// The exponent of such a key.
+TypedItem power_of(std::string_view key) { return read_typed(key, {}, "x", false).items.front(); }
+
 // Letters that come next to each other when what was between them is deleted make a new name, as
 // in any text. But not with the name of a function: a·tan(x) without the · is not atan(x).
 void keep_function_apart(TypedRow& row, std::size_t at) {
@@ -367,10 +378,15 @@ void Editor::leave(std::size_t level) {
 
 // ---- Typing ----
 
-bool Editor::type(std::string_view key) {
+bool Editor::type(std::string_view key) { return press(key, false); }
+
+bool Editor::type_name(std::string_view name) { return press(name, true); }
+
+// `whole` says that the key is a name of its own.
+bool Editor::press(std::string_view key, bool whole) {
     full_ = false;
     const std::string before = text_;
-    type_key(key);
+    type_key(key, whole);
     if (text_ == before) {
         step_ = {};  // the cursor has only moved, as with a space, or the line is full
     } else {
@@ -379,7 +395,7 @@ bool Editor::type(std::string_view key) {
     return !full_;
 }
 
-void Editor::type_key(std::string_view key) {
+void Editor::type_key(std::string_view key, bool whole) {
     const TokenKind sign = sign_of(key);
     const bool closed = std::exchange(closed_, false);
     const bool fresh = std::exchange(fresh_, false);
@@ -410,6 +426,9 @@ void Editor::type_key(std::string_view key) {
                 caret_row().items[caret_.at - 1].kind == TypedKind::Dots) {
                 return;
             }
+            if (is_raised(key) && (closed || home_ == levels() || is_behind_power())) {
+                return type_behind(key, sign, closed);
+            }
             break;
         case TokenKind::Caret:
         case TokenKind::Degree:
@@ -418,11 +437,15 @@ void Editor::type_key(std::string_view key) {
             if (closed || home_ == levels()) return type_behind(key, sign, closed);
             break;
         default:
-            if (fresh && make_name_of_integral(key, sign)) return;
+            if (fresh && !whole && make_name_of_integral(key, sign)) return;
             if (is_relation(sign)) leave_for_relation(sign);
             break;
     }
-    type_sign(key, fresh);
+    type_sign(key, fresh, whole);
+}
+
+bool Editor::is_behind_power() const {
+    return caret_.at > 0 && caret_row().items[caret_.at - 1].kind == TypedKind::Power;
 }
 
 Editor::Before Editor::before_caret() const {
@@ -454,7 +477,7 @@ Editor::Before Editor::before_caret() const {
 }
 
 // Types a sign as if the row at home_ was typed from its start up to the cursor.
-void Editor::type_sign(std::string_view key, bool fresh) {
+void Editor::type_sign(std::string_view key, bool fresh, bool whole) {
     // The space that was typed before it says something only if the sign goes on with a name or a
     // number: Unknown is the . of .5.
     const TokenKind sign = sign_of(key);
@@ -462,11 +485,20 @@ void Editor::type_sign(std::string_view key, bool fresh) {
         sign == TokenKind::Word || sign == TokenKind::Number || sign == TokenKind::Unknown;
     const std::string typed = (std::exchange(space_, false) && apart ? " " : "") + std::string(key);
 
-    const Before before = before_caret();
+    Before before = before_caret();
     const Way way = first_levels(caret_.way, before.home);
     TypedRow line = row_;
     TypedRow& row = row_at(line, way);
     Items right = take_from(row, after_caret(before.home));
+    if (whole) {
+        before.text.added.wholes.push_back(before.text.text.size() + typed.size() - key.size());
+        // It does not go on with the letters behind it either: x before speed is not xspeed.
+        if (!right.empty() && is_in_name(right.front()) &&
+            right.front().kind != TypedKind::Lowered) {
+            right.front().joined = false;
+            right.front().whole = true;
+        }
+    }
     TypedRow now = read_typed(before.text.text + typed, names_, parameter_, before.home == 0,
                               before.text.added);
     row.items = std::move(now.items);
@@ -553,7 +585,7 @@ void Editor::type_space() {
     space_ = caret_.at > 0 && (is_in_name(row.items.back()) || is_digit(row.items.back()));
 }
 
-// A ^, a °, a ′ or a ! behind something that is finished. `closed` says that a ) has just been
+// A ^, a ², a °, a ′ or a ! behind something that is finished. `closed` says that a ) has just been
 // typed that is not shown, as in 1/(2x): then it belongs to what is in the parentheses, as in any
 // text.
 void Editor::type_behind(std::string_view key, TokenKind sign, bool closed) {
@@ -570,8 +602,10 @@ void Editor::type_behind(std::string_view key, TokenKind sign, bool closed) {
     }
     TypedRow& row = row_at(line, caret.way);
     if (sign != TokenKind::Caret) {
+        const bool square = is_raised(key);
         const bool raised = caret.at > 0 && row.items[caret.at - 1].kind == TypedKind::Power;
-        if (sign == TokenKind::Factorial && raised) {  // (2³)!, because 2^3! is 2^(3!)
+        // (2³)!, because 2^3! is 2^(3!), and (x²)²
+        if ((sign == TokenKind::Factorial || square) && raised) {
             const Items behind = take_from(row, caret.at);
             const std::size_t start = start_of_value(row.items, caret.at);
             row.items.push_back(group_of(take_from(row, start)));
@@ -582,7 +616,9 @@ void Editor::type_behind(std::string_view key, TokenKind sign, bool closed) {
                                  : sign == TokenKind::Prime   ? "′"
                                                               : "°";
         insert(row, caret.at,
-               TypedItem{.kind = TypedKind::Mark, .text = text, .typed = std::string(key)});
+               square
+                   ? power_of(key)
+                   : TypedItem{.kind = TypedKind::Mark, .text = text, .typed = std::string(key)});
         ++caret.at;
         return show(std::move(line), caret);
     }
@@ -898,7 +934,8 @@ bool Editor::type_over_selection(std::string_view key, TokenKind sign) {
     TypedItem item;
     item.space = std::exchange(items.front().space, false);
     Place caret{.way = chosen.way, .at = chosen.first + 1};
-    switch (sign) {
+    const bool square = is_raised(key);
+    switch (square ? TokenKind::Caret : sign) {
         case TokenKind::Open:
         case TokenKind::OpenBracket:
         case TokenKind::Bar:
@@ -935,6 +972,11 @@ bool Editor::type_over_selection(std::string_view key, TokenKind sign) {
             items.front().space = item.space;
             const std::size_t at = chosen.first + items.size();
             insert(row, chosen.first, std::move(items));
+            if (square) {
+                item = power_of(key);
+                caret.at = at + 1;
+                break;
+            }
             item = {.kind = TypedKind::Power, .typed = "^", .open = true, .rows = {{}}};
             caret = {.way = inside(chosen.way, at, 0)};
             break;
