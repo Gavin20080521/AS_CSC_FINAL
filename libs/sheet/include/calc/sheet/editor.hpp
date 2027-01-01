@@ -76,7 +76,8 @@ class Editor {
     bool erase_next();                                                      // Delete ⌦
     bool move(bool forward, bool by_item = false, bool selecting = false);  // ← →, with ⌥ and ⇧
 
-    void move_to_end(bool forward, bool selecting = false);  // ⌘← ⌘→
+    // ⌘← ⌘→: in a system of equations first to the end of the row, then to that of the line.
+    void move_to_end(bool forward, bool selecting = false);
     // Tab and ⇧Tab: to the next empty box; or from one end of an integral, or from one number of
     // N(100, 15) or P(85 < X < 115), to the other, selecting what is there, so that typing replaces
     // it. False if there is none.
@@ -86,8 +87,9 @@ class Editor {
     // The first number, or the last one, of the distributions and P( ) in the line, or the width of
     // the bars of a histogram. False if there is none.
     bool select_number(bool first);
-    // The row above or below the cursor, for ↑ and ↓: from a numerator to its denominator.
-    std::optional<std::vector<std::size_t>> row_beside(bool above) const;
+    // The start of the row above or below the cursor, for ↑ and ↓: from a numerator to its
+    // denominator, and from one equation of a system to the next.
+    std::optional<Place> row_beside(bool above) const;
 
     // With the mouse.
     void put_caret(const Place& place);
@@ -98,7 +100,7 @@ class Editor {
     // The cursor leaves the line: the gray parentheses are there now, as if they were typed.
     void finish();
     // What is before and behind the cursor, for Return. Nothing if it is inside of something, such
-    // as a fraction, which stays in one piece.
+    // as a fraction or a system of equations, which stays in one piece.
     std::optional<std::pair<std::string, std::string>> split() const;
 
     // The places where the cursor can be are counted from left to right. A number that is too large
@@ -115,6 +117,8 @@ class Editor {
     const TypedItem& item_around(std::size_t level) const;
     // How many items are before the cursor in the row at this level, with the one that it is in.
     std::size_t after_caret(std::size_t level) const;
+    // The equation of a system that a place is in, as items of the line; or else all of the line.
+    std::pair<std::size_t, std::size_t> equation_around(const Place& place) const;
 
     void show(TypedRow line, const Place& caret);
     void find_home();

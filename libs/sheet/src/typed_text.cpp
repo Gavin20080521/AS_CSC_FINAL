@@ -78,7 +78,7 @@ bool starts_term(const Items& items, std::size_t i) {
     const TypedItem& previous = left.back();
     if (previous.kind == TypedKind::Operator) return previous.typed != "*";
     return previous.kind == TypedKind::Relation || previous.kind == TypedKind::Comma ||
-           previous.kind == TypedKind::Dots ||
+           previous.kind == TypedKind::NextRow || previous.kind == TypedKind::Dots ||
            (previous.kind == TypedKind::Wrong && (previous.text == ")" || previous.text == "]"));
 }
 
@@ -486,6 +486,7 @@ bool is_operand(const TypedItem& item) {
         case TypedKind::Sign:
         case TypedKind::Relation:
         case TypedKind::Comma:
+        case TypedKind::NextRow:
         case TypedKind::Dots:
         case TypedKind::Wrong:
             return false;

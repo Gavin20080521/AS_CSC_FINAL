@@ -4,6 +4,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "calc/sheet/complex.hpp"
@@ -72,6 +73,11 @@ struct ShownValue {
 };
 ShownValue shown_value(double value, bool decimal, const Formula* typed = nullptr,
                        const std::optional<ExactNumber>& known = std::nullopt);
+
+// The value with a name before it: "x = 2".
+ShownValue with_name(std::string_view name, ShownValue value);
+// Words as a result: "No solution".
+ShownValue shown_words(std::string words);
 
 // A number that is not real as a result of the sheet (step 23): "1/2 + √3/2 i ≈ 0.5 +
 // 0.8660254038i", exact only if both of its parts are. Nothing if it is `typed` like this already,

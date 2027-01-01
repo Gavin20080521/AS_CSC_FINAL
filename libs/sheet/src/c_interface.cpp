@@ -137,6 +137,8 @@ CalcFormulaKind c_kind(sheet::FormulaKind kind) {
             return CalcFormulaText;
         case sheet::FormulaKind::Integral:
             return CalcFormulaIntegral;
+        case sheet::FormulaKind::System:
+            return CalcFormulaSystem;
     }
     return CalcFormulaRow;  // not reached
 }
@@ -163,6 +165,8 @@ CalcTypedKind c_kind(sheet::TypedKind kind) {
             return CalcTypedRelation;
         case sheet::TypedKind::Comma:
             return CalcTypedComma;
+        case sheet::TypedKind::NextRow:
+            return CalcTypedNextRow;
         case sheet::TypedKind::Dots:
             return CalcTypedDots;
         case sheet::TypedKind::Mark:
@@ -703,6 +707,7 @@ CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degree
              .decimal = line.decimal,
              .rows = rows.data(),
              .row_count = rows.size(),
+             .joined_row_count = line.joined,
              .solutions = solutions.data(),
              .solution_count = solutions.size(),
              .unknown = line.unknown.c_str(),
@@ -1172,9 +1177,9 @@ bool calc_editor_complete(CalcEditor* editor, size_t name) {
 }
 
 bool calc_editor_row_beside(const CalcEditor* editor, bool above, size_t* place) {
-    const auto way = guarded([&] { return editor->editor.row_beside(above); });
-    if (way) *place = editor->editor.number_of({.way = *way});
-    return way.has_value();
+    const auto beside = guarded([&] { return editor->editor.row_beside(above); });
+    if (beside) *place = editor->editor.number_of(*beside);
+    return beside.has_value();
 }
 
 size_t calc_known_name_count(void) { return sheet::known_names().size(); }

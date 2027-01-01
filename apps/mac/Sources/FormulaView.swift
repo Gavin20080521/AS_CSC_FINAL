@@ -42,6 +42,7 @@ struct Box {
 struct Stop: Equatable {
     var place: Int  // its number, as in TypedItem.place
     var row: Int  // the first place of the row that it is in, so stops of one row have the same
+    var isInPart = true  // the row is a part of something, such as a denominator
     var x: CGFloat  // from the start of the baseline of the line; y is down
     var y: CGFloat  // the baseline of its row
     var size: CGFloat  // of the letters of its row
@@ -96,6 +97,11 @@ struct FormulaLayout {
     let base: CGFloat
     let style: FormulaStyle
 
+    /// How much room the letters of a line have above and below the baseline, for size 1. With
+    /// that, the line does not move when an exponent is typed.
+    static let lineAscent: CGFloat = 0.96
+    static let lineDescent: CGFloat = 0.34
+
     /// A result, or a label on the graph.
     static func box(_ formula: Formula, size: CGFloat, color: CGColor) -> Box {
         FormulaLayout(base: size, style: FormulaStyle(ink: color)).box(formula, size)
@@ -103,7 +109,13 @@ struct FormulaLayout {
 
     /// A line as it is typed, with its stops.
     static func box(_ line: TypedRow, size: CGFloat, style: FormulaStyle) -> Box {
-        FormulaLayout(base: size, style: style).row(line, size, isLine: true)
+        FormulaLayout(base: size, style: style).line(line, size)
+    }
+
+    /// Formulas one below the other, behind a brace: the numbers that solve a system.
+    static func system(_ rows: [Formula], size: CGFloat, color: CGColor) -> Box {
+        let layout = FormulaLayout(base: size, style: FormulaStyle(ink: color))
+        return layout.system(rows.map { layout.box($0, size) }, size)
     }
 
     // MARK: Results
@@ -148,6 +160,8 @@ struct FormulaLayout {
             return integral(
                 lower: box(parts[0], small), upper: box(parts[1], small), box(parts[2], size),
                 over: box(parts[3], size), size)
+        case .system:
+            return system(parts.map { box($0, size) }, size)
         default:  // a row, or a part missing (which libs/sheet never sends)
             return join(parts.map { box($0, size) })
         }
@@ -155,12 +169,34 @@ struct FormulaLayout {
 
     // MARK: A line as it is typed
 
-    /// `inParentheses`: it is all that is between two parentheses.
-    private func row(
-        _ row: TypedRow, _ size: CGFloat, isLine: Bool = false, inParentheses: Bool = false
-    ) -> Box {
+    /// All of it, or the equations of a system, each in a row of its own.
+    private func line(_ line: TypedRow, _ size: CGFloat) -> Box {
+        let ends = line.items.indices.filter { line.items[$0].kind == .nextRow }
+        guard !ends.isEmpty else { return row(line, size, role: .line) }
+        var rows: [Box] = []
+        var start = 0
+        for end in ends + [line.items.count] {
+            let equation = TypedRow(
+                items: Array(line.items[start..<end]),
+                end: end < line.items.count ? line.items[end].place : line.end,
+                afterResult: start == 0 && line.afterResult)
+            rows.append(row(equation, size, role: .equation))
+            start = end + 1
+        }
+        return system(rows, size)
+    }
+
+    private enum RowRole {
+        case line, equation  // of a system
+        case part, allInParentheses
+    }
+
+    private func row(_ row: TypedRow, _ size: CGFloat, role: RowRole = .part) -> Box {
         let first = row.items.first?.place ?? row.end
-        if row.items.isEmpty && !row.afterResult && !isLine { return emptyBox(first, size) }
+        let isInPart = role != .line && role != .equation
+        if row.items.isEmpty && !row.afterResult && role != .line {
+            return emptyBox(first, size, isInPart: isInPart)
+        }
 
         var boxes: [(box: Box, x: CGFloat)] = []
         var edges: [CGFloat] = []  // where the cursor is before each item, and behind the last
@@ -174,7 +210,7 @@ struct FormulaLayout {
             let item = FormulaLayout(base: base, style: style.style(of: row.items[i]))
                 .box(
                     row.items[i], over: boxes.last?.box.ascent, size,
-                    inParentheses: inParentheses && row.items.count == 1)
+                    inParentheses: role == .allInParentheses && row.items.count == 1)
             var (before, after) = gaps(row.items, i, size)
             if i == 0 && !row.afterResult { before = 0 }
             if i == row.items.count - 1 && row.items[i].kind == .upright { after = size * 0.03 }
@@ -191,8 +227,8 @@ struct FormulaLayout {
         let places = row.items.map(\.place) + [row.end]
         var stops = zip(places, edges).map { place, x in
             Stop(
-                place: place, row: first, x: x, y: 0, size: size, ascent: ascent,
-                descent: descent)
+                place: place, row: first, isInPart: isInPart, x: x, y: 0, size: size,
+                ascent: ascent, descent: descent)
         }
         for (box, x) in boxes { stops += box.stops(at: CGPoint(x: x, y: 0)) }
         return Box(
@@ -233,7 +269,7 @@ struct FormulaLayout {
             for (k, part) in rows.enumerated() {
                 if k > 0 { inside.append(padded(upright(",", size), 0, size * 0.22)) }
                 // f() has nothing between its parentheses, so there is a box for it.
-                inside.append(row(part, size, inParentheses: rows.count == 1))
+                inside.append(row(part, size, role: rows.count == 1 ? .allInParentheses : .part))
             }
             let closing = item.open ? style.quiet : style.ink
             return item.kind == .brackets
@@ -263,7 +299,7 @@ struct FormulaLayout {
             return (pad, pad)
         case .relation:
             return (size * 0.28, size * 0.28)
-        case .comma:
+        case .comma, .nextRow:
             return (0, size * 0.35)
         case .dots:  // of [1…10]; in [1, …, 10] nothing else is between the commas
             return (previous == nil ? 0 : thin, i == items.count - 1 ? 0 : thin)
@@ -322,7 +358,7 @@ struct FormulaLayout {
         return size * (size < base * 0.9 ? wide * 0.6 : wide)  // closer in an exponent
     }
 
-    private func emptyBox(_ place: Int, _ size: CGFloat) -> Box {
+    private func emptyBox(_ place: Int, _ size: CGFloat, isInPart: Bool = true) -> Box {
         let width = size * 0.56
         let side = size * 0.04
         let frame = CGRect(x: side, y: -size * 0.66, width: width, height: size * 0.78)
@@ -339,8 +375,8 @@ struct FormulaLayout {
             },
             stops: [
                 Stop(
-                    place: place, row: place, x: side + width / 2, y: 0, size: size,
-                    ascent: size * 0.74, descent: size * 0.22)
+                    place: place, row: place, isInPart: isInPart, x: side + width / 2, y: 0,
+                    size: size, ascent: size * 0.74, descent: size * 0.22)
             ])
     }
 
@@ -477,6 +513,66 @@ struct FormulaLayout {
                 bottom.draw(cg, CGPoint(x: p.x + below.x, y: p.y + below.y))
             }, stops: top.stops(at: above) + bottom.stops(at: below))
         return inParentheses ? both : parentheses(both, size, closing: style.ink)
+    }
+
+    /// Equations one below the other, with a brace in front of them. Their middle is where the bar
+    /// of a fraction goes. They are as far from each other as lines are, and further if something
+    /// tall is in them.
+    private func system(_ rows: [Box], _ size: CGFloat) -> Box {
+        guard let first = rows.first, let last = rows.last else { return join([]) }
+        let (up, down) = (size * FormulaLayout.lineAscent, size * FormulaLayout.lineDescent)
+        var baselines: [CGFloat] = [0]
+        for (above, row) in zip(rows, rows.dropFirst()) {
+            baselines.append(
+                baselines[baselines.count - 1] + max(down, above.descent + size * 0.12)
+                    + max(up, row.ascent + size * 0.2))
+        }
+        let end = baselines[baselines.count - 1]
+        let height = first.ascent + end + last.descent
+        let top = -axis(size) - height / 2
+        let start = top + first.ascent  // the baseline of the first one
+        let left = size * 0.6
+        let places = baselines.map { CGPoint(x: left, y: start + $0) }
+        let color = style.ink
+        return Box(
+            width: left + (rows.map(\.width).max() ?? 0), ascent: max(up, first.ascent) - start,
+            descent: start + end + max(down, last.descent),
+            draw: { cg, p in
+                for (row, place) in zip(rows, places) {
+                    row.draw(cg, CGPoint(x: p.x + place.x, y: p.y + place.y))
+                }
+                cg.setStrokeColor(color)
+                cg.setLineWidth(size * 0.07)
+                cg.setLineCap(.round)
+                let frame = CGRect(x: size * 0.08, y: top, width: size * 0.34, height: height)
+                cg.addPath(
+                    FormulaLayout.brace(
+                        frame.insetBy(dx: 0, dy: size * 0.04).offsetBy(dx: p.x, dy: p.y), size))
+                cg.strokePath()
+            }, stops: zip(rows, places).flatMap { $0.stops(at: $1) })
+    }
+
+    /// A { as high as the frame. Its curves are as large as in a brace for one row, however high
+    /// it is, so that it does not get wider.
+    private static func brace(_ frame: CGRect, _ size: CGFloat) -> CGPath {
+        let path = CGMutablePath()
+        let stem = frame.midX
+        let bend = min(size * 0.42, frame.height / 4)
+        // From the end at the top right to the point at the left, and the same upside down.
+        for (end, sign) in [(frame.minY, 1.0), (frame.maxY, -1.0)] {
+            let bend = bend * sign
+            path.move(to: CGPoint(x: frame.maxX, y: end))
+            path.addCurve(
+                to: CGPoint(x: stem, y: end + bend),
+                control1: CGPoint(x: stem + frame.width * 0.15, y: end),
+                control2: CGPoint(x: stem, y: end + bend * 0.35))
+            path.addLine(to: CGPoint(x: stem, y: frame.midY - bend))
+            path.addCurve(
+                to: CGPoint(x: frame.minX, y: frame.midY),
+                control1: CGPoint(x: stem, y: frame.midY - bend * 0.35),
+                control2: CGPoint(x: stem - frame.width * 0.15, y: frame.midY))
+        }
+        return path
     }
 
     private func bars(_ inside: Box, _ size: CGFloat, closing: CGColor) -> Box {

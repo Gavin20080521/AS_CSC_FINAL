@@ -12,6 +12,7 @@
 #include <set>
 #include <span>
 #include <string_view>
+#include <tuple>
 #include <utility>
 
 #include "angles.hpp"
@@ -28,9 +29,11 @@
 #include "calc/sheet/special.hpp"
 #include "complex_evaluator.hpp"
 #include "conditions.hpp"
+#include "equation_system.hpp"
 #include "fit_curve.hpp"
 #include "fit_letters.hpp"
 #include "fit_line.hpp"
+#include "linear_form.hpp"
 #include "list_names.hpp"
 #include "names.hpp"
 #include "pairs.hpp"
@@ -38,6 +41,7 @@
 #include "random_line.hpp"
 #include "solved_for.hpp"
 #include "symbols.hpp"
+#include "system_text.hpp"
 #include "table_maker.hpp"
 #include "table_names.hpp"
 
@@ -250,7 +254,11 @@ class Calculation {
         for (std::size_t i = 0; i < work_.size() && !uses_angles_; ++i) {
             const Work& work = work_[i];
             uses_angles_ = has_angles(work.tokens, i) || has_angles(work.right_tokens, i) ||
-                           has_angles(work.range_tokens, i);
+                           has_angles(work.range_tokens, i) ||
+                           std::ranges::any_of(work.system, [&](const WrittenEquation& equation) {
+                               return has_angles(equation.left_tokens, i) ||
+                                      has_angles(equation.right_tokens, i);
+                           });
         }
         for (std::size_t i = 0; i < count; ++i) {
             const std::string& parameter = work_[i].parameter;
@@ -269,6 +277,7 @@ class Calculation {
         for (std::size_t i = 0; i < lines_.size(); ++i) {
             if (work_[i].fit) all.emplace(i, std::move(work_[i].fit->names));
             if (work_[i].y_is_name) all.emplace(i, names_with_y_);
+            if (work_[i].names) all.emplace(i, std::move(*work_[i].names));
         }
         return all;
     }
@@ -294,12 +303,12 @@ class Calculation {
     // Whether a value is an angle in radians: one with asin, acos or atan is; and one with π is, if
     // it is beside such a one, as in pi - asin(0.6).
     enum class Angle { None, Pi, Inverse };
-    // One of the equations of P(X < 5) = 0.1, P(X > 9) = 0.3.
-    struct WrittenCondition {
+    // One of the equations of P(X < 5) = 0.1, P(X > 9) = 0.3, or of 2x + y = 5, x - y = 1.
+    struct WrittenEquation {
         std::vector<Token> left_tokens{};  // with an End
         std::vector<Token> right_tokens{};
-        // The letter that it is solved for, which is the parameter of its sides. Empty for the two
-        // conditions that only say together what two letters are.
+        // For P( ), the letter that it is solved for, which is the parameter of its sides. Empty
+        // for the two conditions that only say together what two letters are.
         std::string letter{};
         ExpressionPtr left{};
         ExpressionPtr right{};
@@ -353,11 +362,18 @@ class Calculation {
 
         // An equation with a P( ), such as P(X < a) = 0.95: the letters without a value that it
         // finds, in the order in which it does.
-        std::vector<WrittenCondition> conditions{};
+        std::vector<WrittenEquation> conditions{};
         std::vector<std::string> letters{};
         // Instead of letters: those without a value, if there are more or fewer than conditions
         std::optional<std::vector<std::string>> unsolved{};
         std::map<std::string, std::vector<double>, std::less<>> found{};  // what each letter can be
+
+        // A system of equations, such as 2x + y = 5, x - y = 1 (step 23): `system` is empty if
+        // there is something wrong with it.
+        bool is_system = false;
+        std::vector<WrittenEquation> system{};
+        std::vector<std::string> unknowns{};  // x, y and the other names without a value
+        std::optional<Names> names{};         // those of the sheet, and the unknowns
 
         // A column of a table (step 22): the index of the table, and of the column in it.
         std::optional<std::size_t> table{};
@@ -415,6 +431,7 @@ class Calculation {
             work.tokens = std::move(tokens);
             return find_points(i);
         }
+        if (find_system(i, read)) return;
 
         const std::span<const Token> left(tokens.begin(), equals);
         const bool nothing_after = tokens.end() - equals == 2 && !read.problem;
@@ -622,7 +639,10 @@ class Calculation {
         if (tables.empty()) return;
         std::vector<std::size_t> possible;
         for (std::size_t i = 0; i < count; ++i) {
-            if (lines_[i].text.size() > expr::kMaxInputLength || work_[i].random) continue;
+            if (lines_[i].text.size() > expr::kMaxInputLength || work_[i].random ||
+                work_[i].is_system) {
+                continue;
+            }
             if (!can_be_fit(tokenize(lines_[i].text).tokens, table_names_)) continue;
             possible.push_back(i);
             work_[i].fit = FitLine{};
@@ -820,8 +840,8 @@ class Calculation {
             const auto at = [&tokens](std::size_t k) {
                 return tokens.begin() + static_cast<std::ptrdiff_t>(k);
             };
-            WrittenCondition next{.left_tokens = {tokens.begin(), at(equals)},
-                                  .right_tokens = {at(equals + 1), at(comma)}};
+            WrittenEquation next{.left_tokens = {tokens.begin(), at(equals)},
+                                 .right_tokens = {at(equals + 1), at(comma)}};
             next.left_tokens.push_back({TokenKind::End});
             next.right_tokens.push_back({TokenKind::End});
             work.conditions.push_back(std::move(next));
@@ -831,18 +851,6 @@ class Calculation {
                 work.range_tokens = {at(comma + 1), tokens.end()};
             }
         }
-    }
-
-    // The first comma from `start` on that is not inside parentheses, or the End.
-    static std::size_t comma_in(std::span<const Token> tokens, std::size_t start) {
-        int depth = 0;
-        std::size_t k = start;
-        for (; tokens[k].kind != TokenKind::End; ++k) {
-            if (opens(tokens[k].kind)) ++depth;
-            if (closes(tokens[k].kind)) --depth;
-            if (tokens[k].kind == TokenKind::Comma && depth == 0) break;
-        }
-        return k;
     }
 
     // The letters without a value in an expression of line `i`, and in the numbers of its random
@@ -881,8 +889,8 @@ class Calculation {
         Work& work = work_[i];
         work.letters.clear();
         work.unsolved.reset();
-        std::vector<WrittenCondition> ordered;
-        std::vector<WrittenCondition> rest = work.conditions;
+        std::vector<WrittenEquation> ordered;
+        std::vector<WrittenEquation> rest = work.conditions;
         while (!rest.empty()) {
             std::vector<std::string> all;
             std::optional<std::size_t> next;
@@ -1049,6 +1057,7 @@ class Calculation {
     // The names that line `i` can use.
     const Names& names_of(std::size_t i) const {
         if (work_[i].fit) return work_[i].fit->names;
+        if (work_[i].names) return *work_[i].names;
         if (work_[i].y_is_name) return names_with_y_;
         return work_[i].calculated ? tables_[*work_[i].table].names : names_;
     }
@@ -1126,6 +1135,7 @@ class Calculation {
         Work& work = work_[i];
         if (work.fit) return read_fit(i);
         if (work.random) return read_numbers(i);
+        if (!work.system.empty()) return read_system(i);
         if (work.tokens.empty() || !work.letters.empty()) return;
         if (work.solved_for_y) return read_equation_in_y(i);
         if (work.equation) return read_equation(i);
@@ -1254,7 +1264,7 @@ class Calculation {
         Work& work = work_[i];
         work.expression.reset();
         std::vector<Formula> parts;
-        for (WrittenCondition& condition : work.conditions) {
+        for (WrittenEquation& condition : work.conditions) {
             const std::string parameter = condition.letter.empty() ? "x" : condition.letter;
             const auto left = read(condition.left_tokens, i, parameter);
             const auto right = read(condition.right_tokens, i, parameter);
@@ -1440,8 +1450,8 @@ class Calculation {
     void calculate(std::size_t i) {
         Work& work = work_[i];
         if (work.state == State::Active) return report_circle(i);
-        const bool nothing =
-            !work.expression && work.coordinates.empty() && !work.table && work.numbers.empty();
+        const bool nothing = !work.expression && work.coordinates.empty() && !work.table &&
+                             work.numbers.empty() && work.system.empty();
         if (work.state == State::Done || nothing) return;
         work.state = State::Active;
         active_.push_back(i);
@@ -1629,7 +1639,7 @@ class Calculation {
     // Whether line `i` says what a number of the random variable `name` is, as P(X < 120) = 0.9
     // does if X ~ N(100, s).
     bool finds_numbers_of(std::size_t i, const std::string& name) const {
-        return std::ranges::any_of(work_[i].conditions, [&name](const WrittenCondition& condition) {
+        return std::ranges::any_of(work_[i].conditions, [&name](const WrittenEquation& condition) {
             return condition.randoms.contains(name);
         });
     }
@@ -1662,10 +1672,12 @@ class Calculation {
     std::size_t line_of_column(std::size_t i, std::size_t column) const {
         return tables_[table_of(i)].first_line + column;
     }
-    // Whether line `i` finds out what this letter is: as a fit, or as P(X < a) = 0.95.
+    // Whether line `i` finds out what this letter is: as a fit, as P(X < a) = 0.95, or as a system
+    // of equations.
     bool is_letter_of(std::size_t i, std::string_view name) const {
         const Work& work = work_[i];
-        return std::ranges::contains(work.fit ? work.fit->letters : work.letters, name);
+        return std::ranges::contains(work.fit ? work.fit->letters : work.letters, name) ||
+               std::ranges::contains(work.unknowns, name);
     }
 
     // Makes f' (or f'', and so on), which line `i` uses: the derivative of f as it is prepared, so
@@ -2064,6 +2076,7 @@ class Calculation {
     void find_result(std::size_t i) {
         if (work_[i].random) return find_distribution(i);
         if (!work_[i].letters.empty()) return find_letters_of(i);
+        if (!work_[i].system.empty()) return find_unknowns_of(i);
         if (work_[i].equation) return solve_equation(i);
         if (work_[i].are_points) return place_points(i);
         if (work_[i].fit) return find_fit(i);
@@ -2436,7 +2449,7 @@ class Calculation {
         std::vector<ShownValue> rows;
         std::vector<OneSided> sides;  // of two conditions for two letters
         for (std::size_t k = 0; k < work.conditions.size(); ++k) {
-            const WrittenCondition& condition = work.conditions[k];
+            const WrittenEquation& condition = work.conditions[k];
             std::expected<Condition, Problem> prepared = prepared_condition(condition, values);
             if (!prepared) return set_problem(i, prepared.error());
             if (condition.letter.empty()) {
@@ -2474,7 +2487,7 @@ class Calculation {
         if (!sides.empty()) {
             const std::string why = find_two_letters(i, sides, values, rows);
             if (!why.empty()) return wrong(i, why);
-            WrittenCondition first = work.conditions.front();
+            WrittenEquation first = work.conditions.front();
             first.letter = work.letters.front();  // the numbers of X have their values now
             describe_probability(i, *first.left, with_randoms(first, values), 0);
         }
@@ -2488,7 +2501,7 @@ class Calculation {
     }
 
     // The values, with the numbers of X where the letter of the condition is in them.
-    Values with_randoms(const WrittenCondition& condition, const Values& values) const {
+    Values with_randoms(const WrittenEquation& condition, const Values& values) const {
         Values all = values;
         for (const auto& [name, numbers] : condition.randoms) {
             RandomVariable x{.kind =
@@ -2505,7 +2518,7 @@ class Calculation {
         return all;
     }
 
-    std::expected<Condition, Problem> prepared_condition(const WrittenCondition& written,
+    std::expected<Condition, Problem> prepared_condition(const WrittenEquation& written,
                                                          const Values& values) const {
         const Values all = with_randoms(written, values);
         Condition condition;
@@ -2560,7 +2573,7 @@ class Calculation {
 
     // "P(X ≤ 3) = 0.7758750916" for a k that almost gives what is wanted, or "n = 10: P(X ≥ 1) =
     // 0.9436864853".
-    ShownValue neighbor_row(const WrittenCondition& written, const Condition& condition,
+    ShownValue neighbor_row(const WrittenEquation& written, const Condition& condition,
                             double value) const {
         const bool left = uses_of(*condition.left.expression).parameter;
         const ExpressionPtr& side = left ? written.left : written.right;
@@ -2693,10 +2706,7 @@ class Calculation {
 
     // "u = 0.3070909091"
     static ShownValue letter_row(const std::string& letter, double value) {
-        ShownValue shown = shown_value(value, true);
-        shown.formula = row({name_formula(letter), sign("="), std::move(shown.formula)});
-        shown.text = std::format("{} = {}", letter, shown.text);
-        return shown;
+        return with_name(letter, shown_value(value, true));
     }
 
     // The curve of a fit whose letters have their values.
@@ -3267,7 +3277,7 @@ class Calculation {
         if (work.fit && work.fit->right) return {work.fit->left.get(), work.fit->right.get()};
         std::vector<const Expression*> expressions;
         if (!work.letters.empty() && work.expression) {
-            for (const WrittenCondition& condition : work.conditions) {
+            for (const WrittenEquation& condition : work.conditions) {
                 expressions.push_back(condition.left.get());
                 expressions.push_back(condition.right.get());
                 for (const auto& [name, numbers] : condition.randoms) {
@@ -3276,6 +3286,10 @@ class Calculation {
             }
         } else if (work.expression) {
             expressions.push_back(work.expression.get());
+        }
+        for (const WrittenEquation& equation : work.system) {
+            expressions.push_back(equation.left.get());
+            expressions.push_back(equation.right.get());
         }
         for (const ExpressionPtr& number : work.numbers) expressions.push_back(number.get());
         for (const auto& [x, y] : work.coordinates) {
@@ -3309,8 +3323,13 @@ class Calculation {
     // angles are in radians, or the other way around: then the user should know.
     std::optional<AngleHint> angle_hint(std::size_t i) const {
         const Work& work = work_[i];
+        std::vector<const std::vector<Token>*> written{&work.tokens, &work.right_tokens};
+        for (const WrittenEquation& equation : work.system) {
+            written.push_back(&equation.left_tokens);
+            written.push_back(&equation.right_tokens);
+        }
         std::vector<OddAngle> odd;
-        for (const std::vector<Token>* tokens : {&work.tokens, &work.right_tokens}) {
+        for (const std::vector<Token>* tokens : written) {
             if (tokens->empty()) continue;
             for (WrittenAngle& angle : angles_in(*tokens, names_, work.parameter)) {
                 const std::optional<AngleValue> found = value_of(angle, i);
@@ -3537,16 +3556,22 @@ class Calculation {
         const std::string example = std::format("0 ≤ {} ≤ 10", unknown);
         const std::string range_expected =
             std::format("After the comma goes a range, as in {}", example);
+        if (signs.empty()) {
+            const bool nothing = pieces[0].empty();
+            const std::string another = "After the comma goes another equation, as in x - y = 1";
+            unfinished(i, !has_two_unknowns(i) ? range_expected
+                          : nothing            ? another
+                                               : needs_equals(1));
+            return false;
+        }
         const auto empty = std::ranges::find_if(pieces, &std::vector<Token>::empty);
         if (empty != pieces.end()) {  // 0 ≤ x ≤ is not finished
             const auto k = static_cast<std::size_t>(empty - pieces.begin());
-            unfinished(i, signs.empty() ? range_expected
-                                        : std::format("Something is missing {} {}",
-                                                      k == 0 ? "before" : "after",
-                                                      comparison_sign(signs[k == 0 ? 0 : k - 1])));
+            unfinished(i, std::format("Something is missing {} {}", k == 0 ? "before" : "after",
+                                      comparison_sign(signs[k == 0 ? 0 : k - 1])));
             return false;
         }
-        if (signs.empty() || signs.size() > 2) {
+        if (signs.size() > 2) {
             wrong(i, range_expected);
             return false;
         }
@@ -3757,6 +3782,283 @@ class Calculation {
             line.result_text += shown.text;
         }
         line.rows = std::move(rows);
+    }
+
+    // ---- Systems of equations (step 23) ----
+
+    // "The second equation needs its =", for the one with the index 1
+    static std::string needs_equals(std::size_t equation) {
+        constexpr std::array<std::string_view, 9> kNames{
+            "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth"};
+        return std::format("The {} equation needs its =",
+                           equation < kNames.size() ? kNames[equation] : "last");
+    }
+
+    // Finds out whether line `i` has more than one equation, as 2x + y = 5, x - y = 1 does. Then
+    // this takes them apart, or says what is wrong with them.
+    bool find_system(std::size_t i, const Tokens& read) {
+        const std::vector<Token>& tokens = read.tokens;
+        const std::vector<LinePart> parts = equations_in(tokens);
+        if (parts.empty()) return false;
+        Work& work = work_[i];
+        work.is_system = true;
+        if (are_definitions(tokens, parts)) {  // a = 2, b = 3
+            const bool defined = define(i, std::span(tokens).first(parts[0].equals));
+            if (defined || lines_[i].problem.message.empty()) {
+                wrong(i, "Each name needs a line of its own", tokens[parts[1].from].from,
+                      tokens[tokens.size() - 2].to);
+            }
+            return true;
+        }
+        lines_[i].kind = LineKind::Equation;
+        if (read.problem) {
+            set_problem(i, *read.problem);
+            return true;
+        }
+        std::vector<WrittenEquation> equations;
+        const auto at = [&tokens](std::size_t k) {
+            return tokens.begin() + static_cast<std::ptrdiff_t>(k);
+        };
+        for (std::size_t k = 0; k < parts.size(); ++k) {
+            const auto [from, equals, to] = parts[k];
+            const std::span<const Token> written = std::span(tokens).subspan(from, to - from);
+            const bool last = k + 1 == parts.size();
+            // The end of the line comes too early, or something is wrong in the middle of it.
+            const auto stop = [&](std::string message) {
+                if (last) {
+                    unfinished(i, std::move(message));
+                } else {
+                    wrong(i, std::move(message), tokens[from].from, tokens[to].to);
+                }
+                return true;
+            };
+            if (!parts[k].is_equation()) {
+                if (k > 0) {
+                    if (const auto problem = number_with_comma(tokens, from - 1)) {  // 1,000
+                        set_problem(i, *problem);
+                        return true;
+                    }
+                }
+                if (written.empty()) {
+                    return stop(last ? "After the comma goes another equation"
+                                     : "There is nothing between these commas");
+                }
+                if (std::ranges::any_of(written, is_comparison, &Token::kind)) {
+                    wrong(i, "More than one equation cannot have a range yet", written.front().from,
+                          written.back().to);
+                    return true;
+                }
+                return stop(needs_equals(k));
+            }
+            if (equals == from) return stop("Something is missing before =");
+            if (equals + 1 == to) return stop("Something is missing after =");
+            WrittenEquation next{.left_tokens = {at(from), at(equals)},
+                                 .right_tokens = {at(equals + 1), at(to)}};
+            next.left_tokens.push_back({TokenKind::End});
+            next.right_tokens.push_back({TokenKind::End});
+            equations.push_back(std::move(next));
+        }
+        work.system = std::move(equations);
+        return true;
+    }
+
+    // Reads the equations of line `i`, and finds their unknowns: x, y and all other names that have
+    // no value.
+    void read_system(std::size_t i) {
+        Work& work = work_[i];
+        work.names = names_with_y_;
+        const auto stop = [&](Problem problem) {
+            work.system.clear();  // nothing to calculate
+            set_problem(i, std::move(problem));
+        };
+        Uses uses;
+        for (;;) {
+            for (WrittenEquation& equation : work.system) {
+                const auto left = read(equation.left_tokens, i);
+                const auto right = read(equation.right_tokens, i);
+                if (!left || !right) return stop(!left ? left.error() : right.error());
+                equation.left = *left;
+                equation.right = *right;
+            }
+            uses = uses_of_all(expressions_of(i));
+            // Now that the unknowns have names, ab can be a times b. So the short names come first.
+            std::vector<std::string> undefined;
+            for (const std::string& name : uses.variables) {
+                if (!work.names->variables.contains(name)) undefined.push_back(name);
+            }
+            if (undefined.empty()) break;
+            const std::size_t shortest = std::ranges::min(undefined, {}, &std::string::size).size();
+            for (const std::string& name : undefined) {
+                if (name.size() == shortest) work.names->variables.insert(name);
+            }
+        }
+        if (uses.parameter) work.unknowns.push_back("x");
+        for (const std::string& name : uses.variables) {
+            if (names_.variables.contains(name) || is_lonely_power(name, uses.variables)) continue;
+            work.unknowns.push_back(name);
+        }
+        std::ranges::sort(work.unknowns, {}, order_of_unknown);
+        std::vector<Formula> rows;
+        for (const WrittenEquation& equation : work.system) {
+            for (const std::string& name : work.unknowns) {
+                if (!inside_integral(*equation.left, name) &&
+                    !inside_integral(*equation.right, name)) {
+                    continue;
+                }
+                return stop({.message = std::format("{} is inside an integral, so these equations "
+                                                    "cannot be solved yet",
+                                                    shown_name(name))});
+            }
+            rows.push_back(
+                row({formula_of(*equation.left), sign("="), formula_of(*equation.right)}));
+        }
+        lines_[i].formula = Formula{.kind = FormulaKind::System, .parts = std::move(rows)};
+    }
+
+    // x2 is x², unless there is an x1 or x3 beside it.
+    static bool is_lonely_power(const std::string& name, const std::vector<std::string>& names) {
+        return looks_like_power(name) &&
+               std::ranges::none_of(names, [&name](const std::string& other) {
+                   return other != name && other.size() == 2 && other[0] == name[0] &&
+                          other[1] >= '0' && other[1] <= '9';
+               });
+    }
+
+    // x, y and z come first, and then the others, x2 before x10. Where the unknowns are not all
+    // found, the first ones depend on the last ones: x + y = a, x - y = 1 has x = a/2 + 1/2.
+    static std::tuple<int, std::string, std::size_t, std::string> order_of_unknown(
+        const std::string& name) {
+        const std::size_t letters = name.find_last_not_of("0123456789") + 1;
+        const std::string digits = name.substr(letters);
+        const int place = name == "x" ? 0 : name == "y" ? 1 : name == "z" ? 2 : 3;
+        return {place, name.substr(0, letters), digits.size(), digits};
+    }
+
+    // The solution of the equations of line `i`, whose other names have their values now.
+    void find_unknowns_of(std::size_t i) {
+        Line& line = lines_[i];
+        const Work& work = work_[i];
+        line.decimal = uses_decimal(i);
+        ColumnPlaces places;
+        std::optional<std::size_t> x;
+        for (std::size_t k = 0; k < work.unknowns.size(); ++k) {
+            if (work.unknowns[k] == work.parameter) {
+                x = k;
+            } else {
+                places.emplace(work.unknowns[k], k);
+            }
+        }
+        std::vector<LinearForm> forms;
+        for (const WrittenEquation& equation : work.system) {
+            const auto prepared =
+                ready(Expression{.kind = Kind::Subtract, .parts = {equation.left, equation.right}},
+                      places);
+            if (!prepared) return set_problem(i, prepared.error());
+            std::optional<LineIntegral> none;
+            const auto computed = with_integrals(prepared->expression, none);
+            if (!computed) return set_problem(i, computed.error());
+            auto form = linear_form(*computed, work.unknowns.size(), angle_mode_, x);
+            if (!form) return cannot_solve(i, form.error(), prepared->complex);
+            forms.push_back(std::move(*form));
+        }
+        using Outcome = SystemSolution::Outcome;
+        const SystemSolution solution = solve_system(forms, work.unknowns.size());
+        if (solution.outcome == Outcome::NotAccurate) {
+            return wrong(i, "The solution of these equations cannot be calculated accurately");
+        }
+        if (solution.outcome == Outcome::None || work.unknowns.empty()) {
+            const bool none = solution.outcome == Outcome::None;
+            line.note = note_about_values(i);
+            return show_rows(i, {shown_words(!work.unknowns.empty() ? "No solution"
+                                             : none                 ? "false"
+                                                                    : "true")});
+        }
+        const bool many = solution.outcome == Outcome::Many;
+        if (!many && says_solutions(i)) return;
+        std::vector<ShownValue> rows = system_rows(solution, work.unknowns, line.decimal);
+        std::string text;
+        for (const ShownValue& shown : rows) text += (text.empty() ? "" : ", ") + shown.text;
+        line.joined = rows.size() > 1 ? rows.size() : 0;
+        if (many) {
+            const std::string words = "Infinitely many solutions";
+            rows.insert(rows.begin(), shown_words(words));
+            text = rows.size() > 1 ? words + ": " + text : words;
+        }
+        line.rows = std::move(rows);
+        line.result_text = std::move(text);
+    }
+
+    // Whether line `i` is nothing but its solution, as x = 2, y = 3 is.
+    bool says_solutions(std::size_t i) const {
+        std::vector<std::string> names;
+        for (const WrittenEquation& equation : work_[i].system) {
+            const Expression& left = *equation.left;
+            const bool name = left.kind == Kind::Variable || left.kind == Kind::Parameter;
+            if (!name || !is_plain_number(*equation.right) ||
+                std::ranges::contains(names, left.name)) {
+                return false;
+            }
+            names.push_back(left.name);
+        }
+        return true;
+    }
+
+    // "a is 4 here, because another line says so": what the user may have wanted to be an unknown.
+    std::optional<LineNote> note_about_values(std::size_t i) const {
+        std::vector<std::string> known;
+        for (const std::string& name : uses_of_line(i).variables) {
+            const auto value = values_.variables.find(name);
+            if (value == values_.variables.end() || is_letter_of(i, name)) continue;
+            known.push_back(shown_name(name) + " is " + shown_number(value->second));
+        }
+        if (known.empty()) return std::nullopt;
+        const bool one = known.size() == 1;
+        return LineNote{.message = std::format("{} here, because {} so", listed(known),
+                                               one ? "another line says" : "other lines say")};
+    }
+
+    // What to say to equations that are not only sums of their unknowns times numbers.
+    void cannot_solve(std::size_t i, const NotLinear& why, bool complex) {
+        if (!why.problem.message.empty()) {
+            if (!complex) return set_problem(i, why.problem);
+            return wrong(i, "Equations with complex numbers can only be solved one by one yet");
+        }
+        // In a x + b y = 5, the letters a and b are most likely numbers.
+        const auto is_axis = [](const std::string& name) {
+            return name == "x" || name == "y" || name == "z";
+        };
+        std::vector<std::string> letters = work_[i].unknowns;
+        const auto rest = std::ranges::remove_if(letters, is_axis);
+        const bool has_axis = !rest.empty();
+        letters.erase(rest.begin(), rest.end());
+        if (has_axis && !letters.empty()) {
+            set_problem(i, not_defined(i, letters, true));
+            if (std::ranges::none_of(letters, cannot_be_defined)) {
+                lines_[i].missing = shown_names(std::move(letters));
+            }
+            return;
+        }
+        const bool product = why.part->kind == Kind::Multiply;
+        std::string message =
+            product ? "Unknowns are multiplied here, so these equations cannot be solved yet"
+                    : "Several equations can only be solved yet if each unknown is to the first "
+                      "power";
+        const auto can_be_drawn = [](const WrittenEquation& equation) {
+            return solved_for("y", equation.left, equation.right).has_value();
+        };
+        if (letters.empty() && std::ranges::all_of(work_[i].system, can_be_drawn)) {
+            message += ". On lines of their own, the graph shows where the curves meet";
+        }
+        wrong(i, std::move(message), why.part->from, why.part->to);
+    }
+
+    // Whether x and y are in equation `i`, or two other names without a value.
+    bool has_two_unknowns(std::size_t i) const {
+        const Uses uses = uses_of_all(expressions_of(i));
+        const auto count = std::ranges::count_if(uses.variables, [this](const std::string& name) {
+            return !names_.variables.contains(name);
+        });
+        return count + (uses.parameter ? 1 : 0) > 1;
     }
 
     // ---- Problems ----

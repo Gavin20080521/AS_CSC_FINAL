@@ -656,7 +656,8 @@ struct RowView: View, Equatable {
 
     /// What the line shows on the right: its result, or the rows of an equation, of points or of a
     /// list, one under the other (step 20). A right click on one copies it. Below 5 + i, the same
-    /// number with its angle is in gray (step 23).
+    /// number with its angle is in gray. x = 2 and y = 1, which solve two equations together, have
+    /// a brace in front of them (step 23).
     private struct Shown {
         var box: Box
         var text: String
@@ -665,11 +666,21 @@ struct RowView: View, Equatable {
 
     private var shown: [Shown] {
         if [.equation, .points, .list].contains(line.kind) || line.fit != nil {
-            return line.rows.map {
+            let joined = line.rows.suffix(line.joinedRows)
+            let single = line.rows.dropLast(joined.count).map {
                 Shown(
                     box: FormulaLayout.box($0.formula, size: RowView.mathSize, color: theme.inkCG),
                     text: $0.text, copies: $0.copies)
             }
+            if joined.isEmpty { return single }
+            let text = joined.map(\.text).joined(separator: ", ")
+            var copies = [text]
+            for copy in joined.flatMap(\.copies) where !copies.contains(copy) {
+                copies.append(copy)
+            }
+            let solution = FormulaLayout.system(
+                joined.map(\.formula), size: RowView.mathSize, color: theme.inkCG)
+            return single + [Shown(box: solution, text: text, copies: copies)]
         }
         let result = line.result.map {
             Shown(

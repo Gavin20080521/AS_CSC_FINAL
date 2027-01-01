@@ -306,6 +306,18 @@ ShownValue shown_value(double value, bool decimal, const Formula* typed,
             {text, decimal_text}};
 }
 
+ShownValue with_name(std::string_view name, ShownValue value) {
+    value.formula = row({name_formula(name), sign("="), std::move(value.formula)});
+    value.text = std::format("{} = {}", name, value.text);
+    return value;
+}
+
+ShownValue shown_words(std::string words) {
+    return {.formula = {.kind = FormulaKind::Text, .text = words},
+            .text = std::move(words),
+            .copies = {}};
+}
+
 namespace {
 
 // Whether an i can stand right behind it: 2.5i, but √3 i and 1/3 i

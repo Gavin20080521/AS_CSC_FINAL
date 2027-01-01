@@ -1,5 +1,6 @@
 // Equations with x and y in the sheet of the Mac app, such as 2x + y = 5, which have a curve if y
-// is only to the first power. The rules are in docs/07-mac-app.md, section 3, step 23.
+// is only to the first power; and systems of equations, such as 2x + y = 5, x - y = 1. The rules
+// are in docs/07-mac-app.md, section 3, step 23.
 
 #include <algorithm>
 #include <array>
@@ -7,8 +8,11 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <cstdlib>
 #include <format>
 #include <memory>
+#include <numeric>
 #include <random>
 #include <string>
 #include <string_view>
@@ -16,6 +20,8 @@
 
 #include "calc/sheet/formula.hpp"
 #include "calc/sheet/sheet.hpp"
+#include "elimination.hpp"
+#include "quantity.hpp"
 #include "seed.hpp"
 
 namespace {
@@ -226,4 +232,319 @@ TEST_CASE("Equation in y: at each point of the curve, both sides are the same") 
         }
     }
     CHECK(curves > 200);
+}
+
+// ---- Systems of equations ----
+
+TEST_CASE("System: the solution, exact where it can be") {
+    struct Example {
+        std::string text;
+        std::string result;
+        std::size_t joined;
+    };
+    const std::vector<Example> examples{
+        {"2x + y = 5, x - y = 1", "x = 2, y = 1", 2},
+        {"x/3 + y = 1, x - y = 1/7", "x = 6/7 ≈ 0.8571428571, y = 5/7 ≈ 0.7142857143", 2},
+        {"x + y = sqrt(2), x - y = 0", "x = √2/2 ≈ 0.7071067812, y = √2/2 ≈ 0.7071067812", 2},
+        {"0.5x + y = 3, x - y = 0", "x = 2, y = 2", 2},
+        {"x + y = 2, 2x + 2y = 4", "Infinitely many solutions: x = 2 - y", 0},
+        {"x + y + z = 6, x - y = 1", "Infinitely many solutions: x = 7/2 - z/2, y = 5/2 - z/2", 2},
+        {"x + y = 1, x + y = 2", "No solution", 0},
+    };
+    for (const Example& example : examples) {
+        CAPTURE(example.text);
+        const Sheet sheet(Texts{example.text}, AngleMode::Radians);
+        const Line& line = sheet.lines().front();
+        CHECK(line.kind == LineKind::Equation);
+        CHECK(line.problem.message.empty());
+        CHECK(line.result_text == example.result);
+        CHECK(line.joined == example.joined);
+    }
+}
+
+TEST_CASE("System: what is wrong with it, or still missing") {
+    struct Example {
+        std::string text;
+        LineKind kind;
+        std::string message;
+    };
+    const std::vector<Example> examples{
+        {"a = 2, b = 3", LineKind::Wrong, "Each name needs a line of its own"},
+        {"x + y = 5, x", LineKind::Unfinished, "The second equation needs its ="},
+        {"x + y = 1,000, x - y = 1", LineKind::Wrong, "Write numbers without commas"},
+        {"x + y = 5, x - y = 1, x > 0", LineKind::Wrong,
+         "More than one equation cannot have a range yet"},
+        {"u + v = 5, uv = 6", LineKind::Wrong,
+         "Unknowns are multiplied here, so these equations cannot be solved yet"},
+        {"k x + y = 3, x - y = 1", LineKind::Unfinished, "k is not defined"},
+        {"x/0 + y = 1, x - y = 1", LineKind::Wrong, "Division by zero"},
+        {"x - y = 1, x + y/(x - x) = 2", LineKind::Wrong, "Division by zero, because x − x is 0"},
+        {"x + y/(0.1*3 - 0.3) = 2, x = y", LineKind::Wrong, "This cannot be calculated accurately"},
+    };
+    for (const Example& example : examples) {
+        CAPTURE(example.text);
+        const Sheet sheet(Texts{example.text}, AngleMode::Radians);
+        CHECK(sheet.lines().front().kind == example.kind);
+        CHECK(with_spaces(sheet.lines().front().problem.message) == example.message);
+    }
+    // What is wrong is inside a function.
+    CHECK(problem_of(last_line({"f(t) = t/0", "f(2) + y = 1, x - y = 1"})) ==
+          "f(2): Division by zero [f(2)]");
+    CHECK(problem_of(last_line({"f(t) = t/0", "f(x) + y = 1, x - y = 1"})) ==
+          "Division by zero [f(x)]");
+    CHECK(problem_of(last_line({"f(t) = t/0", "g(t) = f(t) + 1", "x - y = 1, x + 2g(y) = 1"})) ==
+          "Division by zero [g(y)]");
+}
+
+namespace {
+
+// a/b in lowest terms, as the tests calculate with it themselves
+struct Ratio {
+    std::int64_t above = 0;
+    std::int64_t below = 1;
+
+    Ratio(std::int64_t a, std::int64_t b = 1) : above(a), below(b) {
+        const std::int64_t divisor = std::gcd(a, b) * (b < 0 ? -1 : 1);
+        above /= divisor;
+        below /= divisor;
+    }
+    Ratio operator+(const Ratio& other) const {
+        return {above * other.below + other.above * below, below * other.below};
+    }
+    Ratio operator*(const Ratio& other) const { return {above * other.above, below * other.below}; }
+    std::string text() const {
+        return below == 1 ? std::to_string(above) : std::format("{}/{}", above, below);
+    }
+};
+
+// The determinant of whole numbers, by its definition: no division, so nothing is rounded.
+std::int64_t determinant(const std::vector<std::vector<std::int64_t>>& rows) {
+    if (rows.empty()) return 1;
+    std::int64_t sum = 0;
+    for (std::size_t k = 0; k < rows.size(); ++k) {
+        std::vector<std::vector<std::int64_t>> rest(rows.begin() + 1, rows.end());
+        for (auto& row : rest) row.erase(row.begin() + static_cast<std::ptrdiff_t>(k));
+        sum += (k % 2 == 0 ? 1 : -1) * rows[0][k] * determinant(rest);
+    }
+    return sum;
+}
+
+// "3x - y/2 = 7 + z", with some of the terms on the other side
+std::string equation_of(const std::vector<std::int64_t>& factors, const Texts& names,
+                        const Ratio& constant, std::mt19937& random) {
+    std::array<std::string, 2> sides;
+    const auto add = [](std::string& side, bool minus, const std::string& term) {
+        side += side.empty() ? (minus ? "-" : "") : (minus ? " - " : " + ");
+        side += term;
+    };
+    for (std::size_t k = 0; k < factors.size(); ++k) {
+        if (factors[k] == 0) continue;
+        const bool right = random() % 4 == 0;
+        const std::int64_t size = std::abs(factors[k]);
+        add(sides[right ? 1 : 0], (factors[k] < 0) != right,
+            (size == 1 ? "" : std::to_string(size) + " ") + names[k]);
+    }
+    if (constant.above != 0 || sides[1].empty()) {
+        add(sides[1], constant.above < 0, Ratio(std::abs(constant.above), constant.below).text());
+    }
+    if (sides[0].empty()) sides[0] = "0";
+    return sides[0] + " = " + sides[1];
+}
+
+const std::vector<Texts> kUnknowns{{"x", "y"},
+                                   {"x", "y", "z"},
+                                   {"a", "b", "c", "d"},
+                                   {"F1", "F2", "F3"},
+                                   {"x1", "x2", "x3", "x4", "x5"},
+                                   {"x", "y", "z", "u", "v", "w"}};
+
+}  // namespace
+
+TEST_CASE("System: random equations have the solution that they were made for") {
+    std::mt19937 random(test_seed(20270102));
+    const auto below = [&random](int n) {
+        return static_cast<std::int64_t>(random() % unsigned(n));
+    };
+    int solved = 0;
+    for (int round = 0; round < 400; ++round) {
+        Texts names =
+            kUnknowns[static_cast<std::size_t>(below(static_cast<int>(kUnknowns.size())))];
+        const std::size_t n = names.size();
+        std::vector<Ratio> solution;
+        for (std::size_t k = 0; k < n; ++k) {
+            constexpr std::array<std::int64_t, 8> kBelow{1, 1, 1, 2, 3, 4, 5, 7};
+            solution.emplace_back(below(41) - 20, kBelow[static_cast<std::size_t>(below(8))]);
+        }
+        const std::int64_t largest = round % 3 == 0 ? 99 : 9;
+        std::vector<std::vector<std::int64_t>> rows(n);
+        for (auto& row : rows) {
+            for (std::size_t k = 0; k < n; ++k) {
+                const bool zero = below(5) == 0;
+                row.push_back(zero ? 0 : below(static_cast<int>(2 * largest + 1)) - largest);
+            }
+        }
+        if (determinant(rows) == 0) continue;
+        std::string text;
+        for (const auto& row : rows) {
+            Ratio constant = 0;
+            for (std::size_t k = 0; k < n; ++k) constant = constant + Ratio(row[k]) * solution[k];
+            text += (text.empty() ? "" : ", ") + equation_of(row, names, constant, random);
+        }
+        INFO("line: " << text);
+        const Line line = last_line({text});
+        CHECK(problem_of(line).empty());
+        REQUIRE(line.rows.size() == n);
+        CHECK(line.joined == n);
+        for (std::size_t k = 0; k < n; ++k) {
+            const std::string start = names[k] + " = " + solution[k].text();
+            const std::string shown = with_spaces(line.rows[k].text);
+            INFO("solution: " << start << ", shown: " << shown);
+            CHECK((shown == start || shown.starts_with(start + " = ") ||
+                   shown.starts_with(start + " ≈ ")));
+        }
+        ++solved;
+    }
+    CHECK(solved > 300);
+}
+
+TEST_CASE("System: equations that say too little, or too much") {
+    std::mt19937 random(test_seed(20270103));
+    const auto below = [&random](int n) {
+        return static_cast<std::int64_t>(random() % unsigned(n));
+    };
+    const Texts names{"a", "b", "c", "d"};
+    int many = 0;
+    for (int round = 0; round < 300; ++round) {
+        const std::size_t n = names.size();
+        // Two equations, and a third one that follows from them, or contradicts them
+        std::vector<std::vector<std::int64_t>> rows(2);
+        std::vector<std::int64_t> constants;
+        for (auto& row : rows) {
+            for (std::size_t k = 0; k < n; ++k) row.push_back(below(13) - 6);
+            constants.push_back(below(41) - 20);
+        }
+        const std::int64_t p = 1 + below(4);
+        const std::int64_t q = below(9) - 4;
+        const bool contradicts = round % 3 == 0;
+        std::vector<std::int64_t> third;
+        for (std::size_t k = 0; k < n; ++k) third.push_back(p * rows[0][k] + q * rows[1][k]);
+        const auto is_nothing = [](const std::vector<std::int64_t>& row) {
+            return std::ranges::all_of(row, [](std::int64_t factor) { return factor == 0; });
+        };
+        if (std::ranges::any_of(rows, is_nothing)) continue;
+        rows.push_back(third);
+        constants.push_back(p * constants[0] + q * constants[1] + (contradicts ? 1 : 0));
+        std::string text;
+        Texts equations;
+        for (std::size_t r = 0; r < rows.size(); ++r) {
+            equations.push_back(equation_of(rows[r], names, constants[r], random));
+            text += (text.empty() ? "" : ", ") + equations.back();
+        }
+        INFO("line: " << text);
+        const Line line = last_line({text});
+        CHECK(problem_of(line).empty());
+        REQUIRE_FALSE(line.rows.empty());
+        // The first two can contradict each other too, if one is a multiple of the other.
+        if (line.rows[0].text == "No solution") {
+            CHECK(line.rows.size() == 1);
+            const bool alike = [&] {
+                for (std::size_t i = 0; i < n; ++i) {
+                    for (std::size_t k = 0; k < i; ++k) {
+                        if (rows[0][i] * rows[1][k] != rows[0][k] * rows[1][i]) return false;
+                    }
+                }
+                return true;
+            }();
+            CHECK((contradicts || alike));
+            continue;
+        }
+        CHECK_FALSE(contradicts);
+        // If only two of the names are in the equations, there can be one solution.
+        const bool one = line.rows[0].text != "Infinitely many solutions";
+        CHECK((!one || std::ranges::count_if(names, [&text](const std::string& name) {
+                           return text.contains(name);
+                       }) == 2));
+        if (!one) ++many;
+        // With any numbers for the others, the rows solve the equations. For the sheet that finds
+        // that out, each row is a line of its own.
+        Texts lines;
+        Texts found;
+        for (std::size_t r = one ? 0 : 1; r < line.rows.size(); ++r) {
+            const std::string& row = line.rows[r].text;  // without "≈ 3.647058824"
+            lines.push_back(row.substr(0, row.find(" ≈")));
+            found.push_back(row.substr(0, 1));
+        }
+        for (const std::string& name : names) {
+            if (std::ranges::contains(found, name)) continue;
+            lines.push_back(std::format("{} = {}", name, below(19) - 9));
+        }
+        for (const std::string& equation : equations) {
+            const std::size_t equals = equation.find(" = ");
+            lines.push_back(
+                std::format("{} - ({})", equation.substr(0, equals), equation.substr(equals + 3)));
+        }
+        const Sheet check = sheet_of(lines);
+        for (std::size_t r = 0; r < equations.size(); ++r) {
+            const Line& difference = check.lines()[lines.size() - equations.size() + r];
+            INFO("check: " << difference.text << ", " << problem_of(difference));
+            REQUIRE(difference.value);
+            CHECK_THAT(*difference.value, WithinAbs(0, 1e-9));
+        }
+    }
+    CHECK(many > 100);
+}
+
+// ---- How far the numbers stay exact ----
+
+namespace {
+
+using calc::sheet::Grid;
+using calc::sheet::Quantity;
+using calc::sheet::Reduced;
+using calc::sheet::reduced;
+
+// The numbers of `size` rows and columns, and beside them a 1 in each row for the inverse
+Grid with_identity(std::size_t size, const std::vector<Quantity>& numbers) {
+    Grid grid(size, 2 * size);
+    for (std::size_t row = 0; row < size; ++row) {
+        for (std::size_t column = 0; column < size; ++column) {
+            grid.at(row, column) = numbers[row * size + column];
+        }
+        grid.at(row, size + row) = Quantity(1);
+    }
+    return grid;
+}
+
+}  // namespace
+
+TEST_CASE("System: numbers below 100 stay exact up to 8 rows, and with two decimals up to 5") {
+    std::mt19937 random(test_seed(20270104));
+    struct Example {
+        std::size_t size;
+        std::int64_t below;  // of the fractions, such as 3.14 = 314/100
+    };
+    for (const auto& [size, below] : {Example{8, 1}, Example{5, 100}, Example{3, 100}}) {
+        for (int round = 0; round < 40; ++round) {
+            std::vector<Quantity> numbers;
+            for (std::size_t k = 0; k < size * size; ++k) {
+                const auto above = static_cast<std::int64_t>(random() % (200 * below - 1)) + 1;
+                numbers.push_back(Quantity::fraction(above - 100 * below, below));
+            }
+            const Reduced found = reduced(with_identity(size, numbers), size);
+            CHECK(found.is_certain);
+            REQUIRE(found.pivots.size() == size);
+            CHECK(found.determinant.is_exact());
+            CHECK_FALSE(found.determinant.is_zero());
+            for (std::size_t row = 0; row < size; ++row) {
+                for (std::size_t column = 0; column < size; ++column) {
+                    CHECK(found.grid.at(row, size + column).is_exact());
+                    Quantity sum;
+                    for (std::size_t k = 0; k < size; ++k) {
+                        sum = sum + numbers[row * size + k] * found.grid.at(k, size + column);
+                    }
+                    CHECK((sum - Quantity(row == column ? 1 : 0)).is_zero());
+                }
+            }
+        }
+    }
 }

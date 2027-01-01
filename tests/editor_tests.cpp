@@ -4,7 +4,7 @@
 // The tests write what is seen as a text. A fraction is {1/2}, an exponent ^{2}, a root √{x} or
 // [3]√{8}, an integral ∫{0,1}{x dx}. □ is an empty box, • a · that nobody typed, (x⟩ a gray ), and
 // ¦ the cursor. A function begins with ', a longer name with ", and − is ~ if it is a sign, as in
-// −2.
+// −2. ↵ is a comma that begins the next row, between the equations of a system.
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
@@ -92,6 +92,8 @@ std::string shown(const TypedItem& item) {
             return item.added ? "•" : item.text;
         case TypedKind::Sign:
             return "~" + item.text;
+        case TypedKind::NextRow:
+            return "↵";
         default:
             return item.text;
     }
@@ -116,8 +118,9 @@ std::string shown(const Editor& editor) {
     return shown(line);
 }
 
-// Presses keys. ⌫ ⌦ ← → are these keys, ⇥ is Tab, ⇤ ⇧Tab, ⇐ and ⇒ are ← and → with ⇧, and
-// ⏎ stands for leaving the line. ⇓ selects the first number, as when the line comes from a list.
+// Presses keys. ⌫ ⌦ ← → are these keys, ⇥ is Tab, ⇤ ⇧Tab, ⇐ and ⇒ are ← and → with ⇧, ⇱ and ⇲
+// are ⌘← and ⌘→, and ⏎ stands for leaving the line. ↑ and ↓ go to the start of the row above or
+// below. ⇓ selects the first number, as when the line comes from a list.
 // ⟦sin(⟧ is one key of the app's keypad, for a whole name.
 void press(Editor& editor, std::string_view keys) {
     for (std::size_t i = 0; i < keys.size();) {
@@ -138,6 +141,10 @@ void press(Editor& editor, std::string_view keys) {
             editor.move(key == "⇒", false, true);
         } else if (key == "⇥" || key == "⇤") {
             editor.move_to_box(key == "⇥");
+        } else if (key == "⇱" || key == "⇲") {
+            editor.move_to_end(key == "⇲");
+        } else if (key == "↑" || key == "↓") {
+            if (const auto row = editor.row_beside(key == "↑")) editor.put_caret(*row);
         } else if (key == "⏎") {
             editor.finish();
         } else if (key == "⇓") {
@@ -596,7 +603,7 @@ TEST_CASE("Typed: ⌫, ⌦ and the arrows") {
     press(fraction, "←");
     REQUIRE(fraction.row_beside(true).has_value());
     CHECK_FALSE(fraction.row_beside(false).has_value());
-    fraction.put_caret({.way = *fraction.row_beside(true), .at = 1});
+    fraction.put_caret({.way = fraction.row_beside(true)->way, .at = 1});
     CHECK(shown(fraction) == "{x¦+1/2x}");
     CHECK(fraction.row_beside(false).has_value());
 
@@ -929,6 +936,73 @@ TEST_CASE("Typed: one line becomes two, and two become one") {
     CHECK(shown(line) == "y=x¦+{1/2}");
 }
 
+TEST_CASE("Typed: the equations of a system are one below the other") {
+    struct Example {
+        std::string_view keys;
+        std::string_view seen;
+        std::string_view text;
+    };
+    const Example examples[] = {
+        // After the comma behind an equation with two unknowns, the next one is expected
+        {"2x+y=5", "2x+y=5¦", "2x+y=5"},
+        {"2x+y=5,", "2x+y=5↵¦", "2x+y=5,"},
+        {"2x+y=5,x", "2x+y=5↵x¦", "2x+y=5,x"},
+        {"2x+y=5,x-y=1", "2x+y=5↵x−y=1¦", "2x+y=5,x-y=1"},
+        {"x+y+z=6,x-y=1,y+z", "x+y+z=6↵x−y=1↵y+z¦", "x+y+z=6,x-y=1,y+z"},
+        {"x/2+y=5,x-y/3=1", "{x/2}+y=5↵x−{y/3}=1¦", "x/2+y=5,x-y/3=1"},
+        // But a range is not
+        {"2x+y=5,x>", "2x+y=5,x>¦", "2x+y=5,x>"},
+        {"2x+y=5,0<x<2", "2x+y=5,0<x<2¦", "2x+y=5,0<x<2"},
+        // y = 2x + 1 is most likely a curve, until there is another =
+        {"y=2x+1,", "y=2x+1,¦", "y=2x+1,"},
+        {"y=2x+1,y", "y=2x+1,y¦", "y=2x+1,y"},
+        {"y=2x+1,y=", "y=2x+1↵y=¦", "y=2x+1,y="},
+        {"y=x^2,0<x<3", "y=x^{2},0<x<3¦", "y=x^2,0<x<3"},
+        {"f(x)=ax+b,", "f(x)=ax+b,¦", "f(x)=ax+b,"},
+        {"x^2=2,", "x^{2}=2,¦", "x^2=2,"},
+        {"ax=2,", "ax=2,¦", "ax=2,"},  // a has a value
+        // Names and what they are, two conditions of a random variable, and a number with a comma
+        {"m=2,w=3", "m=2,w=3¦", "m=2,w=3"},
+        {"m=2w,w=3", "m=2w↵w=3¦", "m=2w,w=3"},
+        {"P(X<m)=0.1,P(X>9)=0.3", "P(X<m)=0.1,P(X>9)=0.3¦", "P(X<m)=0.1,P(X>9)=0.3"},
+        {"x+y=1,000", "x+y=1,000¦", "x+y=1,000"},
+        // The comma of a list is not between equations
+        {"x+y=[1,2]", "x+y=[1,2]¦", "x+y=[1,2]"},
+        // ⌫ at the start of a row, and the other keys that move the cursor
+        {"2x+y=5,x-y=1←←←←←⌫", "2x+y=5¦x−y=1", "2x+y=5x-y=1"},
+        {"2x+y=5,x-y=1⇱", "2x+y=5↵¦x−y=1", "2x+y=5,x-y=1"},
+        {"2x+y=5,x-y=1⇱⇱", "¦2x+y=5↵x−y=1", "2x+y=5,x-y=1"},
+        {"2x+y=5,x-y=1⇱⇱⇲", "2x+y=5¦↵x−y=1", "2x+y=5,x-y=1"},
+        {"2x+y=5,x-y=1⇱⇱⇲⇲", "2x+y=5↵x−y=1¦", "2x+y=5,x-y=1"},
+        {"2x+y=5,x-y=1↑", "¦2x+y=5↵x−y=1", "2x+y=5,x-y=1"},
+        {"2x+y=5,x-y=1↑↑↓", "2x+y=5↵¦x−y=1", "2x+y=5,x-y=1"},
+        {"x-y=1,x/2+y=5⇱→→→↑", "x−y=1↵{¦x/2}+y=5", "x-y=1,x/2+y=5"},
+        {"x-y=1,x/2+y=5⇱→→→↑↑", "¦x−y=1↵{x/2}+y=5", "x-y=1,x/2+y=5"},
+        // Tab goes to an empty row, and what is typed goes into the row with the cursor
+        {"x+y=1,⇱⇱⇥", "x+y=1↵¦", "x+y=1,"},
+        {"x+y=1,x-y=2⇱⇱⇲+z", "x+y=1+z¦↵x−y=2", "x+y=1+z,x-y=2"},
+        {"x+y=1,x-y=2⇱⇱⇲,", "x+y=1↵¦↵x−y=2", "x+y=1,,x-y=2"},
+    };
+    for (const Example& example : examples) {
+        INFO(example.keys);
+        Editor editor("", names());
+        press(editor, example.keys);
+        CHECK(shown(editor) == example.seen);
+        CHECK(editor.text() == example.text);
+        CHECK(shown(read_typed(editor.text(), names())) == shown(editor.row()));
+    }
+
+    // Return does not break a system in the middle.
+    Editor editor("2x+y=5,x-y=1", names());
+    REQUIRE(editor.split().has_value());
+    CHECK(editor.split()->second.empty());
+    press(editor, "⇱");
+    CHECK_FALSE(editor.split().has_value());
+    press(editor, "⇱");
+    REQUIRE(editor.split().has_value());
+    CHECK(editor.split()->first.empty());
+}
+
 TEST_CASE("Typed: θ and π stay what they are beside a name that is pasted") {
     struct Example {
         std::string_view before;
@@ -1160,21 +1234,37 @@ TEST_CASE("Typed: in the middle of a line, nothing else moves") {
 
 TEST_CASE("Typed: any keys in any order") {
     const std::vector<std::string_view> keys{
-        "x",          "a",      "b", "2",   "3",   ".",    "e",      "p",   "i",       "n",
-        "t",          "s",      "q", "r",   "f",   "+",    "-",      "*",   "/",       "/",
-        "^",          "^",      "(", "(",   ")",   ")",    "|",      ",",   "=",       "<",
-        "'",          "°",      "√", "∫",   " ",   " ",    "⌫",      "⌫",   "⌦",       "←",
-        "←",          "→",      "⇐", "⇒",   "⇥",   "⇤",    "⏎",      "_",   "0",       "$",
-        "y",          "~",      "!", "C",   "nCr", "nPr(", "X",      "P(",  "N(",      "⇓",
-        "[",          "[",      "]", "{",   "}",   "…",    ".",      "L",   "L[",      "mean(",
-        "histogram(", "²",      "²", "⟦x⟧", "⟦e⟧", "⟦π⟧",  "⟦sin(⟧", "⟦∫⟧", "⟦root(⟧", "⟦nCr(⟧",
-        "⟦abs(⟧",     "⟦mean(⟧"};
-    const std::vector<std::string_view> starts{
-        "",         "(x+1)/(2x)",   "int(x^2,0,1)",  "e^2x",
-        "|x|/2",    "root(8,3)",    "y=x^2,0<x<1",   "(1/2)^2",
-        "f(x,a)",   "2radius",      "nCr(10,3)^2",   "1-P(X<3)",
-        "X~N(0,1)", "2x!+nPr(n,2)", "[1,2/3,x]/2",   "[1...9]^2",
-        "L[2]+1",   "mean(L)",      "histogram(L,5)"};
+        "x",          "a",       "b", "2",   "3",   ".",    "e",      "p",   "i",       "n",
+        "t",          "s",       "q", "r",   "f",   "+",    "-",      "*",   "/",       "/",
+        "^",          "^",       "(", "(",   ")",   ")",    "|",      ",",   "=",       "<",
+        "'",          "°",       "√", "∫",   " ",   " ",    "⌫",      "⌫",   "⌦",       "←",
+        "←",          "→",       "⇐", "⇒",   "⇥",   "⇤",    "⏎",      "_",   "0",       "$",
+        "y",          "~",       "!", "C",   "nCr", "nPr(", "X",      "P(",  "N(",      "⇓",
+        "[",          "[",       "]", "{",   "}",   "…",    ".",      "L",   "L[",      "mean(",
+        "histogram(", "²",       "²", "⟦x⟧", "⟦e⟧", "⟦π⟧",  "⟦sin(⟧", "⟦∫⟧", "⟦root(⟧", "⟦nCr(⟧",
+        "⟦abs(⟧",     "⟦mean(⟧", "⇱", "⇲",   "↑",   "↓"};
+    const std::vector<std::string_view> starts{"",
+                                               "(x+1)/(2x)",
+                                               "int(x^2,0,1)",
+                                               "e^2x",
+                                               "|x|/2",
+                                               "root(8,3)",
+                                               "y=x^2,0<x<1",
+                                               "(1/2)^2",
+                                               "f(x,a)",
+                                               "2radius",
+                                               "nCr(10,3)^2",
+                                               "1-P(X<3)",
+                                               "X~N(0,1)",
+                                               "2x!+nPr(n,2)",
+                                               "[1,2/3,x]/2",
+                                               "[1...9]^2",
+                                               "L[2]+1",
+                                               "mean(L)",
+                                               "histogram(L,5)",
+                                               "2x+y=5,x-y=1",
+                                               "x/2=1,x=,y=x",
+                                               "x+y=1,"};
     std::mt19937 random(test_seed(21));  // the same keys each time
     const auto one_of = [&random](const auto& all) { return all[random() % all.size()]; };
     for (int round = 0; round < 1500; ++round) {
@@ -1190,13 +1280,17 @@ TEST_CASE("Typed: any keys in any order") {
             pressed += " ";
             pressed += key;
             const std::string before = editor.text();
+            const std::size_t place = editor.number_of(editor.caret());
             press(editor, key);
             const std::size_t signs = calc::expr::decode_utf8(key, 0).length == key.size()
                                           ? 1
                                           : key.size();  // "nCr" is typed as three keys
             // A step to undo has no more changes than there were since the cursor has moved. An nCr
             // that is typed over a selected one leaves the text as it was, too.
-            if (editor.text() == before && key != "⇓") changes = signs > 1 ? signs : 0;
+            // ↑ and ↓ do nothing where there is no row above or below.
+            const bool stayed =
+                (key == "↑" || key == "↓") && editor.number_of(editor.caret()) == place;
+            if (editor.text() == before && key != "⇓" && !stayed) changes = signs > 1 ? signs : 0;
             if (editor.same_step() > changes + signs - 1) {
                 FAIL_CHECK(pressed << ": " << editor.same_step());
             }

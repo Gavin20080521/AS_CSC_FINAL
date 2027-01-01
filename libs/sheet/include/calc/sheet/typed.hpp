@@ -25,9 +25,10 @@ enum class TypedKind {
     Sign,          // the − of −2
     Relation,      // = < ≤ > ≥, also those of P(85 < X < 115)
     Comma,         // not between parentheses: before the range of an equation
-    Dots,          // the … of [1, …, 10]
-    Mark,          // the ′ of f′(x), ° and !
-    Wrong,         // a sign without a meaning where it is, such as a ) without a (
+    NextRow,  // the comma between two equations of a system: what is behind it is one row lower
+    Dots,     // the … of [1, …, 10]
+    Mark,     // the ′ of f′(x), ° and !
+    Wrong,    // a sign without a meaning where it is, such as a ) without a (
     // With rows inside
     Fraction,     // above the line, below it
     Power,        // the exponent. Its base is what comes before it

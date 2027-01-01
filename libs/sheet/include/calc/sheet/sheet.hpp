@@ -182,6 +182,10 @@ struct Line {
     // solution", "true"; or nothing if the line says it already, as x = 2 does. `result_text`
     // has them all, with "; " between them.
     std::vector<ShownValue> rows{};
+    // How many of the last rows are one solution of 2x + y = 5, x - y = 1, or of other equations
+    // with more than one unknown: x = 2 and y = 1. A brace says that they belong together, and in
+    // `result_text` there is a comma between them. 0 if each row is something for itself.
+    std::size_t joined = 0;
     std::vector<Solution> solutions{};  // Equation: the real ones, sorted
     std::string unknown{};  // Equation: "x", or the one name without a value; "" if there is none
     // Equation with real solutions and others: what the button says that adds the others to `rows`,

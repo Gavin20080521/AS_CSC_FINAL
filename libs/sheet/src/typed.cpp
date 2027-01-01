@@ -11,6 +11,7 @@
 #include "calc/expr/utf8.hpp"
 #include "names.hpp"
 #include "symbols.hpp"
+#include "system_text.hpp"
 #include "typed_rows.hpp"
 
 namespace calc::sheet {
@@ -776,7 +777,13 @@ TypedRow read_typed(std::string_view text, const Names& names, std::string_view 
          first == TokenKind::Caret) &&
         tokens[first_sign(tokens, TokenKind::Equals)].kind == TokenKind::End &&
         tokens[first_sign(tokens, TokenKind::Tilde)].kind == TokenKind::End;
-    return RowReader(symbols, parameter, names.y, added).read(after_result);
+    TypedRow row = RowReader(symbols, parameter, names.y, added).read(after_result);
+    if (line && is_in_rows(tokens, symbols)) {
+        for (TypedItem& item : row.items) {
+            if (item.kind == TypedKind::Comma) item.kind = TypedKind::NextRow;
+        }
+    }
+    return row;
 } catch (const std::exception&) {  // a mistake in Calc: the line can still be seen and deleted
     return sign_by_sign(text);
 }

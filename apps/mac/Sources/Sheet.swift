@@ -7,7 +7,7 @@ import Foundation
 struct Formula: Equatable {
     enum Kind: Equatable {
         case row, number, name, function, operatorSign, space, fraction, power, subscripted, root,
-            choice, parentheses, brackets, absolute, text, integral
+            choice, parentheses, brackets, absolute, text, integral, system
     }
 
     var kind: Kind
@@ -29,8 +29,8 @@ struct TypedRow: Equatable {
 struct TypedItem: Equatable {
     enum Kind: Equatable {
         case digit, letter, word, upright, lowered, differential, operatorSign, sign, relation,
-            comma, dots, mark, wrong, fraction, power, root, choice, parentheses, brackets, bars,
-            integral
+            comma, nextRow, dots, mark, wrong, fraction, power, root, choice, parentheses, brackets,
+            bars, integral
     }
 
     var kind: Kind
@@ -180,6 +180,8 @@ struct LineInfo: Equatable {
     // what it solves for: "x", another name, or "" for 2^10 = 1024, whose row says whether it is
     // true (step 20).
     var rows: [ResultRow] = []
+    // How many of the last rows are one solution, x = 2 and y = 1, behind a brace (step 23)
+    var joinedRows = 0
     var solutions: [Solution] = []
     var unknown = ""
     // "Show 2 Complex Solutions" or "Show Only Real Solutions"; "" if there is nothing to choose
@@ -239,7 +241,8 @@ struct LineInfo: Equatable {
             && a.polar == b.polar && a.complexButton == b.complexButton
             && a.hasCurve == b.hasCurve && a.adjustable == b.adjustable
             && a.constant == b.constant && a.decimal == b.decimal
-            && a.rows == b.rows && a.solutions == b.solutions && a.unknown == b.unknown
+            && a.rows == b.rows && a.joinedRows == b.joinedRows && a.solutions == b.solutions
+            && a.unknown == b.unknown
             && a.points == b.points
             && a.integral == b.integral && a.fit == b.fit && a.yLine == b.yLine
             && a.distribution == b.distribution && a.probability == b.probability
@@ -393,6 +396,7 @@ final class Sheet {
         info.constant = line.constant
         info.decimal = line.decimal
         info.rows = (0..<line.row_count).map { row(line.rows[$0]) }
+        info.joinedRows = line.joined_row_count
         info.solutions = (0..<line.solution_count).map {
             Solution(value: line.solutions[$0].value, period: line.solutions[$0].period)
         }
@@ -534,6 +538,7 @@ final class Sheet {
         case CalcTypedSign: return .sign
         case CalcTypedRelation: return .relation
         case CalcTypedComma: return .comma
+        case CalcTypedNextRow: return .nextRow
         case CalcTypedDots: return .dots
         case CalcTypedMark: return .mark
         case CalcTypedFraction: return .fraction
@@ -571,6 +576,7 @@ final class Sheet {
         case CalcFormulaAbsolute: return .absolute
         case CalcFormulaText: return .text
         case CalcFormulaIntegral: return .integral
+        case CalcFormulaSystem: return .system
         default: return .row
         }
     }

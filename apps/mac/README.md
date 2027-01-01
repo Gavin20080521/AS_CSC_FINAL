@@ -60,6 +60,7 @@ shows things and handles the keyboard, mouse and trackpad:
 | `SelfTestKeypad.swift` | The checks of the keypad, with real clicks on its keys |
 | `SelfTestStatistics.swift` | The checks of lists, statistics, histograms and box plots |
 | `SelfTestComplex.swift` | The checks of complex numbers |
+| `SelfTestMatrices.swift` | The checks of systems of equations |
 | `Snapshot.swift` | `--snapshot`, a picture of the window without showing it |
 
 ## Build, look, test

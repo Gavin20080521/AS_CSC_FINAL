@@ -68,8 +68,9 @@ typedef enum CalcFormulaKind {
     CalcFormulaBrackets,     // 1 part, between [ and ]
     CalcFormulaAbsolute,     // 1 part, between | and |
     CalcFormulaText,         // words, as in "No solution"
-    CalcFormulaIntegral      // 4 parts: the lower end, the upper end, what is integrated, and the
+    CalcFormulaIntegral,     // 4 parts: the lower end, the upper end, what is integrated, and the
                              // name of its x, set as ∫ with the ends, then it, then dx
+    CalcFormulaSystem        // equations, one below the other, with a brace in front of them
 } CalcFormulaKind;
 
 // A formula the way a textbook sets it.
@@ -93,6 +94,8 @@ typedef enum CalcTypedKind {
     CalcTypedSign,          // the − of −2
     CalcTypedRelation,      // = < ≤ > ≥, also those of P(85 < X < 115)
     CalcTypedComma,
+    CalcTypedNextRow,      // the comma between two equations of a system: what is behind it is one
+                           // row lower, and there is a { before all of them
     CalcTypedDots,         // the … of [1, …, 10]
     CalcTypedMark,         // the ′ of f′(x), ° and !
     CalcTypedWrong,        // a sign without a meaning where it is, such as a ) without a (
@@ -406,6 +409,9 @@ typedef struct CalcLine {
     // true. A list has rows too: its numbers, "[1/3, 2/3]" and "≈ [0.3333333333, 0.6666666667]".
     const CalcRow* rows;
     size_t row_count;
+    // How many of the last rows are one solution of 2x + y = 5, x - y = 1, with a { before them:
+    // x = 2 and y = 1. 0 if each row is something for itself.
+    size_t joined_row_count;
     const CalcSolution* solutions;
     size_t solution_count;
     const char* unknown;
@@ -770,7 +776,7 @@ CalcCompletions calc_editor_completions(CalcEditor* editor, const CalcSheet* she
 bool calc_editor_complete(CalcEditor* editor, size_t name);
 
 // For ↑ and ↓: the first place of the row above or below the cursor, such as the denominator below
-// a numerator. False if there is none.
+// a numerator, or the next equation of a system. False if there is none.
 bool calc_editor_row_beside(const CalcEditor* editor, bool above, size_t* place);
 
 // A name that every sheet knows, for the list of functions on the keypad. The texts are always

@@ -1255,10 +1255,6 @@ struct InUnits {
 
 // ---- Rows ----
 
-ShownValue text_row(const std::string& text) {
-    return {.formula = {.kind = FormulaKind::Text, .text = text}, .text = text, .copies = {}};
-}
-
 Formula number_text(std::string text) {
     return {.kind = FormulaKind::Number, .text = std::move(text)};
 }
@@ -1296,13 +1292,6 @@ ShownValue times_k(double period, bool decimal) {
         text += "/" + std::to_string(f.denominator);
     }
     return {.formula = std::move(formula), .text = text, .copies = {}};
-}
-
-// "x = −√2 ≈ −1.414213562" for a solution
-ShownValue solution_row(std::string_view unknown, ShownValue value) {
-    return {.formula = row({name_formula(unknown), sign("="), std::move(value.formula)}),
-            .text = std::format("{} = {}", unknown, value.text),
-            .copies = std::move(value.copies)};
 }
 
 // A solution and its period: "π/6 + 2kπ", "30 + 360k"; only "kπ" for 0.
@@ -1373,13 +1362,14 @@ ShownValue check(const Prepared& left, const Prepared& right, expr::AngleMode an
                            ? difference->size() == 0  // 0 but for rounding
                            : std::hypot(a.re - b.re, a.im - b.im) <=
                                  kRelative * (std::hypot(a.re, a.im) + std::hypot(b.re, b.im));
-    if (equal) return text_row("true");
+    if (equal) return shown_words("true");
     const auto shown = [](const Complex& z) {
         return z.is_real() ? shown_value(z.re, true) : *shown_complex({.value = z}, true);
     };
     ShownValue first = shown(a);
     ShownValue second = shown(b);
-    if (first.text == second.text) return text_row("true, but for rounding");  // 1/3 = 0.3333333333
+    if (first.text == second.text)
+        return shown_words("true, but for rounding");  // 1/3 = 0.3333333333
     return {.formula = row({{.kind = FormulaKind::Text, .text = "false: "},
                             std::move(first.formula),
                             sign("≠"),
@@ -1392,9 +1382,9 @@ std::vector<ShownValue> solution_rows(const Solutions& solutions, std::string_vi
                                       bool decimal) {
     switch (solutions.outcome) {
         case Outcome::None:
-            return {text_row("No solution")};
+            return {shown_words("No solution")};
         case Outcome::Every:
-            return {text_row(std::format("Every {} is a solution", unknown))};
+            return {shown_words(std::format("Every {} is a solution", unknown))};
         case Outcome::TooMany:
         case Outcome::Along:
         case Outcome::NotSolved:
@@ -1404,7 +1394,7 @@ std::vector<ShownValue> solution_rows(const Solutions& solutions, std::string_vi
             break;
     }
     std::vector<ShownValue> rows;
-    if (solutions.outcome == Outcome::NoReal) rows.push_back(text_row("No real solution"));
+    if (solutions.outcome == Outcome::NoReal) rows.push_back(shown_words("No real solution"));
     bool periodic = false;
     const std::size_t shown = std::min(solutions.list.size(), kShownSolutions);
     for (std::size_t i = 0; i < shown; ++i) {
@@ -1415,7 +1405,7 @@ std::vector<ShownValue> solution_rows(const Solutions& solutions, std::string_vi
                                              nullptr, decimal ? std::nullopt : solution.exact)
                                : periodic_value(solution, decimal);
         if (value.copies.empty()) value.copies = {std::format("{} = {}", unknown, value.text)};
-        rows.push_back(solution_row(unknown, std::move(value)));
+        rows.push_back(with_name(unknown, std::move(value)));
     }
     std::size_t more = solutions.list.size() - shown;
     for (std::size_t i = 0; i < solutions.complex.size(); ++i) {
@@ -1426,9 +1416,9 @@ std::vector<ShownValue> solution_rows(const Solutions& solutions, std::string_vi
         }
         const ComplexParts parts{solution.value, solution.exact_re, solution.exact_im,
                                  solution.both};
-        rows.push_back(solution_row(unknown, *shown_complex(parts, decimal)));
+        rows.push_back(with_name(unknown, *shown_complex(parts, decimal)));
     }
-    if (more > 0) rows.push_back(text_row(std::format("and {} more", more)));
+    if (more > 0) rows.push_back(shown_words(std::format("and {} more", more)));
     if (periodic) {
         rows.push_back({.formula = row({name_formula("k"), sign("∈"), number_text("ℤ")}),
                         .text = "k ∈ ℤ",

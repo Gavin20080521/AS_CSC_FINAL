@@ -43,9 +43,9 @@ final class LineView: NSView, NSTextInputClient, NSMenuItemValidation {
     }
 
     /// The baseline of a line without anything tall is this far below the top, and its letters
-    /// reach this far below that. So a line does not move when an exponent is typed.
-    static let ascent: CGFloat = 19.2
-    static let descent: CGFloat = 6.8
+    /// reach this far below that.
+    static let ascent = RowView.mathSize * FormulaLayout.lineAscent
+    static let descent = RowView.mathSize * FormulaLayout.lineDescent
 
     private var scroll: CGFloat = 0  // how far the start of a wide line is outside on the left
     private var marked = ""  // an accent that waits for its letter, as ^ on some keyboards
@@ -189,7 +189,7 @@ final class LineView: NSView, NSTextInputClient, NSMenuItemValidation {
         let row = box.stops.filter { $0.row == stop.row }
         let left = row.map(\.x).min() ?? 0
         let right = row.map(\.x).max() ?? 0
-        if stop.row != 0 && right > left {
+        if stop.isInPart && right > left {
             let part = CGRect(
                 x: left - 2, y: stop.y - stop.ascent - 1, width: right - left + 4,
                 height: stop.ascent + stop.descent + 2)
@@ -202,10 +202,18 @@ final class LineView: NSView, NSTextInputClient, NSMenuItemValidation {
             let to = box.stops.first(where: { $0.place == state.selection.upperBound })
         else { return }
         cg.setFillColor(NSColor.selectedTextBackgroundColor.cgColor)
-        cg.fill(
-            CGRect(
-                x: from.x, y: from.y - from.ascent - 1, width: to.x - from.x,
-                height: from.ascent + from.descent + 2))
+        // In a system of equations, it can go from one row to the next.
+        let rows = Set(box.stops.filter { !$0.isInPart || $0.row == from.row }.map(\.row))
+        for row in rows where (from.row...to.row).contains(row) {
+            let stops = box.stops.filter { $0.row == row }
+            guard let start = row == from.row ? from : stops.first,
+                let end = row == to.row ? to : stops.last
+            else { continue }
+            cg.fill(
+                CGRect(
+                    x: start.x, y: start.y - start.ascent - 1, width: max(3, end.x - start.x),
+                    height: start.ascent + start.descent + 2))
+        }
     }
 
     /// Where a wide line goes on outside of the view, it fades out.

@@ -435,6 +435,13 @@ std::string latex(const Formula& formula) {
             return "\\text{" + formula.text + "}";
         case FormulaKind::Integral:
             return "\\int_{" + part(0) + "}^{" + part(1) + "} " + part(2) + " \\,d" + part(3);
+        case FormulaKind::System: {
+            std::string rows;
+            for (std::size_t i = 0; i < formula.parts.size(); ++i) {
+                rows += (i == 0 ? "" : " \\\\ ") + part(i);
+            }
+            return "\\begin{cases}" + rows + "\\end{cases}";
+        }
     }
     return {};  // not reached
 }

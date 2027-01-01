@@ -326,6 +326,15 @@ std::size_t Editor::after_caret(std::size_t level) const {
     return level == levels() ? caret_.at : caret_.way[2 * level] + 1;
 }
 
+std::pair<std::size_t, std::size_t> Editor::equation_around(const Place& place) const {
+    const Items& items = row_.items;
+    std::size_t first = place.way.empty() ? place.at : place.way[0];
+    std::size_t last = first;
+    while (first > 0 && items[first - 1].kind != TypedKind::NextRow) --first;
+    while (last < items.size() && items[last].kind != TypedKind::NextRow) ++last;
+    return {first, last};
+}
+
 // Shows a line that was put together from parts, with the cursor at `caret`.
 void Editor::show(TypedRow line, const Place& caret) {
     anchor_.reset();
@@ -1033,6 +1042,10 @@ bool Editor::paste(std::string_view text, bool caret_behind) {
 
 std::optional<std::pair<std::string, std::string>> Editor::split() const {
     if (levels() > 0) return std::nullopt;
+    const bool at_end = caret_.at == 0 || caret_.at == row_.items.size();
+    if (!at_end && std::ranges::contains(row_.items, TypedKind::NextRow, &TypedItem::kind)) {
+        return std::nullopt;
+    }
     TypedRow left = row_;
     TypedRow right{.items = take_from(left, caret_.at)};
     return std::pair(write_typed(left).text, write_typed(right).text);
@@ -1370,7 +1383,10 @@ void Editor::move_to_end(bool forward, bool selecting) {
     } else if (!anchor_) {
         anchor_ = caret_;
     }
-    put_by_hand({.at = forward ? row_.items.size() : 0});
+    const auto [first, last] = equation_around(caret_);
+    Place end{.at = forward ? last : first};
+    if (caret_ == end) end.at = forward ? row_.items.size() : 0;
+    put_by_hand(std::move(end));
 }
 
 bool Editor::move_to_box(bool forward) {
@@ -1379,7 +1395,9 @@ bool Editor::move_to_box(bool forward) {
     if (!forward) std::ranges::reverse(all);
     const auto here = std::ranges::find(all, caret_);
     const auto box = std::find_if(here + 1, all.end(), [this](const Place& place) {
-        return !place.way.empty() && row_at(row_, place.way).items.empty();
+        if (!place.way.empty()) return row_at(row_, place.way).items.empty();
+        const auto [first, last] = equation_around(place);
+        return first == last && !row_.items.empty();
     });
     if (const std::optional<Selection> number = next_number(forward)) {
         // An empty box in the number that the cursor is in comes first.
@@ -1522,7 +1540,7 @@ void Editor::select_items(const Selection& items) {
     select({.way = items.way, .at = items.first}, {.way = items.way, .at = items.last});
 }
 
-std::optional<Way> Editor::row_beside(bool above) const {
+std::optional<Place> Editor::row_beside(bool above) const {
     for (std::size_t level = levels(); level > 0; --level) {
         const TypedItem& around = item_around(level);
         Way way = first_levels(caret_.way, level);
@@ -1532,9 +1550,15 @@ std::optional<Way> Editor::row_beside(bool above) const {
         const std::size_t from = above == fraction ? 1 : 0;
         if (way.back() != from) continue;
         way.back() = 1 - from;
-        return way;
+        return Place{.way = std::move(way)};
     }
-    return std::nullopt;
+    const auto [first, last] = equation_around(caret_);
+    if (above) {
+        if (first == 0) return std::nullopt;
+        return Place{.at = equation_around({.at = first - 1}).first};
+    }
+    if (last == row_.items.size()) return std::nullopt;
+    return Place{.at = last + 1};
 }
 
 void Editor::put_caret(const Place& place) {

@@ -54,7 +54,7 @@ target_include_directories(calc_tests PRIVATE
     ${PROJECT_SOURCE_DIR}/libs/stats/src ${PROJECT_SOURCE_DIR}/libs/sheet/src)
 calc_enable_warnings(calc_tests)
 
-# The Catch2 program is five CTest tests, which can run at the same time (ctest --parallel 8): the
+# The Catch2 program is six CTest tests, which can run at the same time (ctest --parallel 8): the
 # test cases for equations, integrals, typing and fits take the longest. Each part has to stay well
 # below the 300 seconds that CTest gives a test, also with AddressSanitizer on GitHub, where it
 # takes about five times as long as with UBSan on a Mac. On failure CTest shows Catch2's report of
@@ -65,8 +65,10 @@ add_test(NAME unit_tests.equations COMMAND calc_tests "Equation: *")
 add_test(NAME unit_tests.integrals COMMAND calc_tests "Integral: *")
 add_test(NAME unit_tests.typing COMMAND calc_tests "Typed: *,Completion: *")
 add_test(NAME unit_tests.fits COMMAND calc_tests "Fit*")
+add_test(NAME unit_tests.systems COMMAND calc_tests "Equation in y: *,System: *")
 add_test(NAME unit_tests.others
-    COMMAND calc_tests "~Equation: *" "~Integral: *" "~Typed: *" "~Completion: *" "~Fit*")
+    COMMAND calc_tests "~Equation: *" "~Integral: *" "~Typed: *" "~Completion: *" "~Fit*"
+        "~Equation in y: *" "~System: *")
 
 # Two calc programs on one session file at the same time, as in two terminal windows.
 # POSIX only: it keeps one program running with popen() while the other one runs.

@@ -24,7 +24,10 @@
 # (list_names.cpp); and the lines stats(v), histogram(v, 5) and boxplot(v) (statistics.cpp).
 # Complex numbers such as 3 + 4i: how to calculate with them (complex_math.cpp), what a line with
 # them is worth (complex_evaluator.cpp), and all roots of a polynomial (complex_roots.cpp). Why a
-# line has no value, real or not, is said by failure.cpp.
+# line has no value, real or not, is said by failure.cpp. Systems of equations such as
+# 2x + y = 5, x - y = 1: which lines those are, one equation below the other (system_text.cpp); each
+# equation as numbers times its unknowns (linear_form.cpp); and the solution (equation_system.cpp),
+# by elimination (elimination.cpp) with fractions, as long as they are not too long (quantity.cpp).
 # c_interface/ is the same for Swift, which can call C but not this C++. A mistake in Calc that ends
 # with an exception must not end the app (guarded.cpp).
 # Depends on calc_expr for the arithmetic, and on calc_graph for the numbers from 0 in steps of 0.1,
@@ -42,7 +45,9 @@ add_library(calc_sheet STATIC
     src/curve.cpp
     src/derivative.cpp
     src/editor.cpp
+    src/elimination.cpp
     src/equation.cpp
+    src/equation_system.cpp
     src/evaluator.cpp
     src/exact.cpp
     src/expression.cpp
@@ -55,6 +60,7 @@ add_library(calc_sheet STATIC
     src/heading.cpp
     src/identity.cpp
     src/integral.cpp
+    src/linear_form.cpp
     src/list_names.cpp
     src/lists.cpp
     src/names.cpp
@@ -65,6 +71,7 @@ add_library(calc_sheet STATIC
     src/places.cpp
     src/points.cpp
     src/probability.cpp
+    src/quantity.cpp
     src/random_line.cpp
     src/reader.cpp
     src/sheet.cpp
@@ -73,6 +80,7 @@ add_library(calc_sheet STATIC
     src/special.cpp
     src/statistics.cpp
     src/symbols.cpp
+    src/system_text.cpp
     src/table.cpp
     src/table_names.cpp
     src/tokens.cpp

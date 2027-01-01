@@ -36,6 +36,7 @@ set(app_sources
     Sources/SelfTestDistributions.swift
     Sources/SelfTestFits.swift
     Sources/SelfTestKeypad.swift
+    Sources/SelfTestMatrices.swift
     Sources/SelfTestPoints.swift
     Sources/SelfTestStatistics.swift
     Sources/SelfTestTables.swift

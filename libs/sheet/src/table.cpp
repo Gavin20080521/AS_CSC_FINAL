@@ -649,6 +649,13 @@ std::string text_on_one_row(const Formula& formula) {
             return "|" + part(0) + "|";
         case FormulaKind::Integral:
             return "∫(" + part(2) + " d" + part(3) + ", " + part(0) + ", " + part(1) + ")";
+        case FormulaKind::System: {
+            std::string text;
+            for (const Formula& row : formula.parts) {
+                text += (text.empty() ? "" : ", ") + text_on_one_row(row);
+            }
+            return text;
+        }
     }
     return {};  // not reached
 }

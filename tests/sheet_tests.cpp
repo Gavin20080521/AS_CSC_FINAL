@@ -1054,10 +1054,15 @@ void check_random_sheets(const std::function<std::string(const Choose&)>& line_o
             if (line.kind == LineKind::Equation) {
                 CHECK((line.formula && line.problem.message.empty()));
                 std::string rows;
-                for (const sheet::ShownValue& row : line.rows) {
-                    rows += (rows.empty() ? "" : "; ") + row.text;
+                const bool many =
+                    !line.rows.empty() && line.rows[0].text == "Infinitely many solutions";
+                for (std::size_t r = 0; r < line.rows.size(); ++r) {
+                    const bool joined = r + line.joined > line.rows.size();
+                    if (r > 0) rows += many && r == 1 ? ": " : joined ? ", " : "; ";
+                    rows += line.rows[r].text;
                 }
                 CHECK(rows == line.result_text);
+                CHECK((line.joined == 0 || (line.joined > 1 && line.joined <= line.rows.size())));
                 CHECK(std::ranges::is_sorted(line.solutions, {}, &sheet::Solution::value));
                 for (const sheet::Solution& solution : line.solutions) {
                     CHECK(std::isfinite(solution.value));
@@ -1186,6 +1191,29 @@ TEST_CASE("Sheet: whatever is typed with x and y, each line has what its kind pr
         return text + one_of(rests);
     };
     check_random_sheets(line, 1500, test_seed(20261231));
+}
+
+TEST_CASE("System: whatever is typed, each line has what its kind promises") {
+    const Texts operands{"x",  "x",   "y",   "y",    "z",    "2x",   "3y",  "x/2",      "-y",
+                         "5",  "1/3", "0",   "a",    "b",    "k",    "u v", "x y",      "x^2",
+                         "√2", "1.5", "a x", "f(x)", "f(2)", "x(y)", "2^k", "L",        "sin(x)",
+                         "x2", "xy",  "i",   "1e30", "Ans",  "1/a",  "y'",  "(x + y)/3"};
+    const Texts signs{" + ", " + ", " - ", " - ", "*", " "};
+    const Texts rests{"", "", "", "", "", "", ",", ", x", ", x > 0", " =", ", = 3", ",, x = 2"};
+    const Texts others{"a = 2", "k = 0", "f(t) = 2t + 1", "L = [1, 2]", "y = x^2", "x + y = 3"};
+    const auto line = [&](const Choose& choose) {
+        const auto one_of = [&choose](const Texts& all) { return all[choose(all.size())]; };
+        if (choose(4) == 0) return one_of(others);
+        const auto side = [&] {
+            std::string text = one_of(operands);
+            for (std::size_t k = choose(3); k > 0; --k) text += one_of(signs) + one_of(operands);
+            return text;
+        };
+        std::string text = side() + " = " + side();
+        for (std::size_t k = choose(4); k > 0; --k) text += ", " + side() + " = " + side();
+        return text + one_of(rests);
+    };
+    check_random_sheets(line, 1500, test_seed(20270101));
 }
 
 TEST_CASE("Formula: lines are set as in a textbook") {
@@ -2886,7 +2914,7 @@ TEST_CASE("Equation: the unknown, the other lines, and a range") {
         {"x^2 = 2, 0 <= x", "equation x = √2 ≈ 1.414213562"},
         {"x^2 = 1,000", "wrong: Write numbers without commas"},
         {"x^2 = 2, 3 ≤ x ≤ 1", "wrong: There is no number in this range"},
-        {"x^2 = 2, x", "wrong: After the comma goes a range, as in 0 ≤ x ≤ 10"},
+        {"x^2 = 2, x", "unfinished: After the comma goes a range, as in 0 ≤ x ≤ 10"},
         {"x^2 = 2, 1 < x < 2 < 3", "wrong: After the comma goes a range, as in 0 ≤ x ≤ 10"},
         {"x^2 = 2, 0 < y", "wrong: The range must be for x, as in 0 ≤ x ≤ 10"},
         {"x^2 = 2, 0 < x > 1", "wrong: A range goes one way, as in 0 ≤ x ≤ 10"},

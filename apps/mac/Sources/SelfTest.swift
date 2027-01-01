@@ -48,7 +48,7 @@ enum SelfTest {
             ("chances", test.chances), ("tables", test.tables), ("undo", test.undo),
             ("data", test.tableData), ("messages", test.messages), ("equations", test.equations),
             ("changes", test.changes), ("rows", test.calmRows), ("buttons", test.curveButtons),
-            ("complex", test.complexNumbers),
+            ("complex", test.complexNumbers), ("systems", test.systems),
             ("formulas", test.formulas), ("derivatives", test.derivatives), ("keys", test.keys),
         ]
         let known = Set(parts.map(\.name))
@@ -152,7 +152,7 @@ final class SelfTestRun {
     func field(_ i: Int) -> LineView? {
         Offscreen.views(LineView.self, in: host).first { $0.lineID == id(i) }
     }
-    private var editing: LineEditor.State { model.editor?.state ?? LineEditor.State() }
+    var editing: LineEditor.State { model.editor?.state ?? LineEditor.State() }
     var graphView: GraphEventView? {
         Offscreen.views(GraphEventView.self, in: host).first
     }
@@ -174,16 +174,16 @@ final class SelfTestRun {
         settle()
     }
 
-    private func pressReturn() { press(36, "\r") }
-    private func pressUp() { press(126, "\u{F700}") }
-    private func pressDown() { press(125, "\u{F701}") }
-    private func pressBackspace() { press(51, "\u{7F}") }
+    func pressReturn() { press(36, "\r") }
+    func pressUp() { press(126, "\u{F700}") }
+    func pressDown() { press(125, "\u{F701}") }
+    func pressBackspace() { press(51, "\u{7F}") }
     private func pressEscape() { press(53, "\u{1B}") }
-    private func pressTab() { press(48, "\t") }
-    private func pressLeft(_ modifiers: NSEvent.ModifierFlags = []) {
+    func pressTab() { press(48, "\t") }
+    func pressLeft(_ modifiers: NSEvent.ModifierFlags = []) {
         press(123, "\u{F702}", modifiers: modifiers)
     }
-    private func pressRight(_ modifiers: NSEvent.ModifierFlags = []) {
+    func pressRight(_ modifiers: NSEvent.ModifierFlags = []) {
         press(124, "\u{F703}", modifiers: modifiers)
     }
 

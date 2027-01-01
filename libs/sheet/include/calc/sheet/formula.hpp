@@ -27,7 +27,8 @@ enum class FormulaKind {
     Text,         // words, as in "No solution": upright, in the font of the window (step 20)
     // ∫ with its ends below and above it, then what is integrated and the d of its x: four parts,
     // the lower end, the upper end, what is integrated, and the name of x (step 20)
-    Integral
+    Integral,
+    System  // equations one below the other, with a brace in front of all of them (step 23)
 };
 
 // A formula the way a textbook sets it. The window draws it; here it is only a description.
