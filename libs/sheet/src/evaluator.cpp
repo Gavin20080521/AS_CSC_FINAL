@@ -182,13 +182,16 @@ class Evaluator {
     // 5! or P(85 < X < 115)
     Result<double> call_special(const Expression& call, double parameter) {
         std::array<double, kMostSpecialParts> values{};
-        for (std::size_t i = 0; i < call.parts.size(); ++i) {
-            const Result<double> value = value_of(*call.parts[i], parameter);
-            if (!value) return value;
-            values[i] = *value;
+        if (has_special_value(call)) {
+            for (std::size_t i = 0; i < call.parts.size(); ++i) {
+                const Result<double> value = value_of(*call.parts[i], parameter);
+                if (!value) return value;
+                values[i] = *value;
+            }
+            const auto result =
+                special_value(call, {values.data(), call.parts.size()}, angle_mode_);
+            if (result) return *result == 0 ? 0.0 : *result;  // never -0
         }
-        const auto result = special_value(call, {values.data(), call.parts.size()}, angle_mode_);
-        if (result) return *result == 0 ? 0.0 : *result;  // never -0
         failure_.set(call, ErrorKind::Domain, 0);
         failure_.operands = values;
         return expr::fail(ErrorKind::Domain, "", {});

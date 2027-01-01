@@ -677,6 +677,7 @@ class NearEvaluator {
             return e.special->id == SpecialId::Greatest ? larger(a, b)
                                                         : negated(larger(negated(a), negated(b)));
         }
+        if (!has_special_value(e)) return {};
         std::array<Near, kMostSpecialParts> parts{};
         const std::size_t count = e.parts.size();
         for (std::size_t i = 0; i < count; ++i) parts[i] = part(*e.parts[i], x);

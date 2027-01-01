@@ -53,6 +53,7 @@ std::string part_is(std::string_view before, const Expression& part, double valu
 }
 
 Reason reason_of_special(const Expression& e, std::span<const double> operands) {
+    if (!has_special_value(e)) return {"This cannot be calculated yet", &e};
     const SpecialReason reason = why_no_special_value(e, operands.first(e.parts.size()));
     if (reason.part >= e.parts.size()) return {reason.message, &e};
     const Expression& part = *e.parts[reason.part];

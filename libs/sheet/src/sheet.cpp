@@ -1522,10 +1522,15 @@ class Calculation {
         return true;
     }
 
-    // If nothing says what A is, and A is a name for a matrix, the T of A^T needs no value.
+    // If nothing says what A is, and A is a name for a matrix, the T of A^T needs no value. That of
+    // T(2) and of a column T^2 does.
     void leave_out_raised_t(std::size_t i, std::vector<std::string>& undefined) const {
-        const auto is_raised = [&undefined](const auto& self, const Expression& e) -> bool {
+        bool found = false;
+        const auto is_raised = [&](const auto& self, const Expression& e) -> bool {
             if (e.kind == Kind::Variable) return e.name != kTransposed;
+            if (e.kind == Kind::Call && split_derivative_name(e.name).function == kTransposed) {
+                return false;
+            }
             const bool raised = e.kind == Kind::Power && e.parts[1]->kind == Kind::Variable &&
                                 e.parts[1]->name == kTransposed &&
                                 std::ranges::any_of(undefined, [&e](const std::string& name) {
@@ -1533,6 +1538,7 @@ class Calculation {
                                            name[0] <= 'Z' &&
                                            find_variable(*e.parts[0], name) != nullptr;
                                 });
+            found = found || raised;
             return std::ranges::all_of(
                 std::span(e.parts).first(raised ? 1 : e.parts.size()),
                 [&self](const ExpressionPtr& part) { return self(self, *part); });
@@ -1540,7 +1546,7 @@ class Calculation {
         for (const Expression* const e : expressions_of(i)) {
             if (!is_raised(is_raised, *e)) return;
         }
-        std::erase(undefined, kTransposed);
+        if (found) std::erase(undefined, kTransposed);
     }
 
     // Whether a line, a table or line `i` itself says what each of the names is.

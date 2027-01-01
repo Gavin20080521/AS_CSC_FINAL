@@ -155,6 +155,9 @@ TEST_CASE("Fit line: which lines look for letters") {
     CHECK(wrong.problem.message == "t is not a column of this table");
     CHECK(wrong.problem.instead == "r");
     CHECK(found(other, "v(y) = m y + b") == "y is not the first column of this table");
+
+    // The T of a column T^2 is not that of a transposed matrix A^T.
+    CHECK(found({{"T^2 (s^2)", ""}, {"x", "4 5"}}, "x^2 = a") == "a = 20.5");
 }
 
 TEST_CASE("Fit line: the numbers for a trolley") {

@@ -16,6 +16,10 @@ project(calc
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+# In debug builds on a Mac, the standard library checks how it is used, as that of GCC 15 does:
+# reading the first number of an empty vector ends the program with a message, instead of going on
+# with whatever is in memory there.
+add_compile_definitions($<$<CONFIG:Debug>:_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_DEBUG>)
 # compile_commands.json lets clangd understand the project.
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 

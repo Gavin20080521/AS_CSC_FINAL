@@ -1042,8 +1042,13 @@ void check_random_sheets(const std::function<std::string(const Choose&)>& line_o
                 const Line& derived = after.lines()[k + 1];
                 INFO("its derivative: " << added << " is " << describe(derived));
                 CHECK(describe(after.lines()[k]) == describe(line));
+                // A number of a list cannot be 2i, and not every function in a list has a
+                // derivative.
+                const std::string& message = derived.problem.message;
                 CHECK((derived.has_curve() || derived.kind == LineKind::Number ||
-                       derived.problem.message.ends_with("takes too long to calculate")));
+                       message.ends_with("takes too long to calculate") ||
+                       message == "This derivative cannot be calculated yet" ||
+                       message.starts_with("This has to be a real number")));
             }
             if (line.hint) {
                 CHECK((line.problem.message.empty() && !line.hint->message.empty()));
@@ -1210,6 +1215,47 @@ TEST_CASE("Sheet: whatever is typed with complex numbers, each line has what its
         return start + make(make, static_cast<int>(choose(4))) + one_of(rests);
     };
     check_random_sheets(line, 1000, test_seed(20261230));
+}
+
+TEST_CASE("List: whatever is typed, each line has what its kind promises") {
+    const Texts starts{"", "", "", "", "L = ", "M = ", "a = ", "f(x) = ", "y = ", "X ~ "};
+    const Texts operands{"L",         "L",         "M",          "[3, 5, 8]",
+                         "[1...9]",   "[x, 2, a]", "[x, x^2]",   "[1/3, √2]",
+                         "[]",        "[7]",       "x",          "x",
+                         "a",         "2",         "0",          "1.5",
+                         "L[2]",      "L[1, 3]",   "M[a]",       "f(x)",
+                         "f(L)",      "Ans",       "i",          "1, 2, 3, 4, 5, 6",
+                         "x, 2, x^2", "L, M",      "L, [1...3]", "3, 1, 4, 1, 5, 9, 2, 6, 5, 3"};
+    const Texts signs{" + ", " - ", "*", "/", " ", "^", " = ", ", "};
+    const Texts functions{
+        "sum(",   "prod(", "count(", "mean(",      "median(",  "mode(",  "min(",     "max(",
+        "Q1(",    "Q3(",   "stdev(", "stdevp(",    "var(",     "varp(",  "norm(",    "dot(",
+        "cross(", "sin(",  "sqrt(",  "(",          "|",        "P(X < ", "nCr(",     "normalpdf(",
+        "E(",     "N(",    "B(",     "histogram(", "boxplot(", "stats(", "binompdf("};
+    const Texts ends{"^2", "^-1", "[1]", "[2, 1]", "!", "'", "''", "'(2)"};
+    const Texts rests{"", "", "", "", "", "'", " = 5", ")", ", 2)", "]"};
+    const auto line = [&](const Choose& choose) {
+        const auto one_of = [&choose](const Texts& all) { return all[choose(all.size())]; };
+        const auto make = [&](const auto& self, int depth) -> std::string {
+            if (depth == 0) return one_of(operands);
+            switch (choose(6)) {
+                case 0:
+                case 1: {
+                    const std::string function = one_of(functions);
+                    return function + self(self, depth - 1) + (function == "|" ? "|" : ")");
+                }
+                case 2:
+                    return "(" + self(self, depth - 1) + ")" + one_of(ends);
+                case 3:
+                    return self(self, depth - 1) + one_of(ends);
+                default:
+                    return self(self, depth - 1) + one_of(signs) + self(self, depth - 1);
+            }
+        };
+        const std::string start = one_of(starts);
+        return start + make(make, static_cast<int>(choose(4))) + one_of(rests);
+    };
+    check_random_sheets(line, 2000, test_seed(20270108));
 }
 
 TEST_CASE("Sheet: whatever is typed with x and y, each line has what its kind promises") {

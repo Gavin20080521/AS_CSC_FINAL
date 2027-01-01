@@ -737,6 +737,7 @@
    - 表里没有 x 时，`2x + y = 5` 说 x 没有值；表里有 v 没有 t 时，`v(t) = 3t + 1` 不能定义 v（规则在 §3 的第 22 步）。`fit_line.cpp` 改了。
    - 和表无关的一处，也是随机测试找到的：在 App 里打 `12/[2(1 + 2)]` 得 `[2]`，打 `1/[(x + 1)(x - 1)]` 画不出来，粘贴同样的文字却是对的。App 把分母写成文字时多一层圆括号，里面的方括号就成了只有一个数的列表。现在这样的方括号和圆括号一样（`reader.cpp` 的 `are_like_parentheses()`）。
    - 也和表无关：方程里的复数很小时（`1e-200 i z = 0`），除法里的平方成了 0，App 会退出。现在先换成合适的单位再除。算的过程中有数小到成了 0、或者大得 double 放不下时，说 “The solutions of this equation cannot be calculated accurately”，不再错说 “No solution” 或 “Every x is a solution”（`equation.cpp` 的 `is_lost()`）。
+   - `(sum(1, 2, 3, 4, 5, 6) x)'` 会让 App 退出（0.24 到 0.26，改在 0.26.1）：求导时直接去算 `sum(…)`，而 `evaluate()` 算函数的地方只放得下 4 个数。现在它先问 `has_special_value()`；列表的函数照旧由 `lists.cpp` 算。是 CI 引出来的：Linux 的 GCC 在 debug 版里检查标准库用得对不对，Mac 的平时不查。现在 `CMakeLists.txt` 让 Mac 的 debug 版也查，随机测试也加了列表的（“List: whatever is typed”）。
 
 **屏幕键盘**：做完了（2026-12-30）。先在自己的分支上写，是 App 0.23.2；和 `main` 上的列表、统计合在一起以后，是 0.24.2；第六列和三列的列表是 0.25.1。规则在 §3。
 

@@ -387,6 +387,9 @@ TEST_CASE("List: derivatives of curves with lists") {
               {"(L x)'", "wrong: A list of curves cannot be drawn yet"},
               {"(max(0/([1, 2] x)))'", ""},
               {"(norm(x, 0))'", "sum(2[1, 0] [x, 0])/(2sqrt(sum([x, 0]^2)))"},
+              // More numbers than any other function takes
+              {"(sum(1, 2, 3, 4, 5, 6) x)'", "sum(1, 2, 3, 4, 5, 6)"},
+              {"(x + stdev(3, 1, 4, 1, 5, 9, 2, 6, 5, 3))'", "1"},
               {"median([x, 2, 3])'",
                "wrong: median of a list with x in it cannot be calculated yet [median([x, 2, 3])]"},
           });

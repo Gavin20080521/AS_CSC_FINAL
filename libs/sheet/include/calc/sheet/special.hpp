@@ -108,9 +108,11 @@ std::string what_it_takes(const SpecialFunction& function);
 const SpecialFunction& special(SpecialId id);
 const SpecialFunction& density_function(stats::DistributionKind kind);
 
-// The most parts that a Special has when it is calculated, with the numbers of a distribution.
-// Lists are calculated before that; of those that take one, only the larger and the smaller of two
-// numbers are left (lists.hpp).
+// Whether special_value() can calculate it from the values of its parts. Not mean(3, 5, 8) and
+// det(A), which are calculated before that (lists.hpp, matrices.hpp): of those that take a list,
+// only the larger and the smaller of two numbers are left.
+bool has_special_value(const Expression& special);
+// The most parts that such a Special has, with the numbers of a distribution.
 inline constexpr std::size_t kMostSpecialParts = 4;
 
 // The parts of a Special that are typed, without the numbers of the distribution of its X.

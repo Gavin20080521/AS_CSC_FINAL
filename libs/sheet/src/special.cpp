@@ -214,6 +214,10 @@ const SpecialFunction& density_function(stats::DistributionKind kind) {
     });
 }
 
+bool has_special_value(const Expression& e) {
+    return e.special->id < SpecialId::Identity || is_min_or_max(e);
+}
+
 bool is_min_or_max(const Expression& e) {
     return e.parts.size() == 2 &&
            (e.special->id == SpecialId::Least || e.special->id == SpecialId::Greatest);

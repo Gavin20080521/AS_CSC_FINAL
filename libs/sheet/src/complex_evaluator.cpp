@@ -260,14 +260,16 @@ class ComplexEvaluator {
         const SpecialId id = call.special->id;
         if (takes_complex(id)) return call_of_complex(call, x);
         std::array<double, kMostSpecialParts> values{};
-        for (std::size_t i = 0; i < call.parts.size(); ++i) {
-            const Value value = value_of(*call.parts[i], x);
-            if (!value) return value;
-            if (!value->is_real()) return fail_not_real(*call.parts[i], *value);
-            values[i] = value->value.re;
+        if (has_special_value(call)) {
+            for (std::size_t i = 0; i < call.parts.size(); ++i) {
+                const Value value = value_of(*call.parts[i], x);
+                if (!value) return value;
+                if (!value->is_real()) return fail_not_real(*call.parts[i], *value);
+                values[i] = value->value.re;
+            }
+            const auto value = special_value(call, {values.data(), call.parts.size()}, angle_mode_);
+            if (value) return rounded(*value);
         }
-        const auto value = special_value(call, {values.data(), call.parts.size()}, angle_mode_);
-        if (value) return rounded(*value);
         failure_.set(call, ErrorKind::Domain, 0);
         failure_.operands = values;
         return std::nullopt;
