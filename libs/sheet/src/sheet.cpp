@@ -41,6 +41,7 @@
 #include "pairs.hpp"
 #include "probability.hpp"
 #include "random_line.hpp"
+#include "simplify.hpp"
 #include "solved_for.hpp"
 #include "symbols.hpp"
 #include "system_text.hpp"
@@ -3523,10 +3524,7 @@ class Calculation {
         for (const Expression* const e : expressions_of(i)) {
             const Expression* const found = calculated_with_vectors(*e, i);
             if (found == nullptr) continue;
-            const auto part = [&](std::size_t k) {
-                const Expression& vector = *found->parts[k];
-                return text.substr(vector.from, vector.to - vector.from);
-            };
+            const auto part = [&](std::size_t k) { return input_text(*found->parts[k]); };
             const bool is_product = found->parts.size() == 2;
             const std::string inside = is_product ? std::format("({}, {})", part(0), part(1))
                                                   : std::format("({})", part(0));
@@ -3561,16 +3559,16 @@ class Calculation {
 
     // The first product in `e`, a part of line `i`, of two lists that have 2 numbers each, or 3,
     // and a · between them, or the first absolute value of such a list. Not where a list is needed,
-    // as in sum(u · v), which is the dot product, (u · v)[1] and [u · v; 1, 2, 3].
+    // as in sum(u · v), which is the dot product, (u · v)[1] and [u · v; 1, 2, 3], nor with an x.
     const Expression* calculated_with_vectors(const Expression& e, std::size_t i) const {
         if (e.kind == Kind::Special || e.kind == Kind::Index || e.kind == Kind::List ||
-            e.kind == Kind::Integral) {
+            e.kind == Kind::Integral || e.kind == Kind::Derivative) {
             return nullptr;
         }
         for (const ExpressionPtr& part : e.parts) {
             if (const Expression* const found = calculated_with_vectors(*part, i)) return found;
         }
-        if (e.to == 0) return nullptr;
+        if (e.to == 0 || depends(e)) return nullptr;
         if (e.kind == Kind::Builtin && e.builtin->id == expr::Builtin::Abs) {
             const std::size_t length = length_of(*e.parts[0]);
             return length == 2 || length == 3 ? &e : nullptr;

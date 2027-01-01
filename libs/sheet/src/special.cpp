@@ -79,7 +79,8 @@ constexpr SpecialFunction kTyped[] = {
 
 // What others call them: the names of a TI-84, and those of spreadsheets
 constexpr std::pair<std::string_view, std::string_view> kSecondNames[] = {
-    {"stdDev", "stdev"}, {"variance", "var"}, {"average", "mean"},   {"avg", "mean"},
+    {"stdDev", "stdev"}, {"stddev", "stdev"}, {"std", "stdev"},      {"SD", "stdev"},
+    {"sd", "stdev"},     {"variance", "var"}, {"average", "mean"},   {"avg", "mean"},
     {"dim", "count"},    {"product", "prod"}, {"hist", "histogram"}, {"angle", "arg"},
     {"real", "re"},      {"imag", "im"},      {"conjugate", "conj"}, {"determinant", "det"},
     {"eye", "identity"},

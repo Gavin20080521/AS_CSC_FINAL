@@ -409,6 +409,12 @@ TEST_CASE("Sheet: what cannot be read, and what is only not finished") {
         {"f(2)'", "problem: Write the ' before the (, as in f'(2)"},
         {"5 % 2", "problem: % cannot be used yet"},
         {"floor(2.5)", "problem: floor cannot be used yet"},
+        {"sort([3, 1])", "problem: sort cannot be used yet"},
+        {"corr([3, 1], [2, 5])", "problem: For r, fit a line to a table, as in y ~ m x + b"},
+        {"length([3, 1])",
+         "problem: Write count(L) for how many numbers a list has, or norm(u) for the length of a "
+         "vector"},
+        {"x^2 + 1, x > 0", "problem: Only an equation can have a range yet, as in x^2 = 2, x > 0"},
         {"∫(e^-x, 0, infinity)", "problem: infinity cannot be used yet"},
         {"log2", "problem: For a logarithm with base 2, write ln(8)/ln(2)"},
         {"sec(1/)", "problem: sec cannot be used yet. Write 1/cos(x)"},
@@ -783,10 +789,11 @@ TEST_CASE("List: u · v multiplies number by number, and a hint says so for vect
     CHECK(below("b = |[1, 2] - [3, 4]|") == length + "[Length: b = norm([1, 2] - [3, 4])]");
 
     for (const std::string line :
-         {"u v",        "a*u",      "u*a",        "L*L",     "sum(u*v)", "(u*v)[1]",
-          "dot(u, v)",  "A*p",      "A*A",        "u + v",   "u*p",      "a*a",
-          "stats(u*v)", "[u*v; u]", "[|u|; u]",   "b = |a|", "b = |A|",  "b = |L|",
-          "sum(|u|)",   "norm(u)",  "u*[4, 5, 6", "|u",      "1 + (u*v"}) {
+         {"u v",        "a*u",       "u*a",        "L*L",        "sum(u*v)",
+          "(u*v)[1]",   "dot(u, v)", "A*p",        "A*A",        "u + v",
+          "u*p",        "a*a",       "stats(u*v)", "[u*v; u]",   "[|u|; u]",
+          "b = |a|",    "b = |A|",   "b = |L|",    "sum(|u|)",   "norm(u)",
+          "u*[4, 5, 6", "|u",        "1 + (u*v",   "y = (|u|)'", "c = |count(x, 2)/u|"}) {
         INFO(line);
         CHECK(below(line) == "");
     }
@@ -1279,11 +1286,12 @@ TEST_CASE("List: whatever is typed, each line has what its kind promises") {
                          "f(L)",      "Ans",       "i",          "1, 2, 3, 4, 5, 6",
                          "x, 2, x^2", "L, M",      "L, [1...3]", "3, 1, 4, 1, 5, 9, 2, 6, 5, 3"};
     const Texts signs{" + ", " - ", "*", "/", " ", "^", " = ", ", "};
-    const Texts functions{
-        "sum(",   "prod(", "count(", "mean(",      "median(",  "mode(",  "min(",     "max(",
-        "Q1(",    "Q3(",   "stdev(", "stdevp(",    "var(",     "varp(",  "norm(",    "dot(",
-        "cross(", "sin(",  "sqrt(",  "(",          "|",        "P(X < ", "nCr(",     "normalpdf(",
-        "E(",     "N(",    "B(",     "histogram(", "boxplot(", "stats(", "binompdf("};
+    const Texts functions{"sum(",      "prod(", "count(", "mean(",      "median(",  "mode(",
+                          "min(",      "max(",  "Q1(",    "Q3(",        "stdev(",   "stdevp(",
+                          "var(",      "varp(", "norm(",  "dot(",       "cross(",   "sin(",
+                          "sqrt(",     "(",     "|",      "P(X < ",     "nCr(",     "normalpdf(",
+                          "E(",        "N(",    "B(",     "histogram(", "boxplot(", "stats(",
+                          "binompdf(", "SD(",   "IQR(",   "range(",     "cis(",     "length("};
     const Texts ends{"^2", "^-1", "[1]", "[2, 1]", "!", "'", "''", "'(2)"};
     const Texts rests{"", "", "", "", "", "'", " = 5", ")", ", 2)", "]"};
     const auto line = [&](const Choose& choose) {

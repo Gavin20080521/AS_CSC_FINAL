@@ -277,6 +277,11 @@ TEST_CASE("Problem: what a button can write instead") {
         {"3sec²2x + 1", "sec cannot be used yet", "3(1/cos(2x)^2) + 1"},
         {"sec 2x tan(2x)", "sec cannot be used yet", "(1/cos(2x)) tan(2x)"},
         {"tg(1)^2", "tg cannot be used yet", "tan(1)^2"},
+        {"IQR([3, 5, 8])", "IQR cannot be used yet", "Q3([3, 5, 8]) - Q1([3, 5, 8])"},
+        {"1 + IQR([3, 5])/2", "IQR cannot be used yet", "1 + (Q3([3, 5]) - Q1([3, 5]))/2"},
+        {"5 - range([3, 5])", "range cannot be used yet", "5 - (max([3, 5]) - min([3, 5]))"},
+        {"2cis(60°)", "cis cannot be used yet", "2(cos(60°) + i sin(60°))"},
+        {"cis^2(pi)", "cis cannot be used yet", "(cos(pi) + i sin(pi))^2"},
         {"fnInt(x^2, x, 0, 1)", "An integral is written with int or ∫", "int(x^2, x, 0, 1)"},
         {"derivative(x^2)", "A derivative is written with a '", "(x^2)'"},
         {"d/dx x^2", "A derivative is written with a '", "(x^2)'"},
@@ -297,7 +302,8 @@ TEST_CASE("Problem: what a button can write instead") {
         texts.back() = corrected(line);
         const Line after = last_line(texts);
         CHECK(after.problem.message.empty());
-        CHECK((after.has_curve() || after.value || after.list || after.kind == LineKind::Equation));
+        CHECK((after.has_curve() || after.value || after.complex || after.list ||
+               after.kind == LineKind::Equation));
     }
     // 5 % 2 is not 0.05 · 2. A name that is defined is no function of another calculator.
     CHECK(last_line({"5 % 2"}).problem.instead.empty());

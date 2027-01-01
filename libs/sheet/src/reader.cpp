@@ -38,16 +38,26 @@ bool is_word(const Token& token, std::string_view text) {
 
 // Functions of textbooks that can be written with the ones there are.
 constexpr std::pair<std::string_view, std::string_view> kWrittenAs[] = {
-    {"sec", "1/cos(x)"},   {"csc", "1/sin(x)"}, {"cosec", "1/sin(x)"}, {"cot", "1/tan(x)"},
-    {"ctg", "1/tan(x)"},   {"tg", "tan(x)"},    {"arctg", "atan(x)"},  {"inv", "(x)^-1"},
-    {"inverse", "(x)^-1"}, {"ref", "rref(x)"},
+    {"sec", "1/cos(x)"},          {"csc", "1/sin(x)"},
+    {"cosec", "1/sin(x)"},        {"cot", "1/tan(x)"},
+    {"ctg", "1/tan(x)"},          {"tg", "tan(x)"},
+    {"arctg", "atan(x)"},         {"inv", "(x)^-1"},
+    {"inverse", "(x)^-1"},        {"ref", "rref(x)"},
+    {"cis", "cos(x) + i sin(x)"}, {"IQR", "Q3(x) - Q1(x)"},
+    {"iqr", "Q3(x) - Q1(x)"},     {"range", "max(x) - min(x)"},
 };
+
+// Whether the `formula` of such a function is a sum or a difference.
+bool is_sum(std::string_view formula) {
+    return !formula.starts_with('(') && (formula.contains(" + ") || formula.contains(" - "));
+}
 
 // Functions of other calculators that this one does not have yet.
 constexpr std::string_view kNotYet[] = {
-    "floor", "ceil",  "round", "trunc",       "frac",         "sign", "sgn",     "mod",
-    "gcd",   "lcm",   "sinh",  "cosh",        "tanh",         "lim",  "rand",    "fact",
-    "limit", "trace", "eig",   "eigenvalues", "eigenvectors", "rank", "augment",
+    "floor",  "ceil",     "round", "trunc",       "frac",         "sign",     "sgn",      "mod",
+    "gcd",    "lcm",      "sinh",  "cosh",        "tanh",         "lim",      "rand",     "fact",
+    "limit",  "trace",    "eig",   "eigenvalues", "eigenvectors", "rank",     "augment",  "factor",
+    "expand", "simplify", "sort",  "seq",         "percentile",   "quantile", "quartile",
 };
 
 // ---- Expressions ----
@@ -1247,6 +1257,14 @@ class Parser {
             return advice("To solve an equation, write it on a line, as in x^2 = 2");
         }
         if (name == "d" || name == "dy") return derivative_as_fraction(first);
+        if (has_values && (name == "corr" || name == "correlation" || name == "linreg")) {
+            return advice("For r, fit a line to a table, as in y ~ m x + b");
+        }
+        if (has_values && (name == "length" || name == "len")) {
+            return advice(
+                "Write count(L) for how many numbers a list has, or norm(u) for the length of a "
+                "vector");
+        }
         if (has_values && std::ranges::contains(kNotYet, name)) {
             return advice(std::format("{} cannot be used yet", name));
         }
@@ -1254,6 +1272,9 @@ class Parser {
             if (name != function) continue;
             const std::size_t behind_name = next_;
             std::string written(formula);
+            if (peek().kind == TokenKind::Caret && is_sum(formula)) {
+                written = std::format("({})", formula);
+            }
             if (peek().kind == TokenKind::Caret) {  // sec^2(x), and sec²(x), which is sec^(2)(x)
                 const bool inside = symbols_[next_ + 1].token.kind == TokenKind::Open;
                 const std::size_t exponent = next_ + (inside ? 2 : 1);
@@ -1320,9 +1341,13 @@ class Parser {
         if (text.starts_with("(x)") && value.find_first_of(" +-*/^()[],;") == std::string::npos) {
             text.replace(0, 3, value);  // A^-1, without the ( ) of (A B)^-1
         } else {
-            text.replace(text.find("(x)") + 1, 1, value);
+            for (std::size_t at = 0; (at = text.find("(x)", at)) != std::string::npos;) {
+                text.replace(at + 1, 1, value);
+                at += value.size() + 2;
+            }
         }
-        return wrong_from(first, std::string(message), in_place_from(first, text)).error();
+        return wrong_from(first, std::string(message), in_place_from(first, text, is_sum(formula)))
+            .error();
     }
 
     // The logarithm of `value` with a base of its own, for the place of the symbols from `first`
@@ -1331,9 +1356,9 @@ class Parser {
         return in_place_from(first, std::format("ln({})/ln({})", input_text(value), base));
     }
 
-    // `text`, which has a / perhaps, as it can be written in the place of the symbols from `first`
-    // up to the next one: in ( ), if what is beside it would only take a part of it.
-    std::string in_place_from(std::size_t first, const std::string& text) const {
+    // `text`, which has a / perhaps or is a sum, as it can be written in the place of the symbols
+    // from `first` up to the next one: in ( ), if what is beside it would only take a part of it.
+    std::string in_place_from(std::size_t first, const std::string& text, bool sum = false) const {
         const auto is_apart = [](const Symbol& symbol) {
             switch (symbol.token.kind) {
                 case TokenKind::End:
@@ -1350,8 +1375,11 @@ class Parser {
                     return false;
             }
         };
-        const bool fits = !text.contains('/') ||
-                          ((first == 0 || is_apart(symbols_[first - 1])) && is_apart(next()));
+        const bool behind_minus =
+            first > 0 && symbols_[first - 1].token.kind == TokenKind::Minus;  // 5 - IQR(L)
+        const bool fits =
+            (!sum && !text.contains('/')) || ((first == 0 || is_apart(symbols_[first - 1])) &&
+                                              is_apart(next()) && !(sum && behind_minus));
         return fits ? text : "(" + text + ")";
     }
 
@@ -1446,6 +1474,15 @@ class Parser {
     std::unexpected<Problem> misplaced_comma(std::size_t comma) const {
         if (std::optional<Problem> number = number_with_comma(tokens_, symbols_[comma].source)) {
             return std::unexpected(std::move(*number));
+        }
+        const std::size_t end = symbols_.size() - 1;
+        const auto is_part_of_range = [](const Symbol& symbol) {
+            return is_comparison(symbol.token.kind);
+        };
+        if (open_.empty() &&
+            std::ranges::any_of(std::span(symbols_).subspan(comma), is_part_of_range)) {
+            return wrong_at(comma, end,
+                            "Only an equation can have a range yet, as in x^2 = 2, x > 0");
         }
         return wrong_at(comma, comma + 1,
                         "A comma only goes between the values of a function, as in root(8, 3)");

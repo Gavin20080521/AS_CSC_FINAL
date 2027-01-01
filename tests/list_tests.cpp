@@ -185,6 +185,8 @@ TEST_CASE("List: what its numbers have in common") {
               {"dim(L)", "4"},
               {"product(L)", "1560"},
               {"stdDev(L)", "√681/6 ≈ 4.34932945"},
+              {"SD(L)", "√681/6 ≈ 4.34932945"},
+              {"std(L)", "√681/6 ≈ 4.34932945"},
               {"variance(L)", "227/12 ≈ 18.91666667"},
           });
     check({
