@@ -68,9 +68,9 @@ bool shows_exactly(const ExactNumber& number);
 // is `typed` (what the line says already, as for sqrt(2) and 9/4). `known` is the exact number,
 // if it was calculated exactly; otherwise it is looked for with find_exact().
 struct ShownValue {
-    Formula formula;
-    std::string text;                 // "3√2 ≈ 4.242640687", with "-" for minus
-    std::vector<std::string> copies;  // what a copy gives: "3√2", then "4.242640687"
+    Formula formula{};
+    std::string text{};                 // "3√2 ≈ 4.242640687", with "-" for minus
+    std::vector<std::string> copies{};  // what a copy gives: "3√2", then "4.242640687"
 };
 ShownValue shown_value(double value, bool decimal, const Formula* typed = nullptr,
                        const std::optional<ExactNumber>& known = std::nullopt);

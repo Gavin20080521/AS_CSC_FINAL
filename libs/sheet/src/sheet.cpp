@@ -2429,7 +2429,7 @@ class Calculation {
         for (const ExpressionPtr& part : work_[i].expression->parts) {
             if (!is_list(*part, &values_)) continue;
             if (part->kind == Kind::NamedList) return data.name;
-            if (part->kind == Kind::List || part->to - part->from > kMost) break;
+            if (part->kind == Kind::List || part->to > part->from + kMost) break;
             return lines_[i].text.substr(part->from, part->to - part->from);
         }
         return "x";

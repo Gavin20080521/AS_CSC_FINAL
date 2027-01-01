@@ -504,7 +504,8 @@ TEST_CASE("System: numbers below 100 stay exact up to 8 rows, and with two decim
         for (int round = 0; round < 40; ++round) {
             std::vector<Quantity> numbers;
             for (std::size_t k = 0; k < size * size; ++k) {
-                const auto above = static_cast<std::int64_t>(random() % (200 * below - 1)) + 1;
+                const std::int64_t above =
+                    static_cast<std::int64_t>(random()) % (200 * below - 1) + 1;
                 numbers.push_back(Quantity::fraction(above - 100 * below, below));
             }
             const Reduced found = reduced(with_identity(size, numbers), size);

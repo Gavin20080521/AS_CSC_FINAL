@@ -1082,7 +1082,7 @@ void check_random_sheets(const std::function<std::string(const Choose&)>& line_o
                 REQUIRE(line.list);
                 CHECK_FALSE(line.list->numbers.empty());
                 CHECK(std::ranges::all_of(line.list->numbers,
-                                          [](double number) { return std::isfinite(number); }));
+                                          [](double value) { return std::isfinite(value); }));
             } else if (line.kind == LineKind::Matrix) {
                 CHECK((line.formula && line.problem.message.empty()));
                 CHECK((line.rows.empty() && line.solutions.empty()));

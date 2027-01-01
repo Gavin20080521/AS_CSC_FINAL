@@ -658,7 +658,7 @@ struct Random {
         right_ = operation == 0 ? x + y : operation == 1 ? x - y : x * y;
         return b + ")";
     }
-    Number right_;
+    Number right_{};
 };
 
 }  // namespace
