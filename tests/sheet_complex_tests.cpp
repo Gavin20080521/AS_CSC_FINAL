@@ -3,6 +3,7 @@
 // other means (Python's cmath).
 
 #include <algorithm>
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <complex>
@@ -452,6 +453,11 @@ TEST_CASE("Complex: an equation about z has all its solutions, which are points"
         {"z^2 = 1e300 i",
          "z = 7.071067812e149 + 7.071067812e149 i; "
          "z = -7.071067812e149 - 7.071067812e149 i"},
+        // The squares of these numbers are too small or too large for a double.
+        {"1e-200 i z = 1e-200", "z = -i"},
+        {"z/1e300*(3 + 4i)^2 = 0", "z = 0"},
+        {"z/(1e200 i) = 5e-200", "z = 5i"},
+        {"z^2/(1e200 i) + z = 1", "z = 1; z = -1e200 i"},
         {"z + 2i = z", "No solution"},
         {"(1 + i) z = z + i z", "Every z is a solution"},
         {"z^4 + 4 = 0, z > 0", "No real solution"},
@@ -698,7 +704,13 @@ TEST_CASE("Complex: random equations have the solutions that they are made of") 
             right.emplace_back(re, im);
             text += std::format("(z - ({} + {}i))", re, im);
         }
-        text += below(2) == 0 ? " = 0" : " (1 + 2i) = 0";
+        // The same solutions, also if the numbers become very small or very large. They are no
+        // exact fractions then, so a root that is there twice could not be found accurately.
+        constexpr std::array<std::string_view, 5> kFactors{"", " (1 + 2i)", "/1e250 (1 + 2i)",
+                                                           "*1e250 (1 + 2i)", "*1e-170 (3 - i)"};
+        const bool twice = std::ranges::any_of(
+            right, [&right](const Number& root) { return std::ranges::count(right, root) > 1; });
+        text += std::format("{} = 0", kFactors[static_cast<std::size_t>(below(twice ? 2 : 5))]);
         CAPTURE(text);
         const Line line = last_line({text});
         std::vector<Number> found;

@@ -80,9 +80,24 @@ std::optional<Rational> rational_of(double value) {
     return Rational{fraction->numerator, fraction->denominator, false};
 }
 
+// Whether a number was too large for a double on the way, or so small that it became 0
+bool is_lost(const Coefficient& c) {
+    return !std::isfinite(c.value.high) || !std::isfinite(c.error);
+}
+
+bool is_lost(const Polynomial& p) {
+    return std::ranges::any_of(p, [](const Coefficient& c) { return is_lost(c); });
+}
+
 bool is_zero(const Coefficient& c) {
     if (c.exact) return c.exact->above == 0;
-    return std::fabs(c.value.high) <= 10 * c.error;
+    return !is_lost(c) && std::fabs(c.value.high) <= 10 * c.error;
+}
+
+// What is known of a product or quotient of two numbers: nothing if it is 0, but they are not.
+Coefficient calculated(Wide value, double error, bool is_0) {
+    if (value.high == 0 && !is_0) error = std::numeric_limits<double>::infinity();
+    return {value, std::nullopt, error};
 }
 
 Coefficient sum(const Coefficient& a, const Coefficient& b) {
@@ -100,9 +115,9 @@ Coefficient product(const Coefficient& a, const Coefficient& b) {
         }
     }
     const Wide value = a.value * b.value;
-    return {value, std::nullopt,
-            std::fabs(a.value.high) * b.error + std::fabs(b.value.high) * a.error +
-                kLastDigits * std::fabs(value.high)};
+    const double error = std::fabs(a.value.high) * b.error + std::fabs(b.value.high) * a.error +
+                         kLastDigits * std::fabs(value.high);
+    return calculated(value, error, a.value.high == 0 || b.value.high == 0);
 }
 
 Coefficient negative(Coefficient a) {
@@ -155,7 +170,7 @@ Polynomial quotient(Polynomial above, const Coefficient& d) {
         }
         const Wide value = c.value / d.value;
         const double error = std::fabs(value.high) * (d.error / size + kLastDigits);
-        c = {value, std::nullopt, c.error / size + error};
+        c = calculated(value, c.error / size + error, c.value.high == 0);
     }
     return trimmed(std::move(above));
 }
@@ -171,6 +186,8 @@ struct Expanded {
     Complex number() const { return {first_of(re).value.high, first_of(im).value.high}; }
 };
 
+bool is_lost(const Expanded& p) { return is_lost(p.re) || is_lost(p.im); }
+
 Expanded sum(const Expanded& a, const Expanded& b) { return {sum(a.re, b.re), sum(a.im, b.im)}; }
 Expanded negative(const Expanded& a) { return {negative(a.re), negative(a.im)}; }
 
@@ -184,11 +201,27 @@ std::optional<Expanded> product(const Expanded& a, const Expanded& b) {
     return Expanded{sum(*re, negative(*less)), sum(*im, *more)};
 }
 
+// p times 2^exponent, without exact numbers
+Polynomial scaled(Polynomial p, int exponent) {
+    for (Coefficient& c : p) {
+        c = {{std::ldexp(c.value.high, exponent), std::ldexp(c.value.low, exponent)},
+             std::nullopt,
+             std::ldexp(c.error, exponent)};
+    }
+    return p;
+}
+
 // Divided by a number that is not 0
 Expanded quotient(const Expanded& above, const Expanded& below) {
     const Coefficient re = first_of(below.re);
     if (below.is_real()) return {quotient(above.re, re), quotient(above.im, re)};
     const Coefficient im = first_of(below.im);
+    const double size = std::max(std::fabs(re.value.high), std::fabs(im.value.high));
+    if ((!re.exact || !im.exact) && size > 0 && std::isfinite(size) && std::ilogb(size) != 0) {
+        const int k = -std::ilogb(size);  // the square of 10^-200 would be 0
+        return quotient(Expanded{scaled(above.re, k), scaled(above.im, k)},
+                        Expanded{scaled(below.re, k), scaled(below.im, k)});
+    }
     const Expanded turned = *product(above, Expanded{below.re, negative(below.im)});
     const Coefficient square = sum(product(re, re), product(im, im));
     return {quotient(turned.re, square), quotient(turned.im, square)};
@@ -899,8 +932,10 @@ std::optional<Solutions> solve_polynomial(const Expanded& p, const Interval& ran
         return i < part.size() ? trimmed({part[i]}) : Polynomial{};
     };
     const std::size_t last = p.size() - 1;
-    const Expanded divided_by_last = quotient(p, {number_at(p.re, last), number_at(p.im, last)});
-    if (divided_by_last.is_real()) return solve_polynomial(divided_by_last.re, range);
+    const Expanded divided = quotient(p, {number_at(p.re, last), number_at(p.im, last)});
+    if (divided.is_real() && divided.size() == p.size() && !is_lost(divided)) {
+        return solve_polynomial(divided.re, range);
+    }
     return solve_complex_polynomial(p, range);
 }
 
@@ -1059,7 +1094,7 @@ class PeriodFinder {
         }
         if (e.kind == Kind::Builtin && is_periodic(e.builtin->id)) {
             const Expansion argument = expander_.expand(e.parts[0], binding);
-            if (!argument || argument->size() > 2 || !argument->is_real()) {
+            if (!argument || argument->size() > 2 || !argument->is_real() || is_lost(*argument)) {
                 periodic_ = false;
                 walk(e.parts[0], binding);
             } else if (argument->size() == 2) {
@@ -1314,14 +1349,15 @@ Solutions solve(const Prepared& left, const Prepared& right, expr::AngleMode ang
     const Prepared difference = difference_of(left, right);
     Expander expander(angle_mode, difference.complex);
     const Expansion polynomial = expander.expand(difference.expression, nullptr);
-    if (polynomial) {
+    const bool lost = polynomial && is_lost(*polynomial);
+    if (polynomial && !lost) {
         if (std::optional<Solutions> found = solve_polynomial(*polynomial, range)) {
             found->polynomial = true;
             return *found;
         }
     }
     // The search below needs values with all their digits (near.hpp), and |x + 2i| has none.
-    if (difference.complex) {
+    if (difference.complex || lost) {
         return {.outcome = Outcome::NotSolved, .polynomial = polynomial.has_value()};
     }
 

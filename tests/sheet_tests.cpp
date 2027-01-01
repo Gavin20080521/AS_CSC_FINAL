@@ -2207,6 +2207,13 @@ TEST_CASE("Equation: a polynomial has all its real solutions, exact where they c
         {"x^2 = 0.5", "equation x = -0.7071067812; x = 0.7071067812"},
         {"0.5x = 1", "equation x = 2"},
         {"x^2 = pi", "equation x = -1.772453851; x = 1.772453851"},
+        // Without the numbers that are too small or too large for a double, each x would be a
+        // solution of the first one, and none of the second one.
+        {"x*1e-200*1e-200 = 0",
+         "wrong: The solutions of this equation cannot be calculated accurately"},
+        {"x^2*1e200*1e200 + x = 1",
+         "wrong: The solutions of this equation cannot be calculated accurately"},
+        {"x*1e-320 = 1e-320", "equation x = 1"},
     };
     for (const Example& example : examples) {
         INFO("line: " << example.text);
