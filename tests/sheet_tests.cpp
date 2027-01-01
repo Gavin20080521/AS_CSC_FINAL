@@ -1800,6 +1800,7 @@ TEST_CASE("Derivative: a new line for the derivative or the integral of a curve"
         {{"x^2 - 2"}, "(x^2 - 2)'", "x^2 - 2"},
         {{" x^2 = "}, "(x^2)'", "x^2"},
         {{"y = x^2", "y(2) x = "}, "(y(2) x)'", "y(2) x"},
+        {{"y = x^2", "y' y' ="}, "(y' y')'", "y' y'"},
         {{"sin(x"}, "(sin(x))'", "sin(x)"},
         {{"(x+1)(x-1)"}, "((x+1)(x-1))'", "(x+1)(x-1)"},
         {{"(x+1)"}, "(x+1)'", "(x+1)"},

@@ -248,7 +248,9 @@ ditto build/release/apps/mac/Calc.app /Applications/Calc.app
   there. The app is never built with a sanitizer. For errors with memory there is macOS's own Guard
   Malloc: `env DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib calc_tests`, which takes about 40
   seconds in ten parts (`--shard-count 10 --shard-index 0 --order decl`; without a fixed order, each
-  part shuffles the tests for itself, and some are in none). ThreadSanitizer works too
+  part shuffles the tests for itself, and some are in none). In a build folder of its own, a debug
+  build with `-DCMAKE_CXX_FLAGS='-D_LIBCPP_ABI_BOUNDED_ITERATORS
+  -D_LIBCPP_ABI_BOUNDED_ITERATORS_IN_VECTOR'` also checks each iterator. ThreadSanitizer works too
   (`-DCMAKE_CXX_FLAGS=-fsanitize=thread`): six threads that calculated sheets at the same time, as
   "Fit a Curve" does on its own thread, shared nothing that changes.
 - **Rounding on Linux.** The computers of the CI calculate a·b + c in two steps, each rounded, and
