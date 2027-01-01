@@ -34,6 +34,8 @@ class Quantity {
     double value() const { return value_.high; }
     // How far the value can be from the right number, never more than this. 0 for a fraction.
     double error() const { return error_; }
+    // The same value with another error. A fraction stays as it is.
+    Quantity with_error(double error) const { return exact_ ? *this : Quantity(value_, error); }
     bool is_exact() const { return exact_.has_value(); }
     bool is_zero() const;
     bool is_one() const;
@@ -70,7 +72,7 @@ class Quantity {
 Quantity power(Quantity a, std::uint64_t n);
 
 // Whether the 10 digits that a result shows are right for each of the numbers. One that is taken to
-// be 0 has to be so small beside the largest of them that nobody would miss it.
+// be 0 has to be so small that it would change none of the 10 digits of the largest.
 bool are_accurate(std::span<const Quantity> numbers);
 
 }  // namespace calc::sheet

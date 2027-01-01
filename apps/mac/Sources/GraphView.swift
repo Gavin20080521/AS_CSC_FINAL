@@ -733,7 +733,8 @@ struct HoverLayer: View {
     var body: some View {
         Canvas { g, size in
             // An open list has the pointer, also where it lies over the graph.
-            guard let location = hover.location, model.distributions == nil, model.formulas == nil
+            guard let location = hover.location, model.distributions == nil,
+                model.formulas == nil, model.matrixSizes == nil
             else { return }
             let plane = viewport.plane
             // While an end of an integral is dragged, its card follows the pointer.

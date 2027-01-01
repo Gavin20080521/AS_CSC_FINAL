@@ -50,6 +50,7 @@ enum SelfTest {
             ("changes", test.changes), ("rows", test.calmRows), ("buttons", test.curveButtons),
             ("complex", test.complexNumbers), ("systems", test.systems),
             ("formulas", test.formulas), ("derivatives", test.derivatives), ("keys", test.keys),
+            ("matrices", test.matrices),
         ]
         let known = Set(parts.map(\.name))
         var wanted = names.isEmpty ? known : Set(names)

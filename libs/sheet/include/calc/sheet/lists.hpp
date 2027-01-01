@@ -21,14 +21,21 @@ namespace calc::sheet {
 // The most numbers of a list: as many as a table has rows.
 inline constexpr std::size_t kMaxListLength = 10000;
 
-// Whether the value of an expression is a list, as those of [3, 5, 8] and 2L are, and not mean(L)
-// or L[2]. If it is not prepared, `values` says which names are lists.
+// What the value of an expression is, as far as its parts tell that before it is calculated: a list
+// for [3, 5, 8] and 2L, but a number for mean(L) and L[2], and a matrix for [2, 1; 1, -1]
+// (matrices.hpp). If it is not prepared, `values` says what the names are.
+enum class ValueKind { Number, List, Matrix };
+ValueKind value_kind(const Expression& expression, const Values* values = nullptr);
 bool is_list(const Expression& expression, const Values* values = nullptr);
 
 // Whether there is something in a prepared expression that without_lists() has to calculate.
 bool has_lists(const Expression& prepared);
 
-// The expression with a product for each a[b + c] where a is no list, as in 2 · a · (b + c).
+// dot(u, v) as sum(u v), and norm(u) as √(sum(u^2)), which is calculated in the same way.
+ExpressionPtr with_sum(const Expression& dot_or_norm);
+
+// The expression with a product for each a[b + c] where a is no list and no matrix, as in
+// 2 · a · (b + c).
 ExpressionPtr with_products(const ExpressionPtr& e, const Values& values);
 
 // What is left of an expression when its lists were calculated.

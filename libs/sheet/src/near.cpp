@@ -604,6 +604,7 @@ class NearEvaluator {
             case Kind::Dots:
             case Kind::Index:
             case Kind::NamedList:
+            case Kind::NamedMatrix:
             case Kind::Complex:
                 break;
         }

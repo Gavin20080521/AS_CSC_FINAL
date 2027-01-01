@@ -68,11 +68,11 @@ constexpr std::pair<char32_t, char32_t> kSameMeaning[] = {
     {0x02DA, 0x00B0},
 };
 
-// Raised characters, as in x² and 10⁻³.
+// Raised characters, as in x² and 10⁻³, and the one of a transposed matrix, Aᵀ.
 constexpr std::pair<char32_t, char32_t> kRaised[] = {
     {0x2070, U'0'}, {0x00B9, U'1'}, {0x00B2, U'2'}, {0x00B3, U'3'}, {0x2074, U'4'},
     {0x2075, U'5'}, {0x2076, U'6'}, {0x2077, U'7'}, {0x2078, U'8'}, {0x2079, U'9'},
-    {0x207A, U'+'}, {0x207B, U'-'}, {0x207F, U'n'}, {0x02E3, U'x'},
+    {0x207A, U'+'}, {0x207B, U'-'}, {0x207F, U'n'}, {0x02E3, U'x'}, {0x1D40, U'T'},
 };
 
 bool is_space(char32_t c) {
@@ -148,6 +148,8 @@ std::optional<TokenKind> sign_kind(char32_t c) {
         case U']':
         case U'}':
             return TokenKind::CloseBracket;
+        case U';':
+            return TokenKind::Semicolon;
         case kDots:
             return TokenKind::Dots;
         default:
@@ -240,8 +242,8 @@ class Tokenizer {
         const std::string_view typed = characters_[next_].typed;
         const std::size_t first = next_++;
         if (c == 0) return std::nullopt;  // a space
-        if (c == U'[' || c == U'{') ++brackets_;
-        if ((c == U']' || c == U'}') && brackets_ > 0) --brackets_;
+        if (c == U'(' || c == U'[' || c == U'{') open_.push_back(c != U'(');
+        if ((c == U')' || c == U']' || c == U'}') && !open_.empty()) open_.pop_back();
         while (c == kDots && peek() == kDots) ++next_;  // ……, as input methods for Chinese type it
         if (c == U'*' && peek() == U'*') {              // 2**3, as in Python
             ++next_;
@@ -256,6 +258,8 @@ class Tokenizer {
                                   : TokenKind::GreaterEqual);
         } else if (c == U'=' && first > 0 && characters_[first - 1].code == U'=') {
             add(TokenKind::Equals, std::string(characters_[first - 1].typed));
+        } else if (c == U';' && (open_.empty() || !open_.back())) {
+            add(TokenKind::Comma);  // 2x + y = 5; x - y = 1 and root(8; 3)
         } else if (const std::optional<TokenKind> kind = sign_kind(c)) {
             add(*kind);
         } else if (c == U'"') {  // f''(x)
@@ -279,7 +283,8 @@ class Tokenizer {
     std::size_t dots() const {
         std::size_t points = 0;
         while (points < 3 && peek(points) == U'.' && !characters_[next_ + points].raised) ++points;
-        return points == 3 || (points == 2 && brackets_ > 0) ? points : 0;
+        const bool in_list = std::ranges::contains(open_, true);
+        return points == 3 || (points == 2 && in_list) ? points : 0;
     }
 
     // Whether a number, a name or a ( is next. Spaces do not count.
@@ -447,7 +452,7 @@ class Tokenizer {
     bool to_the_end_;
     std::span<const std::size_t> cuts_;
     std::size_t next_ = 0;      // index of the next character to read
-    std::size_t brackets_ = 0;  // the [ that are open
+    std::vector<bool> open_{};  // the ( and [ that are open, with true for a [
     std::vector<Token> tokens_;
 };
 

@@ -37,9 +37,11 @@ enum class TypedKind {
                   // of 10 nPr 3, which are lowered on both sides of a P
     Parentheses,  // one row for each part between commas
     Brackets,     // the same between [ and ]
-    Bars,         // |x|
-    Integral,     // the lower end, the upper end, what is integrated
-    Caret         // the cursor, while the editor changes a line (editor.cpp)
+    Matrix,    // [2, 1; 1, -1]: one row for each of its boxes, from left to right, and then those
+               // below them
+    Bars,      // |x|
+    Integral,  // the lower end, the upper end, what is integrated
+    Caret      // the cursor, while the editor changes a line (editor.cpp)
 };
 
 struct TypedRow;
@@ -47,7 +49,7 @@ struct TypedRow;
 struct TypedItem {
     TypedKind kind = TypedKind::Digit;
     // What is seen: "x", "−", "π". Root: "3" for a cube root. Choice: "C" or "P". Integral: the x
-    // of its dx, or "" if the dx is typed.
+    // of its dx, or "" if the dx is typed. Matrix: how many boxes are beside each other, "2".
     std::string text{};
     // How it is typed: "x", "-", "pi"; for a Root "√" or "sqrt"; for a Choice "nCr", or "nCr(" as
     // long as there is a ( but no ).
@@ -58,9 +60,9 @@ struct TypedItem {
     // asin(x).
     bool whole = false;
     bool joined = false;  // it goes on with the name or the number of the item before it
-    // Nothing in the text says where it ends. Parentheses, Brackets and Bars: the ) is not typed
-    // yet, so it is gray. Fraction, Power, Root and Choice: there are no parentheses, as in 1/2, so
-    // what is typed next can still belong to it.
+    // Nothing in the text says where it ends. Parentheses, Brackets, Matrix and Bars: the ) is not
+    // typed yet, so it is gray. Fraction, Power, Root and Choice: there are no parentheses, as in
+    // 1/2, so what is typed next can still belong to it.
     bool open = false;
     // Nobody typed it: a · that keeps two numbers apart, as in x²·3 for a 3 typed after x².
     bool added = false;

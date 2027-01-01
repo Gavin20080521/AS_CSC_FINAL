@@ -32,6 +32,7 @@ struct KeypadKey: Equatable {
         case erase, left, right, enter  // the same as on the keyboard
         case page(Keypad.Page)
         case shift, functions
+        case matrix(MatrixSize)  // a new one, or this size for the one that the cursor is in
     }
     /// A sign is what the keyboard gives. A name stands for itself, whatever is before it: with an a
     /// there, sin( is a times sin( ), and not asin( ).
@@ -44,8 +45,10 @@ struct KeypadKey: Equatable {
         case sign(String)  // upright, as in a formula: "7", "sin"
         case letter(String)  // in italics
         case line(String)  // a formula as the sheet shows it: "a^2"
+        case call(String)  // a function of the sheet: "f"
         case words(String)
         case symbol(String)  // of SF Symbols
+        case squares(MatrixSize)  // a square for each size up to this one (SizeSquares)
     }
     enum Tone { case sign, digit, command, enter }
 
@@ -159,6 +162,20 @@ extension KeypadKey {
         "[", "List", "A list, as in [3, 5, 8] or [1...10]", face: .sign("[ ]"))
     private static let imaginaryUnit = variable("i", "The imaginary unit: i² = −1")
 
+    /// The squares to choose the size of a matrix from. What is clicked is the one under the pointer.
+    static func matrix(upTo most: MatrixSize) -> KeypadKey {
+        KeypadKey(
+            face: .squares(most), action: .matrix(most), name: "Size of a matrix",
+            help: "A new matrix, or another size for the one that the cursor is in")
+    }
+
+    /// A name that a line or a table of the sheet defines.
+    static func defined(_ name: String, isFunction: Bool, help: String) -> KeypadKey {
+        KeypadKey(
+            face: isFunction ? .call(name) : .line(name),
+            action: .type([.name(isFunction ? name + "(" : name)]), name: name, help: help)
+    }
+
     /// Rows of groups of keys. All rows of a page are as wide as each other. A key stays where it is
     /// and is always the same, so that one finds it without looking.
     static func rows(_ page: Keypad.Page, shift: Bool) -> [[[KeypadKey]]] {
@@ -237,6 +254,11 @@ extension KeypadKey {
     struct Section: Equatable {
         var title: String
         var keys: [KeypadKey]
+        /// The first key is as high as three others.
+        var hasSquares: Bool {
+            if case .squares = keys.first?.face { return true }
+            return false
+        }
     }
 
     /// The list that the functions key opens: groups of keys, in rows of three.
@@ -294,6 +316,18 @@ extension KeypadKey {
                     "~", "Is distributed as", "As in X ~ N(100, 15)", face: .line("X~N")),
             ]),
         Section(
+            title: "Matrices",
+            keys: [
+                matrix(upTo: MatrixSize(rows: 4, columns: 5)),
+                // Two characters, but one key
+                KeypadKey(
+                    face: .line("A^-1"), action: .type([.name("⁻¹")]), name: "Inverse",
+                    help: "Inverse: ^-1 on the keyboard"),
+                sign("ᵀ", "Transposed", "Transposed: ^T on the keyboard", face: .line("A^T")),
+                known("det"), known("rref"), known("dot"), known("cross"), known("norm"),
+                known("identity"), known("transpose"),
+            ]),
+        Section(
             title: "Distributions of a TI-84",
             keys: [
                 "normalcdf", "normalpdf", "invNorm", "binomcdf", "binompdf", "invBinom", "tcdf",
@@ -310,6 +344,8 @@ struct KeyPlace: Equatable {
     var key: KeypadKey
     var frame: CGRect
     var isOn = false  // the ⇧ that waits for a letter, and the key whose list is open
+    var size: MatrixSize?  // of `squares`: the one in color while the pointer is not on them
+    var isBare = false  // only what is on it, without the key itself
 }
 
 /// A page of the keypad in a window.
@@ -367,7 +403,7 @@ struct KeypadLayout: Equatable {
     }
 }
 
-/// The list of functions, in one to three columns.
+/// The list of functions, in one to three columns, and over them the names of the sheet.
 struct FunctionLayout: Equatable {
     struct Title: Equatable {
         var text: String
@@ -389,24 +425,59 @@ struct FunctionLayout: Equatable {
         return places.map { $0.frame.midY + 1 }.filter { $0 <= space }.max() ?? max(space, 60)
     }
 
-    /// The list for this room: as many columns as fit next to each other.
-    init(width: CGFloat) {
+    /// How many keys are beside each other if the list is this wide: three in each column.
+    static func keysInRow(width: CGFloat) -> Int { 3 * columns(width: width) }
+    private static func columns(width: CGFloat) -> Int {
+        max(1, min(3, Int((width - 20 + 16) / (narrowestColumn + 16))))
+    }
+
+    /// The list for this room: as many columns as fit next to each other. `size` is that of the
+    /// matrix that the cursor is in.
+    init(width: CGFloat, names: [KeypadKey] = [], size matrix: MatrixSize? = nil) {
         let margin: CGFloat = 10
         let between: CGFloat = 16  // two columns
         let gap = FunctionLayout.gap
         let room = width - 2 * margin + between
-        let count = max(1, min(3, Int(room / (FunctionLayout.narrowestColumn + between))))
+        let count = FunctionLayout.columns(width: width)
         let unit = min(
             (room / CGFloat(count) - between - 2 * gap) / 3, FunctionLayout.widestKey)
         let column = 3 * unit + 2 * gap
 
         let heights = KeypadKey.functions.map { section in
-            FunctionLayout.titleHeight + CGFloat((section.keys.count + 2) / 3) * FunctionLayout.row
-                + 3
+            let keys = section.keys.count + (section.hasSquares ? 2 : 0)
+            return FunctionLayout.titleHeight + CGFloat((keys + 2) / 3) * FunctionLayout.row + 3
         }
         var places: [KeyPlace] = []
         var titles: [Title] = []
-        var ends = Array(repeating: CGFloat(5), count: count)
+        func add(_ key: KeypadKey, x: CGFloat, y: CGFloat, rows: Int = 1) {
+            places.append(
+                KeyPlace(
+                    key: key,
+                    frame: CGRect(
+                        x: x.rounded(), y: y, width: (x + unit).rounded() - x.rounded(),
+                        height: CGFloat(rows) * FunctionLayout.row - gap)))
+        }
+
+        var start: CGFloat = 5
+        if !names.isEmpty {
+            titles.append(
+                Title(
+                    text: "On This Sheet",
+                    frame: CGRect(
+                        x: margin + 2, y: start, width: column, height: FunctionLayout.titleHeight))
+            )
+            start += FunctionLayout.titleHeight
+            for (k, key) in names.enumerated() {
+                let (row, place) = k.quotientAndRemainder(dividingBy: 3 * count)
+                add(
+                    key,
+                    x: margin + CGFloat(place / 3) * (column + between)
+                        + CGFloat(place % 3) * (unit + gap),
+                    y: start + CGFloat(row) * FunctionLayout.row)
+            }
+            start += CGFloat((names.count - 1) / (3 * count) + 1) * FunctionLayout.row + 3
+        }
+        var ends = Array(repeating: start, count: count)
         for (i, c) in FunctionLayout.columns(heights, count).enumerated() {
             let section = KeypadKey.functions[i]
             let left = margin + CGFloat(c) * (column + between)
@@ -416,15 +487,15 @@ struct FunctionLayout: Equatable {
                     text: section.title,
                     frame: CGRect(
                         x: left + 2, y: top, width: column, height: FunctionLayout.titleHeight)))
-            for (k, key) in section.keys.enumerated() {
-                let x = left + CGFloat(k % 3) * (unit + gap)
-                let y = top + FunctionLayout.titleHeight + CGFloat(k / 3) * FunctionLayout.row
-                places.append(
-                    KeyPlace(
-                        key: key,
-                        frame: CGRect(
-                            x: x.rounded(), y: y, width: (x + unit).rounded() - x.rounded(),
-                            height: FunctionLayout.row - gap)))
+            // The squares have the first place of three rows.
+            var free = Array(0..<section.keys.count + 2)
+            if section.hasSquares { free.removeAll { $0 == 3 || $0 == 6 } }
+            for (key, k) in zip(section.keys, free) {
+                add(
+                    key, x: left + CGFloat(k % 3) * (unit + gap),
+                    y: top + FunctionLayout.titleHeight + CGFloat(k / 3) * FunctionLayout.row,
+                    rows: section.hasSquares && k == 0 ? 3 : 1)
+                if section.hasSquares && k == 0 { places[places.count - 1].size = matrix }
             }
             ends[c] += heights[i]
         }
@@ -477,6 +548,29 @@ extension SheetModel {
         return true
     }
 
+    /// The names that lines and tables define, each with a key: f( ), A, v. Without those of the
+    /// first page; and if there are too many, without the first ones.
+    func definedKeys(_ most: Int) -> [KeypadKey] {
+        var names: Set<String> = ["x", "y", "e", "i", ""]
+        var keys: [KeypadKey] = []
+        for (entry, line) in zip(entries, lines) {
+            if let place = tablePlaces[entry.id], let table = sheet.tables[safe: place] {
+                for column in table.columns where names.insert(column.name).inserted {
+                    keys.append(.defined(column.name, isFunction: false, help: "In a table"))
+                }
+            } else if ![.wrong, .unfinished].contains(line.kind) {
+                let text = entry.text.count > 60 ? entry.text.prefix(60) + "…" : entry.text[...]
+                let isFunction = line.kind == .function || line.kind == .fit
+                for name in [line.name] + line.letters where names.insert(name).inserted {
+                    keys.append(
+                        .defined(
+                            name, isFunction: isFunction && name == line.name, help: String(text)))
+                }
+            }
+        }
+        return keys.suffix(most)
+    }
+
     /// A key of the keypad does what the keyboard would do, in a line, in a cell of a table or in
     /// the field of a slider.
     func press(_ key: KeypadKey) {
@@ -487,6 +581,7 @@ extension SheetModel {
         default: break
         }
         keypad.closeFunctions()
+        if case .matrix(let size) = key.action { return addMatrix(size) }
         guard let typist = typist() else { return NSSound.beep() }
         // An accent that waits for its letter, as ^ does on some keyboards, is typed before.
         (typist as? NSTextInputClient)?.unmarkText()

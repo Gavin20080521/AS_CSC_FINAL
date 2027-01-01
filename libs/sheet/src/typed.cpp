@@ -205,6 +205,11 @@ class RowReader {
                         item_for(r.top ? TypedKind::Comma : TypedKind::Wrong, token, ",", ","));
                     start_term(r);
                     break;
+                case TokenKind::Semicolon:
+                    if (closing == TokenKind::CloseBracket) return;
+                    r.row.items.push_back(item_for(TypedKind::Wrong, token, ";", ";"));
+                    start_term(r);
+                    break;
                 case TokenKind::Dots:
                     r.row.items.push_back(item_for(
                         closing == TokenKind::CloseBracket ? TypedKind::Dots : TypedKind::Wrong,
@@ -593,24 +598,28 @@ class RowReader {
     }
 
     // From ( to ), or from [ to ], with a row for each part between commas. The end of the row
-    // closes it.
+    // closes it. With a ; between [ and ], it is a matrix.
     TypedItem read_group(std::size_t limit) {
         const bool brackets = kind() == TokenKind::OpenBracket;
+        const bool index = can_be_index(symbols_, next_);
         const TokenKind closing = brackets ? TokenKind::CloseBracket : TokenKind::Close;
         TypedItem group = item_for(brackets ? TypedKind::Brackets : TypedKind::Parentheses,
                                    symbols_[next_].token, "", brackets ? "[" : "(");
         const bool chance = std::exchange(chance_, false) && !brackets;
         const bool closed = !chance || is_closed(next_, limit);
+        std::vector<std::size_t> ends;  // how many parts are before each ;
         ++depth_;
         do {
-            ++next_;  // the ( or the comma
+            if (kind() == TokenKind::Semicolon) ends.push_back(group.rows.size());
+            ++next_;  // the (, the comma or the ;
             Row part = nested();
             part.chance = chance;
             part.closed = closed;
             read_items(part, limit, closing);
             part.row.to = end();
             group.rows.push_back(std::move(part.row));
-        } while (next_ < limit && kind() == TokenKind::Comma);
+        } while (next_ < limit &&
+                 (kind() == TokenKind::Comma || (brackets && kind() == TokenKind::Semicolon)));
         --depth_;
         group.open = next_ == limit || kind() != closing;
         if (!group.open) {
@@ -618,7 +627,77 @@ class RowReader {
             ++next_;
         }
         group.to = end();
+        if (!ends.empty()) {
+            make_lines(group, std::move(ends));
+        } else if (brackets && !index && !group.open) {
+            make_lines_of_lists(group);
+        }
         return group;
+    }
+
+    // [3, 5], and not a [3, 5 that nobody has closed.
+    static bool is_list(const TypedItem& item) {
+        return item.kind == TypedKind::Brackets && !item.open;
+    }
+
+    // Makes a matrix of [2, 1; 1, -1]. A line can be a list, as in [[2, 1]; [1, -1]].
+    static void make_lines(TypedItem& group, std::vector<std::size_t> ends) {
+        std::vector<std::vector<TypedRow>> lines;
+        ends.push_back(group.rows.size());
+        std::size_t columns = 0;
+        for (std::size_t first = 0; const std::size_t end : ends) {
+            const auto begin = group.rows.begin();
+            std::vector<TypedRow> line(
+                std::make_move_iterator(begin + static_cast<std::ptrdiff_t>(first)),
+                std::make_move_iterator(begin + static_cast<std::ptrdiff_t>(end)));
+            first = end;
+            const bool alone = std::ranges::all_of(
+                line | std::views::drop(1), [](const auto& box) { return box.items.empty(); });
+            if (alone && line[0].items.size() == 1 && is_list(line[0].items[0])) {
+                std::vector<TypedRow> inside = std::move(line[0].items[0].rows);
+                line = std::move(inside);
+            }
+            columns = std::max(columns, line.size());
+            lines.push_back(std::move(line));
+        }
+        // With so many empty boxes its text would be too long for a line.
+        if (lines.size() * columns > expr::kMaxInputLength) return join_lines(group, lines);
+        make_matrix(group, std::move(lines));
+    }
+
+    // Each ; is only a sign between two numbers then.
+    static void join_lines(TypedItem& group, std::vector<std::vector<TypedRow>>& lines) {
+        group.rows.clear();
+        for (std::vector<TypedRow>& line : lines) {
+            auto next = line.begin();
+            if (!group.rows.empty()) {
+                TypedRow& last = group.rows.back();
+                last.items.push_back({.kind = TypedKind::Wrong,
+                                      .text = ";",
+                                      .typed = ";",
+                                      .from = last.to,
+                                      .to = next->from});
+                std::ranges::move(next->items, std::back_inserter(last.items));
+                last.to = next->to;
+                ++next;
+            }
+            group.rows.insert(group.rows.end(), std::make_move_iterator(next),
+                              std::make_move_iterator(line.end()));
+        }
+    }
+
+    // Makes a matrix of [[2, 1], [1, -1]], and of [[2, 1][1, -1]] as a TI-84 has it. As long as the
+    // last ] is missing, they stay as they are typed.
+    static void make_lines_of_lists(TypedItem& group) {
+        const bool lists = std::ranges::all_of(group.rows, [](const TypedRow& part) {
+            return !part.items.empty() && std::ranges::all_of(part.items, is_list);
+        });
+        if (!lists) return;
+        std::vector<std::vector<TypedRow>> lines;
+        for (TypedRow& part : group.rows) {
+            for (TypedItem& list : part.items) lines.push_back(std::move(list.rows));
+        }
+        make_matrix(group, std::move(lines));
     }
 
     // Whether there is a ) for the symbol `open` before the symbol `limit`.
@@ -792,7 +871,8 @@ bool look_same(const TypedRow& one, const TypedRow& other) {
     return std::ranges::equal(one.items, other.items, [](const TypedItem& a, const TypedItem& b) {
         if (a.rows.empty() != b.rows.empty()) return false;
         if (a.rows.empty()) return a.text == b.text;
-        const bool sign = a.kind == TypedKind::Root || a.kind == TypedKind::Choice;
+        const bool sign =
+            a.kind == TypedKind::Root || a.kind == TypedKind::Choice || a.kind == TypedKind::Matrix;
         return a.kind == b.kind && (!sign || a.text == b.text) &&
                std::ranges::equal(a.rows, b.rows, look_same);
     });

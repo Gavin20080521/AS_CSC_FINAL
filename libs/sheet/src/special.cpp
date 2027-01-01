@@ -49,6 +49,14 @@ constexpr SpecialFunction kTyped[] = {
     {SpecialId::Conjugate, "conj", 1, 1, "conj(3 + 4i)"},
     {SpecialId::RealPart, "re", 1, 1, "re(3 + 4i)"},
     {SpecialId::ImaginaryPart, "im", 1, 1, "im(3 + 4i)"},
+    // Matrices and vectors
+    {SpecialId::Identity, "identity", 1, 1, "identity(3)"},
+    {SpecialId::Transposed, "transpose", 1, 1, "transpose([2, 1; 1, −1])"},
+    {SpecialId::Determinant, "det", 1, 1, "det([2, 1; 1, −1])"},
+    {SpecialId::RowReduced, "rref", 1, 1, "rref([2, 1, 5; 1, −1, 1])"},
+    {SpecialId::Dot, "dot", 2, 2, "dot([1, 2], [3, 4])"},
+    {SpecialId::Cross, "cross", 2, 2, "cross([1, 2, 3], [4, 5, 6])"},
+    {SpecialId::Norm, "norm", 1, kAny, "norm([3, 4])"},
     // Of a list
     {SpecialId::Sum, "sum", 1, kAny, "sum([3, 5, 8])"},
     {SpecialId::Product, "prod", 1, kAny, "prod([3, 5, 8])"},
@@ -73,7 +81,8 @@ constexpr SpecialFunction kTyped[] = {
 constexpr std::pair<std::string_view, std::string_view> kSecondNames[] = {
     {"stdDev", "stdev"}, {"variance", "var"}, {"average", "mean"},   {"avg", "mean"},
     {"dim", "count"},    {"product", "prod"}, {"hist", "histogram"}, {"angle", "arg"},
-    {"real", "re"},      {"imag", "im"},      {"conjugate", "conj"},
+    {"real", "re"},      {"imag", "im"},      {"conjugate", "conj"}, {"determinant", "det"},
+    {"eye", "identity"},
 };
 
 constexpr SpecialFunction kOthers[] = {
@@ -150,21 +159,38 @@ stats::DistributionKind kind_of(const Expression& e) {
 
 std::span<const SpecialFunction> special_functions() { return kTyped; }
 
-bool takes_list(SpecialId id) { return id >= SpecialId::Sum; }
+bool takes_list(SpecialId id) { return id >= SpecialId::Dot; }
+bool takes_matrix(SpecialId id) {
+    return id >= SpecialId::Transposed && id <= SpecialId::RowReduced;
+}
 bool takes_complex(SpecialId id) {
     return id >= SpecialId::Angle && id <= SpecialId::ImaginaryPart;
 }
-bool can_be_variable(SpecialId id) { return takes_list(id) || takes_complex(id); }
+bool is_written_bare(SpecialId id) {
+    return takes_matrix(id) || id == SpecialId::Norm || id == SpecialId::Angle;
+}
+bool can_be_variable(SpecialId id) { return id >= SpecialId::Angle; }
 bool can_be_any_name(SpecialId id) {
-    return id == SpecialId::LowerQuartile || id == SpecialId::UpperQuartile || takes_complex(id);
+    return id == SpecialId::LowerQuartile || id == SpecialId::UpperQuartile ||
+           (id >= SpecialId::Angle && id <= SpecialId::Norm);
 }
 
 bool is_whole_line(SpecialId id) {
     return id == SpecialId::Statistics || id == SpecialId::Histogram || id == SpecialId::BoxPlot;
 }
 
-std::string why_not_a_list(const SpecialFunction& function) {
-    return std::format("{} takes a list, as in {}", function.name, function.example);
+std::string what_it_takes(const SpecialFunction& function) {
+    std::string needs = "a list";
+    if (function.id == SpecialId::Dot) needs = "two lists";
+    if (function.id == SpecialId::Cross) needs = "two lists of 3 numbers";
+    if (takes_matrix(function.id)) needs = "a matrix";
+    if (!takes_list(function.id) && !takes_matrix(function.id)) {
+        const std::string count = function.least == function.most
+                                      ? std::to_string(function.least)
+                                      : std::format("{} to {}", function.least, function.most);
+        needs = std::format("{} value{}", count, function.most == 1 ? "" : "s");
+    }
+    return std::format("{} takes {}, as in {}", function.name, needs, function.example);
 }
 
 const SpecialFunction* find_special(std::string_view name) {

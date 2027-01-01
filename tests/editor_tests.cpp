@@ -15,6 +15,7 @@
 #include <random>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "calc/expr/limits.hpp"
@@ -71,6 +72,14 @@ std::string shown(const TypedItem& item) {
             for (std::size_t k = 0; k < item.rows.size(); ++k) all += (k > 0 ? "," : "") + part(k);
             return all + (item.open ? "⟩" : "]");
         }
+        case TypedKind::Matrix: {
+            std::string all = "⎡";
+            const std::size_t columns = std::stoul(item.text);
+            for (std::size_t k = 0; k < item.rows.size(); ++k) {
+                all += (k == 0 ? "" : k % columns == 0 ? ";" : ",") + part(k);
+            }
+            return all + (item.open ? "⟩" : "⎤");
+        }
         case TypedKind::Bars:
             return "|" + part(0) + (item.open ? "⟩" : "|");
         case TypedKind::Integral:
@@ -121,7 +130,8 @@ std::string shown(const Editor& editor) {
 // Presses keys. ⌫ ⌦ ← → are these keys, ⇥ is Tab, ⇤ ⇧Tab, ⇐ and ⇒ are ← and → with ⇧, ⇱ and ⇲
 // are ⌘← and ⌘→, and ⏎ stands for leaving the line. ↑ and ↓ go to the start of the row above or
 // below. ⇓ selects the first number, as when the line comes from a list.
-// ⟦sin(⟧ is one key of the app's keypad, for a whole name.
+// ⟦sin(⟧ is one key of the app's keypad, for a whole name. ▦32 is a matrix with 3 rows and 2
+// columns from the app's button.
 void press(Editor& editor, std::string_view keys) {
     for (std::size_t i = 0; i < keys.size();) {
         const std::size_t length = calc::expr::decode_utf8(keys, i).length;
@@ -131,6 +141,13 @@ void press(Editor& editor, std::string_view keys) {
             const std::size_t end = keys.find("⟧", i);
             type_name(editor, keys.substr(i, end - i));
             i = end + std::string_view("⟧").size();
+        } else if (key == "▦") {
+            editor.put_matrix(static_cast<std::size_t>(keys[i] - '0'),
+                              static_cast<std::size_t>(keys[i + 1] - '0'));
+            i += 2;
+        } else if (key == "⁻") {  // ⁻¹ is one key
+            editor.type("⁻¹");
+            i += std::string_view("¹").size();
         } else if (key == "⌫") {
             editor.erase();
         } else if (key == "⌦") {
@@ -554,6 +571,197 @@ TEST_CASE("Typed: lists, and their functions") {
     }
     Editor own("histogram(2,5)", Names{.functions = {"histogram"}});
     CHECK_FALSE(own.select_number(false));
+}
+
+TEST_CASE("Typed: matrices") {
+    struct Example {
+        std::string_view keys;
+        std::string_view seen;
+        std::string_view text;
+    };
+    const Example examples[] = {
+        // A ; makes one of a list, and a comma behind the last column adds a column.
+        {"[2,1", "[2,1¦⟩", "[2,1]"},
+        {"[2,1;", "⎡2,1;¦□,□⟩", "[2,1;,]"},
+        {"[2,1;1", "⎡2,1;1¦,□⟩", "[2,1;1,]"},
+        {"[2,1;1,-1", "⎡2,1;1,~−1¦⟩", "[2,1;1,-1]"},
+        {"[2,1;1,-1]", "⎡2,1;1,~−1⎤¦", "[2,1;1,-1]"},
+        {"[2,1;1,-1)", "⎡2,1;1,~−1⎤¦", "[2,1;1,-1]"},
+        {"{2,1；1,-1}", "⎡2,1;1,~−1⎤¦", "[2,1;1,-1]"},
+        {"A=[2,1;1,-1⏎", "A=⎡2,1;1,~−1⎤¦", "A=[2,1;1,-1]"},
+        {"[2;1;5]", "⎡2;1;5⎤¦", "[2;1;5]"},
+        {"[2;1,5", "⎡2,□;1,5¦⟩", "[2,;1,5]"},
+        {"[2,1;1,-1,3", "⎡2,1,□;1,~−1,3¦⟩", "[2,1,;1,-1,3]"},
+        {"[2,1;1,-1;3", "⎡2,1;1,~−1;3¦,□⟩", "[2,1;1,-1;3,]"},
+        {"[1/2,x^2;√3,1]", "⎡{1/2},x^{2};√{3},1⎤¦", "[1/2,x^2;√3,1]"},
+        {"[1/2;3]", "⎡{1/2};3⎤¦", "[1/2;3]"},
+        {"[f(2;3)", "[f(2,3)¦⟩", "[f(2,3)]"},
+        {"2;3", "2,3¦", "2,3"},
+        // As a TI-84 and others write it. It is a matrix once the last ] is there.
+        {"[[2,1][1,-1", "[[2,1][1,~−1¦⟩⟩", "[[2,1][1,-1]]"},
+        {"[[2,1][1,-1]]", "⎡2,1;1,~−1⎤¦", "[2,1;1,-1]"},
+        {"[[2,1],[1,-1]]", "⎡2,1;1,~−1⎤¦", "[2,1;1,-1]"},
+        {"[[2,1];", "⎡2,1;¦□,□⟩", "[2,1;,]"},
+        {"[[2,1];[1,-1]", "⎡2,1;1,~−1¦⟩", "[2,1;1,-1]"},
+        {"[[2,1][1,-1⏎", "⎡2,1;1,~−1⎤¦", "[2,1;1,-1]"},
+        {"[[2,1]]", "⎡2,1⎤¦", "[[2,1]]"},
+        {"[[2,1]]^T", "⎡2,1⎤^{T¦}", "[[2,1]]^T"},
+        // Products, and a number of a matrix
+        {"A[1,2]", "A[1,2]¦", "A[1,2]"},
+        {"A [1,2]", "A[1,2]¦", "A [1,2]"},
+        {"(A) [1,2]", "(A)[1,2]¦", "(A) [1,2]"},
+        {"2 [1,2]", "2[1,2]¦", "2[1,2]"},
+        {"A[1;2]", "A⎡1;2⎤¦", "A[1;2]"},
+        {"A^-1[5,1]", "A^{~−1}[5,1]¦", "A^-1 [5,1]"},
+        {"A^-1 A", "A^{~−1}A¦", "A^-1 A"},
+        {"[2;1]/2+1", "{⎡2;1⎤/2}+1¦", "[2;1]/2+1"},
+        {"[2;1]^2", "⎡2;1⎤^{2¦}", "[2;1]^2"},
+        // The transposed one: the T is all of the exponent, if nothing says what T is.
+        {"A^TA", "A^{T}A¦", "A^T A"},
+        {"A^T+1", "A^{T}+1¦", "A^T+1"},
+        {"AᵀA", "A^{T}A¦", "A^T A"},
+        {"(AB)ᵀC", "(AB)^{T}C¦", "(AB)^T C"},
+        {"A⁻¹A", "A^{~−1}A¦", "A^-1 A"},
+        {"A⟦⁻¹⟧A", "A^{~−1}A¦", "A^-1 A"},
+        {"Aᵀ⁻¹", "(A^{T})^{~−1}¦", "(A^T)^-1"},
+        {"det A", "'detA¦", "det A"},
+        // Tab, also to an empty box, and from the last one out of the matrix
+        {"A=▦22", "A=⎡¦□,□;□,□⎤", "A=[,;,]"},
+        {"A=▦222⇥1⇥1⇥-1", "A=⎡2,1;1,~−1¦⎤", "A=[2,1;1,-1]"},
+        {"A=▦222⇥1⇥1⇥-1⇥", "A=⎡2,1;1,~−1⎤¦", "A=[2,1;1,-1]"},
+        {"A=▦222,1;1,-1]", "A=⎡2,1;1,~−1⎤¦", "A=[2,1;1,-1]"},
+        {"▦222→1→1→-1→", "⎡2,1;1,~−1⎤¦", "[2,1;1,-1]"},
+        {"▦221/2⇥3", "⎡{1/2},3¦;□,□⎤", "[1/2,3;,]"},
+        {"▦22/1⇥2⇥3", "⎡{1/2},3¦;□,□⎤", "[1/2,3;,]"},
+        {"[2,1;1,3]⇤⇤4", "⎡2,1;4¦,3⎤", "[2,1;4,3]"},
+        {"▦22⇤", "¦⎡□,□;□,□⎤", "[,;,]"},
+        {"int0⇥▦215⇥6⇥", "∫{0,⎡5;6⎤}{¦□ dx}", "int(,0,[5;6])"},
+        {"[2;1]x[3;4]⇤⇤⇤⇤5", "⎡2;5¦⎤x⎡3;4⎤", "[2;5]x[3;4]"},
+        {"[2;1]x[3;4]⇱⇥⇥⇥⇥5", "⎡2;1⎤x⎡5¦;4⎤", "[2;1]x[5;4]"},
+        // ↑ and ↓, which go to the start of the box above or below
+        {"[2,1;1,-1↑", "⎡2,¦1;1,~−1⟩", "[2,1;1,-1]"},
+        {"[2,1;1,-1↑↓", "⎡2,1;1,¦~−1⟩", "[2,1;1,-1]"},
+        {"[2,1;1/3↑", "⎡2,1;{¦1/3},□⟩", "[2,1;1/3,]"},
+        {"[2,1;1/3↑↑", "⎡¦2,1;{1/3},□⟩", "[2,1;1/3,]"},
+        // ⌫ takes an empty row or column away, and otherwise goes to the box before.
+        {"[2,1;⌫", "[2,1¦⟩", "[2,1]"},
+        {"[2,1;1,⌫", "⎡2,1;1¦,□⟩", "[2,1;1,]"},
+        {"[2,1;1,⌫⌫⌫", "[2,1¦⟩", "[2,1]"},
+        {"[2,1;1,-1,⌫", "⎡2,1;1,~−1¦⟩", "[2,1;1,-1]"},
+        {"[2,1;1,-1]⌫", "⎡2,1;1,~−1¦⟩", "[2,1;1,-1]"},
+        {"[[2,1]]⌫⌫", "⎡2,¦□⎤", "[[2,]]"},
+        {"▦22⌫", "¦", ""},
+        {"▦232→→→→⌫", "⎡2,□,¦□⎤", "[[2,,]]"},
+        {"▦22→→3⌫⌫", "¦", ""},
+        {"▦22→→3←⌫", "⎡□,¦□;3,□⎤", "[,;3,]"},
+        {"▦22→→3←⌫⌫", "⎡¦3,□⎤", "[[3,]]"},
+        {"[1,2,3;4,5,6]⇤⇤⇤⇤⌫⌫⌫", "⎡1,¦□,□;4,5,6⎤", "[1,,;4,5,6]"},
+        {"a▦222←⌫", "a¦⎡2,□;□,□⎤", "a[2,;,]"},
+        // ⌦ does the same with what is behind the cursor.
+        {"[2,1;1,3]⇱⌦", "⎡¦□,1;1,3⎤", "[,1;1,3]"},
+        {"[2,1;1,3]⇱⌦⌦", "⎡□,¦1;1,3⎤", "[,1;1,3]"},
+        {"[2,1;1,3]⇱⌦⌦⌦⌦", "⎡¦1,3⎤", "[[1,3]]"},
+        {"[2,1;1,3]⇱⌦⌦⌦⌦⌦⌦⌦⌦", "¦", ""},
+        {"[1,2,3;4,5,6]⇱→→→⌦→→→→→⌦⌦", "⎡1,3;4,¦6⎤", "[1,3;4,6]"},
+        {"[1,2,3;4,5,6]⇱→→→⌦→→→→→⌦←⌦", "⎡1,3;4¦,6⎤", "[1,3;4,6]"},
+        {"[2,1;,]⇱→→→→⌦", "⎡2,1¦⎤", "[[2,1]]"},
+        // The button gives the matrix that the cursor is in another size.
+        {"[2,1;1,3]←▦33", "⎡2,1,¦□;1,3,□;□,□,□⎤", "[2,1,;1,3,;,,]"},
+        {"[2,1;1,3]←▦12", "⎡2,1¦⎤", "[[2,1]]"},
+        {"[2,1;1,3]←▦11", "⎡2¦⎤", "[[2]]"},
+        {"▦22▦32", "⎡¦□,□;□,□;□,□⎤", "[,;,;,]"},
+        {"A▦12", "A⎡¦□,□⎤", "A [[,]]"},
+        {"x+1⇐⇐⇐▦12", "⎡¦□,□⎤", "[[,]]"},
+        // What is selected is typed over, and a comma takes what is behind the cursor along.
+        {"[2,1;1,3]⇱→⇥⇤5", "⎡5¦,1;1,3⎤", "[5,1;1,3]"},
+        {"[2,1;1,35←,", "⎡2,1,□;1,3,¦5⟩", "[2,1,;1,3,5]"},
+        {"[2,1;1,35←;", "⎡2,1;1,3;¦5,□⟩", "[2,1;1,3;5,]"},
+        {"[2,1,3,4←←←;", "⎡2,1;¦3,4⟩", "[2,1;3,4]"},
+    };
+    const Names known{.variables = {"A", "a"}};
+    for (const Example& example : examples) {
+        INFO(example.keys);
+        Editor editor("", known);
+        press(editor, example.keys);
+        CHECK(shown(editor) == example.seen);
+        CHECK(editor.text() == example.text);
+    }
+
+    // With a T on the sheet, (A)^TA is A^(T A), as it is with any other name.
+    Editor power("", Names{.variables = {"A", "T"}});
+    press(power, "(A)^TA");
+    CHECK(shown(power) == "(A)^{TA¦}");
+
+    // A text that is not typed
+    struct Text {
+        std::string_view text;
+        std::string_view seen;
+    };
+    const Text texts[] = {
+        {"[2, 1; 1, -1]", "⎡2,1;1,~−1⎤"},
+        {"[[2, 1] [1, -1]]", "⎡2,1;1,~−1⎤"},
+        {"[1, 2; 3]", "⎡1,2;3,□⎤"},
+        {"[1...3; 4, ..., 6]", "⎡1…3,□,□;4,…,6⎤"},
+        {"[u; v]^T", "⎡u;v⎤^{T}"},
+        {"L[[1, 2]]", "L[[1,2]]"},
+        {"L[[1, 2], [3, 4]]", "L⎡1,2;3,4⎤"},
+        {"[[1, 2], 3]", "[[1,2],3]"},
+        {"[[1, 2; 3, 4]]", "[⎡1,2;3,4⎤]"},
+        {"[[1, 2], ]", "[[1,2],□]"},
+        {"|[1; 2]|", "|⎡1;2⎤|"},
+        {"[1/; 2^]", "⎡{1/□};2^{□}⎤"},
+        {"(1; 2", "(1,2⟩"},
+        {"[|1; 2|]", "[|1!;2|]"},
+        {"[(1]; 2", "[(1⟩]!;2"},
+    };
+    for (const Text& example : texts) {
+        INFO(example.text);
+        const Names other{.variables = {"L", "u", "v"}};
+        CHECK(shown(read_typed(example.text, other)) == example.seen);
+        Editor editor(example.text, other);
+        CHECK(editor.text() == example.text);
+        CHECK(shown(editor.row()) == example.seen);
+    }
+
+    // So many empty boxes do not fit in a line.
+    std::string jagged = "[";
+    for (int i = 0; i < 100; ++i) jagged += "1,";
+    for (int i = 0; i < 100; ++i) jagged += "1;";
+    const TypedRow flat = read_typed(jagged + "1]", known);
+    REQUIRE(flat.items.size() == 1);
+    CHECK(flat.items[0].kind == TypedKind::Brackets);
+    CHECK(write_typed(flat).text == jagged + "1]");
+    Editor large("", known);
+    CHECK(large.put_matrix(20, 20));
+    CHECK(large.matrix_size() == std::pair(20UZ, 20UZ));
+    CHECK_FALSE(large.put_matrix(40, 30));
+    CHECK(large.matrix_size() == std::pair(20UZ, 20UZ));
+    large.move_to_end(true);
+    CHECK(large.matrix_size() == std::pair(0UZ, 0UZ));
+
+    // Where a new matrix goes into the line itself, and not on the next one.
+    for (const auto& [keys, expected] : {std::pair{"", false},
+                                         {"A=", true},
+                                         {"2A+", true},
+                                         {"2A+⇱", false},
+                                         {"A=-", true},
+                                         {"A", false},
+                                         {"2", false},
+                                         {"A!", false},
+                                         {"det(", true},
+                                         {"det(A", false},
+                                         {"det(A)", false},
+                                         {"sin ", true},
+                                         {"dot(A,", true},
+                                         {"1/", true},
+                                         {"A^", true},
+                                         {"2A⇐", true},  // the A is typed over
+                                         {"[2,1;1,3]", false}}) {
+        INFO(keys);
+        Editor editor("", known);
+        press(editor, keys);
+        CHECK(editor.expects_value() == expected);
+    }
 }
 
 TEST_CASE("Typed: ⌫, ⌦ and the arrows") {
@@ -1234,15 +1442,16 @@ TEST_CASE("Typed: in the middle of a line, nothing else moves") {
 
 TEST_CASE("Typed: any keys in any order") {
     const std::vector<std::string_view> keys{
-        "x",          "a",       "b", "2",   "3",   ".",    "e",      "p",   "i",       "n",
-        "t",          "s",       "q", "r",   "f",   "+",    "-",      "*",   "/",       "/",
-        "^",          "^",       "(", "(",   ")",   ")",    "|",      ",",   "=",       "<",
-        "'",          "°",       "√", "∫",   " ",   " ",    "⌫",      "⌫",   "⌦",       "←",
-        "←",          "→",       "⇐", "⇒",   "⇥",   "⇤",    "⏎",      "_",   "0",       "$",
-        "y",          "~",       "!", "C",   "nCr", "nPr(", "X",      "P(",  "N(",      "⇓",
-        "[",          "[",       "]", "{",   "}",   "…",    ".",      "L",   "L[",      "mean(",
-        "histogram(", "²",       "²", "⟦x⟧", "⟦e⟧", "⟦π⟧",  "⟦sin(⟧", "⟦∫⟧", "⟦root(⟧", "⟦nCr(⟧",
-        "⟦abs(⟧",     "⟦mean(⟧", "⇱", "⇲",   "↑",   "↓"};
+        "x",          "a",       "b",   "2",   "3",   ".",    "e",      "p",   "i",       "n",
+        "t",          "s",       "q",   "r",   "f",   "+",    "-",      "*",   "/",       "/",
+        "^",          "^",       "(",   "(",   ")",   ")",    "|",      ",",   "=",       "<",
+        "'",          "°",       "√",   "∫",   " ",   " ",    "⌫",      "⌫",   "⌦",       "←",
+        "←",          "→",       "⇐",   "⇒",   "⇥",   "⇤",    "⏎",      "_",   "0",       "$",
+        "y",          "~",       "!",   "C",   "nCr", "nPr(", "X",      "P(",  "N(",      "⇓",
+        "[",          "[",       "]",   "{",   "}",   "…",    ".",      "L",   "L[",      "mean(",
+        "histogram(", "²",       "²",   "⟦x⟧", "⟦e⟧", "⟦π⟧",  "⟦sin(⟧", "⟦∫⟧", "⟦root(⟧", "⟦nCr(⟧",
+        "⟦abs(⟧",     "⟦mean(⟧", "⇱",   "⇲",   "↑",   "↓",    ";",      ";",   "A",       "^T",
+        "ᵀ",          "⁻¹",      "▦22", "▦13", "▦31", "det",  "⟦det(⟧"};
     const std::vector<std::string_view> starts{"",
                                                "(x+1)/(2x)",
                                                "int(x^2,0,1)",
@@ -1264,7 +1473,11 @@ TEST_CASE("Typed: any keys in any order") {
                                                "histogram(L,5)",
                                                "2x+y=5,x-y=1",
                                                "x/2=1,x=,y=x",
-                                               "x+y=1,"};
+                                               "x+y=1,",
+                                               "A=[2,1;1,-1]",
+                                               "[2,1;1,-1]^-1",
+                                               "[[1,2,3]]A^T",
+                                               "2[1/2;x^2;]/3"};
     std::mt19937 random(test_seed(21));  // the same keys each time
     const auto one_of = [&random](const auto& all) { return all[random() % all.size()]; };
     for (int round = 0; round < 1500; ++round) {
@@ -1282,9 +1495,10 @@ TEST_CASE("Typed: any keys in any order") {
             const std::string before = editor.text();
             const std::size_t place = editor.number_of(editor.caret());
             press(editor, key);
-            const std::size_t signs = calc::expr::decode_utf8(key, 0).length == key.size()
-                                          ? 1
-                                          : key.size();  // "nCr" is typed as three keys
+            const std::size_t signs =
+                calc::expr::decode_utf8(key, 0).length == key.size() || key == "⁻¹"
+                    ? 1
+                    : key.size();  // "nCr" is typed as three keys
             // A step to undo has no more changes than there were since the cursor has moved. An nCr
             // that is typed over a selected one leaves the text as it was, too.
             // ↑ and ↓ do nothing where there is no row above or below.
@@ -1410,6 +1624,25 @@ TEST_CASE("Typed: the C interface, as the Mac app uses it") {
     CHECK(calc_editor_state(copy).row.items[0].open);
     calc_editor_type(copy, "+");
     CHECK(std::string_view(calc_editor_state(copy).text) == "(x^2+)");
+
+    // A matrix: its boxes one row after the other
+    CHECK(calc_editor_expects_value(copy));
+    CHECK(calc_editor_put_matrix(copy, 2, 3));
+    std::size_t rows = 0;
+    std::size_t columns = 0;
+    CHECK(calc_editor_matrix_size(copy, &rows, &columns));
+    CHECK(rows == 2);
+    CHECK(columns == 3);
+    const CalcEditorState state = calc_editor_state(copy);
+    CHECK(std::string_view(state.text) == "(x^2+[,,;,,])");
+    const CalcTypedItem& matrix = state.row.items[0].rows[0].items[3];
+    CHECK(matrix.kind == CalcTypedMatrix);
+    CHECK(std::string_view(matrix.text) == "3");
+    CHECK(matrix.row_count == 6);
+    CHECK(state.caret == matrix.rows[0].end);
+    calc_editor_do(copy, CalcEditorEnd);
+    CHECK_FALSE(calc_editor_matrix_size(copy, &rows, &columns));
     calc_editor_destroy(copy);
+    CHECK(std::string_view(calc_sheet_matrix_name(sheet)) == "A");
     calc_sheet_destroy(sheet);
 }

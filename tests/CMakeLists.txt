@@ -37,6 +37,7 @@ add_executable(calc_tests
     session_tests.cpp
     sheet_complex_tests.cpp
     sheet_fit_tests.cpp
+    sheet_matrix_tests.cpp
     sheet_point_tests.cpp
     sheet_system_tests.cpp
     sheet_table_tests.cpp
@@ -65,10 +66,10 @@ add_test(NAME unit_tests.equations COMMAND calc_tests "Equation: *")
 add_test(NAME unit_tests.integrals COMMAND calc_tests "Integral: *")
 add_test(NAME unit_tests.typing COMMAND calc_tests "Typed: *,Completion: *")
 add_test(NAME unit_tests.fits COMMAND calc_tests "Fit*,Table: *")
-add_test(NAME unit_tests.systems COMMAND calc_tests "Equation in y: *,System: *")
+add_test(NAME unit_tests.systems COMMAND calc_tests "Equation in y: *,System: *,Matrix: *")
 add_test(NAME unit_tests.others
     COMMAND calc_tests "~Equation: *" "~Integral: *" "~Typed: *" "~Completion: *" "~Fit*"
-        "~Table: *" "~Equation in y: *" "~System: *")
+        "~Table: *" "~Equation in y: *" "~System: *" "~Matrix: *")
 
 # Two calc programs on one session file at the same time, as in two terminal windows.
 # POSIX only: it keeps one program running with popen() while the other one runs.

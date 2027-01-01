@@ -32,7 +32,10 @@ struct FunctionListView: View {
         self.model = model
         self.theme = theme
         self.space = space
-        layout = FunctionLayout(width: space.width)
+        layout = FunctionLayout(
+            width: space.width,
+            names: model.definedKeys(2 * FunctionLayout.keysInRow(width: space.width)),
+            size: model.editor?.matrixSize)
     }
 
     var body: some View {
@@ -144,10 +147,19 @@ final class KeyGrid: NSView, NSViewToolTipOwner {
         }
     }
     var press: @MainActor (KeypadKey) -> Void = { _ in }
+    /// The pointer came to another one of the squares for the size of a matrix.
+    var choose: @MainActor (MatrixSize) -> Void = { _ in }
     var label = ""
 
     private var pressed: Int? { didSet { redraw(oldValue, pressed) } }
     private var hovered: Int? { didSet { redraw(oldValue, hovered) } }
+    private var hoveredSize: MatrixSize? {
+        didSet {
+            guard hoveredSize != oldValue else { return }
+            redraw(hovered)
+            if let hoveredSize { choose(hoveredSize) }
+        }
+    }
     private var presses = 0  // counts them
     private var repeater: Timer?
 
@@ -171,9 +183,17 @@ final class KeyGrid: NSView, NSViewToolTipOwner {
         return visibleRect.contains(point) ? place(at: point) : nil
     }
 
+    /// What a click at a point presses: one of the squares for the size of a matrix has that size.
+    private func key(of place: KeyPlace, at point: CGPoint) -> KeypadKey {
+        var key = place.key
+        if let squares = place.squares { key.action = .matrix(squares.size(at: point)) }
+        return key
+    }
+
     override func mouseDown(with event: NSEvent) {
-        guard let i = place(at: convert(event.locationInWindow, from: nil)) else { return }
-        let key = content.places[i].key
+        let point = convert(event.locationInWindow, from: nil)
+        guard let i = place(at: point) else { return }
+        let key = key(of: content.places[i], at: point)
         if event.clickCount > 1 {
             // The first click of a double click was on the button that opened the keypad, or has
             // turned the page already.
@@ -232,11 +252,13 @@ final class KeyGrid: NSView, NSViewToolTipOwner {
     }
     override func mouseEntered(with event: NSEvent) { hover(event) }
     override func mouseMoved(with event: NSEvent) { hover(event) }
-    override func mouseExited(with event: NSEvent) { hovered = nil }
+    override func mouseExited(with event: NSEvent) { (hovered, hoveredSize) = (nil, nil) }
     private func hover(_ event: NSEvent) {
         NSCursor.arrow.set()
-        let now = place(at: convert(event.locationInWindow, from: nil))
+        let point = convert(event.locationInWindow, from: nil)
+        let now = place(at: point)
         if now != hovered { hovered = now }
+        hoveredSize = now.flatMap { content.places[$0].squares?.size(at: point) }
     }
 
     private func placeToolTips() {
@@ -277,16 +299,47 @@ final class KeyGrid: NSView, NSViewToolTipOwner {
         where place.frame.insetBy(dx: -2, dy: -3).intersects(dirtyRect) {
             let state: Theme.KeyState =
                 i == pressed || place.isOn ? .pressed : i == hovered ? .hovered : .normal
-            let shape = CGPath(
-                roundedRect: place.frame, cornerWidth: 5, cornerHeight: 5, transform: nil)
-            cg.saveGState()
-            cg.setShadow(offset: CGSize(width: 0, height: -1), blur: 1, color: theme.keyShadowCG)
-            cg.setFillColor(theme.keyCG(place.key.tone, state))
-            cg.addPath(shape)
-            cg.fillPath()
-            cg.restoreGState()
-            draw(place.key.face, in: place.frame, theme.keyInkCG(place.key.tone), cg)
+            if !place.isBare {
+                cg.saveGState()
+                cg.setShadow(
+                    offset: CGSize(width: 0, height: -1), blur: 1, color: theme.keyShadowCG)
+                cg.setFillColor(theme.keyCG(place.key.tone, state))
+                cg.addPath(
+                    CGPath(
+                        roundedRect: place.frame, cornerWidth: 5, cornerHeight: 5, transform: nil))
+                cg.fillPath()
+                cg.restoreGState()
+            }
+            let ink = theme.keyInkCG(place.key.tone)
+            if let squares = place.squares {
+                draw(squares, i == hovered ? hoveredSize : place.size, ink, cg)
+            } else {
+                draw(place.key.face, in: place.frame, ink, cg)
+            }
         }
+    }
+
+    private func draw(
+        _ squares: SizeSquares, _ chosen: MatrixSize?, _ ink: CGColor, _ cg: CGContext
+    ) {
+        for size in squares.all {
+            let isChosen =
+                chosen.map { size.rows <= $0.rows && size.columns <= $0.columns } ?? false
+            cg.setFillColor(
+                isChosen
+                    ? NSColor.controlAccentColor.cgColor : ink.copy(alpha: 0.14) ?? ink)
+            cg.fill(squares.square(size))
+        }
+        let text = NSAttributedString(
+            string: chosen?.text ?? "New",
+            attributes: [
+                .font: NSFont.systemFont(ofSize: content.letterSize * 0.74),
+                .foregroundColor: NSColor(cgColor: ink) ?? .labelColor,
+            ])
+        let area = text.size()
+        text.draw(
+            at: CGPoint(
+                x: squares.footer.midX - area.width / 2, y: squares.footer.midY - area.height / 2))
     }
 
     private func draw(_ face: KeypadKey.Face, in frame: CGRect, _ ink: CGColor, _ cg: CGContext) {
@@ -333,6 +386,10 @@ final class KeyGrid: NSView, NSViewToolTipOwner {
         case .line(let text):
             box = FormulaLayout.box(
                 KeyGrid.row(text), size: size * 0.9, style: FormulaStyle(ink: ink))
+        case .call(let name):
+            box = FormulaLayout.function(
+                KeyGrid.row(name), size: size * 0.9, style: FormulaStyle(ink: ink))
+        case .squares: return
         }
         // All are on one line: the middle of a digit is in the middle of the key.
         let scale = min(1, (frame.width - 5) / max(box.width, 1))
@@ -383,8 +440,26 @@ final class KeyGrid: NSView, NSViewToolTipOwner {
     override func accessibilityRole() -> NSAccessibility.Role? { .group }
     override func accessibilityLabel() -> String? { label }
     override func accessibilityChildren() -> [Any]? {
-        if elements.isEmpty { elements = content.places.map { KeyElement(self, $0) } }
+        if elements.isEmpty {
+            elements = content.places.flatMap { place in
+                guard let squares = place.squares else { return [KeyElement(self, place)] }
+                return squares.all.map { size in
+                    let key = KeypadKey(
+                        face: .words(size.text), action: .matrix(size),
+                        name: "Matrix with \(size.words)")
+                    return KeyElement(self, KeyPlace(key: key, frame: squares.square(size)))
+                }
+            }
+        }
         return elements
+    }
+}
+
+extension KeyPlace {
+    /// Where the squares for the size of a matrix are, if the key has them.
+    var squares: SizeSquares? {
+        guard case .squares(let most) = key.face else { return nil }
+        return SizeSquares(most, in: frame)
     }
 }
 
@@ -392,6 +467,7 @@ struct KeyGridView: NSViewRepresentable {
     let content: KeyGrid.Content
     let label: String
     let press: @MainActor (KeypadKey) -> Void
+    var choose: @MainActor (MatrixSize) -> Void = { _ in }
 
     func makeNSView(context: Context) -> KeyGrid {
         let view = KeyGrid(frame: .zero)
@@ -402,6 +478,7 @@ struct KeyGridView: NSViewRepresentable {
 
     private func update(_ view: KeyGrid) {
         view.press = press
+        view.choose = choose
         view.label = label
         view.content = content
     }

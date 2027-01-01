@@ -38,14 +38,16 @@ bool is_word(const Token& token, std::string_view text) {
 
 // Functions of textbooks that can be written with the ones there are.
 constexpr std::pair<std::string_view, std::string_view> kWrittenAs[] = {
-    {"sec", "1/cos(x)"}, {"csc", "1/sin(x)"}, {"cosec", "1/sin(x)"}, {"cot", "1/tan(x)"},
-    {"ctg", "1/tan(x)"}, {"tg", "tan(x)"},    {"arctg", "atan(x)"},
+    {"sec", "1/cos(x)"},   {"csc", "1/sin(x)"}, {"cosec", "1/sin(x)"}, {"cot", "1/tan(x)"},
+    {"ctg", "1/tan(x)"},   {"tg", "tan(x)"},    {"arctg", "atan(x)"},  {"inv", "(x)^-1"},
+    {"inverse", "(x)^-1"}, {"ref", "rref(x)"},
 };
 
 // Functions of other calculators that this one does not have yet.
 constexpr std::string_view kNotYet[] = {
-    "floor", "ceil", "round", "trunc", "frac", "sign", "sgn",  "mod",   "gcd",
-    "lcm",   "sinh", "cosh",  "tanh",  "lim",  "rand", "fact", "limit",
+    "floor", "ceil", "round", "trunc", "frac", "sign",        "sgn",
+    "mod",   "gcd",  "lcm",   "sinh",  "cosh", "tanh",        "lim",
+    "rand",  "fact", "limit", "trace", "eig",  "eigenvalues", "eigenvectors",
 };
 
 // ---- Expressions ----
@@ -144,13 +146,15 @@ bool can_be_list(const Expression& e) {
         case Kind::Ans:
         case Kind::Parameter:  // the first column of a table
             return true;
-        case Kind::Index:  // L[2, 3], but not L[2]
-            return e.parts[1]->kind == Kind::List;
+        case Kind::Index:  // L[2, 3], and the row A[1] of a matrix
+            return e.parts[1]->kind == Kind::List || can_be_list(*e.parts[0]);
         case Kind::Derivative:
         case Kind::Integral:
             return false;
         case Kind::Special:
-            if (e.special->id == SpecialId::Mode) return true;
+            if (e.special->id == SpecialId::Mode || e.special->id == SpecialId::Identity) {
+                return true;
+            }
             if (takes_list(e.special->id) && e.parts.size() == 1) return false;  // max(L)
             break;
         default:
@@ -282,8 +286,9 @@ class Parser {
         switch (peek().kind) {
             case TokenKind::Word:
                 return !next().is_differential() && next().meaning != Meaning::Choice;
-            case TokenKind::Open:
             case TokenKind::OpenBracket:
+                return !next().next_row;
+            case TokenKind::Open:
             case TokenKind::Root:
             case TokenKind::Integral:
                 return true;
@@ -428,6 +433,7 @@ class Parser {
         const TokenKind here = peek().kind;
         if (closes(here) && open_.empty()) return no_open_for_close();
         if (here == TokenKind::Comma && open_.empty()) return misplaced_comma(next_);
+        if (here == TokenKind::Semicolon && !is_in_brackets()) return misplaced_semicolon();
         if (is_comparison(here)) return inequality();
         if (here == TokenKind::Times) return unfinished("Something is missing before ·");
         if (here == TokenKind::Caret) return unfinished("Something is missing before the exponent");
@@ -480,20 +486,26 @@ class Parser {
         return inside;
     }
 
-    // ---- Lists (step 23) ----
+    // ---- Lists and matrices (step 23) ----
 
-    // [3, 5, 8], [1, ..., 10] or [1...10]. The brackets of 2[a + b] are like parentheses.
+    // [3, 5, 8], [1, ..., 10] or [1...10]; or the matrix [2, 1; 1, -1], which is a list of its
+    // rows, as [[2, 1], [1, -1]] is. The brackets of 2[a + b] are like parentheses.
     Reading read_list() {
         const std::size_t first = next_;
         Parts items = read_items();
         if (!items) return std::unexpected(items.error());
         const TokenKind before = first > 0 ? symbols_[first - 1].token.kind : TokenKind::End;
         const TokenKind behind = peek().kind;
-        const bool alone =
-            (before == TokenKind::End || before == TokenKind::Comma || opens(before)) &&
-            (behind == TokenKind::End || behind == TokenKind::Comma || closes(behind) ||
-             can_be_index(symbols_, next_));
-        if (items->size() == 1 && (!alone || are_like_parentheses(first))) return items->front();
+        const auto divides = [](TokenKind kind) {
+            return kind == TokenKind::End || kind == TokenKind::Comma ||
+                   kind == TokenKind::Semicolon;
+        };
+        const bool alone = (divides(before) || opens(before)) &&
+                           (divides(behind) || closes(behind) || can_be_index(symbols_, next_));
+        const bool matrix = items->front()->kind == Kind::List;
+        if (items->size() == 1 && (!alone || are_like_parentheses(first)) && !matrix) {
+            return items->front();
+        }
         return make(Kind::List, std::move(*items), first);
     }
 
@@ -517,10 +529,13 @@ class Parser {
         return all && !calls;
     }
 
-    // What is between [ and ], where ... can stand for the numbers between two others. The places
-    // in L[2, 3] can be a list, as in L[[2, 3]].
+    // What is between [ and ], where ... can stand for the numbers between two others. If there is
+    // a ; between them, these are the rows, and each is a List. The places in L[2, 3] can be a
+    // list, as in L[[2, 3]], but have no rows.
     Parts read_items(bool places = false) {
         open_.push_back(advance().token.kind);
+        std::vector<ExpressionPtr> rows;
+        std::size_t first_in_row = next_;
         std::vector<ExpressionPtr> items;
         std::size_t since_dots = 0;  // the numbers after those that ... stands for
         while (true) {
@@ -539,13 +554,21 @@ class Parser {
             const std::size_t first = next_;
             const Reading item = read_expression(0);
             if (!item) return std::unexpected(item.error());
-            if ((*item)->kind == Kind::List &&
-                !(places && items.empty() && peek().kind == TokenKind::CloseBracket)) {
+            if (places && (*item)->kind == Kind::List &&
+                !(items.empty() && peek().kind == TokenKind::CloseBracket)) {
                 return wrong_from(first, "A list cannot have another list in it yet");
             }
             items.push_back(*item);
             if (!after_dots) ++since_dots;
-            if (peek().kind == TokenKind::Dots) continue;
+            if (peek().kind == TokenKind::Dots || next().next_row) continue;
+            if (peek().kind == TokenKind::Semicolon && !places) {
+                rows.push_back(row_of(std::move(items), first_in_row));
+                advance();
+                items.clear();
+                first_in_row = next_;
+                since_dots = 0;
+                continue;
+            }
             if (peek().kind != TokenKind::Comma) break;
             if (std::optional<Problem> number = large_number(next().source)) {
                 return std::unexpected(std::move(*number));
@@ -560,9 +583,19 @@ class Parser {
             if (peek().kind == TokenKind::Close) return next_is_wrong("A list ends with ]");
             return unexpected_after_operand();
         }
+        if (!rows.empty()) {
+            rows.push_back(row_of(std::move(items), first_in_row));
+            items = std::move(rows);
+        }
         advance();
         open_.pop_back();
         return items;
+    }
+
+    // The row [2, 1] of [2, 1; 1, -1], up to the next symbol. It can be written as a list too.
+    ExpressionPtr row_of(std::vector<ExpressionPtr> items, std::size_t first) const {
+        if (items.size() == 1 && items.front()->kind == Kind::List) return items.front();
+        return make(Kind::List, std::move(items), first);
     }
 
     // What to say to [1,000, 2,000], which would be the list of 1, 0, 2 and 0. `comma` is the token
@@ -854,19 +887,19 @@ class Parser {
 
     // nCr(10, 3), normalcdf(85, 115, 100, 15) or mean(L). Its name is the symbol `first`.
     Reading read_special(const SpecialFunction& function, std::size_t first) {
-        const std::string count = function.least == function.most
-                                      ? std::to_string(function.least)
-                                      : std::format("{} to {}", function.least, function.most);
         const bool list = takes_list(function.id);
-        const std::string needs =
-            list ? why_not_a_list(function)
-                 : std::format("{} takes {} value{}, as in {}", function.name, count,
-                               function.most == 1 ? "" : "s", function.example);
-        if (list && peek().kind == TokenKind::OpenBracket) {  // mean[3, 5, 8]
+        const std::string needs = what_it_takes(function);
+        const bool takes_one = takes_matrix(function.id) || (list && function.least == 1);
+        if (takes_one && peek().kind == TokenKind::OpenBracket) {  // mean[3, 5, 8]
             const std::size_t open = next_;
             Parts items = read_items();
             if (!items) return std::unexpected(items.error());
             return make_special(function, {make(Kind::List, std::move(*items), open)}, first);
+        }
+        if (is_written_bare(function.id) && starts_bare_argument() && symbols_[first].end > next_) {
+            const Reading argument = read_together(symbols_[first].end);  // det A
+            if (!argument) return argument;
+            return make_special(function, {*argument}, first);
         }
         if (peek().kind != TokenKind::Open) {
             if (peek().kind == TokenKind::End) return unfinished(needs);
@@ -1242,7 +1275,11 @@ class Parser {
             return wrong_at(first, first + 1, std::format("{}{}", message, advice)).error();
         }
         std::string text(formula);
-        text.replace(text.find("(x)") + 1, 1, value);
+        if (text.starts_with("(x)") && value.find_first_of(" +-*/^()[],;") == std::string::npos) {
+            text.replace(0, 3, value);  // A^-1, without the ( ) of (A B)^-1
+        } else {
+            text.replace(text.find("(x)") + 1, 1, value);
+        }
         return wrong_from(first, std::string(message), in_place_from(first, text)).error();
     }
 
@@ -1309,6 +1346,8 @@ class Parser {
                 return misplaced_dots();
             case TokenKind::Comma:
                 return misplaced_comma(next_);
+            case TokenKind::Semicolon:
+                return misplaced_semicolon();
             case TokenKind::Number: {
                 const Token& before = symbols_[next_ - 1].token;
                 const bool raised =
@@ -1336,6 +1375,11 @@ class Parser {
         return next_is_wrong(
             "Inequalities cannot be drawn yet. < and > give the range of an equation, as in "
             "x^2 = 2, x > 0");
+    }
+
+    bool is_in_brackets() const { return !open_.empty() && open_.back() == TokenKind::OpenBracket; }
+    std::unexpected<Problem> misplaced_semicolon() const {
+        return next_is_wrong("A ; goes before the next row of a matrix, as in [2, 1; 1, −1]");
     }
 
     std::unexpected<Problem> no_open_for_close() const {

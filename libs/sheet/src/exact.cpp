@@ -637,6 +637,149 @@ ShownList shown_list(std::span<const double> numbers, bool decimal, const Formul
     return list;
 }
 
+namespace {
+
+// One number of a matrix, or the dots that stand for some.
+struct ShownCell {
+    Formula formula{};
+    std::string text{};
+    std::size_t width = 1;  // in characters
+
+    static ShownCell dots(std::string_view sign) {
+        return {{.kind = FormulaKind::Number, .text = std::string(sign)}, std::string(sign)};
+    }
+};
+
+ShownCell exact_cell(const ExactNumber& number) {
+    ShownCell cell{exact_formula(number), exact_text(number)};
+    cell.width = count_letters(cell.text);
+    if (number.form == Form::Fraction && number.below != 1) {  // one number above the other
+        cell.width = std::max(std::to_string(std::abs(number.whole)).size(),
+                              std::to_string(number.below).size()) +
+                     (number.whole < 0 ? 1 : 0);
+    }
+    return cell;
+}
+
+// A whole number keeps all of its digits up to a million.
+ShownCell decimal_cell(double number, int digits) {
+    const bool whole = std::trunc(number) == number && std::abs(number) < 1e6;
+    const double shown =
+        whole ? number : std::strtod(std::format("{:.{}g}", number, digits).c_str(), nullptr);
+    ShownCell cell{number_formula(shown), expr::format_for_display(shown)};
+    cell.width = count_letters(cell.text);
+    return cell;
+}
+
+// How many rows and columns of a matrix are shown, and whether dots come before the last one.
+struct ShownCells {
+    std::vector<ShownCell> cells{};
+    std::size_t columns = 1;
+
+    std::size_t rows() const { return cells.size() / columns; }
+    // The most characters of each column, with two between them, and with [ and ]
+    std::size_t width() const {
+        std::size_t all = 2 * columns;
+        for (std::size_t c = 0; c < columns; ++c) {
+            std::size_t widest = 0;
+            for (std::size_t k = c; k < cells.size(); k += columns) {
+                widest = std::max(widest, cells[k].width);
+            }
+            all += widest;
+        }
+        return all;
+    }
+    // Only the first `first` rows or columns, dots, and the last one.
+    ShownCells cut(std::size_t first, bool rows_are_cut) const {
+        ShownCells shown{.columns = rows_are_cut ? columns : first + 2};
+        for (std::size_t r = 0; r < rows(); ++r) {
+            const bool left_out = rows_are_cut && r >= first && r + 1 < rows();
+            if (left_out && r > first) continue;
+            for (std::size_t c = 0; c < columns; ++c) {
+                const bool column_left_out = !rows_are_cut && c >= first && c + 1 < columns;
+                if (column_left_out && c > first) continue;
+                shown.cells.push_back(left_out          ? ShownCell::dots("⋮")
+                                      : column_left_out ? ShownCell::dots("…")
+                                                        : cells[r * columns + c]);
+            }
+        }
+        return shown;
+    }
+
+    Formula formula() const {
+        std::vector<Formula> numbers;
+        for (const ShownCell& cell : cells) numbers.push_back(cell.formula);
+        return matrix(std::move(numbers), columns);
+    }
+    // "[2, 1; 1, -1]", and "[[2, 1]]" for only one row: [2, 1] is a list.
+    std::string text() const {
+        std::string all = rows() == 1 ? "[[" : "[";
+        for (std::size_t k = 0; k < cells.size(); ++k) {
+            if (k > 0) all += k % columns == 0 ? "; " : ", ";
+            all += cells[k].text;
+        }
+        return all + (rows() == 1 ? "]]" : "]");
+    }
+};
+
+}  // namespace
+
+ShownMatrix shown_matrix(std::span<const double> numbers,
+                         std::span<const std::optional<ExactNumber>> known, std::size_t columns,
+                         bool decimal, const Formula& typed) {
+    constexpr std::size_t kMostRows = 10;
+    constexpr std::size_t kFirstRows = 8;
+    const auto cells_of = [&](int digits) {
+        ShownCells cells{.columns = columns};
+        for (const double number : numbers) cells.cells.push_back(decimal_cell(number, digits));
+        return cells;
+    };
+    const ShownCells all = cells_of(17);
+    ShownMatrix shown;
+    const auto show = [&](const ShownCells& cells) {
+        shown.cut = cells.rows() > kMostRows || cells.columns < columns;
+        const ShownCells kept =
+            cells.rows() > kMostRows ? cells.cut(kFirstRows, true) : ShownCells(cells);
+        shown.value.formula = kept.formula();
+        shown.value.text = kept.text();
+    };
+
+    const auto is_whole = [](const std::optional<ExactNumber>& number) {
+        return number->form == Form::Fraction && number->below == 1;
+    };
+    if (std::ranges::all_of(known, [](const auto& number) { return number.has_value(); }) &&
+        !std::ranges::all_of(known, is_whole)) {
+        ShownCells exact{.columns = columns};
+        for (const std::optional<ExactNumber>& number : known) {
+            exact.cells.push_back(exact_cell(*number));
+        }
+        if (!decimal) shown.value.copies.push_back(exact.text());
+        if (!decimal && exact.width() <= kWidestList && !same_formula(exact.formula(), typed)) {
+            shown.value.copies.push_back(all.text());
+            show(exact);
+            return shown;
+        }
+    }
+    shown.value.copies.push_back(all.text());
+    ShownCells fewer = all;
+    for (const int digits : {6, 4}) {
+        if (fewer.width() > kWidestList) fewer = cells_of(digits);
+    }
+    const bool rounded =
+        !std::ranges::equal(fewer.cells, all.cells, {}, &ShownCell::text, &ShownCell::text);
+    if (fewer.width() > kWidestList && columns > 3) {
+        std::size_t first = columns - 2;
+        while (first > 1 && fewer.cut(first, false).width() > kWidestList) --first;
+        fewer = fewer.cut(first, false);
+    }
+    show(fewer);
+    if (rounded) {
+        shown.value.formula = row({sign("≈"), std::move(shown.value.formula)});
+        shown.value.text = "≈ " + shown.value.text;
+    }
+    return shown;
+}
+
 std::optional<std::string> exact_label(double value) {
     const std::optional<ExactNumber> exact = find_exact(value);
     if (!exact) return std::nullopt;

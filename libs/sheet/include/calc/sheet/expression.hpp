@@ -44,12 +44,15 @@ enum class Kind {
     // each at a time: only after without_lists() (lists.hpp).
     Column,
     // Lists of numbers (step 23), which without_lists() calculates
-    List,   // [3, 5, 8]; a part can also be Dots
+    List,   // [3, 5, 8]; a part can also be Dots. Or the matrix [2, 1; 1, -1], whose parts are its
+            // rows: a List for each, or u and v in [u, v]
     Dots,   // the ... of [1, ..., 10]
     Index,  // L[2]: the list, and which number of it; or a List of those
     // All of a column of a table, as the v of mean(v): `value` says which one (column_code()). And
     // after prepare(), a variable whose value is a list, as the L of 2L: then `value` is -1.
     NamedList,
+    // After prepare(), a variable or Ans whose value is a matrix, as the A of 2A (matrices.hpp).
+    NamedMatrix,
     // The imaginary unit i, whose name is "i". And after prepare(), a variable or Ans whose value
     // is not a real number, as the w of |w| for w = 3 + 4i: `value` + `imaginary`·i.
     Complex
@@ -140,7 +143,8 @@ ExpressionPtr with_parts(const ExpressionPtr& e, std::size_t count, Change chang
 
 // "nCr(10, 3)" or "P(85 < X <= 115)", as it can be typed, with text_of() for each part.
 std::string special_text(const Expression& special, std::string (*text_of)(const Expression&));
-// "[3, 5, 8]" or "[1, ..., 10]" for a List, with text_of() for each part.
+// "[3, 5, 8]" or "[1, ..., 10]" for a List, and "[2, 1; 1, -1]" for a matrix, with text_of() for
+// each part.
 std::string list_text(const Expression& list, std::string (*text_of)(const Expression&));
 // "[2]" for the Index L[2], and "[2, 3]" for L[2, 3].
 std::string index_text(const Expression& index, std::string (*text_of)(const Expression&));

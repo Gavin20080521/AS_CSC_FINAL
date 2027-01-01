@@ -686,9 +686,11 @@ TEST_CASE("Table: whatever is in tables and beside them, each has what its kind 
             const Table& table = after.tables()[line.fit->table];
             const std::string& problem = problem_of(table, columns.size() - 1);
             INFO(problem);
-            // (x^2)' above the first column cannot be read if another one is called x.
+            // (x^2)' above the first column cannot be read if another one is called x. And an L of
+            // this table hides the one with numbers that the fit has used.
             CHECK((problem.empty() || !problem_of(table, 0).empty() ||
-                   problem.starts_with("The derivative of x is not known")));
+                   problem.starts_with("The derivative of x is not known") ||
+                   problem == "L has no numbers"));
         }
     }
     CHECK(fits > 200);

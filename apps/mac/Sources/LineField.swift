@@ -15,6 +15,7 @@ enum CaretTarget: Equatable {
     case lowerEnd  // of an integral: all of it is selected
     case firstNumber  // of X ~ N(100, 15) or P(85 < X < 115), selected
     case lastNumber
+    case firstBox  // that is empty, as in a new matrix
     case cells(ChosenCells)  // of a table
     case heading(Int)  // of a column of a table, to type it
 }

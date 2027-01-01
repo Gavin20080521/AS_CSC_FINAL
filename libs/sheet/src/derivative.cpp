@@ -72,6 +72,7 @@ class Deriver : private Simplifier {
             case Kind::Variable:
             case Kind::Column:
             case Kind::NamedList:
+            case Kind::NamedMatrix:
             case Kind::Complex:
             case Kind::Dots:
                 return integer(0);
@@ -265,6 +266,9 @@ class Deriver : private Simplifier {
             case SpecialId::Least:
             case SpecialId::Greatest:
                 return larger_rule(e);
+            case SpecialId::Dot:
+            case SpecialId::Norm:
+                return d(with_sum(*e));
             default:
                 return none_of(e);
         }
@@ -522,6 +526,8 @@ int precedence(const Expression& e) {
             return 3;
         case Kind::Power:
             return 4;
+        case Kind::Special:  // A^T
+            return e.special->id == SpecialId::Transposed && !e.name.empty() ? 4 : 5;
         default:
             return 5;
     }
@@ -562,8 +568,17 @@ std::optional<ExpressionPtr> derivative_in_domain(const ExpressionPtr& expressio
     ExpressionPtr result = *slope;
     for (const ExpressionPtr& part : Gaps(angle_mode).parts_of(expression)) {
         if (uses(**slope, *part)) continue;
+        // The slope of max(0/([1, 2] x)) is a single number, so what is added to it has to be one.
+        const ValueKind kind = value_kind(*part);
+        const auto one_of_them = [&part](SpecialId id) {
+            return std::make_shared<const Expression>(
+                Expression{.kind = Kind::Special, .special = &special(id), .parts = {part}});
+        };
+        const ExpressionPtr number = kind == ValueKind::Number ? part
+                                     : kind == ValueKind::List ? one_of_them(SpecialId::Sum)
+                                                               : one_of_them(SpecialId::Norm);
         const auto nothing = std::make_shared<const Expression>(
-            Expression{.kind = Kind::Multiply, .parts = {zero, part}});
+            Expression{.kind = Kind::Multiply, .parts = {zero, number}});
         result = std::make_shared<const Expression>(
             Expression{.kind = Kind::Add, .parts = {nothing, result}});
     }
@@ -609,6 +624,7 @@ std::string input_text(const Expression& e) {
         case Kind::Parameter:
         case Kind::Column:
         case Kind::NamedList:
+        case Kind::NamedMatrix:
         case Kind::Complex:
             return e.name;
         case Kind::List:
@@ -669,6 +685,9 @@ std::string input_text(const Expression& e) {
                 return wrapped(*e.parts[0],
                                precedence(*e.parts[0]) < 5 || e.parts[0]->kind == Kind::Special) +
                        "!";
+            }
+            if (e.special->id == SpecialId::Transposed && !e.name.empty()) {  // A^T
+                return wrapped(*e.parts[0], precedence(*e.parts[0]) <= 4) + "^" + e.name;
             }
             return special_text(e, input_text);
         case Kind::Integral:  // ∫(x^2, 0, 1), or ∫(4.9t^2 dt, 0, 2)

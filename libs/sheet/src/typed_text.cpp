@@ -5,11 +5,15 @@
 // a space keeps it apart from a letter after it, as in x^2 y. So a change in one place never moves
 // anything in another place.
 #include <algorithm>
+#include <charconv>
 #include <cstddef>
 #include <iterator>
+#include <ranges>
 #include <span>
+#include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "calc/sheet/typed.hpp"
 #include "typed_rows.hpp"
@@ -183,6 +187,9 @@ class Writer {
         if (open_end_ && is_operand(item) && !never_in_part) return true;
         // x^(2y)[3] is not the third one of 2y, and 1....5 is not 1, … and 5
         if (item.kind == TypedKind::Brackets && ends_with_part(previous)) return true;
+        if (item.kind == TypedKind::Matrix && lines_of(item) == 1) {  // not the index of A[[2, 1]]
+            return ends_with_part(previous) || is_in_name(previous) || is_group(previous);
+        }
         if (item.kind == TypedKind::Dots && previous.text == ".") return true;
         if (is_open_part(previous) && !item.right_behind && is_in_name(item)) return true;
         if (previous.typed == "*" && item.typed == "*") return true;  // ** is ^
@@ -244,6 +251,8 @@ class Writer {
             case TypedKind::Brackets:
                 put("[");
                 return write_group(item, item.open);
+            case TypedKind::Matrix:
+                return write_matrix(item);
             case TypedKind::Bars:
                 put("abs(");
                 return write_group(item, item.open);
@@ -399,6 +408,21 @@ class Writer {
         put(group.kind == TypedKind::Brackets ? "]" : ")");
     }
 
+    // [2,1;1,-1]. But [2,1] is a list, so a matrix with one line is [[2,1]].
+    void write_matrix(const TypedItem& item) {
+        const std::size_t columns = columns_of(item);
+        const bool one_line = lines_of(item) == 1;
+        put(one_line ? "[[" : "[");
+        for (std::size_t k = 0; k < item.rows.size(); ++k) {
+            if (k > 0) put(k % columns == 0 ? ";" : ",");
+            write_part_of(item.rows[k], false);
+            if (stopped()) return;
+        }
+        if (one_line) put("]");
+        if (item.open) text_.added.closing.push_back(text_.text.size());
+        put("]");
+    }
+
     void write_integral(const TypedItem& item) {
         put(item.typed);
         put("(");
@@ -467,7 +491,27 @@ bool is_in_name(const TypedItem& item) {
 
 bool is_group(const TypedItem& item) {
     return item.kind == TypedKind::Parentheses || item.kind == TypedKind::Brackets ||
-           item.kind == TypedKind::Bars;
+           item.kind == TypedKind::Matrix || item.kind == TypedKind::Bars;
+}
+
+std::size_t columns_of(const TypedItem& matrix) {
+    std::size_t columns = 1;
+    std::from_chars(matrix.text.data(), matrix.text.data() + matrix.text.size(), columns);
+    return columns;
+}
+std::size_t lines_of(const TypedItem& matrix) { return matrix.rows.size() / columns_of(matrix); }
+
+void make_matrix(TypedItem& group, std::vector<std::vector<TypedRow>> lines) {
+    const std::size_t columns =
+        std::ranges::max(lines | std::views::transform(&std::vector<TypedRow>::size));
+    group.kind = TypedKind::Matrix;
+    group.text = std::to_string(columns);
+    group.rows.clear();
+    for (std::vector<TypedRow>& line : lines) {
+        const std::size_t end = line.back().to;
+        line.resize(columns, TypedRow{.from = end, .to = end});
+        std::ranges::move(line, std::back_inserter(group.rows));
+    }
 }
 
 bool is_open_part(const TypedItem& item) {

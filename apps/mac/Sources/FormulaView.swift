@@ -162,6 +162,8 @@ struct FormulaLayout {
                 over: box(parts[3], size), size)
         case .system:
             return system(parts.map { box($0, size) }, size)
+        case .matrix where !parts.isEmpty:
+            return matrix(parts.map { box($0, size) }, formula.text, size, closing: style.ink)
         default:  // a row, or a part missing (which libs/sheet never sends)
             return join(parts.map { box($0, size) })
         }
@@ -275,6 +277,10 @@ struct FormulaLayout {
             return item.kind == .brackets
                 ? brackets(join(inside), size, closing: closing)
                 : parentheses(join(inside), size, closing: closing)
+        case .matrix where !rows.isEmpty:
+            return matrix(
+                rows.map { row($0, size) }, item.text, size,
+                closing: item.open ? style.quiet : style.ink)
         case .bars where !rows.isEmpty:
             return bars(row(rows[0], size), size, closing: item.open ? style.quiet : style.ink)
         case .integral where rows.count == 3:
@@ -311,9 +317,17 @@ struct FormulaLayout {
             return (size * 0.3, 0)
         case .power:
             return (size * 0.03, size * 0.03)
+        case .matrix:
+            guard let previous else { return (0, 0) }
+            switch previous.kind {
+            case .operatorSign, .relation, .comma, .nextRow, .sign, .dots, .wrong: return (0, 0)
+            case .integral: return (behindIntegral, 0)
+            default: return (thin, 0)
+            }
         // An italic f leans over to the (, more so to a tall one.
         case .parentheses, .brackets, .bars:
             if previous?.kind == .integral { return (behindIntegral, 0) }
+            if previous?.kind == .matrix { return (thin, 0) }
             guard let previous, previous.kind == .letter || previous.kind == .word else {
                 return (0, 0)
             }
@@ -325,7 +339,7 @@ struct FormulaLayout {
             var before: CGFloat = item.kind == .integral && previous != nil ? thin : 0
             if let previous, !item.joined {
                 switch previous.kind {
-                case .word, .upright, .mark:
+                case .word, .upright, .mark, .matrix:
                     before = thin
                 case .integral:
                     before = behindIntegral
@@ -575,6 +589,70 @@ struct FormulaLayout {
         return path
     }
 
+    /// The boxes of a matrix row by row, `columns` ("3") beside each other: each column around its
+    /// middle and each row on one baseline, between brackets. An empty box is as wide as any number
+    /// of one digit, so that nothing moves when one is typed there. As with a fraction, the middle
+    /// of it all is where the middle of + and − is.
+    private func matrix(_ cells: [Box], _ columns: String, _ size: CGFloat, closing: CGColor)
+        -> Box
+    {
+        let columns = max(1, Int(columns) ?? 1)
+        let rows = stride(from: 0, to: cells.count, by: columns).map {
+            cells[$0..<min($0 + columns, cells.count)]
+        }
+        let pad = size * 0.3  // between a bracket and the numbers
+        let gapX = size * 0.75
+        let gapY = size * 0.24
+        var x = pad
+        let middles = (0..<columns).map { column in
+            let width = rows.reduce(size * 0.64) { widest, row in
+                column < row.count ? max(widest, row[row.startIndex + column].width) : widest
+            }
+            defer { x += width + gapX }
+            return x + width / 2
+        }
+        let width = x - gapX + pad
+        var y: CGFloat = -gapY
+        let baselines = rows.map { row in
+            y += gapY + (row.map(\.ascent).max() ?? 0)
+            defer { y += row.map(\.descent).max() ?? 0 }
+            return y
+        }
+        let height = y
+        let top = -axis(size) - height / 2
+        let places = cells.indices.map { k in
+            CGPoint(
+                x: middles[k % columns] - cells[k].width / 2, y: top + baselines[k / columns])
+        }
+        let rule = rule(size) * 1.1
+        let foot = size * 0.18
+        let over = size * 0.05  // how far the brackets reach over the numbers
+        let side = size * 0.05
+        let color = style.ink
+        return Box(
+            width: width + 2 * side, ascent: -top + over + rule, descent: top + height + over,
+            draw: { cg, p in
+                for (cell, place) in zip(cells, places) {
+                    cell.draw(cg, CGPoint(x: p.x + side + place.x, y: p.y + place.y))
+                }
+                let frame = CGRect(
+                    x: p.x + side, y: p.y + top - over, width: width, height: height + 2 * over)
+                for (color, x, feet) in [
+                    (color, frame.minX, frame.minX),
+                    (closing, frame.maxX - rule, frame.maxX - foot),
+                ] {
+                    cg.setFillColor(color)
+                    cg.fill(CGRect(x: x, y: frame.minY, width: rule, height: frame.height))
+                    for y in [frame.minY, frame.maxY - rule] {
+                        cg.fill(CGRect(x: feet, y: y, width: foot, height: rule))
+                    }
+                }
+            },
+            stops: zip(cells, places).flatMap { cell, place in
+                cell.stops(at: CGPoint(x: side + place.x, y: place.y))
+            })
+    }
+
     private func bars(_ inside: Box, _ size: CGFloat, closing: CGColor) -> Box {
         let rule = rule(size)
         let color = style.ink
@@ -665,6 +743,17 @@ struct FormulaLayout {
         let inside = layout.emptyBox(0, size)
         return layout.join([
             layout.italic("P", size), layout.parentheses(inside, size, closing: color),
+        ])
+    }
+
+    /// f( ) for a function with this name
+    static func function(_ name: TypedRow, size: CGFloat, style: FormulaStyle) -> Box {
+        let layout = FormulaLayout(base: size, style: style)
+        let inside = Box(width: size * 0.3, ascent: size * 0.74, descent: size * 0.22) { _, _ in }
+        return layout.join([
+            layout.row(name, size),
+            layout.padded(
+                layout.parentheses(inside, size, closing: style.ink), size * 0.06, 0),
         ])
     }
 

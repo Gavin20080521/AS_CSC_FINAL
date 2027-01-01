@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "calc/expr/evaluator.hpp"
+#include "calc/expr/limits.hpp"
 #include "calc/expr/trig.hpp"
 #include "calc/sheet/curve.hpp"
 #include "calc/sheet/derivative.hpp"
@@ -88,6 +89,8 @@ std::string kind_name(LineKind kind) {
             return "distribution";
         case LineKind::List:
             return "list";
+        case LineKind::Matrix:
+            return "matrix";
         case LineKind::Statistics:
             return "statistics";
         case LineKind::Histogram:
@@ -408,7 +411,7 @@ TEST_CASE("Sheet: what cannot be read, and what is only not finished") {
         {"log2", "problem: For a logarithm with base 2, write ln(8)/ln(2)"},
         {"sec(1/)", "problem: sec cannot be used yet. Write 1/cos(x)"},
         {"d/dx", "problem: A derivative is written with a ', as in (x^2)'"},
-        {"2 ; 3", "problem: ; has no meaning here"},
+        {"2 ; 3", "problem: A list is written in [ ]"},
     };
     for (const Example& example : examples) {
         INFO("text: " << example.text);
@@ -1080,6 +1083,19 @@ void check_random_sheets(const std::function<std::string(const Choose&)>& line_o
                 CHECK_FALSE(line.list->numbers.empty());
                 CHECK(std::ranges::all_of(line.list->numbers,
                                           [](double number) { return std::isfinite(number); }));
+            } else if (line.kind == LineKind::Matrix) {
+                CHECK((line.formula && line.problem.message.empty()));
+                CHECK((line.rows.empty() && line.solutions.empty()));
+                CHECK(line.copies.empty() == line.result_text.empty());
+                // A copy is a matrix again, with the same numbers. It can be too long for a line.
+                for (const std::string& copy : line.copies) {
+                    if (copy.size() + 2 > calc::expr::kMaxInputLength) continue;
+                    const Line again = sheet_of({"1 " + copy}).lines().front();
+                    INFO("its copy " << copy << " is " << describe(again));
+                    REQUIRE(again.kind == LineKind::Matrix);
+                    CHECK(std::ranges::count(copy, ',') ==
+                          std::ranges::count(again.copies.back(), ','));
+                }
             } else {
                 CHECK((line.rows.empty() && line.solutions.empty()));
             }
@@ -1117,19 +1133,41 @@ void check_random_sheets(const std::function<std::string(const Choose&)>& line_o
 }
 
 TEST_CASE("Sheet: whatever is typed, each line has what its kind promises") {
-    const std::vector<std::string> pieces{
-        "a",    "b",       "x",           "f",      "y",          "(",       ")",      "=",
-        "+",    "-",       "*",           "/",      "^",          ",",       "|",      " ",
-        "1",    "2",       ".",           "e",      "pi",         "√",       "²",      "'",
-        "\"",   "sin",     "!",           "（",     "f(",         "x)",      "Ans",    "_0",
-        "ln",   "θ",       "0",           "∛",      "root",       "\n",      "\xff",   "\xe5",
-        "a = ", "f(x) = ", "f(2)",        "y = ",   "角",         "<",       "≤",      ">=",
-        "tan",  "cos",     ", 0 ≤ x ≤ 9", "∫(",     "int(",       "dx",      " dt",    "t",
-        "30",   "°",       "sin 45",      "y'",     ")'",         "y''(",    "%",      "[",
-        "]",    ":",       "==",          "0/",     "1,000",      "sec",     "log2(",  "d/dx ",
-        "∞",    "(1, ",    "P(",          "P = ",   "), (",       ", 2)",    "[1, 2]", "{",
-        "}",    "...",     "[1, ",        "...4]",  "L = ",       "L",       "L[2]",   "[x, ",
-        "sum(", "max(",    "mean(L)",     "stats(", "histogram(", "boxplot("};
+    const std::vector<std::string> pieces{"a",        "b",      "x",
+                                          "f",        "y",      "(",
+                                          ")",        "=",      "+",
+                                          "-",        "*",      "/",
+                                          "^",        ",",      "|",
+                                          " ",        "1",      "2",
+                                          ".",        "e",      "pi",
+                                          "√",        "²",      "'",
+                                          "\"",       "sin",    "!",
+                                          "（",       "f(",     "x)",
+                                          "Ans",      "_0",     "ln",
+                                          "θ",        "0",      "∛",
+                                          "root",     "\n",     "\xff",
+                                          "\xe5",     "a = ",   "f(x) = ",
+                                          "f(2)",     "y = ",   "角",
+                                          "<",        "≤",      ">=",
+                                          "tan",      "cos",    ", 0 ≤ x ≤ 9",
+                                          "∫(",       "int(",   "dx",
+                                          " dt",      "t",      "30",
+                                          "°",        "sin 45", "y'",
+                                          ")'",       "y''(",   "%",
+                                          "[",        "]",      ":",
+                                          "==",       "0/",     "1,000",
+                                          "sec",      "log2(",  "d/dx ",
+                                          "∞",        "(1, ",   "P(",
+                                          "P = ",     "), (",   ", 2)",
+                                          "[1, 2]",   "{",      "}",
+                                          "...",      "[1, ",   "...4]",
+                                          "L = ",     "L",      "L[2]",
+                                          "[x, ",     "sum(",   "max(",
+                                          "mean(L)",  "stats(", "histogram(",
+                                          "boxplot(", "A = ",   "A",
+                                          ";",        "; ",     "[2, 1; 1, -1]",
+                                          "^T",       "^-1",    "det(",
+                                          "A^T",      "][",     "[["};
     const auto line = [&pieces](const Choose& choose) {
         std::string text;
         for (std::size_t k = choose(12); k > 0; --k) text += pieces[choose(pieces.size())];
@@ -1214,6 +1252,71 @@ TEST_CASE("System: whatever is typed, each line has what its kind promises") {
         return text + one_of(rests);
     };
     check_random_sheets(line, 1500, test_seed(20270101));
+}
+
+TEST_CASE("Matrix: whatever is typed, each line has what its kind promises") {
+    const Texts starts{"", "", "", "", "A = ", "B = ", "u = ", "k = ", "T = ", "f(x) = ", "y = "};
+    const Texts operands{"A",
+                         "A",
+                         "B",
+                         "C",
+                         "u",
+                         "k",
+                         "2",
+                         "0",
+                         "1/3",
+                         "√2",
+                         "[2, 1; 1, -1]",
+                         "[1, 2, 3; 4, 5, 6]",
+                         "[1/3, 0.5; 2, 0]",
+                         "[[5, 1]]",
+                         "[5; 1]",
+                         "[5, 1]",
+                         "[1, 2, 3]",
+                         "[u; 1, 2]",
+                         "[[1, 2][3, 4]]",
+                         "identity(2)",
+                         "A[1, 2]",
+                         "A[1]",
+                         "B[k]",
+                         "x",
+                         "i",
+                         "Ans",
+                         "1e200",
+                         "[k, 1; 1, k]",
+                         "[1, 2; 2, 4]",
+                         "[1, 2; 3]",
+                         "[, ; ,]",
+                         "T"};
+    const Texts signs{" + ", " - ", "*", "/", " ", " ", " ", " = ", ", ", "; ", ""};
+    const Texts functions{"det(",  "rref(", "transpose(", "dot(", "cross(", "norm(", "sum(",
+                          "mean(", "sqrt(", "|",          "(",    "-(",     "inv(",  "max("};
+    const Texts ends{"^T", "^-1", "^2", "^-2", "^0", "^k", "[1]", "[1, 1]", "[2][1]", "!", "'"};
+    const Texts bare{"det ", "rref ", "norm ", "transpose "};
+    const Texts rests{"", "", "", "", "", " = A", " = B^T", ", u)", ")", "+", ";", "]"};
+    const auto line = [&](const Choose& choose) {
+        const auto one_of = [&choose](const Texts& all) { return all[choose(all.size())]; };
+        const auto make = [&](const auto& self, int depth) -> std::string {
+            if (depth == 0) return one_of(operands);
+            switch (choose(7)) {
+                case 0: {
+                    const std::string function = one_of(functions);
+                    return function + self(self, depth - 1) + (function == "|" ? "|" : ")");
+                }
+                case 1:
+                    return "(" + self(self, depth - 1) + ")" + one_of(ends);
+                case 2:
+                    return self(self, depth - 1) + one_of(ends);
+                case 3:
+                    return one_of(bare) + self(self, depth - 1);
+                default:
+                    return self(self, depth - 1) + one_of(signs) + self(self, depth - 1);
+            }
+        };
+        const std::string start = one_of(starts);
+        return start + make(make, static_cast<int>(choose(4))) + one_of(rests);
+    };
+    check_random_sheets(line, 1500, test_seed(20270107));
 }
 
 TEST_CASE("Formula: lines are set as in a textbook") {

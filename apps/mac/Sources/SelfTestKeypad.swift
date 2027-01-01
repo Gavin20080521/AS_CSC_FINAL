@@ -49,9 +49,26 @@ extension SelfTestRun {
         "⏎": .enter,
     ]
 
-    /// Clicks the keys that type these texts, one after the other: "x ² + 1".
+    /// A square for the size of a matrix, in the list of functions.
+    private func tap(_ size: MatrixSize) {
+        let list = grids.first
+        guard let list, let squares = list.content.places.compactMap(\.squares).first else {
+            return check("there are squares for the size of a matrix", false)
+        }
+        let square = squares.square(size)
+        list.scrollToVisible(square)
+        tap(list.convert(CGPoint(x: square.midX, y: square.midY), to: host))
+    }
+
+    /// Clicks the keys that type these texts, one after the other: "x ² + 1". "2×3" is the square for
+    /// 2 rows and 3 columns.
     private func tap(_ texts: String) {
         for text in texts.split(separator: " ").map(String.init) {
+            let size = text.split(separator: "×").compactMap { Int($0) }
+            if size.count == 2 {
+                tap(MatrixSize(rows: size[0], columns: size[1]))
+                continue
+            }
             if let command = SelfTestRun.commands[text] {
                 tap(command)
                 continue
@@ -84,6 +101,8 @@ extension SelfTestRun {
         typingOnTheKeypad()
         keysOfTheKeypad()
         functionsOfTheKeypad()
+        namesOnTheKeypad()
+        matricesOnTheKeypad()
         examplesOnTheKeypad()
         keypadInFields()
         keypadBesideTheSheet()
@@ -93,9 +112,13 @@ extension SelfTestRun {
     func pressAnyKeys(_ dice: inout Dice) {
         if dice(4) == 0 { model.toggleKeypad() }
         let page = KeypadKey.rows(dice(4) == 0 ? .letters : .numbers, shift: dice(4) == 0)
-        let keys = page.joined().joined() + KeypadKey.functions.flatMap(\.keys)
+        let keys =
+            page.joined().joined() + KeypadKey.functions.flatMap(\.keys) + model.definedKeys(18)
         for _ in 0...dice(4) {
-            let key = dice.pick(Array(keys))
+            var key = dice.pick(Array(keys))
+            if case .matrix = key.action {
+                key.action = .matrix(MatrixSize(rows: 1 + dice(4), columns: 1 + dice(5)))
+            }
             trace("the key \(key.name)")
             model.press(key)
         }
@@ -310,17 +333,23 @@ extension SelfTestRun {
         bad = []
         for width in stride(from: 380.0, through: 1900, by: 20) {
             let room = ContentView.functionsWidth(for: width)
-            let layout = FunctionLayout(width: room)
-            let all = CGRect(origin: .zero, size: layout.size)
-            let frames = layout.places.map(\.frame) + layout.titles.map(\.frame)
-            let overlap = frames.indices.contains { i in
-                frames[(i + 1)...].contains { $0.intersects(frames[i]) }
-            }
-            if overlap || frames.contains(where: { !all.contains($0) || $0.width < 57 })
-                || layout.size.width > room
-                || layout.places.map(\.key) != KeypadKey.functions.flatMap(\.keys)
-            {
-                bad.append("\(width): \(layout.size)")
+            let most = 2 * FunctionLayout.keysInRow(width: room)
+            for count in [0, 1, most] {
+                let names = (0..<count).map {
+                    KeypadKey.defined("a\($0)", isFunction: false, help: "")
+                }
+                let layout = FunctionLayout(width: room, names: names)
+                let all = CGRect(origin: .zero, size: layout.size)
+                let frames = layout.places.map(\.frame) + layout.titles.map(\.frame)
+                let overlap = frames.indices.contains { i in
+                    frames[(i + 1)...].contains { $0.intersects(frames[i]) }
+                }
+                if overlap || frames.contains(where: { !all.contains($0) || $0.width < 57 })
+                    || layout.size.width > room
+                    || layout.places.map(\.key) != names + KeypadKey.functions.flatMap(\.keys)
+                {
+                    bad.append("\(width), \(count) names: \(layout.size)")
+                }
             }
         }
         check("and so do the functions, beside the lines", bad.isEmpty, "\(bad)")
@@ -405,6 +434,67 @@ extension SelfTestRun {
             "\(isLong), \(text(0))")
     }
 
+    /// The names that the sheet defines are keys, too.
+    private func namesOnTheKeypad() {
+        openWithKeypad([
+            "f(x) = x^2 - 3x", "radius = 2.5", "y = 2x", "q = q + 1", "X ~ N(100, 15)",
+            "P(X < c) = 0.95", "P = (2, 3)", "f2(t) = t", "z =", "",
+        ])
+        model.addTable()
+        model.setHeading(model.entries.first { $0.table != nil }?.id ?? 0, 0, to: "v (m/s)")
+        model.requestFocus(id(model.entries.count - 1), caret: .end)
+        settle(0.2)
+        tap(.functions)
+        let faces = grids.first?.content.places.prefix(8).map(\.key.face) ?? []
+        check(
+            "what the sheet defines comes first, in the order of its lines",
+            grids.first?.content.titles.first?.text == "On This Sheet"
+                && faces == [
+                    .call("f"), .line("radius"), .line("X"), .line("c"), .line("P"), .call("f2"),
+                    .line("v"), .sign("sin"),
+                ], "\(faces)")
+        tap("f(")
+        tap(.functions)
+        tap("radius")
+        let last = texts.count - 2
+        check(
+            "a click types the name, and a function with its parentheses",
+            text(last) == "f(radius)" && model.lines[safe: last]?.resultText == "-1.25",
+            "\(text(last)) is \(model.lines[safe: last]?.resultText ?? "")")
+
+        openWithKeypad((1...30).map { "a\($0) = \($0)" } + [""])
+        tap(.functions)
+        let list = grids.first
+        let names = list?.content.places.prefix { $0.key.typed.first?.hasPrefix("a") == true }
+        check(
+            "of many names, the last ones are in two rows, and one still sees everything",
+            names?.prefix(18).map(\.key.name) == (13...30).map { "a\($0)" }
+                && Set((names ?? []).prefix(18).map(\.frame.minY)).count == 2
+                && list?.visibleRect == list?.bounds,
+            "\(names?.map(\.key.name) ?? []), \(list?.bounds.size ?? .zero)")
+        tap(.functions)
+    }
+
+    private func matricesOnTheKeypad() {
+        openWithKeypad([""])
+        tap("Functions 2×3")
+        check(
+            "the squares on the keypad make a matrix of this size",
+            text(0) == "A=[,,;,,]" && !model.keypad.showsFunctions, text(0))
+        tap("1 → 2 → 3 → 4")
+        check("→ goes to the next box", text(0) == "A=[1,2,3;4,,]", text(0))
+        tap(.functions)
+        let key = grids.first?.content.places.first { $0.squares != nil }
+        check(
+            "in a matrix, they show how large it is",
+            key?.size == MatrixSize(rows: 2, columns: 3), "\(String(describing: key?.size))")
+        tap("3×2")
+        check("and change that", text(0) == "A=[1,2;4,;,]", text(0))
+        check("with the cursor in an empty box", editing.caret != 0 && !editing.isAtEnd)
+        tap("5 → 6 → 7 →")
+        check("one goes on there", text(0) == "A=[1,2;4,5;6,7]" && editing.isAtEnd, text(0))
+    }
+
     /// Examples of docs/07-mac-app.md, section 3, typed with the mouse alone.
     private func examplesOnTheKeypad() {
         /// The lines after these keys, each as "TEXT: RESULT".
@@ -427,6 +517,25 @@ extension SelfTestRun {
                 "√(-4): 2i", "e^(π i): -1", "x^2+2x+5=0: No real solution; x = -1 ± 2i",
                 "z^3=8: z = 2; z = -1 ± √3 i ≈ -1 ± 1.732050808i", ": ",
             ], "\(numbers)")
+        let systems = lines("2 x + y = 5 ⏎ x y = 6 ⏎ 2 x + y = 5 , x − y = 1")
+        check(
+            "and systems of equations",
+            systems == ["2x+y=5: ", "x y=6: ", "2x+y=5,x-y=1: x = 2; y = 1", ": "], "\(systems)")
+        let matrices = lines(
+            "Functions 2×2 2 → 1 → 1 → − 1 → ⏎ Functions A Functions ⁻¹ ⏎ "
+                + "Functions A Functions ⁻¹ [ 5 , 1 ⏎ Functions A Functions ᵀ ⏎ "
+                + "Functions det( Functions A ⏎ Functions rref( Functions A ⏎ "
+                + "Functions identity( 2 ⏎ 2 Functions A ⏎ Functions norm( [ 3 , 4 ⏎ "
+                + "Functions dot( [ 1 , 2 → , [ 3 , 4 ⏎ Functions A ² ⏎ Functions transpose( "
+                + "Functions A")
+        check(
+            "and matrices",
+            matrices == [
+                "A=[2,1;1,-1]: ", "A^-1: [1/3, 1/3; 1/3, -2/3]", "A^-1 [5,1]: [2, 1]",
+                "A^T: [2, 1; 1, -1]", "det(A): -3", "rref(A): [1, 0; 0, 1]",
+                "identity(2): [1, 0; 0, 1]", "2A: [4, 2; 2, -2]", "norm([3,4]): 5",
+                "dot([1,2],[3,4]): 11", "A^2: [5, 1; 1, 2]", "transpose(A): [2, 1; 1, -1]", ": ",
+            ], "\(matrices)")
     }
 
     private func keypadInFields() {

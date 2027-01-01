@@ -4,10 +4,11 @@ A command-line calculator written in C++23. It started as an AS Computer Science
 project in November 2026; the goal now is simply a good calculator, built in stages toward a
 TI-84-style graphing calculator (see `docs/03-roadmap.md`).
 
-**What it does now** (2026-12-30): a Mac app, [Calc.app](#the-mac-app), where you write
+**What it does now** (2027-01-01): a Mac app, [Calc.app](#the-mac-app), where you write
 mathematics as on paper and the graph is drawn while you type, with tables, points,
-formulas that are fitted to them, and probabilities; and stage 1, a scientific calculator for
-the terminal, with the first parts of stage 3: functions, tables and graphs.
+formulas that are fitted to them, probabilities, systems of equations and matrices; and stage 1,
+a scientific calculator for the terminal, with the first parts of stage 3: functions, tables and
+graphs.
 The list below is the terminal program.
 
 - Arithmetic, powers, parentheses and numbers such as `2.5e-3`, worked out in the order that
@@ -205,8 +206,9 @@ from −360 to 360 until you move it.
 
 The button in the lower left corner, or Command-K, opens a keypad like that of Desmos: the signs
 and functions one needs most, the digits, and ABC for the letters. Its key Functions lists the
-others, down to those of a TI-84. The keys type where the cursor is, also in a table and at the
-ends of a slider, and each is a sign or a name of its own: sin behind an a is a times sin.
+others, from the names that your sheet defines down to the functions of a TI-84. The keys type where
+the cursor is, also in a table and at the ends of a slider, and each is a sign or a name of its own:
+sin behind an a is a times sin.
 
 Every line is set as in a textbook, also the one you are typing: what you see is what is
 calculated. `/` opens a fraction, `^` an exponent, `sqrt` a root and `int` an integral, with an
@@ -319,6 +321,21 @@ equation without real solutions shows the complex ones: `x^2 + 2x + 5 = 0` gives
 has both, as `x^3 = 8` does, a button shows the others too. An equation about z shows all of them at
 once, and the graph has a point for each, as it has for `w = 3 + 4i`.
 
+An equation with x and y is a curve if y is in it only to the first power, as in `2x + y = 5` and
+`x y = 6`. Two or more equations in one line are a system: `2x + y = 5, x - y = 1` is set as two
+rows behind a brace, and gives x = 2 and y = 1. Each name without a value is an unknown, and there
+can be many, each to the first power. If there is no solution, or if there are infinitely many, the
+line says so, with x = 2 − y for the second.
+
+The button Matrix above the lines opens small squares. Click on the one for 2 × 3, and there is a
+line `A =` with empty boxes; Tab goes from one to the next. If you type it yourself, a comma starts
+the next number and a semicolon the next row, as in `A = [2, 1; 1, -1]`; `[[2, 1][1, -1]]`, as on a
+TI-84, works too. `A B`, `2A`, `A + B`, `A^2`, `A^-1`, `A^T` (or `transpose(A)`), `det(A)`, `rref(A)`
+and `identity(3)` are calculated with fractions, as long as these do not get too long: `A^-1` is
+[1/3, 1/3; 1/3, −2/3], and a determinant that is 0 is not 10⁻¹⁷. A list behind a matrix is a column,
+so `A^-1 [5, 1]` is [2, 1]. Lists are vectors too, for `dot(u, v)`, `cross(u, v)` and `norm(u)`. If
+something cannot be calculated, the line says why: "A has 3 columns, but B has 2 rows".
+
 On a Mac, the build commands above also build the app, as `build/debug/apps/mac/Calc.app`.
 To put the faster release version into Applications and open it:
 
@@ -334,7 +351,7 @@ open /Applications/Calc.app
 | Return | a new line below; at the start of a line, a new line above |
 | Left, Right, or a click | one sign to the left or right, also into fractions, exponents and roots |
 | Up, Down | from a denominator to its numerator and back; otherwise the line above or below |
-| Tab, Shift-Tab | the next or the previous empty box, or the other end of an integral, or the next number of `X ~ N(0, 1)` or of a P( ); if there is none, the next or the previous line |
+| Tab, Shift-Tab | the next or the previous empty box, or box of a matrix, or the other end of an integral, or the next number of `X ~ N(0, 1)` or of a P( ); if there is none, the next or the previous line |
 | Tab, or Down, Up and Return, in a list of names | types the first name, or the one that you choose |
 | Shift with the arrows, a drag, a double click, Command-A | selects; then `(`, `/`, `^` or √ takes what is selected into parentheses, above a fraction line, and so on |
 | Backspace | deletes one sign; behind a fraction, the last one in it |
@@ -381,9 +398,9 @@ with Latin letters, even if a Chinese input method is on, and switches back afte
 
 `Calc.app/Contents/MacOS/Calc --self-test` opens the window without showing it and checks
 typing in formulas, the names that are offered, the keys, the keypad, sliders, tables, fits,
-undo, exact results, equations, derivatives, integrals, probabilities, lists, complex numbers, the
-graph's mouse and trackpad handling, its points and saving; `ctest` runs it as the tests
-`mac_app.1` to `mac_app.9`.
+undo, exact results, equations, derivatives, integrals, probabilities, lists, complex numbers,
+matrices, the graph's mouse and trackpad handling, its points and saving; `ctest` runs it as the
+tests `mac_app.1` to `mac_app.9`.
 `--snapshot picture.png` draws the window into a picture.
 
 The app is signed only on the Mac that built it. Copied to another Mac, it is blocked the

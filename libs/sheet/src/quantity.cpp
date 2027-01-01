@@ -199,14 +199,12 @@ Quantity power(Quantity a, std::uint64_t n) {
 
 bool are_accurate(std::span<const Quantity> numbers) {
     constexpr double kLastDigit = 5e-11;
-    constexpr double kNothing = 1e-12;
     double largest = 0;
     for (const Quantity& number : numbers) largest = std::max(largest, std::fabs(number.value()));
     return std::ranges::all_of(numbers, [largest](const Quantity& number) {
         if (number.is_exact()) return std::isfinite(number.value());
-        const double limit =
-            number.is_zero() ? kNothing * largest : kLastDigit * std::fabs(number.value());
-        return std::isfinite(number.value()) && number.error() <= limit;
+        const double size = number.is_zero() ? largest : std::fabs(number.value());
+        return std::isfinite(number.value()) && number.error() <= kLastDigit * size;
     });
 }
 

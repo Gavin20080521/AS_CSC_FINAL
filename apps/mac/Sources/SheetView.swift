@@ -151,6 +151,8 @@ struct TopBar: View {
             Spacer(minLength: TopBar.closeButtons)
             DistributionButton(
                 model: model, isOpen: model.distributions != nil, hasWord: hasWords, theme: theme)
+            MatrixButton(
+                model: model, isOpen: model.matrixSizes != nil, hasWord: hasWords, theme: theme)
             TopButton(
                 title: "Table", hasWord: hasWords, theme: theme,
                 help: "A table for numbers. Copied columns can also be pasted into a line"

@@ -70,7 +70,9 @@ typedef enum CalcFormulaKind {
     CalcFormulaText,         // words, as in "No solution"
     CalcFormulaIntegral,     // 4 parts: the lower end, the upper end, what is integrated, and the
                              // name of its x, set as ∫ with the ends, then it, then dx
-    CalcFormulaSystem        // equations, one below the other, with a brace in front of them
+    CalcFormulaSystem,       // equations, one below the other, with a brace in front of them
+    CalcFormulaMatrix        // the numbers of a matrix, one row after the other; text: how many
+                             // columns there are
 } CalcFormulaKind;
 
 // A formula the way a textbook sets it.
@@ -106,6 +108,7 @@ typedef enum CalcTypedKind {
                            // parentheses; or of 10 nPr 3, lowered on both sides of a P
     CalcTypedParentheses,  // a row for each part between commas
     CalcTypedBrackets,     // the same between [ and ]
+    CalcTypedMatrix,       // a row for each box, from left to right, and then those below them
     CalcTypedBars,         // 1 row, between | and |
     CalcTypedIntegral      // 3 rows: the lower end, the upper end, what is integrated
 } CalcTypedKind;
@@ -123,11 +126,11 @@ typedef struct CalcTypedRow {
 typedef struct CalcTypedItem {
     CalcTypedKind kind;
     // What is seen: "x", "−", "π". Root: "3" for a cube root. Choice: "C" or "P". Integral: the x
-    // of its dx, or "" if the dx is typed.
+    // of its dx, or "" if the dx is typed. Matrix: how many boxes are beside each other, "2".
     const char* text;
     bool space;   // the user has typed a space before it
     bool joined;  // it goes on with the name or the number of the item before it
-    bool open;    // Parentheses, Brackets and Bars: the ) is not typed yet, so it is gray
+    bool open;    // Parentheses, Brackets, Matrix and Bars: the ) is not typed yet: it is gray
     bool added;   // a · that nobody typed, which keeps two numbers apart
     const CalcTypedRow* rows;
     size_t row_count;
@@ -194,6 +197,7 @@ typedef enum CalcLineKind {
     CalcLineFit,           // v = u + a t, where v and t are columns of a table, without a curve
     CalcLineDistribution,  // X ~ N(100, 15)
     CalcLineList,          // [3, 5, 8] or L = 2v + 1, where v is a column of a table
+    CalcLineMatrix,        // [2, 1; 1, -1] or B = A^-1
     CalcLineStatistics,    // stats(v)
     CalcLineHistogram,     // histogram(v, 5)
     CalcLineBoxPlot        // boxplot(v)
@@ -388,6 +392,10 @@ typedef struct CalcLine {
     CalcProblem problem;         // also of a curve that has no value for any x, as y = 1/0
     const char* const* missing;  // names that only need a line such as a = 1
     size_t missing_count;
+    // What the line finds besides `name`, for others to use: the u and a of v = u + a t with a
+    // table, and the a of P(X < a) = 0.95.
+    const char* const* letters;
+    size_t letter_count;
     CalcTypedRow typed;          // the line as it is typed and seen, also if it cannot be read
     const CalcFormula* formula;  // the line; NULL if it cannot be read
     const CalcFormula* result;   // the value for the user; NULL if there is none to show
@@ -499,6 +507,9 @@ typedef struct CalcRandomTexts {
     const char* probability;
 } CalcRandomTexts;
 CalcRandomTexts calc_sheet_random_texts(CalcSheet* sheet, CalcDistributionKind kind);
+// A name for a new matrix: "A", or the next letter that means nothing yet. Valid until the next
+// call of this with the same sheet.
+const char* calc_sheet_matrix_name(CalcSheet* sheet);
 
 // Lines that fit a formula to a column of a table, for a list to choose from: first the straight
 // line "v = m t + b", then others. Their letters are those that no line uses. None for the first
@@ -717,6 +728,14 @@ bool calc_editor_type_name(CalcEditor* editor, const char* name);
 // The cursor is behind the text then, or else before it, as when the next line joins this one.
 bool calc_editor_paste(CalcEditor* editor, const char* text, bool caret_behind);
 
+// A matrix with this many empty boxes, with the cursor in the first one. If the cursor is in a
+// matrix already, that gets this size, and what still has a box stays. False if the line is full.
+bool calc_editor_put_matrix(CalcEditor* editor, size_t rows, size_t columns);
+// How large the matrix is that the cursor is in. False if it is in none.
+bool calc_editor_matrix_size(const CalcEditor* editor, size_t* rows, size_t* columns);
+// Whether a number or a matrix has to come next: behind an =, a + or a (, or in an empty box.
+bool calc_editor_expects_value(const CalcEditor* editor);
+
 typedef enum CalcEditorCommand {
     CalcEditorErase,      // ⌫
     CalcEditorEraseNext,  // ⌦
@@ -733,8 +752,8 @@ typedef enum CalcEditorCommand {
     CalcEditorSelectToStart,
     CalcEditorSelectToEnd,
     CalcEditorSelectAll,
-    CalcEditorNextBox,  // Tab, also from one end of an integral to the other, and from one number
-                        // of N(100, 15) or P(85 < X < 115) to the next
+    CalcEditorNextBox,  // Tab, also from one end of an integral to the other, from one number of
+                        // N(100, 15) or P(85 < X < 115) to the next, and through a matrix
     CalcEditorPreviousBox,
     CalcEditorSelectLowerEnd,     // of the first integral in the line
     CalcEditorSelectFirstNumber,  // of the distributions and P( ) in the line

@@ -109,6 +109,8 @@ final class SheetModel: ObservableObject {
     @Published var formulas: FormulaList?
     /// The distributions to choose from, which the button above the sheet opens.
     @Published var distributions: DistributionList?
+    /// The size of a matrix to choose, which the button above the sheet opens.
+    @Published var matrixSizes: MatrixSizes?
     /// The lines whose random variables, histograms or box plots cannot be seen where the graph is
     /// (findLost).
     @Published var lost: Set<Int> = []
@@ -259,6 +261,14 @@ final class SheetModel: ObservableObject {
     func typeName(_ name: String) {
         if !edit("Typing", continuing: true, { $0.typeName(name) }) { NSSound.beep() }
         closeNames()
+    }
+
+    /// A new matrix at the cursor, or another size for the one that the cursor is in. False if the
+    /// line is full.
+    func putMatrix(_ size: MatrixSize) -> Bool {
+        defer { closeNames() }
+        let isNew = editor?.matrixSize == nil
+        return edit(isNew ? "Add Matrix" : "Change Matrix Size") { $0.putMatrix(size) }
     }
 
     /// A command of the keyboard, such as ⌫ or →. False if there is nothing to do.
@@ -1005,6 +1015,9 @@ final class SheetModel: ObservableObject {
             case .lowerEnd: _ = editor?.perform(CalcEditorSelectLowerEnd)
             case .firstNumber: _ = editor?.perform(CalcEditorSelectFirstNumber)
             case .lastNumber: _ = editor?.perform(CalcEditorSelectLastNumber)
+            case .firstBox:
+                editor?.putCaret(at: 0)
+                _ = editor?.perform(CalcEditorNextBox)
             // Only the view knows which place is the nearest to an x.
             default: editor?.putCaret(at: editor?.state.row.end ?? 0)
             }
@@ -1215,6 +1228,7 @@ final class SheetModel: ObservableObject {
         closeNames()
         closeFormulas()
         closeDistributions()
+        closeMatrixSizes()
         keypad.closeFunctions()
         recalculate()
         scheduleSave()

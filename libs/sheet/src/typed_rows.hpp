@@ -1,6 +1,8 @@
 #pragma once
 
+#include <cstddef>
 #include <span>
+#include <vector>
 
 #include "calc/sheet/typed.hpp"
 
@@ -16,8 +18,16 @@ inline bool is_digit(const TypedItem& item) { return item.kind == TypedKind::Dig
 // A letter or a digit of a name.
 bool is_in_name(const TypedItem& item);
 
-// (x+1), [3, 5] or |x|.
+// (x+1), [3, 5], a matrix or |x|.
 bool is_group(const TypedItem& item);
+
+// How many boxes of a Matrix are beside each other, and how many are one below the other.
+std::size_t columns_of(const TypedItem& matrix);
+std::size_t lines_of(const TypedItem& matrix);
+
+// Makes a Matrix of the brackets `group`, with these boxes in its lines. Those that a line has too
+// few are added, empty.
+void make_matrix(TypedItem& group, std::vector<std::vector<TypedRow>> lines);
 
 // A denominator, an exponent, a root or the k of n nCr k that nobody has closed with a ).
 bool is_open_part(const TypedItem& item);

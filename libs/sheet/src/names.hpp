@@ -39,6 +39,9 @@ bool is_nameless_column(std::string_view name);
 // The name of a function, maybe with ' after it, for the user: "y'" for "y@3'", and "f'" for f'.
 std::string shown_function(std::string_view name);
 
+// The T of A^T, the transposed matrix, if nothing on the sheet is called T.
+inline constexpr std::string_view kTransposed = "T";
+
 // Texts in a sentence: "a", "a and b" or "a, b and c".
 std::string listed(const std::vector<std::string>& texts, std::string_view last = "and");
 

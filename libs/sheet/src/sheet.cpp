@@ -29,12 +29,14 @@
 #include "calc/sheet/special.hpp"
 #include "complex_evaluator.hpp"
 #include "conditions.hpp"
+#include "elimination.hpp"
 #include "equation_system.hpp"
 #include "fit_curve.hpp"
 #include "fit_letters.hpp"
 #include "fit_line.hpp"
 #include "linear_form.hpp"
 #include "list_names.hpp"
+#include "matrices.hpp"
 #include "names.hpp"
 #include "pairs.hpp"
 #include "probability.hpp"
@@ -375,6 +377,8 @@ class Calculation {
         std::vector<WrittenEquation> system{};
         std::vector<std::string> unknowns{};  // x, y and the other names without a value
         std::optional<Names> names{};         // those of the sheet, and the unknowns
+
+        GridPtr matrix{};  // the value, if it is one: A^-1 (step 23)
 
         // A column of a table (step 22): the index of the table, and of the column in it.
         std::optional<std::size_t> table{};
@@ -1485,13 +1489,65 @@ class Calculation {
     // One line can need another 1000 times in a row, so what this calls to get there, up to
     // calculate(), has to be small: the messages are made by functions of their own.
     bool fill_in(std::size_t i) {
+        if (!find_transposed(i)) return false;
         const Uses uses = uses_of_line(i);
         return are_defined(i, uses) && are_calculated(i, uses);
     }
 
+    // The T of A^T stands for the transposed matrix if A is one, and if nothing is called T. That
+    // is known only when A is calculated. Returns false if that gives no value.
+    bool find_transposed(std::size_t i) {
+        Work& work = work_[i];
+        const auto has_t = [](const ExpressionPtr& e) {
+            return e && find_variable(*e, kTransposed) != nullptr;
+        };
+        if (!has_t(work.expression) && !has_t(work.right)) return true;
+        const ColumnPlaces* const columns = columns_of(i);
+        const auto is_known = [&](const std::string& name) {
+            return names_.variables.contains(name) || is_letter_of(i, name) ||
+                   (columns != nullptr && columns->contains(name));
+        };
+        const Uses uses = uses_of_line(i);
+        if (is_known(std::string(kTransposed))) return true;
+        for (const std::string& name : uses.variables) {
+            if (name != kTransposed && !is_known(name)) return true;  // are_defined() says so
+        }
+        for (const std::string& name : uses.variables) {
+            const auto line = defined_in_.find(name);
+            if (line != defined_in_.end() && !need(i, line->second, name)) return false;
+        }
+        if (uses.ans && !find_ans(i)) return false;
+        work.expression = with_transposed(work.expression, values_);
+        if (work.right) work.right = with_transposed(work.right, values_);
+        return true;
+    }
+
+    // If nothing says what A is, and A is a name for a matrix, the T of A^T needs no value.
+    void leave_out_raised_t(std::size_t i, std::vector<std::string>& undefined) const {
+        const auto is_raised = [&undefined](const auto& self, const Expression& e) -> bool {
+            if (e.kind == Kind::Variable) return e.name != kTransposed;
+            const bool raised = e.kind == Kind::Power && e.parts[1]->kind == Kind::Variable &&
+                                e.parts[1]->name == kTransposed &&
+                                std::ranges::any_of(undefined, [&e](const std::string& name) {
+                                    return name != kTransposed && name[0] >= 'A' &&
+                                           name[0] <= 'Z' &&
+                                           find_variable(*e.parts[0], name) != nullptr;
+                                });
+            return std::ranges::all_of(
+                std::span(e.parts).first(raised ? 1 : e.parts.size()),
+                [&self](const ExpressionPtr& part) { return self(self, *part); });
+        };
+        for (const Expression* const e : expressions_of(i)) {
+            if (!is_raised(is_raised, *e)) return;
+        }
+        std::erase(undefined, kTransposed);
+    }
+
     // Whether a line, a table or line `i` itself says what each of the names is.
     bool are_defined(std::size_t i, const Uses& uses) {
-        if (lines_[i].kind == LineKind::Variable && uses.parameter) {
+        // Not for L = [1, x]: a function cannot have such a value either, which is said later.
+        if (lines_[i].kind == LineKind::Variable && uses.parameter &&
+            value_kind(*work_[i].expression) == ValueKind::Number) {
             const std::string& name = lines_[i].name;
             const Token left = tokenize(lines_[i].text).tokens.front();
             set_problem(i, {.message = std::format("For a function, write {}(x) = …", name),
@@ -1534,6 +1590,7 @@ class Calculation {
             }
         }
         if (!undefined.empty()) {
+            leave_out_raised_t(i, undefined);
             if (work_[i].solved_for_y) {  // the a, b and c of a x + b y = c, and not c, a and b
                 const std::vector<std::string>& typed = work_[i].names_in_order;
                 std::ranges::sort(undefined, {}, [&typed](const std::string& name) {
@@ -1719,6 +1776,13 @@ class Calculation {
     std::expected<Prepared, Problem> ready(const Expression& expression, const Values& values,
                                            const ColumnPlaces& columns = {}) const {
         auto prepared = with_names(expression, values, columns);
+        if (prepared && has_matrices(*prepared->expression)) {
+            const auto found =
+                without_matrices(prepared->expression, values, angle_mode_, integrals());
+            if (!found) return std::unexpected(found.error());
+            if (found->matrix) return std::unexpected(not_a_number(*found));
+            prepared = measured(found->expression);
+        }
         if (!prepared || !has_lists(*prepared->expression)) return prepared;
         const auto found = without_lists(prepared->expression, values, angle_mode_, integrals());
         if (!found) return std::unexpected(found.error());
@@ -1803,7 +1867,7 @@ class Calculation {
             if (shown) shown = with_parameter(shown, expression.parts[0]->name);
         }
         // For max(L x)' there is a curve, but no formula.
-        if (!shown || shown->kind == Kind::Derivative) return;
+        if (!shown || has_derivative(*shown)) return;
         lines_[i].result = formula_of(*shown);
         lines_[i].result_text = input_text(*shown);
         lines_[i].copies = {lines_[i].result_text};
@@ -1985,7 +2049,7 @@ class Calculation {
     bool has_value(std::size_t i, std::size_t other, std::string_view name) {
         if (lines_[i].kind == LineKind::Wrong) return false;  // they need each other
         if (lines_[other].value || lines_[other].complex || lines_[other].list ||
-            curves_[other].expression || lines_[other].distribution) {
+            work_[other].matrix || curves_[other].expression || lines_[other].distribution) {
             return true;
         }
         if (!work_[other].letters.empty() && lines_[other].problem.message.empty()) {
@@ -2043,8 +2107,11 @@ class Calculation {
             if (!need(i, other)) return false;
             values_.lists.erase(std::string(kAns));
             values_.complex.erase(std::string(kAns));
+            values_.matrices.erase(std::string(kAns));
             if (lines_[other].list) {
                 values_.lists.emplace(kAns, lines_[other].list);
+            } else if (work_[other].matrix) {
+                values_.matrices.emplace(kAns, work_[other].matrix);
             } else if (lines_[other].complex) {
                 values_.complex.emplace(kAns, *lines_[other].complex);
             } else {
@@ -2096,6 +2163,13 @@ class Calculation {
         const Expression& expression = *work_[i].expression;
         line.decimal = uses_decimal(i);
         auto found = with_names(expression, values_);
+        if (found && has_matrices(*found->expression)) {
+            const auto calculated =
+                without_matrices(found->expression, values_, angle_mode_, integrals());
+            if (!calculated) return set_problem(i, calculated.error());
+            if (calculated->matrix) return find_matrix(i, *calculated);
+            found = measured(calculated->expression);
+        }
         if (found && has_lists(*found->expression)) {
             if (is_whole_line(expression)) return describe_list(i, *found->expression);
             const auto calculated =
@@ -2227,6 +2301,45 @@ class Calculation {
         }
         if (shown.cut) line.note = LineNote{.message = std::format("{} numbers", numbers.size())};
         offer_curve(i);
+    }
+
+    // ---- Results that are matrices (step 23) ----
+
+    // A = [2, 1; 1, -1], or A^-1
+    void find_matrix(std::size_t i, const WithoutMatrices& found) {
+        Line& line = lines_[i];
+        const Expression& expression = *work_[i].expression;
+        if (line.has_curve()) {
+            return wrong(
+                i, (found.name.empty() ? "This" : found.name) + " is a matrix, so it has no curve");
+        }
+        line.kind = LineKind::Matrix;
+        work_[i].matrix = found.matrix;
+        if (!line.name.empty()) values_.matrices[line.name] = found.matrix;
+        const auto says_all = [](const auto& self, const Expression& e) -> bool {
+            return e.kind == Kind::List ? std::ranges::all_of(e.parts,
+                                                              [&self](const ExpressionPtr& part) {
+                                                                  return self(self, *part);
+                                                              })
+                                        : is_plain_number(e);
+        };
+        if (says_all(says_all, expression)) return;
+        std::vector<double> numbers;
+        std::vector<std::optional<ExactNumber>> known;
+        for (const Quantity& number : found.matrix->numbers) {
+            numbers.push_back(number.value());
+            known.push_back(number.is_exact() ? number.shown_fraction()
+                                              : find_exact(number.value()));
+        }
+        ShownMatrix shown = shown_matrix(numbers, known, found.matrix->columns, line.decimal,
+                                         formula_of(expression));
+        line.result = std::move(shown.value.formula);
+        line.result_text = std::move(shown.value.text);
+        line.copies = std::move(shown.value.copies);
+        if (shown.cut) {
+            line.note = LineNote{.message = std::format("{} rows and {} columns",
+                                                        found.matrix->rows, found.matrix->columns)};
+        }
     }
 
     // 4.9t^2, where t is the first column of a table, can also be meant as a curve.
@@ -3665,12 +3778,51 @@ class Calculation {
         return true;
     }
 
+    // Whether A B = B A or A^-1 [5, 1] = [2, 1] is true. Returns false if the equation `i` is not
+    // one of matrices.
+    bool check_matrices(std::size_t i) {
+        Work& work = work_[i];
+        if (lines_[i].unknown == kTransposed) {  // (A B)^T = B^T A^T
+            const ExpressionPtr left = with_transposed(work.expression, values_);
+            const ExpressionPtr right = with_transposed(work.right, values_);
+            if (!uses_of(*left).parameter && !uses_of(*right).parameter) {
+                work.expression = left;
+                work.right = right;
+                lines_[i].unknown.clear();
+            }
+        }
+        const auto left = with_names(*work.expression, values_);
+        const auto right = with_names(*work.right, values_);
+        if (!left || !right) return false;  // solve_equation() says why
+        const ExpressionPtr& a = left->expression;
+        const ExpressionPtr& b = right->expression;
+        const bool numbers = !is_matrix_or_list(*a) && !is_matrix_or_list(*b);
+        if (numbers || (!has_matrices(*a) && !has_matrices(*b))) return false;
+        if (!lines_[i].unknown.empty() || !is_matrix_or_list(*a) || !is_matrix_or_list(*b)) {
+            wrong(i, "An equation with a matrix cannot be solved yet. For A x = b, write A^-1 b");
+            return true;
+        }
+        const auto found = compared(a, b, values_, angle_mode_, integrals());
+        if (!found) {
+            set_problem(i, found.error());
+        } else {
+            show_rows(i, {shown_words(*found == Equality::Same         ? "true"
+                                      : *found == Equality::SameDigits ? "true, but for rounding"
+                                                                       : "false")});
+        }
+        return true;
+    }
+    static bool is_matrix_or_list(const Expression& prepared) {
+        return value_kind(prepared) != ValueKind::Number;
+    }
+
     // The solutions of equation `i`, whose names have their values now; or for an equation
     // without an unknown, whether it is true.
     void solve_equation(std::size_t i) {
         Line& line = lines_[i];
         const Work& work = work_[i];
         line.decimal = uses_decimal(i);
+        if (check_matrices(i)) return;
         auto left = ready(*work.expression);
         if (!left) return set_problem(i, left.error());
         auto right = ready(*work.right);

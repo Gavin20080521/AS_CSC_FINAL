@@ -93,6 +93,7 @@ class Typesetter {
             case Kind::Parameter:
             case Kind::Column:
             case Kind::NamedList:
+            case Kind::NamedMatrix:
                 return name_formula(e.name);
             case Kind::Negate:
                 return row({text(FormulaKind::Number, "−"),
@@ -121,7 +122,7 @@ class Typesetter {
                     {formula(*e.parts[1]), formula(*e.parts[2]),
                      in_parentheses(*e.parts[0], is_sum(*e.parts[0])), name_formula(e.name)});
             case Kind::List:
-                return brackets(with_commas(e));
+                return list(e);
             case Kind::Dots:
                 return text(FormulaKind::Number, "…");
             case Kind::Index: {
@@ -147,10 +148,34 @@ class Typesetter {
             case Kind::List:
             case Kind::Index:
             case Kind::NamedList:
+            case Kind::NamedMatrix:
                 return true;
             default:
                 return false;
         }
+    }
+
+    // [3, 5, 8], or the matrix [2, 1; 1, -1]
+    Formula list(const Expression& e) const {
+        const std::size_t columns = e.parts[0]->parts.size();
+        bool rows = true;
+        bool same = !raised_;  // in an exponent there is no room for rows
+        for (const ExpressionPtr& part : e.parts) {
+            rows = rows && part->kind == Kind::List;
+            same = same && part->parts.size() == columns &&
+                   !std::ranges::contains(part->parts, Kind::Dots, &Expression::kind);
+        }
+        if (!rows) return brackets(with_commas(e));
+        std::vector<Formula> numbers;
+        for (const ExpressionPtr& part : e.parts) {
+            if (!same) {  // [u; 1, 2, 3]
+                if (!numbers.empty()) numbers.push_back(text(FormulaKind::Number, "; "));
+                numbers.push_back(with_commas(*part));
+                continue;
+            }
+            for (const ExpressionPtr& number : part->parts) numbers.push_back(formula(*number));
+        }
+        return same ? matrix(std::move(numbers), columns) : brackets(row(std::move(numbers)));
     }
 
     // The parts one after the other, with commas.
@@ -184,7 +209,17 @@ class Typesetter {
     }
 
     // 5!, 10 nCr 3 as a binomial, ₁₀P₃, or P(85 < X ≤ 115)
+    // Whether it is written as A^T, and not as transpose(A).
+    static bool is_raised_t(const Expression& e) {
+        return e.special->id == SpecialId::Transposed && !e.name.empty();
+    }
+
     Formula special(const Expression& e) const {
+        if (is_raised_t(e)) {
+            return group(
+                FormulaKind::Power,
+                {in_parentheses(*e.parts[0], !stands_alone(*e.parts[0])), name_formula(e.name)});
+        }
         if (e.special->id == SpecialId::Factorial) {
             const Expression& n = *e.parts[0];
             return row({in_parentheses(n, !stands_alone(n)), text(FormulaKind::Number, "!")});
@@ -293,9 +328,9 @@ class Typesetter {
                            base.kind == Kind::Complex || base.kind == Kind::Call ||
                            base.kind == Kind::List ||
                            (base.kind == Kind::Index && base.from == e.from) ||  // (a[3])^2
-                           base.kind == Kind::NamedList ||
+                           base.kind == Kind::NamedList || base.kind == Kind::NamedMatrix ||
                            (base.kind == Kind::Special && !is_lowered_choice(base) &&
-                            base.special->id != SpecialId::Factorial) ||
+                            !is_raised_t(base) && base.special->id != SpecialId::Factorial) ||
                            (base.kind == Kind::Builtin &&
                             (has_plain_name(base) || base.builtin->id == expr::Builtin::Abs));
         return group(FormulaKind::Power, {in_parentheses(base, !alone), std::move(exponent)});
@@ -368,6 +403,11 @@ Formula brackets(Formula inside) {
     std::vector<Formula> parts;
     parts.push_back(std::move(inside));
     return group(FormulaKind::Brackets, std::move(parts));
+}
+
+Formula matrix(std::vector<Formula> numbers, std::size_t columns) {
+    return {
+        .kind = FormulaKind::Matrix, .text = std::to_string(columns), .parts = std::move(numbers)};
 }
 
 Formula formula_of(const Expression& expression) { return Typesetter(false).formula(expression); }
@@ -445,6 +485,14 @@ std::string latex(const Formula& formula) {
                 rows += (i == 0 ? "" : " \\\\ ") + part(i);
             }
             return "\\begin{cases}" + rows + "\\end{cases}";
+        }
+        case FormulaKind::Matrix: {
+            const std::size_t columns = std::stoul(formula.text);
+            std::string numbers;
+            for (std::size_t i = 0; i < formula.parts.size(); ++i) {
+                numbers += (i == 0 ? "" : i % columns == 0 ? " \\\\ " : " & ") + part(i);
+            }
+            return "\\begin{bmatrix}" + numbers + "\\end{bmatrix}";
         }
     }
     return {};  // not reached

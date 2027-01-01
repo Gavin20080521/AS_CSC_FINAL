@@ -22,6 +22,7 @@
 #include "calc/sheet/sheet.hpp"
 #include "elimination.hpp"
 #include "quantity.hpp"
+#include "ratio.hpp"
 #include "seed.hpp"
 
 namespace {
@@ -276,6 +277,8 @@ TEST_CASE("System: what is wrong with it, or still missing") {
          "More than one equation cannot have a range yet"},
         {"u + v = 5, uv = 6", LineKind::Wrong,
          "Unknowns are multiplied here, so these equations cannot be solved yet"},
+        {"k = (2/(B k))', B = 3", LineKind::Wrong,
+         "Unknowns are multiplied here, so these equations cannot be solved yet"},
         {"k x + y = 3, x - y = 1", LineKind::Unfinished, "k is not defined"},
         {"x/0 + y = 1, x - y = 1", LineKind::Wrong, "Division by zero"},
         {"x - y = 1, x + y/(x - x) = 2", LineKind::Wrong, "Division by zero, because x − x is 0"},
@@ -297,37 +300,6 @@ TEST_CASE("System: what is wrong with it, or still missing") {
 }
 
 namespace {
-
-// a/b in lowest terms, as the tests calculate with it themselves
-struct Ratio {
-    std::int64_t above = 0;
-    std::int64_t below = 1;
-
-    Ratio(std::int64_t a, std::int64_t b = 1) : above(a), below(b) {
-        const std::int64_t divisor = std::gcd(a, b) * (b < 0 ? -1 : 1);
-        above /= divisor;
-        below /= divisor;
-    }
-    Ratio operator+(const Ratio& other) const {
-        return {above * other.below + other.above * below, below * other.below};
-    }
-    Ratio operator*(const Ratio& other) const { return {above * other.above, below * other.below}; }
-    std::string text() const {
-        return below == 1 ? std::to_string(above) : std::format("{}/{}", above, below);
-    }
-};
-
-// The determinant of whole numbers, by its definition: no division, so nothing is rounded.
-std::int64_t determinant(const std::vector<std::vector<std::int64_t>>& rows) {
-    if (rows.empty()) return 1;
-    std::int64_t sum = 0;
-    for (std::size_t k = 0; k < rows.size(); ++k) {
-        std::vector<std::vector<std::int64_t>> rest(rows.begin() + 1, rows.end());
-        for (auto& row : rest) row.erase(row.begin() + static_cast<std::ptrdiff_t>(k));
-        sum += (k % 2 == 0 ? 1 : -1) * rows[0][k] * determinant(rest);
-    }
-    return sum;
-}
 
 // "3x - y/2 = 7 + z", with some of the terms on the other side
 std::string equation_of(const std::vector<std::int64_t>& factors, const Texts& names,
@@ -552,4 +524,65 @@ TEST_CASE("System: numbers below 100 stay exact up to 8 rows, and with two decim
             }
         }
     }
+}
+
+// The right numbers can be anywhere between a number less its error and the number plus its error.
+// Here they are at the ends, where the changes of one number of the solution add up.
+TEST_CASE("System: the error of a solution is as large as it can be, and not much larger") {
+    std::mt19937_64 random(test_seed(20270105));
+    std::uniform_real_distribution<double> any(-10, 10);
+    constexpr double kError = 1e-9;  // so large that the solution never has 10 right digits
+    for (std::size_t size = 2; size <= 9; ++size) {
+        for (int round = 0; round < 12; ++round) {
+            CAPTURE(size, round);
+            Grid grid(size, size + 1);
+            Grid right(size, 2 * size + 1);  // without errors, and with the inverse behind it
+            for (std::size_t row = 0; row < size; ++row) {
+                for (std::size_t column = 0; column <= size; ++column) {
+                    const Quantity number = Quantity::of(any(random));
+                    grid.at(row, column) = number.with_error(kError * std::fabs(number.value()));
+                    right.at(row, column) = number.with_error(0);
+                }
+                right.at(row, size + 1 + row) = Quantity(1);
+            }
+            const Reduced found = reduced(grid, size);
+            const Reduced exact = reduced(right, size);
+            REQUIRE(found.pivots.size() == size);
+            CHECK(found.is_certain);
+            const std::size_t at = random() % size;
+            for (std::size_t row = 0; row < size; ++row) {
+                const bool is_up = exact.grid.at(at, size + 1 + row).value() > 0;
+                for (std::size_t column = 0; column <= size; ++column) {
+                    const double x = column == size ? 1 : -exact.grid.at(column, size).value();
+                    const Quantity& number = grid.at(row, column);
+                    const double change = (x > 0) == is_up ? number.error() : -number.error();
+                    right.at(row, column) = Quantity::of(number.value() + change).with_error(0);
+                }
+            }
+            const Reduced changed = reduced(right, size);
+            const Quantity& solution = found.grid.at(at, size);
+            const double difference =
+                std::fabs((changed.grid.at(at, size) - exact.grid.at(at, size)).value());
+            CHECK(difference <= solution.error() * 1.0001);
+            CHECK(difference >= solution.error() * 0.9);
+            CHECK(std::fabs((changed.determinant - exact.determinant).value()) <=
+                  found.determinant.error() * 1.0001);
+        }
+    }
+}
+
+TEST_CASE("System: numbers such as √2 have enough digits for the inverse of 8 rows") {
+    std::mt19937 random(test_seed(20270106));
+    int accurate = 0;
+    for (int round = 0; round < 40; ++round) {
+        std::vector<Quantity> numbers;
+        for (std::size_t k = 0; k < 64; ++k) {
+            const double root = std::sqrt(static_cast<double>(random() % 99 + 1));
+            numbers.push_back(Quantity::of(random() % 2 == 0 ? root : -root));
+        }
+        const Reduced found = reduced(with_identity(8, numbers), 8);
+        REQUIRE(found.pivots.size() == 8);
+        if (calc::sheet::are_accurate(found.grid.numbers)) ++accurate;
+    }
+    CHECK(accurate >= 36);  // of 40. With an error that grows in each step, it is about 20.
 }

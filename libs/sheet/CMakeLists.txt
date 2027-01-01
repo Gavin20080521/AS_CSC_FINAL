@@ -28,6 +28,7 @@
 # 2x + y = 5, x - y = 1: which lines those are, one equation below the other (system_text.cpp); each
 # equation as numbers times its unknowns (linear_form.cpp); and the solution (equation_system.cpp),
 # by elimination (elimination.cpp) with fractions, as long as they are not too long (quantity.cpp).
+# Matrices such as [2, 1; 1, -1] are calculated with the same fractions (matrices.cpp).
 # c_interface/ is the same for Swift, which can call C but not this C++. A mistake in Calc that ends
 # with an exception must not end the app (guarded.cpp).
 # Depends on calc_expr for the arithmetic, and on calc_graph for the numbers from 0 in steps of 0.1,
@@ -63,6 +64,7 @@ add_library(calc_sheet STATIC
     src/linear_form.cpp
     src/list_names.cpp
     src/lists.cpp
+    src/matrices.cpp
     src/names.cpp
     src/near.cpp
     src/next_line.cpp

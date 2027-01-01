@@ -187,6 +187,12 @@ struct ContentView: View {
             ) {
                 DistributionListView(model: model, list: list, theme: theme)
             }
+        } else if let sizes = model.matrixSizes {
+            OpenList(
+                button: button, press: model.pressInMatrixSizes, close: model.closeMatrixSizes
+            ) {
+                MatrixSizesView(model: model, sizes: sizes, theme: theme)
+            }
         }
     }
 

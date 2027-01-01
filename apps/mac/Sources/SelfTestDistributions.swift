@@ -555,7 +555,7 @@ extension SelfTestRun {
     func choosingDistributions() {
         open(["2 + 3", ""])
         showFarAway()
-        let button = CGPoint(x: ContentView.sheetWidth(for: 1180) - 200, y: 20)
+        let button = CGPoint(x: ContentView.sheetWidth(for: 1180) - 270, y: 20)
         let usual = plane
         click(button)
         check(
@@ -628,9 +628,7 @@ extension SelfTestRun {
         // In a narrow window, the buttons above the sheet are signs without words.
         window.setContentSize(CGSize(width: 380, height: 420))
         settle(0.3)
-        for x in stride(from: 380.0 - 130, to: 380 - 190, by: -6) where model.distributions == nil {
-            click(CGPoint(x: x, y: 20))
-        }
+        click(CGPoint(x: 200, y: 20))
         check("in a narrow window, the button is there too", model.distributions != nil)
         model.selectDistribution(0)
         settle()

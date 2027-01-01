@@ -70,6 +70,22 @@ final class LineEditor {
         return calc_editor_type_name(pointer, name)
     }
 
+    /// A matrix with empty boxes at the cursor; or this size for the one that the cursor is in,
+    /// whose numbers stay where there is still a box. False if the line is full.
+    func putMatrix(_ size: MatrixSize) -> Bool {
+        defer { look() }
+        return calc_editor_put_matrix(pointer, size.rows, size.columns)
+    }
+
+    /// Of the matrix that the cursor is in; nil if it is in none.
+    var matrixSize: MatrixSize? {
+        var size = MatrixSize(rows: 0, columns: 0)
+        return calc_editor_matrix_size(pointer, &size.rows, &size.columns) ? size : nil
+    }
+
+    /// Whether a number or a matrix has to come next, as behind A =.
+    var expectsValue: Bool { calc_editor_expects_value(pointer) }
+
     /// The names that the letters before the cursor can become, if this is line `line` of the
     /// sheet. `old` is the list before the last letter.
     func names(from sheet: Sheet, line: Int, after old: NameList?) -> NameList? {

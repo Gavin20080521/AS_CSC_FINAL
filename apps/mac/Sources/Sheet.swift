@@ -8,6 +8,7 @@ struct Formula: Equatable {
     enum Kind: Equatable {
         case row, number, name, function, operatorSign, space, fraction, power, subscripted, root,
             choice, parentheses, brackets, absolute, text, integral, system
+        case matrix  // its numbers row by row; `text` is how many are beside each other, "2"
     }
 
     var kind: Kind
@@ -31,13 +32,14 @@ struct TypedItem: Equatable {
         case digit, letter, word, upright, lowered, differential, operatorSign, sign, relation,
             comma, nextRow, dots, mark, wrong, fraction, power, root, choice, parentheses, brackets,
             bars, integral
+        case matrix  // a row for each of its boxes, as in Formula
     }
 
     var kind: Kind
     var text = ""
     var space = false  // the user typed a space before it
     var joined = false  // it goes on with the name or the number of the item before it
-    var open = false  // parentheses, brackets, bars: the ) is not typed yet, so it is gray
+    var open = false  // parentheses, brackets, a matrix, bars: the ) is not typed yet: it is gray
     var added = false  // a · that nobody typed
     var rows: [TypedRow] = []
     var place = 0
@@ -49,6 +51,7 @@ enum LineKind: Equatable {
     case fit  // of a formula with more columns of a table than the graph can show
     case distribution  // X ~ N(100, 15)
     case list  // [3, 5, 8], or 2v + 1 for a column v of a table
+    case matrix  // [2, 1; 1, -1], or A^-1
     case statistics, histogram, boxPlot  // stats(v), histogram(v, 5), boxplot(v)
 }
 
@@ -163,6 +166,8 @@ struct LineInfo: Equatable {
     var problem = LineProblem()
     var message: String { problem.message }
     var missing: [String] = []
+    /// What it finds besides `name` for other lines to use: the a of P(X < a) = 0.95.
+    var letters: [String] = []
     var typed = TypedRow()  // the line as it is typed and seen, also if it cannot be read
     var formula: Formula?  // the line, as the labels on the graph write it
     var result: Formula?
@@ -384,6 +389,7 @@ final class Sheet {
             bytes: line.problem.from..<max(line.problem.from, line.problem.to),
             instead: String(cString: line.problem.instead))
         info.missing = (0..<line.missing_count).map { String(cString: line.missing[$0]!) }
+        info.letters = (0..<line.letter_count).map { String(cString: line.letters[$0]!) }
         info.typed = typed(line.typed)
         info.formula = line.formula.map { formula($0) }
         info.result = line.result.map { formula($0) }
@@ -496,6 +502,7 @@ final class Sheet {
         case CalcLineFit: return .fit
         case CalcLineDistribution: return .distribution
         case CalcLineList: return .list
+        case CalcLineMatrix: return .matrix
         case CalcLineStatistics: return .statistics
         case CalcLineHistogram: return .histogram
         case CalcLineBoxPlot: return .boxPlot
@@ -547,6 +554,7 @@ final class Sheet {
         case CalcTypedChoice: return .choice
         case CalcTypedParentheses: return .parentheses
         case CalcTypedBrackets: return .brackets
+        case CalcTypedMatrix: return .matrix
         case CalcTypedBars: return .bars
         case CalcTypedIntegral: return .integral
         default: return .wrong
@@ -577,6 +585,7 @@ final class Sheet {
         case CalcFormulaText: return .text
         case CalcFormulaIntegral: return .integral
         case CalcFormulaSystem: return .system
+        case CalcFormulaMatrix: return .matrix
         default: return .row
         }
     }

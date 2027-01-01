@@ -69,6 +69,14 @@ class Editor {
     // The cursor is behind the text then, or else before it, as when the next line joins this one.
     bool paste(std::string_view text, bool caret_behind = true);
     std::string copy() const;  // the text of what is selected
+    // A matrix with this many empty boxes one below the other and beside each other. If the cursor
+    // is in one already, that gets this size, and what still has a box stays. False if the line is
+    // full.
+    bool put_matrix(std::size_t lines, std::size_t columns);
+    // The size of the matrix that the cursor is in, or zeros.
+    std::pair<std::size_t, std::size_t> matrix_size() const;
+    // Whether a number or a matrix has to come next: behind an =, a + or a (, or in an empty box.
+    bool expects_value() const;
 
     // These return false if there is nothing to do because the cursor is already at the start or
     // the end of the line.
@@ -78,9 +86,9 @@ class Editor {
 
     // ⌘← ⌘→: in a system of equations first to the end of the row, then to that of the line.
     void move_to_end(bool forward, bool selecting = false);
-    // Tab and ⇧Tab: to the next empty box; or from one end of an integral, or from one number of
-    // N(100, 15) or P(85 < X < 115), to the other, selecting what is there, so that typing replaces
-    // it. False if there is none.
+    // Tab and ⇧Tab: to the next empty box; or from one end of an integral, from one number of
+    // N(100, 15) or P(85 < X < 115), or from one box of a matrix, to the next, selecting what is
+    // there, so that typing replaces it. False if there is none.
     bool move_to_box(bool forward);
     // The lower end of the first integral in the line. False if it has none.
     bool select_lower_end();
@@ -88,7 +96,8 @@ class Editor {
     // the bars of a histogram. False if there is none.
     bool select_number(bool first);
     // The start of the row above or below the cursor, for ↑ and ↓: from a numerator to its
-    // denominator, and from one equation of a system to the next.
+    // denominator, from one box of a matrix to the one below it, and from one equation of a system
+    // to the next.
     std::optional<Place> row_beside(bool above) const;
 
     // With the mouse.
@@ -129,6 +138,9 @@ class Editor {
     void stop_typing();
     void select_row(std::vector<std::size_t> way);
     std::optional<std::vector<std::size_t>> other_end(bool upper) const;
+    // The innermost level at which the cursor is in a matrix, or 0.
+    std::size_t matrix_level() const;
+    bool move_in_matrix(bool forward, const std::optional<Place>& box);
     std::vector<Selection> numbers() const;
     bool is_distribution(const std::vector<TypedItem>& items, std::size_t at) const;
     bool is_chance(const std::vector<TypedItem>& items, std::size_t at) const;
@@ -158,6 +170,7 @@ class Editor {
     void type_closing(TokenKind sign);
     void close_group(std::size_t level);
     bool type_comma();
+    bool type_next_line();
     bool make_choice_of_two();
     bool closes_bars() const;
     void leave_for_relation(TokenKind sign);
@@ -168,6 +181,7 @@ class Editor {
     void erase_selection();
     bool erase_before(Place place);
     bool erase_start_of(Place place);
+    bool erase_empty_line(const Place& place, bool forward);
     bool erase_behind_row();
 
     Names names_;

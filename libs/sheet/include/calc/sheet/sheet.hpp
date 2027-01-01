@@ -42,6 +42,7 @@ enum class LineKind {
     Fit,
     Distribution,  // X ~ N(100, 15): `name` is a random variable (step 23)
     List,          // [3, 5, 8] or L = 2v + 1: `rows` has its numbers
+    Matrix,        // [2, 1; 1, -1] or B = A^-1
     Statistics,    // stats(v)
     Histogram,     // histogram(v, 5)
     BoxPlot        // boxplot(v)
@@ -270,6 +271,8 @@ class Sheet {
     // What to type for a new random variable, for the list of distributions to choose from:
     // "X ~ N(0, 1)" and "P(-1 < X < 1)". With another letter if X means something already.
     std::array<std::string, 2> random_texts(stats::DistributionKind kind) const;
+    // A name for a new matrix: "A", or the next letter that means nothing yet.
+    std::string matrix_name() const;
     // The headings of a table with the values of that curve: "x" and "f(x)", "t" and "f(t)" for
     // f(t) = t^2, "x" and "y(x)" for y = x^2. For X ~ B(10, 1/4) "x", "P(X=x)" and "P(X<=x)", from
     // 0 to 10. Empty if line `i` has neither.

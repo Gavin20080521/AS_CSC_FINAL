@@ -129,6 +129,7 @@ bool equal(const Expression& a, const Expression& b) {
             break;
         case Kind::Column:
         case Kind::NamedList:
+        case Kind::NamedMatrix:
         case Kind::Complex:
             if (a.name != b.name || a.value != b.value || a.imaginary != b.imaginary) return false;
             break;

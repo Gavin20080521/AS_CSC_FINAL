@@ -41,6 +41,15 @@ enum class SpecialId {
     Conjugate,      // conj(3 + 4i)
     RealPart,       // re(3 + 4i)
     ImaginaryPart,  // im(3 + 4i)
+    // Matrices, which without_matrices() (matrices.hpp) calculates
+    Identity,     // identity(3)
+    Transposed,   // transpose(A), and A^T
+    Determinant,  // det(A)
+    RowReduced,   // rref(A)
+    // Of lists that are vectors
+    Dot,    // dot(u, v)
+    Cross,  // cross(u, v)
+    Norm,   // norm(u), or norm(3, 4)
     // Of a list, as in mean(L), or of several numbers, as in mean(3, 5, 8)
     Sum,
     Product,
@@ -77,19 +86,23 @@ std::span<const SpecialFunction> special_functions();
 // as on a TI-84, is stdev.
 const SpecialFunction* find_special(std::string_view name);
 
-// Whether it takes a list, as mean and histogram do.
+// Whether it takes a list, as mean, histogram and norm do, or two, as dot does.
 bool takes_list(SpecialId id);
+// Whether it takes a matrix: transpose, det and rref.
+bool takes_matrix(SpecialId id);
 // Whether it takes a complex number: arg, conj, re and im.
 bool takes_complex(SpecialId id);
+// Whether it can be written without parentheses, as sin x is: det A, norm u and arg z.
+bool is_written_bare(SpecialId id);
 // Whether a line can give its name to a number, as in mean = 5 and re = 6.37e6: that of a function
-// of lists or of complex numbers. Q1, Q3, arg, conj, re and im can also name a function, as in
-// Q1(t) = 5t.
+// of lists, of complex numbers or of matrices. Q1, Q3, arg, conj, re, im and those for matrices and
+// vectors can also name a function, as in Q1(t) = 5t.
 bool can_be_variable(SpecialId id);
 bool can_be_any_name(SpecialId id);
 // Whether it is all of a line, as stats(L) is.
 bool is_whole_line(SpecialId id);
-// What to say to mean(5): "mean takes a list, as in mean([3, 5, 8])".
-std::string why_not_a_list(const SpecialFunction& function);
+// What to say to mean(5) and det(5): "mean takes a list, as in mean([3, 5, 8])".
+std::string what_it_takes(const SpecialFunction& function);
 // Those that take a list, and those that are typed another way: Factorial, Between, Exactly, Mean,
 // Variance, Deviation. And for a distribution its Density.
 const SpecialFunction& special(SpecialId id);

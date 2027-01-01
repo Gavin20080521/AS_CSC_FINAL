@@ -44,6 +44,11 @@ Token part_of(const Token& word, std::size_t begin, std::size_t length) {
     return part;
 }
 
+// Whether a T with this meaning has no value, so that it can be the one of A^T.
+bool can_transpose(Meaning meaning) {
+    return meaning == Meaning::Unknown || meaning == Meaning::Parameter;
+}
+
 // ---- Names ----
 
 // Finds out what the words of an expression mean.
@@ -92,8 +97,14 @@ class NameFinder {
                 // Only a function can come before a (, so there f is f even if f is also the name
                 // of the parameter. A ' belongs to a function too.
                 const TokenKind behind = tokens[i + 1].kind;  // End is the last
-                const bool called = behind == TokenKind::Open || behind == TokenKind::Prime;
-                add_word(token, called, symbols, behind == TokenKind::Caret);
+                const bool called = behind == TokenKind::Open || behind == TokenKind::Prime ||
+                                    is_called_bare(token, behind);
+                const bool raised = i > 1 && tokens[i - 1].kind == TokenKind::Caret &&
+                                    tokens[i - 2].kind != TokenKind::Number;
+                const std::size_t own = raised ? transposing_letters(token.text) : 0;
+                if (own > 0) add_word(part_of(token, 0, own), false, symbols);
+                add_word(own > 0 ? part_of(token, own, token.text.size() - own) : token, called,
+                         symbols, behind == TokenKind::Caret);
                 if (add_decimals(symbols, first, tokens[i + 1])) ++i;
             }
             for (std::size_t k = first; k < symbols.size(); ++k) symbols[k].source = i;
@@ -148,6 +159,30 @@ class NameFinder {
     }
 
   private:
+    // Whether this is the det of det A or of det [2, 1; 1, -1], or the arg of arg z: textbooks
+    // write these without parentheses.
+    bool is_called_bare(const Token& word, TokenKind behind) const {
+        const SpecialFunction* const function = find_special(word.text);
+        return (behind == TokenKind::Word || behind == TokenKind::Number ||
+                behind == TokenKind::OpenBracket) &&
+               function != nullptr && function->name == word.text &&
+               is_written_bare(function->id) && !names_->variables.contains(word.text) &&
+               !names_->columns.contains(word.text);
+    }
+
+    // How long the T at the start of a word right after a ^ is: 1 for the TA of A^TA, if there is
+    // an A but neither a T with a value nor a TA. Or 0.
+    std::size_t transposing_letters(std::string_view word) const {
+        const bool starts = word.size() > kTransposed.size() && word.starts_with(kTransposed);
+        if (!starts || !names_->variables.contains(word.substr(kTransposed.size()))) return 0;
+        const auto meaning_of = [this](std::string_view name) {
+            return symbol({TokenKind::Word, std::string(name)}, false).meaning;
+        };
+        return meaning_of(word) == Meaning::Unknown && can_transpose(meaning_of(kTransposed))
+                   ? kTransposed.size()
+                   : 0;
+    }
+
     // ---- 10 nCr 3 ----
 
     // Whether a word is a number: x, π, or the k of a function f(k), but no function.
@@ -489,7 +524,7 @@ bool is_integral(const Symbol& symbol) {
 }
 
 // The ) for the ( at `open`, or End.
-std::size_t closing_of(const std::vector<Symbol>& symbols, std::size_t open) {
+std::size_t closing_of(std::span<const Symbol> symbols, std::size_t open) {
     int depth = 0;
     std::size_t k = open;
     for (; symbols[k].token.kind != TokenKind::End; ++k) {
@@ -749,7 +784,12 @@ class EndFinder {
             case Meaning::Builtin:
                 break;
             case Meaning::Special:
-                return {opens(kind()) && read_inside()};
+                if (opens(kind())) return {read_inside()};
+                if (is_written_bare(name.special->id)) {  // det A
+                    read_argument(false);
+                    (*symbols_)[word].end = next_;
+                }
+                return {false};
             case Meaning::Function:
             case Meaning::Integral:
             case Meaning::Probability:
@@ -788,7 +828,7 @@ class EndFinder {
             number = read_sum() && number;
             if (kind() == TokenKind::End || kind() == closing) break;
             if (in_bars_ && closes(kind())) break;  // a ( before the |
-            ++next_;                                // a comma, or a sign that cannot be here
+            if (!symbol().next_row) ++next_;        // a comma, or a sign that cannot be here
         }
         if (kind() == closing) ++next_;
         in_bars_ = outside;
@@ -801,8 +841,9 @@ class EndFinder {
         switch (kind()) {
             case TokenKind::Word:
                 return !symbol().is_differential() && symbol().meaning != Meaning::Choice;
-            case TokenKind::Open:
             case TokenKind::OpenBracket:
+                return !symbol().next_row;
+            case TokenKind::Open:
             case TokenKind::Root:
             case TokenKind::Integral:
                 return true;
@@ -877,7 +918,9 @@ class EndFinder {
     // exponent there: e^2x, 2^3x and (1+r)^2t, but not x^2y, and not 3*10^8t.
     bool letters_belong_to_exponent(std::size_t base, const Factor& factor) const {
         const Token& token = (*symbols_)[base].token;
-        if (token.kind != TokenKind::Number) return factor.parentheses || is_e(base);
+        if (token.kind != TokenKind::Number) {
+            return (factor.parentheses && !is_transposing(*symbols_, next_ + 1)) || is_e(base);
+        }
         std::size_t exponent = next_ + 1;
         if ((*symbols_)[exponent].token.kind == TokenKind::Minus) ++exponent;
         const bool scientific = token.text == "10" && base >= 2 &&
@@ -894,6 +937,46 @@ class EndFinder {
     bool too_deep_ = false;
 };
 
+// Whether there is a matrix in the [ ] at `open`: [2, 1; 1, -1], [[2, 1], [1, -1]] or
+// [[2, 1][1, -1]].
+bool has_rows(std::span<const Symbol> symbols, std::size_t open) {
+    const std::size_t last = closing_of(symbols, open);
+    int depth = 0;
+    for (std::size_t k = open; k < last; ++k) {
+        const TokenKind kind = symbols[k].token.kind;
+        if (opens(kind)) ++depth;
+        if (closes(kind)) --depth;
+        if (depth == 1 && kind == TokenKind::Semicolon) return true;
+    }
+    if (symbols[open + 1].token.kind != TokenKind::OpenBracket) return false;
+    const std::size_t row_end = closing_of(symbols, open + 1);
+    if (row_end >= last) return false;
+    const TokenKind behind = symbols[row_end + 1].token.kind;
+    return behind == TokenKind::Comma || behind == TokenKind::OpenBracket;
+}
+
+// Finds the rows of matrices such as [[2, 1][1, -1]].
+void mark_rows(std::vector<Symbol>& symbols) {
+    std::vector<bool> rows;   // of the ( and [ that are open, whether it is a row of a matrix
+    bool row_before = false;  // whether the last symbol ended a row
+    for (std::size_t i = 0; i < symbols.size(); ++i) {
+        const TokenKind kind = symbols[i].token.kind;
+        bool ends_row = false;
+        if (kind == TokenKind::OpenBracket) {
+            symbols[i].next_row = row_before;
+            const bool first = i > 0 && symbols[i - 1].token.kind == TokenKind::OpenBracket &&
+                               !can_be_index(symbols, i - 1);
+            rows.push_back(first || row_before);
+        } else if (kind == TokenKind::Open) {
+            rows.push_back(false);
+        } else if (closes(kind) && !rows.empty()) {
+            ends_row = kind == TokenKind::CloseBracket && rows.back();
+            rows.pop_back();
+        }
+        row_before = ends_row;
+    }
+}
+
 }  // namespace
 
 std::vector<Symbol> symbols_of(std::span<const Token> tokens, const Names& names,
@@ -901,17 +984,26 @@ std::vector<Symbol> symbols_of(std::span<const Token> tokens, const Names& names
     NameFinder finder(names, parameter);
     std::vector<Symbol> symbols = finder.symbols_of(tokens);
     mark_differentials(symbols, finder);
+    mark_rows(symbols);
     EndFinder(symbols).find();
     return symbols;
 }
 
 bool ends_before_number(TokenKind kind) { return closes(kind) || kind == TokenKind::Factorial; }
 
+bool is_transposing(std::span<const Symbol> symbols, std::size_t i) {
+    return i > 0 && symbols[i - 1].token.kind == TokenKind::Caret &&
+           symbols[i].token.kind == TokenKind::Word && symbols[i].token.text == kTransposed &&
+           can_transpose(symbols[i].meaning);
+}
+
 bool can_be_index(std::span<const Symbol> symbols, std::size_t i) {
-    if (i == 0 || symbols[i].token.kind != TokenKind::OpenBracket || symbols[i].token.space) {
+    if (i == 0 || symbols[i].token.kind != TokenKind::OpenBracket || symbols[i].token.space ||
+        symbols[i].next_row || has_rows(symbols, i)) {
         return false;
     }
     const Symbol& before = symbols[i - 1];
+    if (is_transposing(symbols, i - 1)) return false;
     if (closes(before.token.kind)) return true;
     if (before.token.kind != TokenKind::Word) return false;
     switch (before.meaning) {

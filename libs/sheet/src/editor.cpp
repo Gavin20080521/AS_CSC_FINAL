@@ -244,8 +244,9 @@ bool is_relation(TokenKind kind) {
 
 // Whether this sign closes the ( [ or | of a group.
 bool closes_group(TokenKind sign, const TypedItem& group) {
-    return sign == TokenKind::Close          ? group.kind != TypedKind::Brackets
-           : sign == TokenKind::CloseBracket ? group.kind == TypedKind::Brackets
+    const bool brackets = group.kind == TypedKind::Brackets || group.kind == TypedKind::Matrix;
+    return sign == TokenKind::Close          ? !brackets
+           : sign == TokenKind::CloseBracket ? brackets
                                              : group.kind == TypedKind::Bars;
 }
 
@@ -257,12 +258,18 @@ TokenKind sign_of(std::string_view key) {
                                 : TokenKind::Unknown;
 }
 
-// Whether a key gives a finished exponent, as the ² of some keyboards and of the app's keypad does.
+// Whether a key is the ; that starts the next line of a matrix. Outside of [ ], it is a comma.
+bool starts_line(std::string_view key) {
+    return all_tokens("[" + std::string(key))[1].kind == TokenKind::Semicolon;
+}
+
+// Whether a key gives a finished exponent, as the ² of some keyboards and the ², ⁻¹ and ᵀ of the
+// app's keypad do.
 bool is_raised(std::string_view key) {
     const std::vector<Token> tokens = all_tokens(key);
-    return tokens.size() == 5 && tokens[0].kind == TokenKind::Caret &&
-           tokens[1].kind == TokenKind::Open && tokens[2].kind == TokenKind::Number &&
-           tokens[3].kind == TokenKind::Close;
+    return tokens.size() > 4 && tokens[0].kind == TokenKind::Caret &&
+           tokens[1].kind == TokenKind::Open &&
+           std::ranges::find(tokens, TokenKind::Close, &Token::kind) == tokens.end() - 2;
 }
 
 // The exponent of such a key.
@@ -424,7 +431,7 @@ void Editor::type_key(std::string_view key, bool whole) {
         case TokenKind::CloseBracket:
             return type_closing(sign);
         case TokenKind::Comma:
-            if (type_comma()) return;
+            if (starts_line(key) ? type_next_line() : type_comma()) return;
             break;
         case TokenKind::Bar:
             if (closes_bars()) return type_closing(sign);
@@ -488,10 +495,15 @@ Editor::Before Editor::before_caret() const {
 // Types a sign as if the row at home_ was typed from its start up to the cursor.
 void Editor::type_sign(std::string_view key, bool fresh, bool whole) {
     // The space that was typed before it says something only if the sign goes on with a name or a
-    // number: Unknown is the . of .5.
+    // number: Unknown is the . of .5. And A [5, 1] is a product, but A[5, 1] is a number of A.
     const TokenKind sign = sign_of(key);
+    const TypedItem* const last_item = caret_.at > 0 ? &caret_row().items[caret_.at - 1] : nullptr;
+    const bool after_group = last_item != nullptr && is_group(*last_item);
     const bool apart =
-        sign == TokenKind::Word || sign == TokenKind::Number || sign == TokenKind::Unknown;
+        sign == TokenKind::OpenBracket
+            ? after_group || (last_item != nullptr && is_in_name(*last_item))
+            : !after_group && (sign == TokenKind::Word || sign == TokenKind::Number ||
+                               sign == TokenKind::Unknown);
     const std::string typed = (std::exchange(space_, false) && apart ? " " : "") + std::string(key);
 
     Before before = before_caret();
@@ -591,7 +603,8 @@ void Editor::type_space() {
             return put_by_hand(std::move(next));
         }
     }
-    space_ = caret_.at > 0 && (is_in_name(row.items.back()) || is_digit(row.items.back()));
+    const TypedItem& last = row.items.back();
+    space_ = caret_.at > 0 && (is_in_name(last) || is_digit(last) || is_group(last));
 }
 
 // A ^, a ², a °, a ′ or a ! behind something that is finished. `closed` says that a ) has just been
@@ -686,7 +699,8 @@ void Editor::close_group(std::size_t level) {
     Place caret{.way = first_levels(caret_.way, level - 1), .at = way[way.size() - 2] + 1};
     TypedRow& row = row_at(line, caret.way);
     row.items[caret.at - 1].open = false;
-    if (way.back() + 1 == row.items[caret.at - 1].rows.size()) {
+    if (row.items[caret.at - 1].kind != TypedKind::Matrix &&
+        way.back() + 1 == row.items[caret.at - 1].rows.size()) {
         // What is behind the cursor is not in the parentheses any more.
         insert(row, caret.at, take_from(row.items[caret.at - 1].rows.back(), after_caret(level)));
     }
@@ -724,6 +738,24 @@ bool Editor::type_comma() {
         const std::size_t part = next.way.back();
         if (around.kind == TypedKind::Bars) {
             around.open = false;
+        } else if (around.kind == TypedKind::Matrix) {
+            const std::size_t columns = columns_of(around);
+            if ((part + 1) % columns != 0) {
+                select_row(inside(first_levels(caret_.way, level - 1), caret_.way[2 * (level - 1)],
+                                  part + 1));
+                return true;
+            }
+            // Behind the last column comes a new one.
+            Items rest = take_from(around.rows[part], after_caret(level));
+            const std::size_t line_number = part / columns;
+            for (std::size_t k = lines_of(around); k > 0; --k) {
+                around.rows.emplace(around.rows.begin() + static_cast<std::ptrdiff_t>(k * columns));
+            }
+            around.text = std::to_string(columns + 1);
+            next.way.back() = part + line_number + 1;
+            around.rows[next.way.back()].items = std::move(rest);
+            show(std::move(line), next);
+            return true;
         } else if (is_group(around)) {
             next.way.back() = part + 1;
             Items rest = take_from(around.rows[part], after_caret(level));
@@ -764,6 +796,59 @@ bool Editor::type_comma() {
         find_home();
     }
     return false;
+}
+
+// A ; starts the next line of a matrix: of [2, 1 it makes one. Returns false if the cursor is not
+// between [ and ], or in something in them that a ; is a comma in, such as root(8; 3).
+bool Editor::type_next_line() {
+    space_ = false;
+    TypedRow line = row_;
+    std::size_t level = levels();
+    for (; level > 0; --level) {
+        const TypedItem& around = item_around(level);
+        if (around.kind == TypedKind::Brackets || around.kind == TypedKind::Matrix) break;
+        if (around.kind == TypedKind::Parentheses || around.kind == TypedKind::Integral ||
+            has_index(around) || is_open_call(around)) {
+            return type_comma();
+        }
+        row_at(line, first_levels(caret_.way, level - 1)).items[caret_.way[2 * (level - 1)]].open =
+            around.open && around.kind != TypedKind::Bars;
+    }
+    if (level == 0) return type_comma();
+    Place next{.way = first_levels(caret_.way, level)};
+    const std::size_t part = next.way.back();
+    TypedItem& around =
+        row_at(line, first_levels(caret_.way, level - 1)).items[caret_.way[2 * (level - 1)]];
+    if (around.kind == TypedKind::Matrix) {
+        const std::size_t columns = columns_of(around);
+        next.way.back() = (part / columns + 1) * columns;
+        if (next.way.back() < around.rows.size()) {
+            select_row(std::move(next.way));
+            return true;
+        }
+        Items rest = take_from(around.rows[part], after_caret(level));
+        around.rows.resize(around.rows.size() + columns);
+        around.rows[next.way.back()].items = std::move(rest);
+    } else {
+        // What is behind the cursor goes to the second line: [2, 1, 3, 4] becomes [2, 1; 3, 4].
+        std::vector<std::vector<TypedRow>> lines(2);
+        Items rest = take_from(around.rows[part], after_caret(level));
+        const auto behind = around.rows.begin() + static_cast<std::ptrdiff_t>(part) + 1;
+        if (!rest.empty() || behind == around.rows.end()) {
+            lines[1].push_back({.items = std::move(rest)});
+        }
+        std::ranges::move(behind, around.rows.end(), std::back_inserter(lines[1]));
+        around.rows.erase(behind, around.rows.end());
+        // Typed right behind a comma, the ; takes its place.
+        if (part > 0 && around.rows.back().items.empty() && !lines[1][0].items.empty()) {
+            around.rows.pop_back();
+        }
+        lines[0] = std::move(around.rows);
+        make_matrix(around, std::move(lines));
+        next.way.back() = columns_of(around);
+    }
+    show(std::move(line), next);
+    return true;
 }
 
 // 2 nCr(10 is 2 nCr 10 at first. A comma behind it says that it is 2 times nCr(10, …). And where n
@@ -1040,6 +1125,72 @@ bool Editor::paste(std::string_view text, bool caret_behind) {
     return !full_;
 }
 
+bool Editor::put_matrix(std::size_t lines, std::size_t columns) {
+    full_ = false;
+    const std::size_t level = matrix_level();
+    if (level == 0 && anchor_ && selection()->first < selection()->last) erase_selection();
+    stop_typing();
+    anchor_.reset();
+    TypedRow line = row_;
+    std::vector<TypedRow> boxes(lines * columns);
+    Place caret;
+    if (level > 0) {
+        const Way way = first_levels(caret_.way, level);
+        TypedItem& matrix = row_at(line, first_levels(way, level - 1)).items[way[way.size() - 2]];
+        const std::size_t before = columns_of(matrix);
+        for (std::size_t k = 0; k < matrix.rows.size(); ++k) {
+            if (k / before >= lines || k % before >= columns) continue;
+            boxes[k / before * columns + k % before] = std::move(matrix.rows[k]);
+        }
+        // The cursor stays in its box, unless there are empty ones to fill.
+        std::size_t box = std::min(way.back() / before, lines - 1) * columns +
+                          std::min(way.back() % before, columns - 1);
+        const auto empty =
+            std::ranges::find_if(boxes, [](const TypedRow& row) { return row.items.empty(); });
+        if (!boxes[box].items.empty() && empty != boxes.end()) {
+            box = static_cast<std::size_t>(empty - boxes.begin());
+        }
+        caret = {.way = inside(first_levels(way, level - 1), way[way.size() - 2], box),
+                 .at = boxes[box].items.size()};
+        matrix.text = std::to_string(columns);
+        matrix.rows = std::move(boxes);
+    } else {
+        insert(row_at(line, caret_.way), caret_.at,
+               TypedItem{.kind = TypedKind::Matrix,
+                         .text = std::to_string(columns),
+                         .typed = "[",
+                         .rows = std::move(boxes)});
+        caret = {.way = inside(caret_.way, caret_.at, 0)};
+    }
+    by_hand_ = caret.way.size() / 2;
+    show(std::move(line), caret);
+    return !full_;
+}
+
+std::pair<std::size_t, std::size_t> Editor::matrix_size() const {
+    const std::size_t level = matrix_level();
+    if (level == 0) return {0, 0};
+    const TypedItem& matrix = item_around(level);
+    return {lines_of(matrix), columns_of(matrix)};
+}
+
+bool Editor::expects_value() const {
+    const TypedRow& row = caret_row();
+    if (anchor_ && selection()->first < selection()->last) return true;  // it is typed over
+    if (caret_.at == 0) return levels() > 0 && row.items.empty();
+    switch (row.items[caret_.at - 1].kind) {
+        case TypedKind::Operator:
+        case TypedKind::Sign:
+        case TypedKind::Relation:
+        case TypedKind::Comma:
+        case TypedKind::NextRow:
+        case TypedKind::Upright:  // det
+            return true;
+        default:
+            return false;
+    }
+}
+
 std::optional<std::pair<std::string, std::string>> Editor::split() const {
     if (levels() > 0) return std::nullopt;
     const bool at_end = caret_.at == 0 || caret_.at == row_.items.size();
@@ -1149,12 +1300,17 @@ bool Editor::erase_before(Place place) {
             return true;
         }
         const bool closing = is_group(item) && !item.open;
+        const bool one_line = item.kind == TypedKind::Matrix && lines_of(item) == 1;
         item.open = true;
         const std::size_t last = row_in_order(item, item.rows.size() - 1);
         place = {.way = inside(std::move(place.way), place.at - 1, last),
                  .at = item.rows[last].items.size()};
-        if (closing) {  // the ) itself
-            show(std::move(line), place);
+        if (closing) {       // the ) itself
+            if (one_line) {  // [[2, 1]] without its last ] is no matrix, so that stays
+                put_by_hand(std::move(place));
+            } else {
+                show(std::move(line), place);
+            }
             return true;
         }
     }
@@ -1213,6 +1369,14 @@ bool Editor::erase_start_of(Place place) {
                 return true;
             }
             break;
+        case TypedKind::Matrix:
+            if (erase_empty_line({.way = inside(place.way, at, part)}, false)) return true;
+            if (part > 0) {
+                const std::size_t end = item.rows[part - 1].items.size();
+                place = {.way = inside(std::move(place.way), at, part - 1), .at = end};
+            }
+            put_by_hand(std::move(place));
+            return true;
         default:             // parentheses and bars
             if (part > 0) {  // the comma before the cursor
                 const std::size_t end = item.rows[part - 1].items.size();
@@ -1244,6 +1408,66 @@ bool Editor::erase_start_of(Place place) {
     keep_function_apart(row, at);
     show(std::move(line), place);
     return true;
+}
+
+// Takes an empty line of a matrix away, or an empty column: that of the box in which a place is,
+// where ⌫ was pressed at its start, or ⌦ at its end; or for ⌦ that of the box behind it. If all of
+// the matrix is empty, it goes. Returns false if nothing is empty.
+bool Editor::erase_empty_line(const Place& place, bool forward) {
+    TypedRow line = row_;
+    Way way = place.way;
+    const std::size_t part = way.back();
+    const std::size_t at = way[way.size() - 2];
+    way.resize(way.size() - 2);
+    TypedItem& matrix = row_at(line, way).items[at];
+    const std::size_t columns = columns_of(matrix);
+    const std::size_t lines = lines_of(matrix);
+    const auto are_empty = [&matrix](std::size_t first, std::size_t count, std::size_t step) {
+        for (std::size_t k = 0; k < count; ++k) {
+            if (!matrix.rows[first + k * step].items.empty()) return false;
+        }
+        return true;
+    };
+    if (are_empty(0, matrix.rows.size(), 1)) {
+        drop(row_at(line, way), at, at + 1);
+        show(std::move(line), {.way = std::move(way), .at = at});
+        return true;
+    }
+    // Where the cursor is then: the same box if that is still there, or else the one before it, or
+    // the one behind it if there is none before it or ⌦ was pressed.
+    const auto put_into = [&](std::size_t box, bool at_end) {
+        const std::size_t end = matrix.rows[box].items.size();
+        show(std::move(line), {.way = inside(std::move(way), at, box), .at = at_end ? end : 0});
+        return true;
+    };
+    for (std::size_t k = part; k < matrix.rows.size() && k <= part + (forward ? 1 : 0); ++k) {
+        const std::size_t own_line = part / columns;
+        const std::size_t own_column = part % columns;
+        const std::size_t gone_line = k / columns;
+        if (are_empty(gone_line * columns, columns, 1)) {
+            const auto first =
+                matrix.rows.begin() + static_cast<std::ptrdiff_t>(gone_line * columns);
+            matrix.rows.erase(first, first + static_cast<std::ptrdiff_t>(columns));
+            // [2, 1; without its ; is a list again.
+            if (lines == 2 && matrix.open) matrix.kind = TypedKind::Brackets;
+            if (gone_line != own_line) return put_into(part, true);
+            const bool behind = own_line == 0 || (forward && own_line + 1 < lines);
+            return put_into(own_line * columns - (behind ? 0 : 1), !behind);
+        }
+        const std::size_t gone = k % columns;
+        if (are_empty(gone, lines, columns)) {
+            for (std::size_t i = lines; i > 0; --i) {
+                matrix.rows.erase(matrix.rows.begin() +
+                                  static_cast<std::ptrdiff_t>((i - 1) * columns + gone));
+            }
+            matrix.text = std::to_string(columns - 1);
+            const std::size_t start = own_line * (columns - 1);
+            if (gone != own_column) return put_into(start + own_column, true);
+            const bool behind = own_column == 0 || (forward && own_column + 1 < columns);
+            return put_into(start + own_column - (behind ? 0 : 1), !behind);
+        }
+    }
+    return false;
 }
 
 bool Editor::erase_next() {
@@ -1280,8 +1504,12 @@ bool Editor::erase_next() {
         return true;
     }
     Place first{.way = inside(caret_.way, caret_.at, row_in_order(next, 0))};
-    const bool whole = is_group(next) || row_at(row_, first.way).items.empty();
-    if (whole) return erase_start_of(std::move(first));
+    const bool empty = row_at(row_, first.way).items.empty();
+    if (next.kind == TypedKind::Matrix) {
+        put_by_hand(std::move(first));
+        return empty ? erase_behind_row() : erase_next();
+    }
+    if (is_group(next) || empty) return erase_start_of(std::move(first));
     put_by_hand(std::move(first));
     return erase_next();
 }
@@ -1291,7 +1519,17 @@ bool Editor::erase_behind_row() {
     if (levels() == 0) return false;
     const TypedItem& around = item_around(levels());
     const std::size_t part = caret_.way.back();
-    if (is_two_rows(around) || is_group(around)) {
+    if (around.kind == TypedKind::Matrix) {
+        if (erase_empty_line(caret_, true)) return true;
+        if (part + 1 < around.rows.size()) {  // what comes next is in the next box
+            Place next{.way = caret_.way};
+            ++next.way.back();
+            put_by_hand(std::move(next));
+            return true;
+        }
+    }
+    const bool one_line = around.kind == TypedKind::Matrix && lines_of(around) == 1;
+    if ((is_two_rows(around) || is_group(around)) && !one_line) {
         if (part + 1 < around.rows.size()) {  // the bar of the fraction, or a comma
             Place next{.way = caret_.way};
             ++next.way.back();
@@ -1399,6 +1637,8 @@ bool Editor::move_to_box(bool forward) {
         const auto [first, last] = equation_around(place);
         return first == last && !row_.items.empty();
     });
+    const std::optional<Place> next = box == all.end() ? std::nullopt : std::optional(*box);
+    if (matrix_level() > 0 && move_in_matrix(forward, next)) return true;
     if (const std::optional<Selection> number = next_number(forward)) {
         // An empty box in the number that the cursor is in comes first.
         const std::size_t size = number->way.size();
@@ -1421,7 +1661,18 @@ bool Editor::move_to_box(bool forward) {
             return true;
         }
     }
-    if (box == all.end()) return false;
+    if (box == all.end()) {
+        // Into the next matrix, whose boxes are all filled
+        const auto inner = std::find_if(here + 1, all.end(), [this](const Place& place) {
+            if (place.way.empty()) return false;
+            const Way way(place.way.begin(), place.way.end() - 2);
+            return row_at(row_, way).items[place.way[place.way.size() - 2]].kind ==
+                   TypedKind::Matrix;
+        });
+        if (inner == all.end()) return false;
+        select_row(inner->way);
+        return true;
+    }
     anchor_.reset();
     put_by_hand(*box);
     return true;
@@ -1431,6 +1682,37 @@ bool Editor::select_lower_end() {
     const auto integral = std::ranges::find(row_.items, TypedKind::Integral, &TypedItem::kind);
     if (integral == row_.items.end()) return false;
     select_row({static_cast<std::size_t>(integral - row_.items.begin()), 0});
+    return true;
+}
+
+std::size_t Editor::matrix_level() const {
+    std::size_t level = levels();
+    while (level > 0 && item_around(level).kind != TypedKind::Matrix) --level;
+    return level;
+}
+
+// Tab in a matrix: to the next box, and from the last one to what is behind the matrix. `box` is
+// the next empty one of the whole line.
+bool Editor::move_in_matrix(bool forward, const std::optional<Place>& box) {
+    const std::size_t level = matrix_level();
+    Way way = first_levels(caret_.way, level);
+    for (std::size_t inner = levels(); inner > level; --inner) {
+        if (item_around(inner).kind == TypedKind::Integral && other_end(forward)) return false;
+    }
+    const auto is_in = [&box](const Way& outside) {
+        return box && box->way.size() > outside.size() &&
+               std::equal(outside.begin(), outside.end(), box->way.begin());
+    };
+    if (is_in(way)) return false;  // it is in the same box, as the denominator of 1/ is
+    const std::size_t boxes = item_around(level).rows.size();
+    if (forward ? way.back() + 1 < boxes : way.back() > 0) {
+        way.back() += forward ? 1 : std::size_t(-1);
+        select_row(std::move(way));
+        return true;
+    }
+    if (box) return false;
+    const std::size_t at = way[way.size() - 2];
+    put_caret({.way = first_levels(way, level - 1), .at = forward ? at + 1 : at});
     return true;
 }
 
@@ -1544,6 +1826,12 @@ std::optional<Place> Editor::row_beside(bool above) const {
     for (std::size_t level = levels(); level > 0; --level) {
         const TypedItem& around = item_around(level);
         Way way = first_levels(caret_.way, level);
+        if (around.kind == TypedKind::Matrix) {
+            const std::size_t columns = columns_of(around);
+            if (above ? way.back() < columns : way.back() + columns >= around.rows.size()) continue;
+            way.back() += above ? std::size_t(0) - columns : columns;
+            return Place{.way = std::move(way)};
+        }
         // A fraction has its upper row first, an integral its lower one.
         const bool fraction = is_two_rows(around);
         if (!fraction && around.kind != TypedKind::Integral) continue;

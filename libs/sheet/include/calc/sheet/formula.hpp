@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -28,7 +29,10 @@ enum class FormulaKind {
     // ∫ with its ends below and above it, then what is integrated and the d of its x: four parts,
     // the lower end, the upper end, what is integrated, and the name of x (step 20)
     Integral,
-    System  // equations one below the other, with a brace in front of all of them (step 23)
+    System,  // equations one below the other, with a brace in front of all of them (step 23)
+    // The numbers of a matrix, one row after the other, between [ and ] as high as all of it: the
+    // text says how many columns it has (step 23)
+    Matrix
 };
 
 // A formula the way a textbook sets it. The window draws it; here it is only a description.
@@ -59,6 +63,7 @@ Formula row(std::vector<Formula> parts);
 Formula sign(std::string_view text);  // an Operator
 Formula parentheses(Formula inside);
 Formula brackets(Formula inside);
+Formula matrix(std::vector<Formula> numbers, std::size_t columns);
 
 // The formula in LaTeX, such as "\frac{1}{2}x^{2}". Tests use it to check formulas.
 std::string latex(const Formula& formula);

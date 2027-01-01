@@ -46,6 +46,7 @@ enum class TokenKind {
     Factorial,     // the ! of 5! (step 23)
     OpenBracket,   // [ and {, for a list such as [3, 5, 8] (step 23)
     CloseBracket,  // ] }
+    Semicolon,     // ;, before the next row of a matrix, as in [2, 1; 1, -1]
     Dots,          // … and ..., as in [1, ..., 10]
     Unknown,       // a sign without a meaning, such as #: only from all_tokens()
     End

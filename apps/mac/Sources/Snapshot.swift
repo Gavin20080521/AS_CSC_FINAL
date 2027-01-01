@@ -1,15 +1,16 @@
 // `Calc --snapshot picture.png [--size 1180x760] [--dark] [--degrees] [--lines lines.txt]
-// [--hide N,N…] [--focus N [--type KEYS]] [--formulas N,K] [--distributions K] [--hover X,Y]
-// [--pin X,Y] [--keypad numbers|letters|functions]`
+// [--hide N,N…] [--focus N [--type KEYS]] [--formulas N,K] [--distributions K] [--matrix]
+// [--hover X,Y] [--pin X,Y] [--keypad numbers|letters|functions]`
 // draws the window into a PNG file without showing it: for the pictures in the docs, and to look at
 // the window without a screen. If the file of --lines ends with .json, it is a saved sheet, with its
 // sliders and so on. --hide hides lines on the graph, as a click on their dots does; --focus gives
 // line N (from 0) the cursor; --type then types KEYS one by one, where ← → ↑ ↓ ⇥ ⌫ ⏎ are those keys,
 // ⇧ is for the arrow behind it, and ⌘D ⌘I ⌘T ⌘Z are those commands; --formulas opens the list of
 // "Fit a Curve" under the table in line N, with formula K chosen; --distributions opens the list of
-// distributions, with the pointer on number K; --hover puts the pointer over the point (X, Y) of the
-// graph; --pin fixes the label of the marked point nearest to (X, Y), as a click does; --keypad opens
-// the keypad, with its letters or its list of functions.
+// distributions, with the pointer on number K; --matrix opens the squares of the button Matrix;
+// --hover puts the pointer over the point (X, Y) of the graph; --pin fixes the label of the marked
+// point nearest to (X, Y), as a click does; --keypad opens the keypad, with its letters or its list
+// of functions.
 import AppKit
 import SwiftUI
 
@@ -133,6 +134,10 @@ enum Snapshot {
         if let k = value("--distributions").flatMap({ Int($0) }) {
             model.showDistributions()
             model.selectDistribution(k)
+            Offscreen.settle(host, 0.5)
+        }
+        if arguments.contains("--matrix") {
+            model.showMatrixSizes()
             Offscreen.settle(host, 0.5)
         }
         if let point = value("--pin")?.split(separator: ",").compactMap({ Double($0) }),

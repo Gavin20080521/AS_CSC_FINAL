@@ -19,10 +19,10 @@
 #include "calc/sheet/sheet.hpp"
 #include "calc_sheet.h"
 #include "seed.hpp"
+#include "sheet_check.hpp"
 
 namespace {
 
-using calc::expr::AngleMode;
 using calc::sheet::Line;
 using calc::sheet::LineKind;
 using calc::sheet::PlacedTable;
@@ -30,8 +30,6 @@ using calc::sheet::Sheet;
 using calc::sheet::Statistic;
 using calc::sheet::TypedColumn;
 using calc::sheet::TypedTable;
-using Texts = std::vector<std::string>;
-using Columns = std::vector<TypedColumn>;
 
 const Columns kTrolley{{"t (s)", {"0", "1", "2", "3", "4", "5"}},
                        {"v (m/s)", {"1", "3.1", "4.9", "7.2", "9.1", "10.8"}}};
@@ -41,56 +39,6 @@ const Columns kScores{
                "66", "79", "74", "97", "61", "81", "73", "68", "76", "63", "78", "71"}}};
 const Columns kTimes{{"time", {"12", "15", "11", "19", "14", "16", "13", "18", "17", "15"}},
                      {"f", {"1", "2", "3", "4", "5", "1", "1", "1", "1", "1"}}};
-
-// A sheet with these tables above the lines. Line i of `lines` is line i + tables.size().
-Sheet sheet_of(const Texts& lines, const std::vector<Columns>& tables = {}) {
-    Texts texts(tables.size());
-    texts.insert(texts.end(), lines.begin(), lines.end());
-    std::vector<PlacedTable> placed;
-    for (std::size_t i = 0; i < tables.size(); ++i) {
-        placed.push_back({.line = i, .typed = std::make_shared<const TypedTable>(tables[i])});
-    }
-    return Sheet(texts, AngleMode::Radians, placed);
-}
-
-// What the user sees of a line: its result, or what is wrong with it, with [the part in red] and
-// <what a click puts there>; and (the note in gray below it), with <what its button writes>.
-std::string said(const Line& line) {
-    std::string text = line.result_text;
-    const auto add = [&text](const std::string& more) {
-        if (!text.empty()) text += " ";
-        text += more;
-    };
-    const auto& problem = line.problem;
-    if (!problem.message.empty()) {
-        add((line.kind == LineKind::Unfinished ? "unfinished: " : "wrong: ") + problem.message);
-        if (problem.to > problem.from) {
-            add("[" + line.text.substr(problem.from, problem.to - problem.from) + "]");
-        }
-        if (!problem.instead.empty()) add("<" + problem.instead + ">");
-    }
-    if (line.note) {
-        add("(" + line.note->message + ")");
-        if (!line.note->button.empty()) add("<" + line.note->written + ">");
-    }
-    return text;
-}
-
-struct Case {
-    std::string line;
-    std::string expected;
-};
-
-// Checks what each line says below `above`, in a sheet of its own.
-void check(const Texts& above, const std::vector<Columns>& tables, const std::vector<Case>& cases) {
-    for (const Case& test : cases) {
-        CAPTURE(test.line);
-        Texts lines = above;
-        lines.push_back(test.line);
-        CHECK(said(sheet_of(lines, tables).lines().back()) == test.expected);
-    }
-}
-void check(const std::vector<Case>& cases) { check({}, {}, cases); }
 
 // The rows of stats(v) or of a box plot: "n 4, mean 7.25, …"
 std::string text_of(const std::vector<Statistic>& rows) {
@@ -153,7 +101,6 @@ TEST_CASE("List: numbers between [ and ]") {
         {"(3, 5, 8)",
          "wrong: A point has two numbers, as in (2, 3). A list is written in [ ] [(3, 5, 8)] "
          "<[3, 5, 8]>"},
-        {"[[1, 2], [3, 4]]", "wrong: A list cannot have another list in it yet [[1, 2]]"},
     });
 }
 
@@ -205,8 +152,8 @@ TEST_CASE("List: a calculation goes through all of its numbers") {
               {"max(L, 6)", "[6, 6, 8, 13]"},
               {"min(L, 2K + 4)", "[3, 5, 8, 12]"},
               {"L + [1, 2]", "wrong: L has 4 numbers, but the other list has 2 [L + [1, 2]]"},
-              {"1/(L - 5)", "wrong: Division by zero, because L[2]\u00a0−\u00a05 is 0 [L - 5]"},
-              {"1/(K - 1) + 1", "wrong: Division by zero, because K[1]\u00a0−\u00a01 is 0 [K - 1]"},
+              {"1/(L - 5)", "wrong: Division by zero, because L[2] − 5 is 0 [L - 5]"},
+              {"1/(K - 1) + 1", "wrong: Division by zero, because K[1] − 1 is 0 [K - 1]"},
           });
 }
 
@@ -365,6 +312,8 @@ TEST_CASE("List: where only one number can be") {
           {
               {"L x", "wrong: A list of curves cannot be drawn yet"},
               {"y = [1, 2]", "wrong: A list of curves cannot be drawn yet"},
+              {"M = [1, x]", "wrong: A list of curves cannot be drawn yet"},
+              {"M = sum([1, x])", "wrong: For a function, write M(x) = … [M] <M(x)>"},
               {"[1, 2] = [1, 2]", "wrong: This is a list, but here a single number is needed"},
               {"(L, 2)", "wrong: L is a list, but here a single number is needed"},
               {"∫(L, 0, 1)", "wrong: An integral cannot have a list in it yet [∫(L, 0, 1)]"},
@@ -434,14 +383,35 @@ TEST_CASE("List: derivatives of curves with lists") {
               {"(L[2] x^2)'", "2L[2] x"},
               {"sum(x, x^2)'", "sum(1, 2x)"},
               {"max(L x)'", ""},  // a curve without a formula
+              {"(x max(L x))'", ""},
+              {"(L x)'", "wrong: A list of curves cannot be drawn yet"},
+              {"(max(0/([1, 2] x)))'", ""},
+              {"(norm(x, 0))'", "sum(2[1, 0] [x, 0])/(2sqrt(sum([x, 0]^2)))"},
               {"median([x, 2, 3])'",
                "wrong: median of a list with x in it cannot be calculated yet [median([x, 2, 3])]"},
           });
     // The slope is right, and what is shown, if there is a formula, has the same values.
-    for (const std::string line :
-         {"f(x)", "g(x)", "mean(sin(K x)/L)", "sum(L^x)", "max(x^2, 3x, 5)", "min([x, 4, x^2])",
-          "sum(L x)/count(L) + mean(K)^x", "sum(|L - x|)", "sum(L[[1, 3]] x^2)", "max(L x^K)",
-          "prod(L x + 1)", "min(L x, K x^2)[2]"}) {
+    for (const std::string line : {"f(x)",
+                                   "g(x)",
+                                   "mean(sin(K x)/L)",
+                                   "sum(L^x)",
+                                   "max(x^2, 3x, 5)",
+                                   "min([x, 4, x^2])",
+                                   "sum(L x)/count(L) + mean(K)^x",
+                                   "sum(|L - x|)",
+                                   "sum(L[[1, 3]] x^2)",
+                                   "max(L x^K)",
+                                   "prod(L x + 1)",
+                                   "min(L x, K x^2)[2]",
+                                   "norm(L x)",
+                                   "norm(x, 2)",
+                                   "norm(x, 2, x^2)",
+                                   "dot(L x, K x^2)",
+                                   "sum((L x^K)[3, 1])",
+                                   "max([x, x^2, 3][3, 2])",
+                                   "sum(3([x, x^2, 3][2, 3, 1])^2)",
+                                   "x max(L x)",
+                                   "max(1/(L x))"}) {
         Texts lines = above;
         lines.push_back("c(x) = " + line);
         lines.push_back("c'(x)");

@@ -46,6 +46,9 @@ struct Symbol {
     // Of a / or ^, of a √, of a Choice, and of a function without parentheses such as the sin of
     // sin 2x: the symbol after the last one that belongs to it, as the + of x/2a+3.
     std::size_t end = 0;
+    // Of a [: whether it starts the next row of a matrix without a comma before it, as the second
+    // one in [[2, 1][1, -1]], which is how a TI-84 writes it.
+    bool next_row = false;
 
     bool is_differential() const {
         return token.kind == TokenKind::Word && meaning == Meaning::Differential;
@@ -70,8 +73,13 @@ std::vector<Symbol> symbols_of(std::span<const Token> tokens, const Names& names
 // can also be a ^ that was forgotten.
 bool ends_before_number(TokenKind kind);
 
+// Whether the symbol `i` is the T of A^T, if T has no value: if A is a matrix, that is the
+// transposed one. In an equation such as A^T B = B, a T without a value was taken for the unknown.
+bool is_transposing(std::span<const Symbol> symbols, std::size_t i);
+
 // Whether the symbol `i` is the [ of L[2], and not that of 2[a + b] or L [2]: whether there is a
-// name or something in parentheses before it, without a space.
+// name or something in parentheses before it, without a space. Not for the next row of a matrix,
+// and not for the [ of a matrix: a[2, 1; 1, -1] is a product.
 bool can_be_index(std::span<const Symbol> symbols, std::size_t i);
 
 // Whether a function is drawn as a sign, and not with its name: √, ∛, a root and |x|.

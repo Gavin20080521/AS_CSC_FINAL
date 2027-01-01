@@ -405,6 +405,12 @@ extension SelfTestRun {
         check("a double click on the button opens it as well", model.formulas != nil)
         click(place(.curve, 0))
         check("one more click closes it", model.formulas == nil)
+        model.showMatrixSizes()
+        model.showFormulas(id(0))  // as the menu does
+        waitForFormulas()
+        check(
+            "only one list is open at a time", model.formulas != nil && model.matrixSizes == nil)
+        model.closeFormulas()
 
         // The list in a window that is too low for it
         window.setContentSize(CGSize(width: 700, height: 420))

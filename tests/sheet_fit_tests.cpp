@@ -410,7 +410,9 @@ TEST_CASE("Fit line: the notes say which letters have a value already") {
     CHECK(notes({"b = 1"}, "v = a t + b") == Texts{"b stays 1"});
     CHECK(notes({"b = 1", "c = 2"}, "v = a t + b c") == Texts{"b = 1 and c = 2 stay as they are"});
     CHECK(notes({"w = 3 + 4i"}, "v = a t + |w|") == Texts{"w stays 3 + 4i"});
-    CHECK(notes({"L = [1, 2]"}, "v = a t + mean(L)").empty());  // nobody looks for a list
+    // Nobody looks for a list or a matrix.
+    CHECK(notes({"L = [1, 2]"}, "v = a t + mean(L)").empty());
+    CHECK(notes({"A = [1, 2; 3, 5]", "c = 2"}, "v = a t + c det(A)") == Texts{"c stays 2"});
 }
 
 TEST_CASE("Fit line: columns that are calculated") {
@@ -727,6 +729,7 @@ TEST_CASE("Fit line: in the C interface") {
     REQUIRE(line.fit != nullptr);
     CHECK(line.kind == CalcLineCurve);
     CHECK(line.row_count == 2);
+    CHECK((line.letter_count == 2 && line.letters[1] == std::string("b")));
     CHECK((line.fit->table == 0 && line.fit->has_column && line.fit->column == 1));
     CHECK(line.fit->points == 6);
     CHECK(line.fit->r_squared_text == std::string("0.9889"));

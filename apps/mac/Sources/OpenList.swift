@@ -1,5 +1,6 @@
-// A list that a button opens, over the whole window: the formulas of "Fit a Curve" (FitView.swift)
-// and the distributions (DistributionView.swift). Where it goes, its keys, and what closes it.
+// A list that a button opens, over the whole window: the formulas of "Fit a Curve" (FitView.swift),
+// the distributions (DistributionView.swift) and the sizes of a matrix (Matrices.swift). Where it
+// goes, its keys, and what closes it.
 import AppKit
 import SwiftUI
 

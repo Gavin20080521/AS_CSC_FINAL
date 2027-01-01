@@ -125,6 +125,7 @@ extension SheetModel {
         stopPlaying()
         closeNames()
         closeFormulas()
+        closeMatrixSizes()
         distributions = DistributionList(color: nextColor)
     }
 

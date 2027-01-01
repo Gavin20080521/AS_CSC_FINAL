@@ -1,6 +1,6 @@
 // What the app types on a new line for the derivative and the integral of a curve, into a new table
-// of its values, and for the statistics of a column (docs/07-mac-app.md, section 3, steps 19, 20,
-// 22 and 23). The line of the curve stays as it is.
+// of its values, for the statistics of a column and for a matrix (docs/07-mac-app.md, section 3,
+// steps 19, 20, 22 and 23). The line of the curve stays as it is.
 
 #include <algorithm>
 #include <array>
@@ -129,6 +129,24 @@ std::array<std::string, 2> Sheet::random_texts(stats::DistributionKind kind) con
     const std::string text = std::format("{} ~ {}", x, distribution.start);
     const Sheet alone({text}, angle_mode_);
     return {text, alone.probability_text(0)};
+}
+
+std::string Sheet::matrix_name() const {
+    const auto is_free = [this](const std::string& name) {
+        return !names_.variables.contains(name) && !names_.functions.contains(name) &&
+               !names_.randoms.contains(name) &&
+               std::ranges::none_of(tables_, [&name](const Table& table) {
+                   return std::ranges::contains(table.columns(), name, &Column::name);
+               });
+    };
+    // Without E(X), P(X < 3), the T of a transposed matrix, and letters that are mostly a list, a
+    // distribution or a random variable
+    for (const char letter : std::string_view("ABCDFGHJKMQRSUVW")) {
+        if (is_free(std::string(1, letter))) return std::string(1, letter);
+    }
+    int k = 1;
+    while (!is_free(std::format("A{}", k))) ++k;
+    return std::format("A{}", k);
 }
 
 Sheet::TableHeadings Sheet::table_headings(std::size_t i) const {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -113,6 +114,19 @@ struct ShownList {
     bool cut = false;  // whether there are numbers that are not shown
 };
 ShownList shown_list(std::span<const double> numbers, bool decimal, const Formula& typed);
+
+// A matrix as a result of the sheet (step 23): its numbers, one row after the other, each exact
+// where that is `known`. They are shown exactly if all of them can be and have room, "[1/3, 1/3;
+// 1/3, -2/3]", or else as decimals, with fewer digits if there is no room: "≈ [0.3333, 0.6667]".
+// Of a large matrix only the first rows and columns and the last ones are shown. A copy has all of
+// it, first exactly and then as decimals. `typed` is what the line says already.
+struct ShownMatrix {
+    ShownValue value{};
+    bool cut = false;  // whether there are numbers that are not shown
+};
+ShownMatrix shown_matrix(std::span<const double> numbers,
+                         std::span<const std::optional<ExactNumber>> known, std::size_t columns,
+                         bool decimal, const Formula& typed);
 
 // The text for a coordinate of a point that the graph marks, if it should be exact: "√3", "1/3",
 // "−π/2". Nothing if there is no exact number, or if it is a fraction with at most 6 digits as a

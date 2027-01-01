@@ -85,6 +85,7 @@ class Evaluator {
             case Kind::Dots:
             case Kind::Index:
             case Kind::NamedList:
+            case Kind::NamedMatrix:
             case Kind::Complex:  // see complex_evaluator.hpp
                 return expr::fail(ErrorKind::Domain, "This cannot be calculated here yet", {});
             default: {
@@ -309,7 +310,7 @@ bool changes_with_x(const Part& part, std::vector<Part>& constants) {
 Prepared prepare(const Expression& expression, const Values& values, const ColumnPlaces& columns) {
     Expression filled_in = expression;
     Prepared prepared{.steps = 1};
-    // Whether the value of the name is a list, or not a real number
+    // Whether the value of the name is a list or a matrix, or not a real number
     const auto fill_in_other = [&](std::string_view name) {
         const auto complex = values.complex.find(name);
         if (complex != values.complex.end()) {
@@ -319,6 +320,8 @@ Prepared prepare(const Expression& expression, const Values& values, const Colum
         } else if (values.lists.contains(name)) {
             filled_in.kind = Kind::NamedList;
             filled_in.value = -1;
+        } else if (values.matrices.contains(name)) {
+            filled_in.kind = Kind::NamedMatrix;
         } else {
             return false;
         }
@@ -351,8 +354,9 @@ Prepared prepare(const Expression& expression, const Values& values, const Colum
         count(function);
         filled_in.parts.push_back(function.expression);
     }
-    if (expression.kind == Kind::Special && !expression.name.empty()) {
-        const RandomVariable& x = values.randoms.find(expression.name)->second;
+    if (expression.kind == Kind::Special && is_about_random(expression) &&
+        !expression.name.empty()) {
+        const RandomVariable& x = values.randoms.at(expression.name);
         filled_in.distribution = x.kind;
         for (const Prepared& number : x.numbers) {
             count(number);

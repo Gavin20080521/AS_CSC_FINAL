@@ -656,6 +656,14 @@ std::string text_on_one_row(const Formula& formula) {
             }
             return text;
         }
+        case FormulaKind::Matrix: {
+            const std::size_t columns = std::stoul(formula.text);
+            std::string text = "[";
+            for (std::size_t k = 0; k < formula.parts.size(); ++k) {
+                text += (k == 0 ? "" : k % columns == 0 ? "; " : ", ") + part(k);
+            }
+            return text + "]";
+        }
     }
     return {};  // not reached
 }

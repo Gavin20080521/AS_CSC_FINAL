@@ -21,7 +21,7 @@ shows things and handles the keyboard, mouse and trackpad:
 | `SheetModel.swift` | The state of the window: lines, colors (of curves, equations for x and integrals), the line with the cursor (`editor`) and what each key does to the sheet, the names that are offered (`names`), what the button beside a message changes (`correct`), undo and redo, sliders, ⌘D and ⌘I (which curve, and where the new line goes; the C++ writes its text), which ends a new integral has and why (`ends`, `endsHint`), dragging the ends of integrals, radians and degrees (`writeDegrees`, `closeHint`), saving, and why it did not work (`saveFailure`) |
 | `GraphModel.swift` | What is on the graph, as an extension of `SheetModel`: the colors of lines and of columns (`assignColors`, `columnDots`), what is hidden or connected (a `Drawing` is a line or a column of a table), what the graph shows until it is moved (`standardView`, see below), Zoom to Fit, which dot was clicked |
 | `Storage.swift` | `Sheet.json`: where it is, its format, what happens to a file that cannot be read or that ended the app twice while it was opened, or to one that cannot even be moved aside |
-| `SheetView.swift` | The left side: rows, results and the solutions of equations one under the other (`Shown`; a right click copies one), messages (`problem` says when) with a button that puts the line right (`correction`), hints about angles, sliders, "Add a slider", the buttons d/dx, ∫ and table beside each curve (`CurveButtons`), the buttons Distribution and Table above the lines (`TopBar`) |
+| `SheetView.swift` | The left side: rows, results and the solutions of equations one under the other (`Shown`; a right click copies one), messages (`problem` says when) with a button that puts the line right (`correction`), hints about angles, sliders, "Add a slider", the buttons d/dx, ∫ and table beside each curve (`CurveButtons`), the buttons Distribution, Matrix and Table above the lines (`TopBar`) |
 | `SliderSpan.swift` | The ends and the step of a slider: which it has, where it stops, what it writes into the line, what of it is kept (`SliderSettings`) |
 | `SliderRow.swift` | How a slider looks: ▶, the ends, the slider, its step |
 | `NumberField.swift` | A number that becomes a text field when it is clicked |
@@ -40,8 +40,9 @@ shows things and handles the keyboard, mouse and trackpad:
 | `GraphStatistics.swift` | Box plots on the graph, one under the other below the x axis (`BoxRows`, `BoxPicture`), and their cards |
 | `ComplexNumbers.swift` | The button "Show 2 Complex Solutions" (`SolutionsButton`) and what it does (`showSolutions`), and how a complex number is written on the graph |
 | `GraphPlaces.swift` | Where the graph goes for random variables, histograms and box plots, as an extension of `SheetModel` (`placesInView`), and when a line offers "Find on Graph" (`findLost`) |
-| `OpenList.swift` | What the two lists that a button opens over the window have in common: their place, their keys, and what closes them |
-| `Keypad.swift` | The keypad: which keys it has (`KeypadKey.rows`, `KeypadKey.functions`), where they are (`KeypadLayout`, `FunctionLayout`), and what they do in a line, a table or a field (`SheetModel.press`) |
+| `Matrices.swift` | The button Matrix with the squares to choose a size from (`MatrixSizesView`; `SizeSquares`, which the keypad has too), and what a choice does (`addMatrix`). Typing in the boxes of a matrix is decided in C++, and `FormulaView.swift` draws them |
+| `OpenList.swift` | What the lists that a button opens over the window have in common: their place, their keys, and what closes them. Only one is open at a time |
+| `Keypad.swift` | The keypad: which keys it has (`KeypadKey.rows`, `KeypadKey.functions`), where they are (`KeypadLayout`, `FunctionLayout`), which names of the sheet have a key (`definedKeys`), and what they do in a line, a table or a field (`SheetModel.press`) |
 | `KeypadView.swift` | How that looks: the keys (`KeyGrid`, one `NSView` that never takes the keyboard), the list of functions, the button in the lower left corner (`KeypadToggle`) |
 | `LineEditor.swift` | The line with the cursor: the C++ editor (`CalcEditor`), which decides what a key does in a formula, and what is seen after it (`State`) |
 | `NameList.swift` | The names offered for the letters before the cursor: what the keys do with the list (`NameList`), and how it looks (`NameListView`). Which names there are is decided in C++ (`completion.cpp`) |
@@ -60,7 +61,7 @@ shows things and handles the keyboard, mouse and trackpad:
 | `SelfTestKeypad.swift` | The checks of the keypad, with real clicks on its keys |
 | `SelfTestStatistics.swift` | The checks of lists, statistics, histograms and box plots |
 | `SelfTestComplex.swift` | The checks of complex numbers |
-| `SelfTestMatrices.swift` | The checks of systems of equations |
+| `SelfTestMatrices.swift` | The checks of systems of equations and of matrices |
 | `Snapshot.swift` | `--snapshot`, a picture of the window without showing it |
 
 ## Build, look, test
@@ -94,8 +95,8 @@ open build/debug/apps/mac/Calc.app --args --data-folder /tmp/calc-try
   (both counted from 0), `--type KEYS` then types there as the keyboard does (← → ↑ ↓ ⇥ ⌫ ⏎ are
   these keys, ⇧ is for the arrow behind it, and ⌘D ⌘I ⌘T ⌘Z are these commands), so that a list of
   names is in the picture too, `--formulas N,K` opens the list of "Fit a Curve" under the table in
-  line N with the pointer on formula K, `--distributions K` the list of distributions,
-  `--keypad numbers` (or `letters`, `functions`) the keypad,
+  line N with the pointer on formula K, `--distributions K` the list of distributions, `--matrix`
+  the squares of the button Matrix, `--keypad numbers` (or `letters`, `functions`) the keypad,
   `--hover X,Y` puts the pointer on the point (X, Y) of the graph, `--pin X,Y` fixes the label
   of the marked point nearest to (X, Y) as a click does, `--size 1180x760`, `--dark` and
   `--degrees` are what they say. Look at the picture after every change to the window.

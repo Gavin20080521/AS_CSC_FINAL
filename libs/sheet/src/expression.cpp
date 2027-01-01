@@ -31,7 +31,9 @@ void add_uses(const Expression& expression, Uses& uses) {
             uses.ans = true;
             break;
         case Kind::Special:
-            if (!expression.name.empty()) add_name(uses.randoms, expression.name);
+            if (is_about_random(expression) && !expression.name.empty()) {
+                add_name(uses.randoms, expression.name);
+            }
             break;
         case Kind::NamedList:
             if (is_column(expression)) {
@@ -39,6 +41,9 @@ void add_uses(const Expression& expression, Uses& uses) {
             } else {
                 add_name(uses.variables, expression.name);
             }
+            break;
+        case Kind::NamedMatrix:
+            add_name(uses.variables, expression.name);
             break;
         case Kind::Integral: {
             uses.integral = true;
@@ -135,10 +140,15 @@ std::string special_text(const Expression& special, std::string (*text_of)(const
 }
 
 std::string list_text(const Expression& list, std::string (*text_of)(const Expression&)) {
+    const bool rows =
+        list.parts.size() > 1 && std::ranges::all_of(list.parts, [](const ExpressionPtr& part) {
+            return part->kind == Kind::List;
+        });
     std::string text = "[";
     for (const ExpressionPtr& part : list.parts) {
-        if (text.size() > 1) text += ", ";
-        text += part->kind == Kind::Dots ? "..." : text_of(*part);
+        if (text.size() > 1) text += rows ? "; " : ", ";
+        const std::string inside = part->kind == Kind::Dots ? "..." : text_of(*part);
+        text += rows ? inside.substr(1, inside.size() - 2) : inside;
     }
     return text + "]";
 }

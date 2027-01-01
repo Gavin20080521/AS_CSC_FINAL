@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -63,6 +64,7 @@ struct CalcSheet {
     std::vector<CalcSpecialPoint> special_points{};  // of the last calc_sheet_points()
     std::string text{};  // of the last calc_sheet_derivative_text() and those like it
     std::array<std::string, 2> random_texts{};
+    std::string matrix_name{};
 
     // Tables: the columns of each, and what the functions about cells returned last.
     std::vector<std::vector<CalcColumn>> columns{};
@@ -139,6 +141,8 @@ CalcFormulaKind c_kind(sheet::FormulaKind kind) {
             return CalcFormulaIntegral;
         case sheet::FormulaKind::System:
             return CalcFormulaSystem;
+        case sheet::FormulaKind::Matrix:
+            return CalcFormulaMatrix;
     }
     return CalcFormulaRow;  // not reached
 }
@@ -186,6 +190,8 @@ CalcTypedKind c_kind(sheet::TypedKind kind) {
             return CalcTypedParentheses;
         case sheet::TypedKind::Brackets:
             return CalcTypedBrackets;
+        case sheet::TypedKind::Matrix:
+            return CalcTypedMatrix;
         case sheet::TypedKind::Bars:
             return CalcTypedBars;
         case sheet::TypedKind::Integral:
@@ -342,6 +348,8 @@ CalcLineKind c_kind(sheet::LineKind kind) {
             return CalcLineDistribution;
         case sheet::LineKind::List:
             return CalcLineList;
+        case sheet::LineKind::Matrix:
+            return CalcLineMatrix;
         case sheet::LineKind::Statistics:
             return CalcLineStatistics;
         case sheet::LineKind::Histogram:
@@ -582,6 +590,8 @@ CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degree
     for (const sheet::Line& line : made->sheet.lines()) {
         std::vector<const char*>& missing = made->names.emplace_back();
         for (const std::string& name : line.missing) missing.push_back(name.c_str());
+        std::vector<const char*>& letters = made->names.emplace_back();
+        for (const std::string& letter : line.letters) letters.push_back(letter.c_str());
         std::vector<const char*>& copies = made->names.emplace_back();
         for (const std::string& copy : line.copies) copies.push_back(copy.c_str());
         std::vector<CalcRow>& rows = made->rows.emplace_back();
@@ -693,6 +703,8 @@ CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degree
                          .instead = line.problem.instead.c_str()},
              .missing = missing.data(),
              .missing_count = missing.size(),
+             .letters = letters.data(),
+             .letter_count = letters.size(),
              .typed = c_line(typed, made->typed_storage),
              .formula = c_formula(line.formula, made->formulas),
              .result = c_formula(line.result, made->formulas),
@@ -800,6 +812,11 @@ const CalcDistributionName* calc_distribution_names(size_t* count) {
     static const DistributionNames kNames = made_names();
     *count = kNames.names.size();
     return kNames.names.data();
+}
+
+const char* calc_sheet_matrix_name(CalcSheet* sheet) {
+    sheet->matrix_name = guarded([&] { return sheet->sheet.matrix_name(); });
+    return sheet->matrix_name.c_str();
 }
 
 CalcRandomTexts calc_sheet_random_texts(CalcSheet* sheet, CalcDistributionKind kind) {
@@ -1116,6 +1133,21 @@ bool calc_editor_type_name(CalcEditor* editor, const char* name) {
 bool calc_editor_paste(CalcEditor* editor, const char* text, bool caret_behind) {
     return change_guarded(editor->editor,
                           [&](sheet::Editor& e) { return e.paste(text, caret_behind); });
+}
+
+bool calc_editor_put_matrix(CalcEditor* editor, size_t rows, size_t columns) {
+    return change_guarded(editor->editor,
+                          [&](sheet::Editor& e) { return e.put_matrix(rows, columns); });
+}
+
+bool calc_editor_matrix_size(const CalcEditor* editor, size_t* rows, size_t* columns) {
+    const auto size = guarded([&] { return editor->editor.matrix_size(); });
+    std::tie(*rows, *columns) = size;
+    return size.first > 0;
+}
+
+bool calc_editor_expects_value(const CalcEditor* editor) {
+    return guarded([&] { return editor->editor.expects_value(); });
 }
 
 bool calc_editor_split(CalcEditor* editor, const char** before, const char** behind) {

@@ -105,6 +105,9 @@ extension SheetModel {
             return NSSound.beep()
         }
         stopPlaying()  // each move of a slider would close the list
+        closeNames()
+        closeDistributions()
+        closeMatrixSizes()
         var typed = typed
         let texts = sheet.fitTexts(table.place, column)
         typed.insert(texts, below: table.line)

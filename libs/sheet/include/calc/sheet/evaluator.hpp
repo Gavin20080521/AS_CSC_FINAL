@@ -51,16 +51,21 @@ struct ListValues {
 };
 using ListPtr = std::shared_ptr<const ListValues>;
 
+// The numbers of a matrix (step 23), as fractions where they can be.
+struct Grid;  // elimination.hpp
+using GridPtr = std::shared_ptr<const Grid>;
+
 // What the names of a sheet stand for.
 struct Values {
     std::map<std::string, double, std::less<>> variables{};
     std::map<std::string, ListPtr, std::less<>> lists{};  // variables too, and kAns
     std::map<ColumnCode, ListPtr> columns{};
+    std::map<std::string, GridPtr, std::less<>> matrices{};  // variables too, and kAns
     // Those that are not real numbers: variables too, and kAns
     std::map<std::string, Complex, std::less<>> complex{};
     std::map<std::string, Prepared, std::less<>> functions{};
     std::map<std::string, RandomVariable, std::less<>> randoms{};
-    double ans = 0;  // if neither `lists` nor `complex` has one with the name kAns
+    double ans = 0;  // if none of the others has one with the name kAns
 };
 inline constexpr std::string_view kAns = "Ans";
 
@@ -69,8 +74,8 @@ using ColumnPlaces = std::map<std::string, std::size_t, std::less<>>;
 
 // Fills in `values`, which must have all the names that the expression uses, except those of
 // `columns`: these get a value for each row of a table only when it is calculated. The result can
-// be calculated only if it is not above the two limits, and after without_lists() (lists.hpp) if
-// there are lists in it.
+// be calculated only if it is not above the two limits, and after without_matrices() (matrices.hpp)
+// and without_lists() (lists.hpp) if there are matrices or lists in it.
 Prepared prepare(const Expression& expression, const Values& values,
                  const ColumnPlaces& columns = {});
 

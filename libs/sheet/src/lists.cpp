@@ -278,8 +278,8 @@ class ListCalculator {
     }
 
     Found named_list(const Expression& e) {
-        const ListPtr& numbers = is_column(e) ? values_.columns.find(column_code(e))->second
-                                              : values_.lists.find(e.name)->second;
+        const ListPtr& numbers =
+            is_column(e) ? values_.columns.at(column_code(e)) : values_.lists.at(e.name);
         return added(e, List{.name = shown_name(e.name), .numbers = numbers});
     }
 
@@ -478,19 +478,25 @@ class ListCalculator {
     }
 
     // What the rules for lists do not know, as max(L x)'. Written out it is max(3x, 5x, 8x)', and
-    // that is known.
+    // that is known. The derivative of a list such as (L x)[2, 1] has that of each number.
     Found derivative_of(const ExpressionPtr& e) {
         if (!has_lists(*e->parts[0])) return Part{.expression = e};
         const Found inside = part(e->parts[0]);
         if (!inside) return inside;
-        ExpressionPtr slope = inside->is_list() ? nullptr : inside->expression;
-        for (std::size_t order = 0; order < e->name.size() && slope; ++order) {
-            slope = derivative_in_domain(slope, angle_mode_).value_or(nullptr);
+        const std::size_t count = inside->is_list() ? last_row(*inside) : 1;
+        std::vector<Part> slopes;
+        for (std::size_t row = 0; row < count; ++row) {
+            ExpressionPtr slope = inside->expression;
+            if (inside->is_list()) slope = has_number(*inside, row) ? at_row(slope, row) : nullptr;
+            for (std::size_t order = 0; order < e->name.size() && slope; ++order) {
+                slope = derivative_in_domain(slope, angle_mode_).value_or(nullptr);
+            }
+            if (!slope || has_derivative(*slope)) {
+                return wrong(*e, "This derivative cannot be calculated yet");
+            }
+            slopes.push_back(Part{.expression = slope});
         }
-        if (!slope || has_derivative(*slope)) {
-            return wrong(*e, "This derivative cannot be calculated yet");
-        }
-        return Part{.expression = slope};
+        return inside->is_list() ? list_of(*e, slopes) : slopes.front();
     }
 
     // ---- Numbers ----
@@ -578,13 +584,21 @@ class ListCalculator {
             return least_or_greatest(e, parts);
         }
         const auto lists = std::ranges::count_if(parts, &Part::is_list);
+        if (function.id == SpecialId::Cross) return cross(e, parts[0], parts[1]);
+        if (function.id == SpecialId::Dot) {
+            return lists == 2 ? part(with_sum(e)) : wrong(e, what_it_takes(function));
+        }
+        if (function.id == SpecialId::Norm && lists == 1 && !several) return part(with_sum(e));
         if (lists == 0 && !several) return not_a_list(e);
         if (lists == 0) {
+            if (function.id == SpecialId::Norm) return part(with_sum(e));  // norm(3, 4)
             Found list = list_of(e, parts);
             return list ? of_list(e, *list) : list;
         }
         if (!several) return of_list(e, parts[0]);
-        if (function.id == SpecialId::Product) return wrong(e, "prod takes only one list");
+        if (function.id == SpecialId::Product || function.id == SpecialId::Norm) {
+            return wrong(e, std::format("{} takes only one list", function.name));
+        }
         if (parts.size() > 2 || !parts[0].is_list() || !parts[1].is_list()) {
             return wrong(e, std::format("{} takes a list, or two: the second one says how often "
                                         "each number is there",
@@ -593,9 +607,33 @@ class ListCalculator {
         return of_list(e, parts[0], &parts[1]);
     }
 
+    // The vector that is at right angles to two others
+    Found cross(const Expression& e, const Part& u, const Part& v) {
+        if (!u.is_list() || !v.is_list()) return wrong(e, what_it_takes(*e.special));
+        for (const Part* const list : {&u, &v}) {
+            const std::size_t length = last_row(*list);
+            if (length == 3) continue;
+            const std::string name = name_of(*list);
+            return wrong(e, std::format("cross takes two lists of 3 numbers, but {} has {}",
+                                        name.empty() ? "one" : name, length));
+        }
+        std::vector<Part> numbers;
+        const auto times = [&](std::size_t i, std::size_t j) {
+            return make(e, {.kind = Kind::Multiply,
+                            .parts = {at_row(u.expression, i), at_row(v.expression, j)}});
+        };
+        for (const std::size_t i : {0U, 1U, 2U}) {
+            const std::size_t j = (i + 1) % 3;
+            const std::size_t k = (i + 2) % 3;
+            numbers.push_back(Part{.expression = make(e, {.kind = Kind::Subtract,
+                                                          .parts = {times(j, k), times(k, j)}})});
+        }
+        return list_of(e, numbers);
+    }
+
     static std::unexpected<Problem> not_a_list(const Expression& e) {
         const Expression& only = *e.parts[0];
-        std::string message = why_not_a_list(*e.special);
+        std::string message = what_it_takes(*e.special);
         if (only.kind == Kind::Variable) {
             message = std::format("{} is a single number, but {}", shown_name(only.name), message);
         }
@@ -803,34 +841,78 @@ class ListCalculator {
 
 }  // namespace
 
-bool is_list(const Expression& e, const Values* values) {
+ValueKind value_kind(const Expression& e, const Values* values) {
+    using enum ValueKind;
+    const auto of_name = [values](std::string_view name) {
+        if (values == nullptr) return Number;
+        if (values->lists.contains(name)) return List;
+        return values->matrices.contains(name) ? Matrix : Number;
+    };
+    const auto of_part = [&](std::size_t k) { return value_kind(*e.parts[k], values); };
+    ValueKind most = Number;  // of the parts
     switch (e.kind) {
-        case Kind::List:
         case Kind::NamedList:
-            return true;
+            return List;
+        case Kind::NamedMatrix:
+            return Matrix;
         case Kind::Variable:
-            return values != nullptr && values->lists.contains(e.name);
+            return of_name(e.name);
         case Kind::Ans:
-            return values != nullptr && values->lists.contains(kAns);
-        case Kind::Index:  // L[2, 3]
-            return is_list(*e.parts[1], values);
-        case Kind::Derivative:
+            return of_name(kAns);
         case Kind::Integral:
-            return false;
+            return Number;
         case Kind::Call:
-            return is_list(*e.parts[0], values);
+        case Kind::Derivative:
+            return of_part(0);
+        case Kind::Index: {
+            const ValueKind place = of_part(1);
+            if (of_part(0) != Matrix || place == Matrix) return place;  // L[2, 3] is a list
+            return place == List ? Number : List;                       // A[1, 2], and the row A[1]
+        }
         case Kind::Special: {
             const SpecialId id = e.special->id;
+            if (id == SpecialId::Identity || id == SpecialId::RowReduced) return Matrix;
+            if (id == SpecialId::Transposed) return of_part(0) == Number ? Number : Matrix;
+            if (id == SpecialId::Cross) return List;
             const bool each =
                 (id == SpecialId::Least || id == SpecialId::Greatest) && e.parts.size() > 1;
-            if (takes_list(id) && !each) return false;
+            if (id == SpecialId::Determinant || (takes_list(id) && !each)) return Number;
             break;
         }
         default:
             break;
     }
-    return std::ranges::any_of(
-        e.parts, [values](const ExpressionPtr& part) { return is_list(*part, values); });
+    bool has_list = false;
+    for (std::size_t k = 0; k < e.parts.size(); ++k) {
+        const ValueKind part = of_part(k);
+        has_list = has_list || part == List;
+        most = std::max(most, part);
+    }
+    if (e.kind == Kind::List) return most == Number ? List : Matrix;  // the parts are its rows
+    if (most != Matrix) return most;
+    if (e.kind == Kind::Builtin) return Number;  // |A|
+    return e.kind == Kind::Multiply && has_list ? List : Matrix;
+}
+
+bool is_list(const Expression& e, const Values* values) {
+    return value_kind(e, values) == ValueKind::List;
+}
+
+ExpressionPtr with_sum(const Expression& e) {
+    const SpecialFunction* const sum = &special(SpecialId::Sum);
+    if (e.special->id == SpecialId::Dot) {
+        const ExpressionPtr products = make(e, {.kind = Kind::Multiply, .parts = e.parts});
+        return make(e, {.kind = Kind::Special, .special = sum, .parts = {products}});
+    }
+    // norm(3, 4) is that of [3, 4].
+    const ExpressionPtr list =
+        e.parts.size() == 1 ? e.parts[0] : make(e, {.kind = Kind::List, .parts = e.parts});
+    const ExpressionPtr two = make(e, {.value = 2, .name = "2"});
+    const ExpressionPtr squares = make(e, {.kind = Kind::Power, .parts = {list, two}});
+    return make(e,
+                {.kind = Kind::Builtin,
+                 .builtin = expr::find_builtin("sqrt"),
+                 .parts = {make(e, {.kind = Kind::Special, .special = sum, .parts = {squares}})}});
 }
 
 bool has_lists(const Expression& e) {
@@ -845,7 +927,7 @@ ExpressionPtr with_products(const ExpressionPtr& e, const Values& values) {
         with_parts(e, count_of_parts(*e),
                    [&values](const ExpressionPtr& part) { return with_products(part, values); });
     if (e->kind == Kind::Index) {
-        if (is_list(*changed->parts[0], &values)) return changed;
+        if (value_kind(*changed->parts[0], &values) != ValueKind::Number) return changed;
         return make(*e, {.kind = Kind::Multiply, .parts = changed->parts});
     }
     const bool power = e->kind == Kind::Power;

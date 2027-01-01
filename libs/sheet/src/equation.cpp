@@ -307,6 +307,7 @@ class Expander {
             case Kind::Dots:
             case Kind::Index:
             case Kind::NamedList:
+            case Kind::NamedMatrix:
                 return std::nullopt;
         }
         return std::nullopt;  // not reached
