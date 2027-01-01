@@ -137,10 +137,24 @@ TEST_CASE("Fit line: which lines look for letters") {
     CHECK(kind(kGrowth, "y = 2x + 1") == LineKind::Curve);
     CHECK(kind(kGrowth, "x + 1") == LineKind::Curve);
     CHECK(kind(kGrowth, "f(x) = x^2") == LineKind::Function);
+    CHECK(kind(kTrolley, "f(v) = v^2") == LineKind::Function);
     CHECK(kind(kTrolley, "v = 3") == LineKind::Variable);
     CHECK(kind(kTrolley, "2 + 3") == LineKind::Number);
     CHECK(kind(kTrolley, "x^2 = 4") == LineKind::Equation);
     CHECK(found(kGrowth, "x^2 = a") == "a is not defined");
+
+    // Beside a table without x, an equation with x is a curve as in any sheet, and v(x) = … says
+    // what the function v is, unless somebody has to look for its letters.
+    const Columns other = {{"r", "1 2 3"}, {"y", "4 5 9"}, {"v", "3 3 8"}};
+    CHECK(kind(other, "2x + y = 5") == LineKind::Curve);
+    CHECK(kind(other, "x y = 6") == LineKind::Curve);
+    CHECK(kind(other, "3 = x + y") == LineKind::Curve);
+    CHECK(kind(other, "v(x) = 3x + 1") == LineKind::Function);
+    CHECK(below(other, {"v(t) = 3t + 1", "v(2)", "mean(v)"}).lines()[2].result_text == "7");
+    const Line wrong = below(other, {"v(t) = m t + b"}).lines()[1];
+    CHECK(wrong.problem.message == "t is not a column of this table");
+    CHECK(wrong.problem.instead == "r");
+    CHECK(found(other, "v(y) = m y + b") == "y is not the first column of this table");
 }
 
 TEST_CASE("Fit line: the numbers for a trolley") {
@@ -360,6 +374,43 @@ TEST_CASE("Fit line: two fits with the same letters") {
     // Then the residuals must not need the name of the curve, nor a letter with two values.
     CHECK(sheet.lines()[1].fit->residuals == "v - (2.04t + 0.99)");
     CHECK(sheet.lines()[6].fit->residuals == "v - c t^2");
+    // A column that was made while there was only one of them
+    Columns columns = kShort;
+    columns.push_back({"v - v(t)", ""});
+    CHECK(below(columns, {"v = m t + b"}).tables()[0].columns()[2].problem.message.empty());
+    CHECK(below(columns, {"v = m t + b", "v = c t^2"}).tables()[0].columns()[2].problem.message ==
+          "v has two curves, because two lines fit v");
+}
+
+TEST_CASE("Fit line: a letter that is a function or a column somewhere else") {
+    const auto lines = [](const std::string& fit, const Texts& more) {
+        Texts texts{"", fit, ""};
+        texts.insert(texts.end(), more.begin(), more.end());
+        const Sheet sheet(texts, AngleMode::Radians,
+                          {{.line = 0, .typed = table({{"t", "1 2 3"}, {"L", "3 5 7"}})},
+                           {.line = 2, .typed = table({{"r", "1 2"}, {"v", "4 6"}})}});
+        return sheet.lines();
+    };
+    // The v of this table is a letter, whatever v is in the other one.
+    CHECK(lines("L = v t + b", {})[1].result_text == "v = 2; b = 1");
+    CHECK(lines("L = a t + mean(v)", {})[1].result_text == "a = 0.2857142857");
+    // But a function v can have no value alone.
+    CHECK(plain(lines("L = v t + b", {"v(x) = 3"})[1].problem.message) ==
+          "v is a function: write v(2)");
+}
+
+TEST_CASE("Fit line: the notes say which letters have a value already") {
+    const auto notes = [](const Texts& above, const std::string& fit) {
+        Texts texts{""};
+        texts.insert(texts.end(), above.begin(), above.end());
+        texts.push_back(fit);
+        const Sheet sheet(texts, AngleMode::Radians, {{.line = 0, .typed = table(kShort)}});
+        return sheet.lines().back().fit->notes;
+    };
+    CHECK(notes({"b = 1"}, "v = a t + b") == Texts{"b stays 1"});
+    CHECK(notes({"b = 1", "c = 2"}, "v = a t + b c") == Texts{"b = 1 and c = 2 stay as they are"});
+    CHECK(notes({"w = 3 + 4i"}, "v = a t + |w|") == Texts{"w stays 3 + 4i"});
+    CHECK(notes({"L = [1, 2]"}, "v = a t + mean(L)").empty());  // nobody looks for a list
 }
 
 TEST_CASE("Fit line: columns that are calculated") {
@@ -427,6 +478,14 @@ TEST_CASE("Fit line: curves of formulas that are solved for the column") {
     CHECK(boyle.value_at(1, 16) == 0.5);
     const Sheet below_0 = below({{"t", "1 2 3"}, {"x", "-1 -1.4 -1.7"}}, {"x^2 = k t"});
     CHECK(below_0.value_at(1, 4) < -1.9);  // the root of the points, not the other one
+    // The first column has a formula with a letter that has its value further down, or none.
+    const Columns over_p = {{"p = k/u", ""}, {"u", "1 2 4"}, {"T", "2 4 8"}};
+    const Sheet later = below(over_p, {"T = a u", "k = 3", "T(3)"});
+    CHECK(later.lines()[3].result_text == "2");
+    const Line none = below(over_p, {"T = a u"}).lines()[1];
+    CHECK(none.result_text == "a = 2");
+    CHECK_FALSE(none.has_curve());
+    CHECK(plain(none.fit->notes.at(0)).starts_with("No curve, because the graph has p to the"));
 
     // Without a curve: y uses the values of two columns.
     const Columns gas = {{"n", "1 2 3 4"}, {"T", "300 310 290 305"}, {"p", "3 6.2 8.7 12.2"}};

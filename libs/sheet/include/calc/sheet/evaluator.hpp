@@ -78,6 +78,10 @@ Prepared prepare(const Expression& expression, const Values& values,
 // prepared expression (derivative.hpp).
 Prepared measure(const ExpressionPtr& expression);
 
+// The number that the row has for a Column. Nothing if it has none, as where one part of an
+// expression is calculated alone, to see whether it has a value at all.
+std::optional<double> number_in_row(const Expression& column, std::span<const double> row);
+
 // The value with `parameter` for x, always a finite number and never -0. Nothing if there is none,
 // or if it is not a real number, as i + 1; but |3 + 4i| is 5.
 // `row` has a number for each column of the table that the expression belongs to.

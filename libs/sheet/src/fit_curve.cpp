@@ -344,14 +344,14 @@ class CurveFinder {
 
 class NumberWriter {
   public:
-    NumberWriter(const Values& values, const ColumnPlaces& columns, expr::AngleMode angle_mode,
-                 int digits)
-        : values_(values), columns_(columns), angle_mode_(angle_mode), digits_(digits) {}
+    NumberWriter(const std::function<std::optional<double>(const Expression&)>& value_of,
+                 const ColumnPlaces& columns, int digits)
+        : value_of_(value_of), columns_(columns), digits_(digits) {}
 
     ExpressionPtr write(const ExpressionPtr& e) const {
         if (!has_names(*e)) return e;
         if (!has_cells(*e)) {
-            const std::optional<double> value = value_of(*e);
+            const std::optional<double> value = value_of_(*e);
             return value ? written(*value) : e;
         }
         switch (e->kind) {
@@ -369,7 +369,7 @@ class NumberWriter {
                 const ExpressionPtr exponent = write(e->parts[1]);
                 ExpressionPtr base = write(e->parts[0]);
                 if (is_number(*base, "1") && has_names(*e->parts[0])) {  // 0.99995^t, and not 1^t
-                    const double value = value_of(*e->parts[0]).value_or(1);
+                    const double value = value_of_(*e->parts[0]).value_or(1);
                     base = number(value, expr::format_for_display(value));
                 }
                 return is_number(*exponent, "1") ? base : node(Kind::Power, {base, exponent});
@@ -394,10 +394,6 @@ class NumberWriter {
             e.kind == Kind::Parameter || (e.kind == Kind::Variable && columns_.contains(e.name));
         return cell || std::ranges::any_of(
                            e.parts, [this](const ExpressionPtr& part) { return has_cells(*part); });
-    }
-
-    std::optional<double> value_of(const Expression& e) const {
-        return evaluate(prepare(e, values_), angle_mode_);
     }
 
     ExpressionPtr written(double value) const {
@@ -464,7 +460,7 @@ class NumberWriter {
         std::vector<ExpressionPtr> rest;
         for (const ExpressionPtr& factor : factors) {
             if (has_number && !has_cells(*factor)) {
-                const std::optional<double> value = value_of(*factor);
+                const std::optional<double> value = value_of_(*factor);
                 if (!value) return e;
                 coefficient *= *value;
                 continue;
@@ -489,9 +485,8 @@ class NumberWriter {
         return minus ? negated(result) : result;
     }
 
-    const Values& values_;
+    const std::function<std::optional<double>(const Expression&)>& value_of_;
     const ColumnPlaces& columns_;
-    expr::AngleMode angle_mode_;
     int digits_;
 };
 
@@ -503,9 +498,10 @@ FitCurve curve_of_fit(const FitLine& fit, const TableNames& table,
     return CurveFinder(fit, table, formulas, values).find();
 }
 
-ExpressionPtr with_numbers(const ExpressionPtr& expression, const Values& values,
-                           const ColumnPlaces& columns, expr::AngleMode angle_mode, int digits) {
-    return NumberWriter(values, columns, angle_mode, digits).write(expression);
+ExpressionPtr with_numbers(const ExpressionPtr& expression,
+                           const std::function<std::optional<double>(const Expression&)>& value_of,
+                           const ColumnPlaces& columns, int digits) {
+    return NumberWriter(value_of, columns, digits).write(expression);
 }
 
 }  // namespace calc::sheet

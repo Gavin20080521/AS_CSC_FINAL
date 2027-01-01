@@ -65,6 +65,7 @@ constexpr bool closes(TokenKind kind) {
 struct Token {
     TokenKind kind = TokenKind::End;
     // Number: its digits, "2.5e-3". Word: its letters. Root: "sqrt" or "cbrt". Unknown: the sign.
+    // Equals: the = right before it, if there is one.
     // The many ways to write the same character are one here: （ is (, ２ is 2.
     std::string text{};
     double value = 0;  // Number

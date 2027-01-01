@@ -96,6 +96,7 @@ class FitReader {
         const TableNames* table = nullptr;
         FitLine fit{};
         std::string own{};                 // v in v = …, or "" if the left side is a formula
+        std::string other_axis{};          // t in v(t) = …, if it is not the first column
         std::vector<std::size_t> left{};   // the columns on the left
         std::optional<Problem> problem{};  // with the left side
         bool uses_column_right = false;
@@ -126,11 +127,22 @@ class FitReader {
         fit.nameless = nameless_columns(table, fit.names);
 
         const bool alone = left_.size() == 2 && is_word(left_[0]);
-        fit.called = left_.size() == 5 && is_word(left_[0]) && left_[1].kind == TokenKind::Open &&
-                     is_word(left_[2], table.axis()) && left_[3].kind == TokenKind::Close;
-        if (alone || fit.called) {
-            fit.left_column = table.find(left_[0].text);
-            if (fit.called && fit.left_column.value_or(0) == 0) return false;
+        const bool call = left_.size() == 5 && is_word(left_[0]) &&
+                          left_[1].kind == TokenKind::Open && is_word(left_[2]) &&
+                          left_[3].kind == TokenKind::Close;
+        fit.called = call && left_[2].text == table.axis();
+        if (alone || call) fit.left_column = table.find(left_[0].text);
+        if (call && fit.left_column.value_or(0) == 0) return false;  // f(x) = … defines f
+        if (call && !fit.called) {
+            const std::string& name = left_[2].text;
+            reading.other_axis = name;
+            reading.problem = {
+                .message = std::format("{} is not {} column of this table", shown_name(name),
+                                       table.find(name) ? "the first" : "a"),
+                .unfinished = true,
+                .from = place(left_[2].from),
+                .to = place(left_[2].to),
+                .instead = axis_text(table)};
         }
         if (fit.left_column) {
             reading.own = left_[0].text;
@@ -158,6 +170,10 @@ class FitReader {
         if (uses.ans || uses.integral) return false;
         for (const std::string& name : uses.functions) {
             if (!is_function(fit.names, name)) return false;
+        }
+        // Beside a table of t and y, 2x + y = 5 is a line in the graph, as it is without the table.
+        if (std::ranges::contains(uses.variables, "x") && !fit.names.variables.contains("x")) {
+            return false;
         }
         for (const std::string& name : uses.variables) {
             if (fit.names.variables.contains(name)) continue;
@@ -187,6 +203,12 @@ class FitReader {
                                           shown_name(name), tilde_ ? "~" : "=");
         }
         return problem;
+    }
+
+    // What a formula calls the first column.
+    static std::string axis_text(const TableNames& table) {
+        const TableNames::Column& axis = table.columns[0];
+        return is_nameless_column(axis.name) ? "(" + axis.formula + ")" : axis.name;
     }
 
     static std::uint16_t place(std::size_t at) { return static_cast<std::uint16_t>(at); }
@@ -240,6 +262,14 @@ class FitReader {
             };
             for (const std::string& name : uses.variables) {
                 if (names.variables.contains(name) || is_strange(name, reading)) continue;
+                if (names.functions.contains(name)) {  // a column of another table has that name
+                    const Expression* const found = find_variable(*right, name);
+                    Problem problem{
+                        .message = std::format("{0} is a function: write {0}(2)", shown_name(name)),
+                        .from = found->from,
+                        .to = found->to};
+                    return keep_problem(reading, std::move(problem), parameter);
+                }
                 if (is_product(*right, name)) {  // a b^x, typed as ab^x
                     add(name.substr(0, 1));
                     add(name.substr(1));
@@ -258,6 +288,13 @@ class FitReader {
 
         for (const std::string& name : uses.variables) {
             if (std::ranges::contains(letters, name)) fit.letters.push_back(name);
+        }
+        // Beside a table of r and v, v(t) = 3t says what the function v is.
+        if (!reading.other_axis.empty() &&
+            std::ranges::all_of(fit.letters, [&reading](const std::string& letter) {
+                return letter == reading.other_axis;
+            })) {
+            return false;
         }
         const std::vector<std::size_t> columns = columns_in(uses, table);
         reading.uses_column_right = !columns.empty();
@@ -297,6 +334,7 @@ class FitReader {
     // a column or a name without a value: so its letters look the same all the time.
     bool keep_problem(Reading& reading, Problem problem, std::string_view parameter) const {
         FitLine& fit = reading.fit;
+        if (!reading.other_axis.empty()) return false;
         const bool nothing = right_.size() == 1 && !problem_;
         const auto is_unknown = [&](const Symbol& symbol) {
             if (!is_word(symbol.token)) return false;
@@ -348,9 +386,6 @@ class FitReader {
                                "{0} is not defined. Write {0}(x) = … on another line", shown),
                            .unfinished = true};
         }
-        const std::string axis(reading.table->axis());
-        const std::string axis_text =
-            is_nameless_column(axis) ? "(" + reading.table->columns[0].formula + ")" : axis;
         for (const std::string& name : uses.variables) {
             const Expression* const found = find_variable(right, name);
             Problem problem{.unfinished = true, .from = found->from, .to = found->to};
@@ -361,7 +396,9 @@ class FitReader {
             }
             if (is_strange(name, reading) && !fit.names.variables.contains(name)) {
                 problem.message = name + " is not a column of this table";
-                if (axis != reading.own) problem.instead = axis_text;
+                if (reading.table->axis() != reading.own) {
+                    problem.instead = axis_text(*reading.table);
+                }
                 return problem;
             }
             if (is_power_of_column(name, reading, uses)) {

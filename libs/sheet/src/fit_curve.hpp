@@ -3,6 +3,7 @@
 // Only for the files of this library.
 
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -34,9 +35,10 @@ FitCurve curve_of_fit(const FitLine& fit, const TableNames& table,
 
 // The expression with numbers in the place of its names, but not of those of `columns`, written as
 // simply as a person would: "0.3 - 2t" for u + a t, and not "0.3 + -2t". Each number has at most so
-// many `digits`.
-ExpressionPtr with_numbers(const ExpressionPtr& expression, const Values& values,
-                           const ColumnPlaces& columns, expr::AngleMode angle_mode, int digits);
+// many `digits`. `value_of` gives the value of a part without columns, if it has one.
+ExpressionPtr with_numbers(const ExpressionPtr& expression,
+                           const std::function<std::optional<double>(const Expression&)>& value_of,
+                           const ColumnPlaces& columns, int digits);
 inline constexpr int kLabelDigits = 4;
 inline constexpr int kShownDigits = 10;
 

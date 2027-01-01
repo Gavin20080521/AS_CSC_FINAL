@@ -80,7 +80,10 @@ std::string Sheet::body_text(std::size_t i) const {
 
 std::string Sheet::derivative_text(std::size_t i) const {
     const Line& line = lines_[i];
-    if (!line.has_curve() || line.distribution || line.shape != CurveShape::Line) return "";
+    if (!line.has_curve() || line.distribution || line.shape != CurveShape::Line ||
+        !line.problem.message.empty()) {  // without a value for any x
+        return "";
+    }
     if (!line.curve_name.empty()) {
         const DerivativeName name = split_derivative_name(line.curve_name);
         if (name.order == kMaxDerivativeOrder) return "";
@@ -97,7 +100,10 @@ std::string Sheet::derivative_text(std::size_t i) const {
 
 std::string Sheet::integrand_text(std::size_t i) const {
     const Line& line = lines_[i];
-    if (!line.has_curve() || line.distribution || line.shape != CurveShape::Line) return "";
+    if (!line.has_curve() || line.distribution || line.shape != CurveShape::Line ||
+        !line.problem.message.empty()) {
+        return "";
+    }
     if (!line.curve_name.empty()) {
         const bool y = split_derivative_name(line.curve_name).function == "y";
         return line.curve_name + (y ? "" : "(x)");

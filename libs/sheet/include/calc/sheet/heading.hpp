@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -40,15 +41,16 @@ Heading read_heading(std::string_view text, bool typed, const std::set<std::stri
 // first column without one, y for the only other one, or else y1, y2 and so on; words such as
 // "Drop height (m)" become a note after such a name. A column with the name of an earlier one gets
 // a number: T1, T2, T3 if they are all new, or T2 if only this one is. `is_new` says which ones
-// were just typed or pasted; `typed` is as above.
+// were just typed or pasted; `typed` is as above. One that was `read` before stays as it is.
+struct ProperHeading {
+    std::string text{};
+    Heading heading{};  // the same, read beside the others
+};
 struct NewHeading {
     std::string text{};
     bool typed = false;
     bool is_new = true;
-};
-struct ProperHeading {
-    std::string text{};
-    Heading heading{};  // the same, read beside the others
+    std::optional<ProperHeading> read{};
 };
 std::vector<ProperHeading> proper_headings(const std::vector<NewHeading>& headings,
                                            const Names& sheet);

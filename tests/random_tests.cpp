@@ -267,6 +267,7 @@ TEST_CASE("Random: notes and buttons beside a line") {
     CHECK(last_said({"P(10, 3)"}) ==
           "(P is the name of a point here) [Write nPr(10, 3): nPr(10, 3)]");
     CHECK(last_said({"C(2.5, 1)"}).empty());
+    CHECK(last_said({"nCr ~ N(0, 1)", "C(10, 3)"}).empty());  // nCr means something else here
     CHECK(last_said({"A(10, 3)"}).empty());
     CHECK(last_said({"C = (10, 3)"}).empty());
 }

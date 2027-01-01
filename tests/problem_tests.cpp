@@ -235,6 +235,7 @@ TEST_CASE("Problem: what a button can write instead") {
         // Signs
         {"3:4", "A division is written with /", "3/4"},
         {"x == 2", "An equation has one =", "x = 2"},
+        {"x ＝＝ 2", "An equation has one =", "x = 2"},
         // Lists
         {"1, 5", "A list is written in [ ]", "[1, 5]"},
         {"1,2,3", "A list is written in [ ]", "[1, 2, 3]"},

@@ -33,7 +33,10 @@ macOS and Linux make different ones. `CALC_TEST_SEED=5` adds 5 to the seeds
 CALC_TEST_SEED=5 build/debug/tests/calc_tests "Typed: any keys in any order"
 ```
 
-After a change to how lines are read or typed, try some 50 of them.
+After a change to how lines are read or typed, try some 50 of them. The tests with random lines and
+tables (`"Sheet: whatever*,Table: whatever*"`) do not know what is right, only what a line of each
+kind has to have, and that its copy and its derivative are read again. That still finds much: faults
+that come from two lines or columns together, which nobody thinks of.
 
 On a Mac, `ctest` also runs `mac_app.1` to `mac_app.9`: the Mac app's own check (`Calc
 --self-test`, in [SelfTest.swift](../apps/mac/Sources/SelfTest.swift)) in nine shares,

@@ -8,18 +8,23 @@
 #include <iterator>
 #include <memory>
 #include <optional>
+#include <random>
 #include <string>
 #include <vector>
 
 #include "calc/sheet/sheet.hpp"
 #include "calc/sheet/table.hpp"
 #include "calc_sheet.h"
+#include "seed.hpp"
 
 namespace {
 
 using calc::expr::AngleMode;
 using calc::sheet::CellKind;
 using calc::sheet::ColumnKind;
+using calc::sheet::Line;
+using calc::sheet::LineKind;
+using calc::sheet::PlacedTable;
 using calc::sheet::Sheet;
 using calc::sheet::Table;
 using calc::sheet::TypedColumn;
@@ -479,4 +484,212 @@ TEST_CASE("Table: a slider beside a long table is quick") {
         sum += sheet.tables()[0].values(2)[15];
     }
     CHECK(sum == Catch::Approx(190 * std::sin(1.5)));
+}
+
+// Two tables, the fits of their columns, and lines that use both: each name can be a column, the
+// curve of a fit, a number, a list or a matrix, or have no value.
+TEST_CASE("Table: whatever is in tables and beside them, each has what its kind promises") {
+    const Texts headings{"x",
+                         "t (s)",
+                         "v (m/s)",
+                         "T",
+                         "r",
+                         "y",
+                         "a",
+                         "L",
+                         "i",
+                         "",
+                         "T - T(r)",
+                         "v(t)",
+                         "v - v(t)",
+                         "v'(t)",
+                         "T(r)",
+                         "f(x)",
+                         "f'(x)",
+                         "y'",
+                         "y - y(x)",
+                         "f(t)",
+                         "2x",
+                         "p = 1/x",
+                         "v^2",
+                         "q z",
+                         "(v - a t)^2",
+                         "ln(v)",
+                         "1/t",
+                         "v - mean(v)",
+                         "y - (a x + b)",
+                         "P(X = x)",
+                         "|w|",
+                         "det(A)",
+                         "A^T",
+                         "v/",
+                         "T''(r)",
+                         "mean(L)",
+                         "Ans",
+                         "u = v(t) + b",
+                         "(x^2)'",
+                         "stats(v)",
+                         "mt",
+                         "p = k/v",
+                         "1/v",
+                         "T^2 (s^2)",
+                         "a t^2",
+                         "L - L(t)",
+                         "y(x)",
+                         "Time (s)"};
+    const Texts cells{"0", "1", "2", "3", "5", "-2", "0.5", "1e6", "", "pi/6", "a", "1/0", "Mars"};
+    const Texts texts{"v = m t + b",
+                      "v = a t^2",
+                      "v = m t",
+                      "T = m r + b",
+                      "T = a1 + b1 ln(r)",
+                      "T = k r",
+                      "y = m x + b",
+                      "y ~ a e^(k x)",
+                      "y = a f(x)",
+                      "v = u + |w| t",
+                      "v = a t + mean(L)",
+                      "v = f(t)",
+                      "f(x) = a x^2",
+                      "f(x) = x^2 - 2",
+                      "f(t) = 1",
+                      "g(x) = f'(x) + a",
+                      "a = 2",
+                      "b = a + 1",
+                      "k = 3",
+                      "T = 5",
+                      "m = n",
+                      "v(3)",
+                      "v'(2)",
+                      "T(2)",
+                      "T''(r)",
+                      "y'",
+                      "b",
+                      "m",
+                      "v^2",
+                      "mean(v)",
+                      "L = v",
+                      "L = [1, 2]",
+                      "stats(v)",
+                      "histogram(v)",
+                      "boxplot(T)",
+                      "X ~ N(mean(v), 1)",
+                      "X ~ B(3, 1/2)",
+                      "P(X < a) = 0.95",
+                      "P(X = a)",
+                      "A = [v; t]",
+                      "A = [1, 2; 3, 4]",
+                      "A^-1 L",
+                      "w = 3 + 4i",
+                      "w = v(1) i",
+                      "(a, v(a))",
+                      "(t, v)",
+                      "2x + y = 5",
+                      "a x = b",
+                      "v(t) = 3",
+                      "x + v(2) = 1, a x = y",
+                      "\u222b(v(t) dt, 0, 1)",
+                      "x^2 = a",
+                      "a^T",
+                      "(v(x) - 1)'",
+                      "1/v = a t + b",
+                      "T^2 = k r",
+                      "v t = k",
+                      "L = a mt",
+                      "mean(mt)",
+                      "k = a + 1",
+                      "v(r) = m r + b",
+                      "y - x^2 = a"};
+    const std::vector<Texts> pairs{
+        {"t (s)", "v (m/s)"}, {"t", "v(t)"}, {"r", "T"}, {"x", "y"}, {"T", "v"}};
+    std::mt19937_64 random(test_seed(20270108));
+    const auto one_of = [&random](const Texts& from) { return from[random() % from.size()]; };
+    std::size_t fits = 0;
+    for (int round = 0; round < 1500; ++round) {
+        Texts lines(3 + random() % 6);
+        std::vector<PlacedTable> tables;
+        std::string all;
+        for (std::size_t i = 0; i < lines.size(); ++i) {
+            if (i > 0 && (random() % 5 != 0 || tables.size() == 2)) {
+                lines[i] = one_of(texts);
+                all += lines[i] + "\n";
+                continue;
+            }
+            std::vector<TypedColumn> columns(2 + random() % 4);
+            const std::size_t rows = random() % 6;
+            const Texts& usual = pairs[random() % pairs.size()];  // most often, numbers to fit
+            const bool is_usual = random() % 4 != 0;
+            for (std::size_t c = 0; c < columns.size(); ++c) {
+                TypedColumn& column = columns[c];
+                const bool has_numbers = is_usual && c < 2;
+                column.heading = has_numbers ? usual[c] : one_of(headings);
+                all += "| " + column.heading + " :";
+                const bool typed = has_numbers || random() % 3 != 0;
+                for (std::size_t row = 0; row < rows && typed; ++row) {
+                    column.cells.push_back(random() % (has_numbers ? 15 : 3) == 0
+                                               ? one_of(cells)
+                                               : std::to_string(random() % 20));
+                    all += " " + (column.cells.back().empty() ? "_" : column.cells.back());
+                }
+                all += " ";
+            }
+            all += "\n";
+            tables.push_back({.line = i, .typed = std::make_shared<const TypedTable>(columns)});
+        }
+        INFO(all);
+        std::optional<Sheet> made;
+        CHECK_NOTHROW(made.emplace(lines, AngleMode::Radians, tables));
+        if (!made) continue;
+        REQUIRE(made->tables().size() == tables.size());
+        for (std::size_t t = 0; t < tables.size(); ++t) {  // the headings as the App keeps them
+            const TypedTable& typed = *tables[t].typed;
+            std::vector<TypedColumn> columns(typed.columns().begin(), typed.columns().end());
+            for (std::size_t c = 0; c < columns.size(); ++c) {
+                columns[c].heading = made->tables()[t].columns()[c].heading;
+            }
+            tables[t].typed = std::make_shared<const TypedTable>(columns);
+        }
+        made.reset();
+        CHECK_NOTHROW(made.emplace(lines, AngleMode::Radians, tables));
+        if (!made) continue;
+        const Sheet& sheet = *made;
+        for (const Table& table : sheet.tables()) {
+            for (std::size_t c = 0; c < table.columns().size(); ++c) {
+                const std::string& problem = problem_of(table, c);
+                for (std::size_t row = 0; row < table.rows(); ++row) {
+                    const double value = table.values(c)[row];
+                    CHECK((std::isnan(value) || (std::isfinite(value) && problem.empty())));
+                    CHECK((table.cell(c, row).kind == CellKind::Number) == !std::isnan(value));
+                    table.detail(c, row);
+                    table.copied(c, row);
+                }
+            }
+        }
+        for (std::size_t i = 0; i < lines.size(); ++i) {
+            const Line& line = sheet.lines()[i];
+            INFO("line " << i);
+            CHECK((line.kind != LineKind::Wrong || !line.problem.message.empty()));
+            for (const double x : {-1.0, 0.0, 2.5}) {
+                CHECK((!std::isfinite(sheet.value_at(i, x)) || line.has_curve()));
+                sheet.slope_at(i, x);
+            }
+            if (!line.fit || line.fit->residuals.empty()) continue;
+            // The button for the residuals adds this column.
+            ++fits;
+            std::vector<PlacedTable> more = tables;
+            TypedTable typed = *more[line.fit->table].typed;
+            INFO("residuals: " << line.fit->residuals);
+            std::vector<TypedColumn> columns(typed.columns().begin(), typed.columns().end());
+            columns.push_back({.heading = line.fit->residuals});
+            more[line.fit->table].typed = std::make_shared<const TypedTable>(columns);
+            const Sheet after(lines, AngleMode::Radians, more);
+            const Table& table = after.tables()[line.fit->table];
+            const std::string& problem = problem_of(table, columns.size() - 1);
+            INFO(problem);
+            // (x^2)' above the first column cannot be read if another one is called x.
+            CHECK((problem.empty() || !problem_of(table, 0).empty() ||
+                   problem.starts_with("The derivative of x is not known")));
+        }
+    }
+    CHECK(fits > 200);
 }

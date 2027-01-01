@@ -1665,6 +1665,9 @@ TEST_CASE("Derivative: a new line for the derivative or the integral of a curve"
         {{"x^2 = 2"}, "", ""},
         {{"∫(x, 0, 1)"}, "", ""},
         {{"y ="}, "", ""},
+        // No value for any x
+        {{"y = x/0"}, "", ""},
+        {{"y = 1/x", "y = y(0) + x"}, "", ""},
     };
     for (const Example& example : examples) {
         INFO("line: " << example.lines.back());

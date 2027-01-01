@@ -403,9 +403,9 @@ class Parser {
                 advance();
                 return read_integral(first);
             case TokenKind::Equals:
-                if (next_ == 0 && !peek().space && peek().from > 0) {  // x == 2
+                if (next_ == 0 && !peek().text.empty()) {  // x == 2
                     return std::unexpected(Problem{.message = "An equation has one =",
-                                                   .from = peek().from - 1,
+                                                   .from = peek().from - peek().text.size(),
                                                    .to = peek().to,
                                                    .instead = "="});
                 }

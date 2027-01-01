@@ -6,6 +6,7 @@
 #include <numbers>
 
 #include "calc/expr/arithmetic.hpp"
+#include "calc/sheet/evaluator.hpp"
 #include "calc/sheet/special.hpp"
 #include "root_exponent.hpp"
 
@@ -70,7 +71,8 @@ class ComplexEvaluator {
             case Kind::Parameter:
                 return x;
             case Kind::Column:
-                return rounded(row_[static_cast<std::size_t>(e.value)]);
+                return number_in_row(e, row_).transform(
+                    [](double number) { return rounded(number); });
             case Kind::Negate:
                 return value_of(*e.parts[0], x).transform([](const RoundedComplex& z) {
                     return -z;

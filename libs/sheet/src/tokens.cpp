@@ -254,6 +254,8 @@ class Tokenizer {
                 : c == U'>'       ? TokenKind::Greater
                 : c == kLessEqual ? TokenKind::LessEqual
                                   : TokenKind::GreaterEqual);
+        } else if (c == U'=' && first > 0 && characters_[first - 1].code == U'=') {
+            add(TokenKind::Equals, std::string(characters_[first - 1].typed));
         } else if (const std::optional<TokenKind> kind = sign_kind(c)) {
             add(*kind);
         } else if (c == U'"') {  // f''(x)

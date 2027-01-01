@@ -385,14 +385,19 @@ TEST_CASE("System: random equations have the solution that they were made for") 
         }
         if (determinant(rows) == 0) continue;
         std::string text;
+        bool says_it_already = true;  // y = 1, x = 2
         for (const auto& row : rows) {
             Ratio constant = 0;
             for (std::size_t k = 0; k < n; ++k) constant = constant + Ratio(row[k]) * solution[k];
             text += (text.empty() ? "" : ", ") + equation_of(row, names, constant, random);
+            says_it_already = says_it_already &&
+                              std::ranges::count(row, 0) == std::ssize(row) - 1 &&
+                              std::ranges::contains(row, 1);
         }
         INFO("line: " << text);
         const Line line = last_line({text});
         CHECK(problem_of(line).empty());
+        if (line.rows.empty() && says_it_already) continue;
         REQUIRE(line.rows.size() == n);
         CHECK(line.joined == n);
         for (std::size_t k = 0; k < n; ++k) {
@@ -470,8 +475,8 @@ TEST_CASE("System: equations that say too little, or too much") {
         Texts lines;
         Texts found;
         for (std::size_t r = one ? 0 : 1; r < line.rows.size(); ++r) {
-            const std::string& row = line.rows[r].text;  // without "≈ 3.647058824"
-            lines.push_back(row.substr(0, row.find(" ≈")));
+            const std::string& row = line.rows[r].text;  // without "≈ 3.647058824" or "= -0.4"
+            lines.push_back(row.substr(0, std::min(row.find(" ≈"), row.find(" = ", 4))));
             found.push_back(row.substr(0, 1));
         }
         for (const std::string& name : names) {

@@ -242,6 +242,7 @@ class Calculation {
         find_fits(count, tables);
         find_condition_letters(count);
         find_curves_of_y(count);
+        read_names_of_tables(tables, true);
         find_nameless_columns();
         read_headings(tables);
         for (std::size_t i = 0; i < count; ++i) read_right_side(i);
@@ -388,8 +389,10 @@ class Calculation {
 
     // ---- First round: what is before the = ----
 
-    // Reads what each line defines, but not those that have a `fit`.
-    void read_left_sides(std::size_t count, const std::vector<PlacedTable>& tables) {
+    // Reads what each line defines, but not those that have a `fit`; and what the columns are,
+    // unless the fits have read them for the last time.
+    void read_left_sides(std::size_t count, const std::vector<PlacedTable>& tables,
+                         bool keep_columns = false) {
         names_ = {.angle_mode = angle_mode_};
         defined_in_.clear();
         for (std::size_t i = 0; i < count; ++i) {
@@ -401,8 +404,7 @@ class Calculation {
         }
         for (std::size_t i = 0; i < count; ++i) read_named_point(i);
         for (std::size_t i = 0; i < count; ++i) read_random(i);
-        table_names_.clear();
-        for (const PlacedTable& table : tables) table_names_.push_back(names_of_table(table));
+        if (!keep_columns) read_names_of_tables(tables, false);
         for (const TableNames& table : table_names_) {
             for (const TableNames::Column& column : table.columns) {
                 if (!is_nameless_column(column.name)) names_.columns.insert(column.name);
@@ -603,28 +605,35 @@ class Calculation {
 
     // ---- Fits (step 22) ----
 
-    // The headings of a table, beside the names that the lines define.
-    std::vector<ProperHeading> headings_of(const TypedTable& typed) const {
-        std::vector<NewHeading> headings;
-        for (std::size_t c = 0; c < typed.columns().size(); ++c) {
-            headings.push_back(
-                {.text = typed.columns()[c].heading, .typed = is_typed(typed, c), .is_new = false});
+    // Reads the headings of the tables beside the names that the lines define. They are read
+    // `again` when the names that the fits define are known too, for m t + b at the top of a
+    // column. But then the columns with numbers stay what they are for the fits.
+    void read_names_of_tables(const std::vector<PlacedTable>& tables, bool again) {
+        std::vector<std::vector<ProperHeading>> before = std::exchange(headings_, {});
+        table_names_.clear();
+        for (const PlacedTable& placed : tables) {
+            const TypedTable& typed = *placed.typed;
+            std::vector<NewHeading> headings;
+            for (std::size_t c = 0; c < typed.columns().size(); ++c) {
+                headings.push_back({.text = typed.columns()[c].heading,
+                                    .typed = is_typed(typed, c),
+                                    .is_new = false});
+                if (again && is_typed(typed, c)) {
+                    headings.back().read = std::move(before[headings_.size()][c]);
+                }
+            }
+            headings_.push_back(proper_headings(headings, names_));
+            TableNames& table = table_names_.emplace_back(TableNames{.line = placed.line});
+            for (const ProperHeading& proper : headings_.back()) {
+                const std::size_t c = table.columns.size();
+                table.columns.push_back({.name = name_inside(proper.heading, c),
+                                         .formula = proper.heading.formula,
+                                         .typed = is_typed(typed, c)});
+            }
         }
-        return proper_headings(headings, names_);
     }
     static bool is_typed(const TypedTable& typed, std::size_t column) {
         return (column == 0 && typed.steps()) || typed.has_cells(column);
-    }
-
-    TableNames names_of_table(const PlacedTable& placed) const {
-        TableNames table{.line = placed.line};
-        for (const ProperHeading& proper : headings_of(*placed.typed)) {
-            const std::size_t c = table.columns.size();
-            table.columns.push_back({.name = name_inside(proper.heading, c),
-                                     .formula = proper.heading.formula,
-                                     .typed = is_typed(*placed.typed, c)});
-        }
-        return table;
     }
     // What the column is called in formulas.
     static std::string name_inside(const Heading& heading, std::size_t column) {
@@ -666,7 +675,7 @@ class Calculation {
                 work_[possible[k]].fit = std::move(found[k]);
             }
         }
-        if (changes) read_left_sides(count, tables);
+        if (changes) read_left_sides(count, tables, true);
         for (const std::size_t i : possible) {
             if (work_[i].fit) define_fit(i);
         }
@@ -698,7 +707,7 @@ class Calculation {
             return is_new;
         };
         for (const std::string& letter : fit.letters) {
-            define(letter);
+            if (!define(letter)) defined_twice_.insert(letter);
             names_.variables.insert(letter);
         }
         const std::string function = function_of(fit);
@@ -1021,7 +1030,7 @@ class Calculation {
             tables_.push_back(
                 {.maker = TableMaker(placed, angle_mode_), .first_line = lines_.size()});
             TableMaker& maker = tables_.back().maker;
-            const std::vector<ProperHeading> proper = headings_of(typed);
+            const std::vector<ProperHeading>& proper = headings_[tables_.size() - 1];
             for (std::size_t c = 0; c < proper.size(); ++c) {
                 const Heading& heading = proper[c].heading;
                 Column& column = maker.columns()[c];
@@ -1545,12 +1554,14 @@ class Calculation {
             return false;
         }
         for (const std::vector<std::string>* names : {&uses.variables, &uses.functions}) {
+            const bool are_functions = names == &uses.functions;
             for (const std::string& called : *names) {
                 const std::string name(split_derivative_name(called).function);
-                if (is_column(name) || is_letter_of(i, name)) continue;
+                // With a column T, T is that column, but T(r) is the curve of a fit.
+                if (!are_functions && (is_column(name) || is_letter_of(i, name))) continue;
                 if (!defined_twice_.contains(name)) continue;
                 const std::string shown = shown_name(name);
-                wrong(i, names == &uses.functions
+                wrong(i, are_functions
                              ? std::format("{0} has two curves, because two lines fit {0}", shown)
                              : shown + " has two values, because two lines look for it");
                 return false;
@@ -1586,9 +1597,8 @@ class Calculation {
         if (uses.parameter && in_table && !need(i, line_of_column(i, 0))) return false;
         for (const std::string& name : uses.variables) {
             if (is_letter_of(i, name)) continue;
-            const std::size_t other = is_column(name)
-                                          ? line_of_column(i, columns->find(name)->second)
-                                          : defined_in_.find(name)->second;
+            const std::size_t other =
+                is_column(name) ? line_of_column(i, columns->at(name)) : defined_in_.at(name);
             // A column without a name is called by its formula.
             if (!need(i, other, is_nameless_column(name) ? lines_[other].text : name)) return false;
         }
@@ -1596,7 +1606,7 @@ class Calculation {
             if (is_curve_of_y(name)) lines_[i].y_line = y_line_of(i);
             if (split_derivative_name(name).order > 0) {
                 if (!derive(i, name)) return false;
-            } else if (!need(i, defined_in_.find(name)->second, name)) {
+            } else if (!need(i, defined_in_.at(name), name)) {
                 return false;
             }
         }
@@ -1685,12 +1695,12 @@ class Calculation {
     bool derive(std::size_t i, const std::string& name) {
         const DerivativeName split = split_derivative_name(name);
         const std::string function(split.function);
-        if (!need(i, defined_in_.find(function)->second, function)) return false;
+        if (!need(i, defined_in_.at(function), function)) return false;
         if (values_.functions.contains(name)) return true;
         const std::string previous = name.substr(0, name.size() - 1);
         if (split.order > 1 && !derive(i, previous)) return false;
         const std::optional<Prepared> found =
-            prepared_derivative(values_.functions.find(previous)->second.expression, angle_mode_);
+            prepared_derivative(values_.functions.at(previous).expression, angle_mode_);
         if (!found) {
             wrong(i, std::format("The derivative of {} takes too long to calculate",
                                  shown_function(function)));
@@ -1806,8 +1816,9 @@ class Calculation {
         if (found != written_.end()) return found->second;
         const DerivativeName split = split_derivative_name(name);
         const ExpressionPtr source =
-            split.order == 1 ? written(work_[defined_in_.find(split.function)->second].expression)
-                             : written_derivative(name.substr(0, name.size() - 1));
+            split.order == 1
+                ? written(work_[defined_in_.at(std::string(split.function))].expression)
+                : written_derivative(name.substr(0, name.size() - 1));
         ExpressionPtr result =
             source ? derivative(source, angle_mode_, &values_).value_or(nullptr) : nullptr;
         written_.emplace(name, result);
@@ -1980,7 +1991,7 @@ class Calculation {
         if (!work_[other].letters.empty() && lines_[other].problem.message.empty()) {
             if (values_.variables.contains(name)) return true;
             std::vector<std::string> numbers;
-            for (const double value : work_[other].found.find(name)->second) {
+            for (const double value : work_[other].found.at(std::string(name))) {
                 numbers.push_back(shown_number(value));
             }
             wrong(i, std::format("{0} can be {1}, so {0} has no single value", shown_name(name),
@@ -2504,8 +2515,7 @@ class Calculation {
     Values with_randoms(const WrittenEquation& condition, const Values& values) const {
         Values all = values;
         for (const auto& [name, numbers] : condition.randoms) {
-            RandomVariable x{.kind =
-                                 work_[defined_in_.find(name)->second].random->distribution->kind};
+            RandomVariable x{.kind = work_[defined_in_.at(name)].random->distribution->kind};
             for (const ExpressionPtr& number : numbers) {
                 // The two letters of N(m, s) have no values yet, and one_sided() asks for none.
                 const bool open = condition.letter.empty();
@@ -2543,7 +2553,7 @@ class Calculation {
         const bool same_x = sides.size() == 2 && work.conditions[0].randoms.size() == 1 &&
                             work.conditions[1].randoms.contains(name);
         if (!same_x) return only_these;
-        const Work& x = work_[defined_in_.find(name)->second];
+        const Work& x = work_[defined_in_.at(name)];
         const stats::DistributionKind kind = x.random->distribution->kind;
         if (kind != stats::DistributionKind::Normal && kind != stats::DistributionKind::Uniform) {
             return only_these;
@@ -2709,6 +2719,20 @@ class Calculation {
         return with_name(letter, shown_value(value, true));
     }
 
+    // Whether the names in the formula of a column have values, besides the other columns. The
+    // curve of T = a u has the k of a first column p = k/u in it.
+    bool have_values(std::size_t i, const Expression& formula) {
+        Uses uses = uses_of(formula);
+        uses.parameter = false;
+        std::erase_if(uses.variables, [columns = columns_of(i)](const std::string& name) {
+            return columns->contains(name);
+        });
+        Line kept = lines_[i];
+        const bool found = are_defined(i, uses) && are_calculated(i, uses);
+        lines_[i] = std::move(kept);  // says nothing about them
+        return found;
+    }
+
     // The curve of a fit whose letters have their values.
     void find_curve_of_fit(std::size_t i) {
         Line& line = lines_[i];
@@ -2718,7 +2742,11 @@ class Calculation {
         std::vector<ExpressionPtr> formulas(maker.table().columns().size());
         for (std::size_t c = 0; c < formulas.size(); ++c) {
             const Work& column = work_[line_of_column(i, c)];
-            if (column.calculated) formulas[c] = column.expression;
+            // Those of the fit have values already, but not always the first one.
+            if (column.calculated && column.expression &&
+                (c > 0 || have_values(i, *column.expression))) {
+                formulas[c] = column.expression;
+            }
         }
         const FitCurve curve =
             curve_of_fit(fit, table_names_[fit.table], formulas,
@@ -2777,8 +2805,12 @@ class Calculation {
         const FitLine& fit = *work.fit;
         LineFit& shown = *lines_[i].fit;
         const TableMaker& maker = tables_[fit.table].maker;
+        const auto value_of = [this](const Expression& e) -> std::optional<double> {
+            const auto prepared = ready(e);
+            return prepared ? evaluate(*prepared, angle_mode_) : std::nullopt;
+        };
         const auto numbers = [&](const ExpressionPtr& e, int digits) {
-            return with_numbers(e, values_, maker.places(), angle_mode_, digits);
+            return with_numbers(e, value_of, maker.places(), digits);
         };
         // Where t is a year, the parts of a t^2 + b t + c are large and cancel: then the copy needs
         // more digits than the numbers show.
@@ -2820,8 +2852,15 @@ class Calculation {
         std::vector<std::string> known;
         for (const std::string& name : uses_of(*fit.right).variables) {
             if (is_letter_of(i, name) || columns_of(i)->contains(name)) continue;
+            const auto real = values_.variables.find(name);
+            const auto complex = values_.complex.find(name);
+            if (real == values_.variables.end() && complex == values_.complex.end()) {
+                continue;  // a list or a matrix, as the L of mean(L)
+            }
             known.push_back(std::format("{} = {}", shown_name(name),
-                                        shown_number(values_.variables.find(name)->second)));
+                                        real != values_.variables.end()
+                                            ? shown_number(real->second)
+                                            : shown_number(complex->second)));
         }
         std::vector<std::string> all;
         if (!fit.letters.empty() && known.size() == 1) {
@@ -2896,9 +2935,9 @@ class Calculation {
         const auto [n, k] = line.points.front();
         const bool counts = n >= 0 && k >= 0 && k <= n && std::round(n) == n && std::round(k) == k;
         if (!counts || (line.name != "C" && line.name != "P")) return;
-        const std::string_view typed = trimmed_cell(line.text);
-        const std::string written =
-            (line.name == "C" ? "nCr" : "nPr") + std::string(typed.substr(1));
+        const std::string function = line.name == "C" ? "nCr" : "nPr";
+        if (defined_in_.contains(function)) return;  // it means something else here
+        const std::string written = function + std::string(trimmed_cell(line.text).substr(1));
         line.note = LineNote{.message = line.name + " is the name of a point here",
                              .button = "Write " + written,
                              .written = written};
@@ -2956,7 +2995,9 @@ class Calculation {
             });
         }
         const DerivativeName split = split_derivative_name(e.name);
-        const std::size_t function = defined_in_.find(split.function)->second;
+        const auto defined = defined_in_.find(split.function);
+        if (defined == defined_in_.end()) return std::nullopt;
+        const std::size_t function = defined->second;
         if (split.order == 0) return function;
         return found([&, name = shown_function(e.name)](const Line& line) {  // a line f'(x)
             return line.kind == LineKind::Curve && line.curve_name == name &&
@@ -3407,7 +3448,7 @@ class Calculation {
             case Kind::Special:
                 return e.special->id == SpecialId::Angle ? Angle::Inverse : Angle::None;
             case Kind::Variable:
-                return work_[defined_in_.find(e.name)->second].angle;
+                return work_[defined_in_.at(e.name)].angle;
             case Kind::Ans:
                 return work_[ans_line_[i]].angle;
             case Kind::Negate:
@@ -4085,7 +4126,8 @@ class Calculation {
     std::vector<Prepared> integrands_;
     std::vector<Work> work_;
     std::vector<TableWork> tables_;
-    std::vector<TableNames> table_names_;  // what a fit has to know about each of them
+    std::vector<std::vector<ProperHeading>> headings_;   // of each of them
+    std::vector<TableNames> table_names_;                // what a fit has to know about them
     std::vector<std::vector<NamelessColumn>> nameless_;  // of each table, for lists
     std::set<std::string, std::less<>> defined_twice_;   // the letters and curves of two fits
     Names names_;

@@ -60,7 +60,8 @@ class Evaluator {
             case Kind::Parameter:
                 return parameter == 0 ? 0.0 : parameter;  // never -0
             case Kind::Column:
-                return row_[static_cast<std::size_t>(e.value)];
+                if (const auto number = number_in_row(e, row_)) return *number;
+                return expr::fail(ErrorKind::Domain, "This cannot be calculated here yet", {});
             case Kind::Negate: {
                 const Result<double> value = value_of(*e.parts[0], parameter);
                 if (!value) return value;
@@ -331,7 +332,7 @@ Prepared prepare(const Expression& expression, const Values& values, const Colum
             filled_in.kind = Kind::Column;
             filled_in.value = static_cast<double>(column->second);
         } else if (!fill_in_other(expression.name)) {
-            filled_in.value = values.variables.find(expression.name)->second;
+            filled_in.value = values.variables.at(expression.name);
         }
     }
     prepared.complex = filled_in.kind == Kind::Complex;
@@ -346,7 +347,7 @@ Prepared prepare(const Expression& expression, const Values& values, const Colum
         part = prepared_part.expression;
     }
     if (expression.kind == Kind::Call) {
-        const Prepared& function = values.functions.find(expression.name)->second;
+        const Prepared& function = values.functions.at(expression.name);
         count(function);
         filled_in.parts.push_back(function.expression);
     }
@@ -389,6 +390,11 @@ Prepared measure(const ExpressionPtr& expression, std::map<const Expression*, Pr
 Prepared measure(const ExpressionPtr& expression) {
     std::map<const Expression*, Prepared> measured;
     return measure(expression, measured);
+}
+
+std::optional<double> number_in_row(const Expression& column, std::span<const double> row) {
+    if (!(column.value >= 0 && column.value < static_cast<double>(row.size()))) return std::nullopt;
+    return row[static_cast<std::size_t>(column.value)];
 }
 
 std::optional<double> evaluate(const Prepared& prepared, expr::AngleMode angle_mode,

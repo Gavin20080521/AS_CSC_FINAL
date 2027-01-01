@@ -387,18 +387,30 @@ std::vector<ProperHeading> proper_headings(const std::vector<NewHeading>& headin
     std::vector<std::string> texts;
     std::vector<std::string> names;  // that are sure
     for (const NewHeading& heading : headings) {
-        texts.push_back(plain(heading.text));
-        names.push_back(sure_name(texts.back(), heading.typed));
+        texts.push_back(heading.read ? heading.read->text : plain(heading.text));
+        names.push_back(heading.read ? heading.read->heading.name
+                                     : sure_name(texts.back(), heading.typed));
     }
     const auto read_beside = [&](std::size_t c) {
+        if (headings[c].read) return headings[c].read->heading;
         std::set<std::string> others;
         for (std::size_t k = 0; k < count; ++k) {
             if (k != c && !names[k].empty() && names[k] != names[c]) others.insert(names[k]);
         }
         return read_heading(texts[c], headings[c].typed, others, sheet);
     };
-    std::vector<Heading> read;
-    for (std::size_t c = 0; c < count; ++c) read.push_back(read_beside(c));
+    // Those above numbers first: then v - v(t) is a formula with the v of a column v(t). And then
+    // the others twice, because one of them can have a name that was not sure.
+    std::vector<Heading> read(count);
+    for (const bool typed : {true, false, false}) {
+        for (std::size_t c = 0; c < count; ++c) {
+            if (headings[c].typed == typed) read[c] = read_beside(c);
+        }
+        for (std::size_t c = 0; c < count; ++c) {
+            if (headings[c].typed != typed) continue;
+            if (typed || !std::ranges::contains(names, read[c].name)) names[c] = read[c].name;
+        }
+    }
 
     std::set<std::string> taken;
     for (const Heading& heading : read) taken.insert(heading.name);
@@ -434,12 +446,15 @@ std::vector<ProperHeading> proper_headings(const std::vector<NewHeading>& headin
             if (read[k].name == name) same.push_back(k);
         }
         if (same.size() < 2) continue;
-        const auto old =
-            std::ranges::find_if(same, [&headings](std::size_t k) { return !headings[k].is_new; });
+        // One that the fits have read, or else one that was there, and first of all with numbers
+        const auto rank = [&headings](std::size_t k) {
+            return headings[k].read ? 0 : headings[k].is_new ? 3 : headings[k].typed ? 1 : 2;
+        };
+        const std::size_t old = *std::ranges::min_element(same, {}, rank);
         // T, T and T become T1, T2 and T3; but T1 and T1 become T1 and T2.
         const std::string base = name.substr(0, name.find_last_not_of("0123456789") + 1);
         const bool numbered = base != name;
-        const std::size_t kept = old != same.end() ? *old : numbered ? same.front() : count;
+        const std::size_t kept = rank(old) < 3 ? old : numbered ? same.front() : count;
         if (kept == count) taken.erase(name);
         for (const std::size_t k : same) {
             if (k == kept) continue;
