@@ -844,8 +844,33 @@ ExpressionPtr with_products(const ExpressionPtr& e, const Values& values) {
     const ExpressionPtr changed =
         with_parts(e, count_of_parts(*e),
                    [&values](const ExpressionPtr& part) { return with_products(part, values); });
-    if (e->kind != Kind::Index || is_list(*changed->parts[0], &values)) return changed;
-    return make(*e, {.kind = Kind::Multiply, .parts = changed->parts});
+    if (e->kind == Kind::Index) {
+        if (is_list(*changed->parts[0], &values)) return changed;
+        return make(*e, {.kind = Kind::Multiply, .parts = changed->parts});
+    }
+    const bool power = e->kind == Kind::Power;
+    const bool factorial = e->kind == Kind::Special && e->special->id == SpecialId::Factorial;
+    if (!power && !factorial) return changed;
+    // As with ( ), a[x - 1]^2 is a · (x - 1)^2, and 2^a[3] is 2^a · 3; but (a[3])^2 is (a · 3)^2.
+    const auto is_product_now = [&](std::size_t k) {
+        return e->parts[k]->kind != Kind::Multiply && changed->parts[k]->kind == Kind::Multiply;
+    };
+    Expression inner = *changed;
+    ExpressionPtr before;
+    ExpressionPtr behind;
+    if (is_product_now(0) && e->parts[0]->from == e->from) {
+        before = changed->parts[0]->parts[0];
+        inner.parts[0] = changed->parts[0]->parts[1];
+    }
+    if (power && is_product_now(1) && e->parts[1]->to == e->to) {
+        behind = changed->parts[1]->parts[1];
+        inner.parts[1] = changed->parts[1]->parts[0];
+    }
+    if (!before && !behind) return changed;
+    ExpressionPtr result = make(*e, std::move(inner));
+    if (before) result = make(*e, {.kind = Kind::Multiply, .parts = {before, result}});
+    if (behind) result = make(*e, {.kind = Kind::Multiply, .parts = {result, behind}});
+    return result;
 }
 
 std::expected<WithoutLists, Problem> without_lists(const ExpressionPtr& prepared,

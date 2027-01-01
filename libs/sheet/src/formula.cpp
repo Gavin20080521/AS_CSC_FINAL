@@ -51,7 +51,10 @@ bool is_word(const Expression& e) {
 // What a product starts with on its left, and ends with on its right.
 const Expression& first_factor(const Expression& e) {
     if (const Expression* const angle = degrees_of(e)) return first_factor(*angle);  // 30°
-    if (e.kind == Kind::Multiply || e.kind == Kind::Power) return first_factor(*e.parts[0]);
+    const bool factorial = e.kind == Kind::Special && e.special->id == SpecialId::Factorial;
+    if (e.kind == Kind::Multiply || e.kind == Kind::Power || factorial) {
+        return first_factor(*e.parts[0]);
+    }
     return e;
 }
 const Expression& last_factor(const Expression& e) {
@@ -288,7 +291,8 @@ class Typesetter {
                            base.kind == Kind::Constant || base.kind == Kind::Variable ||
                            base.kind == Kind::Parameter || base.kind == Kind::Ans ||
                            base.kind == Kind::Complex || base.kind == Kind::Call ||
-                           base.kind == Kind::List || base.kind == Kind::Index ||
+                           base.kind == Kind::List ||
+                           (base.kind == Kind::Index && base.from == e.from) ||  // (a[3])^2
                            base.kind == Kind::NamedList ||
                            (base.kind == Kind::Special && !is_lowered_choice(base) &&
                             base.special->id != SpecialId::Factorial) ||

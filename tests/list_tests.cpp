@@ -287,7 +287,20 @@ TEST_CASE("List: [ ] behind a list chooses from it") {
               // Behind a number, [ ] is a factor, as ( ) is.
               {"2[3 + 1]", "8"},
               {"a[3, 5]", "[6, 10]"},
+              {"a[3]^2", "18"},
+              {"(a[3])^2", "36"},
+              {"a[3]!", "12"},
+              {"2^a[3]", "12"},
+              {"2^(a[3])", "64"},
+              {"a[3]^a[2]", "36"},
+              {"L[2][3]^2", "45"},
+              {"100[1 + 0.05/a]^(2a)", "110.3812891"},
+              {"a[x - 1]^2 = 8", "x = -1; x = 3"},
           });
+    const Sheet sheet = sheet_of({"a = 2", "y = a[x - 1]^2", "(a[3])^2"});
+    CHECK(sheet.value_at(1, 4) == 18);
+    CHECK(sheet.slope_at(1, 4) == 12);
+    CHECK(latex(*sheet.lines()[2].formula) == "(a[3])^{2}");
 }
 
 TEST_CASE("List: long lists are cut short, and a copy has all of it") {
