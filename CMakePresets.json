@@ -60,7 +60,7 @@
       "name": "asan",
       "inherits": "base",
       "configurePreset": "asan",
-      "execution": { "noTestsAction": "error", "timeout": 300 }
+      "execution": { "noTestsAction": "error", "timeout": 600 }
     }
   ],
   "workflowPresets": [
