@@ -334,6 +334,32 @@ TEST_CASE("List: long lists are cut short, and a copy has all of it") {
     }
 }
 
+TEST_CASE("List: [ ] as another kind of parentheses") {
+    // The app writes 12/([2(1 + 2)]) when 12/[2(1 + 2)] is typed.
+    check({"L = [4]", "f(x) = x^2"}, {},
+          {
+              {"12/[2(1 + 2)]", "2"},
+              {"12/([2(1 + 2)])", "2"},
+              {"2^([1 + 2])", "8"},
+              {"√[3 + 1]", "2"},
+              {"√([3 + 1])", "2"},
+              {"|[2 - 5]|", "3"},
+              {"abs([2 - 5])", "3"},
+              {"([2 + 3])^2", "25"},
+              {"1/([x - 1]) = 1/2", "x = 3"},
+              {"∫([x - x^2], 0, 1)", "1/6 ≈ 0.1666666667"},
+              {"∫([x - x^2] dx, 0, 1)", "1/6 ≈ 0.1666666667"},
+              // Lists
+              {"1/L", "[1/4] = [0.25]"},
+              {"1/([2, 4])", "[1/2, 1/4] = [0.5, 0.25]"},
+              {"√([4, 9])", "[2, 3]"},
+              {"f([5])", "[25]"},
+              {"mean([5])", "5"},
+              {"count([5])", "1"},
+              {"y = [x + 1]", "wrong: A list of curves cannot be drawn yet"},
+          });
+}
+
 TEST_CASE("List: where only one number can be") {
     check({"L = [3, 5, 8]"}, {},
           {

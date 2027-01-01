@@ -493,8 +493,28 @@ class Parser {
             (before == TokenKind::End || before == TokenKind::Comma || opens(before)) &&
             (behind == TokenKind::End || behind == TokenKind::Comma || closes(behind) ||
              can_be_index(symbols_, next_));
-        if (items->size() == 1 && !alone) return items->front();
+        if (items->size() == 1 && (!alone || are_like_parentheses(first))) return items->front();
         return make(Kind::List, std::move(*items), first);
+    }
+
+    // Whether the brackets from `first` on, which were just read, are another kind of parentheses,
+    // although they stand alone: because they are all that is in ( ), as the app writes it when
+    // 1/[x + 1] is typed there, or what is integrated. But f([5]) and mean([5]) get a list.
+    bool are_like_parentheses(std::size_t first) const {
+        if (first == 0 || symbols_[first - 1].token.kind != TokenKind::Open) return false;
+        const TokenKind behind = peek().kind;
+        const bool all = behind == TokenKind::Close || behind == TokenKind::End;
+        if (first == 1) return all;
+        const Symbol& before = symbols_[first - 2];
+        if (before.token.kind == TokenKind::Integral || before.meaning == Meaning::Integral) {
+            return true;
+        }
+        if (before.meaning == Meaning::Builtin) return true;  // sqrt([x + 1]), root([x + 1], 3)
+        const bool calls =
+            before.meaning == Meaning::Function || before.meaning == Meaning::Special ||
+            before.meaning == Meaning::Choice || before.meaning == Meaning::Probability ||
+            before.meaning == Meaning::Distribution;
+        return all && !calls;
     }
 
     // What is between [ and ], where ... can stand for the numbers between two others. The places
