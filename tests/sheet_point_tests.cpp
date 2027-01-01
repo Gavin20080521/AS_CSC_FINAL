@@ -85,10 +85,14 @@ TEST_CASE("Points of a line: how they are written") {
         {"(1, 2), (3, 4) + 5", "wrong: Write a comma between two points, as in (1, 2), (3, 4)"},
         {"P = (1, 2), (3, 4)", "wrong: A point with a name has a line of its own"},
         {"A(1, 2), B(3, 4)", "wrong: A point with a name has a line of its own"},
-        {"(1, 2) + 3", "wrong: A point has a line of its own, as in P = (2, 3)"},
-        {"2(1, 2)", "wrong: A point has a line of its own, as in P = (2, 3)"},
-        {"((1, 2))", "wrong: A point has a line of its own, as in P = (2, 3)"},
-        {"y = (1, 2)", "wrong: A point has a line of its own, as in P = (2, 3)"},
+        {"(1, 2) + 3",
+         "wrong: A point has a line of its own, as in P = (2, 3). A vector is written in [ ]"},
+        {"2(1, 2)",
+         "wrong: A point has a line of its own, as in P = (2, 3). A vector is written in [ ]"},
+        {"((1, 2))",
+         "wrong: A point has a line of its own, as in P = (2, 3). A vector is written in [ ]"},
+        {"y = (1, 2)",
+         "wrong: A point has a line of its own, as in P = (2, 3). A vector is written in [ ]"},
         {"(x, x^2)", "wrong: x has no value here. Use another letter, as in (a, a^2)"},
         {"(1/0, 2)", "wrong: Division by zero"},
         {"e = (1, 2)", "wrong: e already has a meaning, so it cannot be defined"},
@@ -205,8 +209,12 @@ TEST_CASE("Points of a line: names, and the other lines") {
 
     CHECK(last({"P = (1, 2)", "P(3, 4)"}) == "wrong: P is already defined in another line");
     CHECK(last({"P = 5", "P(3, 4)"}) == "wrong: P is already defined in another line");
-    CHECK(last({"P = (1, 2)", "P + 1"}) == "wrong: P is a point, which has no single value");
-    CHECK(last({"P(1, 2)", "Q = (P, 1)"}) == "wrong: P is a point, which has no single value");
+    CHECK(last({"P = (1, 2)", "P + 1"}) ==
+          "wrong: P is a point, which has no single value. For a vector, write P = [1, 2]");
+    CHECK(last({"P( sqrt(2), 1/2 )", "Q = (P, 1)"}) ==
+          "wrong: P is a point, which has no single value. For a vector, write P = [sqrt(2), 1/2]");
+    CHECK(last({"P = (1.41421356, 1.73205081)", "2P"}) ==
+          "wrong: P is a point, which has no single value. A vector is written in [ ]");
     CHECK(last({"P(x) = x^2", "P(2, 3)"}) == "wrong: P takes one value, as in P(2)");
 
     // The result above a line is the one of the line above the points.

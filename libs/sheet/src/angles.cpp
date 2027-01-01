@@ -150,8 +150,8 @@ bool uses_angles(std::span<const Token> tokens, const Names& names, std::string_
     });
 }
 
-AngleHint hint_about(std::span<const OddAngle> angles, std::string_view text,
-                     expr::AngleMode angle_mode) {
+LineHint hint_about(std::span<const OddAngle> angles, std::string_view text,
+                    expr::AngleMode angle_mode) {
     const bool in_degrees = angle_mode == expr::AngleMode::Degrees;
     const std::string_view unit = in_degrees ? "degrees" : "radians";
     const std::string_view other = in_degrees ? "radians" : "degrees";
@@ -169,7 +169,7 @@ AngleHint hint_about(std::span<const OddAngle> angles, std::string_view text,
         }
     }
 
-    AngleHint hint;
+    LineHint hint;
     if (values.empty() || values.size() > 3) {
         hint.message = std::format("The {} in {}, not {}",
                                    angles.size() == 1 ? "angle is" : "angles are", unit, other);

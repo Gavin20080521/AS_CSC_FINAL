@@ -388,8 +388,10 @@ TEST_CASE("Sheet: what cannot be read, and what is only not finished") {
         {"1,2,3", "problem: A list is written in [ ]"},
         {"2 + 1, 5", "problem: A list is written in [ ]"},
         // Lines that are only points are read in another way (sheet_point_tests.cpp).
-        {"(1, 5) + 2", "problem: A point has a line of its own, as in P = (2, 3)"},
-        {"2(1, 5)", "problem: A point has a line of its own, as in P = (2, 3)"},
+        {"(1, 5) + 2",
+         "problem: A point has a line of its own, as in P = (2, 3). A vector is written in [ ]"},
+        {"2(1, 5)",
+         "problem: A point has a line of its own, as in P = (2, 3). A vector is written in [ ]"},
         {"1.2.3", "problem: 1.2.3 has too many points"},
         {"1e999", "problem: 1e999 is too large"},
         {"1e-999", "problem: 1e-999 is too small"},
@@ -523,7 +525,7 @@ TEST_CASE("Sheet: the kinds of lines") {
          "as in x^2 = 2, x > 0"},
         // Later steps
         {"f(x,y) = x", "wrong: A function can only have one value yet, as in f(x) = x^2"},
-        {"a = 3 = 3", "wrong: A line can have only one ="},
+        {"a = 3 = 3", "wrong: Between two equations goes a comma, as in x + y = 5, x − y = 1"},
         // Errors of the calculation
         {"1/0", "wrong: Division by zero"},
         {"a = 1/0", "wrong: Division by zero"},
@@ -740,14 +742,54 @@ TEST_CASE("Sheet: the same lines in radians and in degrees") {
 // The hint of the last line of a sheet with these lines: what it says, its buttons, and the line
 // that the first one writes. "" if there is none.
 std::string hint(const Texts& texts, expr::AngleMode angle_mode = expr::AngleMode::Radians) {
-    const std::optional<sheet::AngleHint> found = sheet_of(texts, angle_mode).lines().back().hint;
+    const std::optional<sheet::LineHint> found = sheet_of(texts, angle_mode).lines().back().hint;
     if (!found) return "";
     std::string text = found->message;
     if (!found->write_button.empty()) {
         text += std::format(" [{}: {}]", found->write_button, found->written);
     }
+    if (!found->other_button.empty()) {
+        text += std::format(" [{}: {}]", found->other_button, found->other_written);
+    }
     if (!found->use_button.empty()) text += std::format(" [{}]", found->use_button);
     return text;
+}
+
+TEST_CASE("List: u · v multiplies number by number, and a hint says so for vectors") {
+    const std::string says = "Number by number. For vectors: ";
+    const auto below = [](const std::string& line) {
+        return hint({"u = [1, 2, 3]", "v = [4, 5, 6]", "p = [3, 4]", "L = [1, 2, 3, 4]",
+                     "A = [2, 1; 1, -1]", "a = 2", line});
+    };
+    CHECK(below("u*v") == says + "[dot(u, v): dot(u, v)] [cross(u, v): cross(u, v)]");
+    CHECK(below("u × v") == says + "[dot(u, v): dot(u, v)] [cross(u, v): cross(u, v)]");
+    CHECK(below("p·p") == says + "[dot(p, p): dot(p, p)]");
+    CHECK(below("b = 2u*v + 1") ==
+          says + "[dot(2u, v): b = dot(2u, v) + 1] [cross(2u, v): b = cross(2u, v) + 1]");
+    CHECK(below("(u + v)*(u - v)") ==
+          says + "[Dot Product: dot(u + v, u - v)] [Cross Product: cross(u + v, u - v)]");
+    // The angle between them
+    CHECK(below("acos(u*v/(norm(u) norm(v)))") ==
+          says +
+              "[dot(u, v): acos(dot(u, v)/(norm(u) norm(v)))] "
+              "[cross(u, v): acos(cross(u, v)/(norm(u) norm(v)))]");
+    CHECK(below("[1, 2]*[3, 4]") == says + "[Dot Product: dot([1, 2], [3, 4])]");
+
+    const std::string length = "Number by number. The length of a vector: ";
+    CHECK(below("u/|u|") == length + "[norm(u): u/norm(u)]");
+    CHECK(below("b = a|p|^2") == length + "[norm(p): b = a norm(p)^2]");
+    CHECK(below("b = ||p||") == length + "[norm(p): b = |norm(p)|]");
+    CHECK(below("abs(u - v)") == length + "[norm(u - v): norm(u - v)]");
+    CHECK(below("b = |[1, 2] - [3, 4]|") == length + "[Length: b = norm([1, 2] - [3, 4])]");
+
+    for (const std::string line :
+         {"u v",        "a*u",      "u*a",        "L*L",     "sum(u*v)", "(u*v)[1]",
+          "dot(u, v)",  "A*p",      "A*A",        "u + v",   "u*p",      "a*a",
+          "stats(u*v)", "[u*v; u]", "[|u|; u]",   "b = |a|", "b = |A|",  "b = |L|",
+          "sum(|u|)",   "norm(u)",  "u*[4, 5, 6", "|u",      "1 + (u*v"}) {
+        INFO(line);
+        CHECK(below(line) == "");
+    }
 }
 
 TEST_CASE("Angles: a number of degrees in sin, cos or tan, where angles are in radians") {
@@ -1052,12 +1094,22 @@ void check_random_sheets(const std::function<std::string(const Choose&)>& line_o
             }
             if (line.hint) {
                 CHECK((line.problem.message.empty() && !line.hint->message.empty()));
-                Texts written = texts;
-                written[k] = line.hint->written;
-                const Line after = sheet_of(written).lines()[k];
-                INFO("written: " << after.text << " is " << describe(after));
-                CHECK_FALSE(after.hint);
-                CHECK((after.kind == line.kind || after.kind == LineKind::Wrong));
+                const bool vectors = line.hint->message.starts_with("Number by number");
+                for (const std::string& text : {line.hint->written, line.hint->other_written}) {
+                    if (text.empty()) continue;
+                    Texts written = texts;
+                    written[k] = text;
+                    const Line after = sheet_of(written).lines()[k];
+                    INFO("written: " << after.text << " is " << describe(after));
+                    const bool same = after.kind == line.kind;
+                    if (vectors) {  // another list, a number, or a matrix with it
+                        CHECK((same || after.value || after.kind == LineKind::Matrix ||
+                               after.problem.message.starts_with("This is too large")));
+                    } else {
+                        CHECK_FALSE(after.hint);
+                        CHECK((same || after.kind == LineKind::Wrong));
+                    }
+                }
             }
             if (line.kind == LineKind::Equation) {
                 CHECK((line.formula && line.problem.message.empty()));
@@ -3497,10 +3549,11 @@ TEST_CASE("C interface: the same sheet, for Swift") {
     const char* const angles[] = {"sin(30)", "y = sin(x)", "1 + 1"};
     CalcSheet* const in_radians =
         calc_sheet_create(angles, std::size(angles), false, nullptr, 0, nullptr);
-    const CalcAngleHint hint = calc_sheet_line(in_radians, 0).hint;
+    const CalcLineHint hint = calc_sheet_line(in_radians, 0).hint;
     CHECK(hint.message == std::string("30 radians, not 30°"));
     CHECK(hint.written == std::string("sin(30°)"));
     CHECK(hint.write_button == std::string("Write 30°"));
+    CHECK(hint.other_button == std::string(""));
     CHECK(hint.use_button == std::string("Use Degrees"));
     CHECK(calc_sheet_line(in_radians, 1).hint.message == std::string(""));
     CHECK(calc_sheet_line(in_radians, 1).wave);

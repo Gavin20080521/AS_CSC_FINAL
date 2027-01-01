@@ -1608,16 +1608,17 @@ final class SelfTestRun {
 
     // MARK: Radians and degrees (step 21)
 
-    /// Clicks a button of the hint under line i: 0 and 1 are the first ones, 2 is the ×. The hint
-    /// has to fit in one row.
-    private func clickHint(of i: Int, _ button: Int) {
-        guard let hint = model.angleHint(for: i), let line = field(i) else { return }
+    /// Clicks a button of the hint under line i: 0 and 1 are the two that it has, 2 is the ×. They
+    /// are beside the message, or if there is no room, `below` it.
+    func clickHint(of i: Int, _ button: Int, below: Bool = false) {
+        guard let hint = model.hint(for: i), let line = field(i) else { return }
         func width(_ text: String, _ size: CGFloat, _ weight: NSFont.Weight) -> CGFloat {
             let font = NSFont.systemFont(ofSize: size, weight: weight)
             return NSAttributedString(string: text, attributes: [.font: font]).size().width
         }
-        var x = width(hint.message, 12, .regular) + 8
-        for (k, text) in [hint.writeButton, hint.useButton].enumerated() where !text.isEmpty {
+        var x = below ? 0 : width(hint.message, 12, .regular) + 8
+        let buttons = [hint.writeButton, hint.otherButton, hint.useButton]
+        for (k, text) in buttons.filter({ !$0.isEmpty }).enumerated() {
             let chip = width(text, 11.5, .medium) + 18
             if k == button { x += chip / 2 }
             if k >= button { break }
@@ -1625,7 +1626,7 @@ final class SelfTestRun {
         }
         if button == 2 { x += 10 }
         let start = line.convert(line.bounds, to: nil)
-        let point = CGPoint(x: start.minX + x, y: start.minY - 17)
+        let point = CGPoint(x: start.minX + x, y: start.minY - (below ? 38 : 17))
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             window.sendEvent(
                 NSEvent.mouseEvent(
@@ -1639,13 +1640,13 @@ final class SelfTestRun {
 
     func angles() {
         open(["sin(30)", "a = 5", "tan(a)", "1 + 1"])
-        let ofFirst = AngleHint(
+        let ofFirst = LineHint(
             message: "30 radians, not 30°", written: "sin(30°)", writeButton: "Write 30°",
             useButton: "Use Degrees")
         check(
-            "sin(30) in radians says so", model.angleHint(for: 0) == ofFirst,
-            "\(String(describing: model.angleHint(for: 0)))")
-        check("tan(5) says nothing", model.angleHint(for: 2) == nil)
+            "sin(30) in radians says so", model.hint(for: 0) == ofFirst,
+            "\(String(describing: model.hint(for: 0)))")
+        check("tan(5) says nothing", model.hint(for: 2) == nil)
 
         // Real clicks on its buttons
         showFarAway()
@@ -1654,11 +1655,11 @@ final class SelfTestRun {
         check(
             "its first button writes the °",
             texts[safe: 0] == "sin(30°)" && model.lines[safe: 0]?.resultText == "1/2 = 0.5"
-                && model.angleHint(for: 0) == nil, texts[safe: 0])
+                && model.hint(for: 0) == nil, texts[safe: 0])
         model.undo()
         settle(0.3)
         check(
-            "and Undo takes it back", texts[safe: 0] == "sin(30)" && model.angleHint(for: 0) != nil,
+            "and Undo takes it back", texts[safe: 0] == "sin(30)" && model.hint(for: 0) != nil,
             texts[safe: 0])
         clickHint(of: 0, 1)
         check(
@@ -1670,7 +1671,7 @@ final class SelfTestRun {
 
         let below = top(1)
         clickHint(of: 0, 2)
-        check("the × closes the hint", model.angleHint(for: 0) == nil)
+        check("the × closes the hint", model.hint(for: 0) == nil)
         check("and the row gets lower", top(1) > below + 15, "\(below) → \(top(1))")
         model.requestFocus(id(0), caret: .end)
         settle(0.3)
@@ -1679,12 +1680,12 @@ final class SelfTestRun {
         for _ in 0..<4 { model.undo() }  // 60, (, sin and +
         check(
             "for good, whatever happens to the line",
-            texts[safe: 0] == "sin(30)" && model.angleHint(for: 0) == nil, texts[safe: 0])
+            texts[safe: 0] == "sin(30)" && model.hint(for: 0) == nil, texts[safe: 0])
         model.saveNow()
         let again = SheetModel(storage: Storage(folder: folder))
         check(
             "also when the sheet is opened again",
-            again.lines[safe: 0]?.angleHint != nil && again.angleHint(for: 0) == nil)
+            again.lines[safe: 0]?.hint != nil && again.hint(for: 0) == nil)
 
         // While a slider is dragged, or a line typed, nothing moves up or down.
         pressEscape()
@@ -1699,8 +1700,8 @@ final class SelfTestRun {
         settle(0.3)
         check(
             "a hint that comes while a slider is dragged",
-            model.angleHint(for: 2)?.message == "10 radians, not 10°",
-            "\(String(describing: model.angleHint(for: 2)))")
+            model.hint(for: 2)?.message == "10 radians, not 10°",
+            "\(String(describing: model.hint(for: 2)))")
         check("waits for the end of the drag", top(3) == last, "\(last) → \(top(3))")
         model.slideEnded(aID)
         settle(0.3)
@@ -1711,7 +1712,7 @@ final class SelfTestRun {
         settle(0.3)
         check(
             "one that goes leaves its place until then",
-            model.angleHint(for: 2) == nil && top(3) == lower, "\(lower) → \(top(3))")
+            model.hint(for: 2) == nil && top(3) == lower, "\(lower) → \(top(3))")
         model.slideEnded(aID)
         settle(0.3)
         check("too", top(3) == last, "\(last) → \(top(3))")
@@ -1721,7 +1722,7 @@ final class SelfTestRun {
         let next = top(4)
         type("+cos(45)")
         check(
-            "the hint of a line that is typed", model.angleHint(for: 3) != nil && top(4) == next,
+            "the hint of a line that is typed", model.hint(for: 3) != nil && top(4) == next,
             "\(next) → \(top(4))")
         settle(1)
         check("waits for a pause", top(4) < next - 15, "\(next) → \(top(4))")

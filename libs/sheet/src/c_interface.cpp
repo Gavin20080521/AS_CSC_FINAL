@@ -624,13 +624,14 @@ CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degree
                                                            .from_draggable = found->from_draggable,
                                                            .to_draggable = found->to_draggable});
         }
-        CalcAngleHint hint{.message = "", .written = "", .write_button = "", .use_button = ""};
-        if (const std::optional<sheet::AngleHint>& found = line.hint) {
-            hint = {.message = found->message.c_str(),
-                    .written = found->written.c_str(),
-                    .write_button = found->write_button.c_str(),
-                    .use_button = found->use_button.c_str()};
-        }
+        static const sheet::LineHint kNoHint;
+        const sheet::LineHint& found_hint = line.hint ? *line.hint : kNoHint;
+        const CalcLineHint hint{.message = found_hint.message.c_str(),
+                                .written = found_hint.written.c_str(),
+                                .write_button = found_hint.write_button.c_str(),
+                                .other_written = found_hint.other_written.c_str(),
+                                .other_button = found_hint.other_button.c_str(),
+                                .use_button = found_hint.use_button.c_str()};
         const CalcDistribution* distribution = nullptr;
         if (line.distribution) {
             distribution = &made->distributions.emplace_back(c_distribution(*line.distribution));

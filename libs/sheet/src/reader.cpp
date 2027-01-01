@@ -45,9 +45,9 @@ constexpr std::pair<std::string_view, std::string_view> kWrittenAs[] = {
 
 // Functions of other calculators that this one does not have yet.
 constexpr std::string_view kNotYet[] = {
-    "floor", "ceil", "round", "trunc", "frac", "sign",        "sgn",
-    "mod",   "gcd",  "lcm",   "sinh",  "cosh", "tanh",        "lim",
-    "rand",  "fact", "limit", "trace", "eig",  "eigenvalues", "eigenvectors",
+    "floor", "ceil",  "round", "trunc",       "frac",         "sign", "sgn",     "mod",
+    "gcd",   "lcm",   "sinh",  "cosh",        "tanh",         "lim",  "rand",    "fact",
+    "limit", "trace", "eig",   "eigenvalues", "eigenvectors", "rank", "augment",
 };
 
 // ---- Expressions ----
@@ -423,6 +423,11 @@ class Parser {
                 return next_is_wrong("A ! goes after a number, as in 5!");
             case TokenKind::Prime:
                 return misplaced_prime();
+            case TokenKind::Less:
+                if (std::optional<Problem> vector = vector_with_points()) {
+                    return std::unexpected(std::move(*vector));
+                }
+                return missing_operand();
             default:
                 return missing_operand();
         }
@@ -456,11 +461,48 @@ class Parser {
         const Parts inside = read_inside(TokenKind::Close);
         if (!inside) return std::unexpected(inside.error());
         if (inside->size() == 1) return inside->front();
-        // A line that is only points does not come here (pairs.hpp).
-        if (inside->size() == 2 && !number_with_comma(tokens_, symbols_[comma_].source)) {
-            return wrong_from(first, "A point has a line of its own, as in P = (2, 3)");
+        // (1,5) is a pair of numbers; (1,000) and (1,5 + 2) have one number with a comma.
+        const bool is_pair = inside->size() == 2 && !is_in_thousands(comma_) &&
+                             std::ranges::all_of(*inside, is_written_number);
+        if (!is_pair && number_with_comma(tokens_, symbols_[comma_].source)) {
+            return misplaced_comma(comma_);
         }
-        return misplaced_comma(comma_);
+        // A line that is only points does not come here (pairs.hpp).
+        return wrong_from(first,
+                          inside->size() == 2 ? "A point has a line of its own, as in P = (2, 3). "
+                                                "A vector is written in [ ]"
+                                              : "A list is written in [ ]",
+                          in_brackets(*inside));
+    }
+
+    static bool is_written_number(const ExpressionPtr& e) {
+        return (e->kind == Kind::Negate ? *e->parts[0] : *e).kind == Kind::Number;
+    }
+
+    static std::string in_brackets(const std::vector<ExpressionPtr>& items) {
+        std::string text = "[";
+        for (const ExpressionPtr& item : items) {
+            text += (text.size() > 1 ? ", " : "") + input_text(*item);
+        }
+        return text + "]";
+    }
+
+    // <1, 2, 3> is a vector in some textbooks. The < is next. Nothing for another <.
+    std::optional<Problem> vector_with_points() {
+        const std::size_t first = next_;
+        std::vector<ExpressionPtr> items;
+        do {
+            advance();  // the < or a comma
+            const Reading item = read_expression(0);
+            if (!item) break;
+            items.push_back(*item);
+        } while (peek().kind == TokenKind::Comma);
+        if (items.size() > 1 && peek().kind == TokenKind::Greater) {
+            advance();
+            return wrong_from(first, "A vector is written in [ ]", in_brackets(items)).error();
+        }
+        next_ = first;
+        return std::nullopt;
     }
 
     // What is between ( and ), or between | and |: one expression, or several with commas. The
@@ -1356,6 +1398,12 @@ class Parser {
                     (before.kind != TokenKind::Number && before.kind != TokenKind::Word)) {
                     return wrong(std::format("Something is missing before {}", peek().text));
                 }
+                if (is_in_brackets() && before.kind == TokenKind::Number) {  // [1 2; 3 4]
+                    return wrong_at(
+                        next_ - 1, next_ + 1,
+                        std::format("Between {} and {} goes a comma", before.text, peek().text),
+                        std::format("{}, {}", before.text, peek().text));
+                }
                 return wrong(std::format("Something is missing between {} and {}",
                                          shown_name(before.text), peek().text));
             }
@@ -1409,7 +1457,8 @@ class Parser {
         return wrong("This line is too complicated");
     }
 
-    static constexpr std::string_view kOnlyOneEquals = "A line can have only one =";
+    static constexpr std::string_view kOnlyOneEquals =
+        "Between two equations goes a comma, as in x + y = 5, x − y = 1";
     static constexpr std::string_view kOnlyForFits =
         "~ goes between a column of a table and a formula for it, as in y ~ m x + b";
     static constexpr std::string_view kOnlyAfterTilde =

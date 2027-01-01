@@ -89,7 +89,7 @@ struct SheetView: View {
             row.typing = row.focused && (model.typingID == id || row.names != nil)
             row.edited = row.focused && model.editedID == id
             row.dragging = model.dragging
-            row.angleHint = model.angleHint(for: i)
+            row.hint = model.hint(for: i)
             if let hint = model.endsHint, hint.id == id, hint.text == entry.text {
                 row.endsHint = hint.message
             }
@@ -479,7 +479,7 @@ struct RowView: View, Equatable {
         var request: SheetModel.FocusRequest?
         var slider: SliderSpan?  // if the line has one
         var playing = false  // the slider goes back and forth by itself
-        var angleHint: AngleHint?  // unless the user closed it
+        var hint: LineHint?  // unless the user closed it
         var endsHint: String?  // of a new integral: where its ends come from
         var names: NameList?  // offered for the letters before the cursor
         var isLost = false  // it has something that cannot be seen where the graph is
@@ -576,7 +576,7 @@ struct RowView: View, Equatable {
                 ? nil
                 : Rest(
                     slider: row.slider != nil, buttons: Buttons(line),
-                    words: problem != nil || row.angleHint != nil || row.endsHint != nil,
+                    words: problem != nil || row.hint != nil || row.endsHint != nil,
                     fit: line.fit != nil, statistics: line.statistics != nil, note: hasNote,
                     solutions: !line.complexButton.isEmpty),
             initial: true
@@ -748,7 +748,7 @@ struct RowView: View, Equatable {
     /// new view for it when the result comes or grows, and the cursor would be gone.
     private func main(_ set: SetLine, _ width: CGFloat) -> some View {
         // A hint is above the many solutions that a wrong angle can have.
-        let hint = saysMore ? row.angleHint : nil
+        let hint = saysMore ? row.hint : nil
         return VStack(alignment: .trailing, spacing: 4) {
             HStack(alignment: .top, spacing: RowView.gap) {
                 field(set.box, ascent: set.ascent)
@@ -766,7 +766,7 @@ struct RowView: View, Equatable {
             }
             if let buttons = set.buttons, set.place == .under { view(of: buttons) }
             if let hint {
-                angles(hint).padding(.vertical, 2).frame(width: width, alignment: .leading)
+                meant(hint).padding(.vertical, 2).frame(width: width, alignment: .leading)
             }
             if set.beside == nil || hint != nil { results(set.others, maxWidth: width) }
             if !line.complexButton.isEmpty, !still || rest.solutions {
@@ -865,13 +865,18 @@ struct RowView: View, Equatable {
     private var hasNote: Bool { line.note != nil || row.isLost }
 
     /// "30 radians, not 30°", with buttons that put it right, and a × for good.
-    private func angles(_ hint: AngleHint) -> some View {
+    private func meant(_ hint: LineHint) -> some View {
         let message = Text(hint.message).font(.system(size: 12)).foregroundStyle(theme.quiet)
             .fixedSize(horizontal: false, vertical: true)
         let buttons = HStack(spacing: 6) {
             if !hint.writeButton.isEmpty {
                 chip(hint.writeButton, help: "Change this line to \(hint.written)") {
-                    model.writeDegrees(entry.id)
+                    model.writeHint(entry.id)
+                }
+            }
+            if !hint.otherButton.isEmpty {
+                chip(hint.otherButton, help: "Change this line to \(hint.otherWritten)") {
+                    model.writeHint(entry.id, other: true)
                 }
             }
             if !hint.useButton.isEmpty {

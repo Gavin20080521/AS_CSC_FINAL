@@ -134,12 +134,14 @@ struct FitInfo: Equatable {
     }
 }
 
-/// sin(30) where angles are in radians, or sin(pi/6) where they are in degrees: most likely not
-/// what was meant (CalcAngleHint, step 21).
-struct AngleHint: Equatable {
+/// A result that is most likely not what was meant: that of sin(30) where angles are in radians, or
+/// of u · v for two vectors (CalcLineHint, steps 21 and 23).
+struct LineHint: Equatable {
     var message = ""  // "30 radians, not 30°"
-    var written = ""  // the line with the ° that is missing, "sin(30°)"; "" if there is none
-    var writeButton = ""  // "Write 30°"
+    var written = ""  // the line as it was meant, "sin(30°)" or "dot(u, v)"; "" if there is none
+    var writeButton = ""  // "Write 30°" or "dot(u, v)"
+    var otherWritten = ""  // the same for another meaning: "cross(u, v)"
+    var otherButton = ""
     var useButton = ""  // "Use Degrees"; "" if another unit for the whole sheet would not help
 }
 
@@ -204,7 +206,7 @@ struct LineInfo: Equatable {
     var added = ""  // a line that this one needs: "X ~ N(0, 1)", or ""
     var yLine: Int?  // the line of its y: of y = x^2 for the lines y' and ∫(y, 0, 1) below it
     var curveName = ""  // "f" for f(x) = x^2, "f'", "y'"; "" for a curve without a name
-    var angleHint: AngleHint?
+    var hint: LineHint?
     var wave = false  // what the line draws or solves has sin, cos or tan of something with x
     var shape = CalcCurveLine  // of the curve
 
@@ -254,7 +256,7 @@ struct LineInfo: Equatable {
             && a.statistics == b.statistics && a.histogram == b.histogram && a.boxPlot == b.boxPlot
             && a.note == b.note && a.added == b.added
             && a.curveName == b.curveName
-            && a.angleHint == b.angleHint && a.wave == b.wave && a.shape == b.shape
+            && a.hint == b.hint && a.wave == b.wave && a.shape == b.shape
     }
 }
 
@@ -435,12 +437,14 @@ final class Sheet {
         info.added = String(cString: line.added)
         info.yLine = line.uses_y ? line.y_line : nil
         info.curveName = String(cString: line.curve_name)
-        let hint = AngleHint(
+        let hint = LineHint(
             message: String(cString: line.hint.message),
             written: String(cString: line.hint.written),
             writeButton: String(cString: line.hint.write_button),
+            otherWritten: String(cString: line.hint.other_written),
+            otherButton: String(cString: line.hint.other_button),
             useButton: String(cString: line.hint.use_button))
-        if !hint.message.isEmpty { info.angleHint = hint }
+        if !hint.message.isEmpty { info.hint = hint }
         info.wave = line.wave
         info.shape = line.shape
         return info

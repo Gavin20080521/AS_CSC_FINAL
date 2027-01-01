@@ -148,7 +148,7 @@ final class SheetModel: ObservableObject {
             findLost()
         }
     }
-    /// The lines whose hint about angles was closed: they show none again, also after Undo.
+    /// The lines whose hint was closed: they show none again, also after Undo.
     @Published private(set) var closedHints: Set<Int> = []
     /// Why the sheet cannot be saved; nil while it can.
     @Published private(set) var saveFailure: String?
@@ -546,19 +546,21 @@ final class SheetModel: ObservableObject {
         changed()
     }
 
-    /// What a line shows about its angles, "30 radians, not 30°", unless the user closed it.
-    func angleHint(for i: Int) -> AngleHint? {
-        closedHints.contains(entries[i].id) ? nil : lines[i].angleHint
+    /// What a line says about a result that is most likely not what was meant, "30 radians, not
+    /// 30°", unless the user closed it.
+    func hint(for i: Int) -> LineHint? {
+        closedHints.contains(entries[i].id) ? nil : lines[i].hint
     }
 
-    /// The button "Write 30°" of a hint: sin(30) becomes sin(30°).
-    func writeDegrees(_ id: Int) {
-        guard let i = index(of: id), i < lines.count, let hint = lines[i].angleHint,
-            !hint.written.isEmpty
-        else { return }
+    /// A button of a hint: sin(30) becomes sin(30°), and u · v becomes dot(u, v), or cross(u, v)
+    /// with the `other` one.
+    func writeHint(_ id: Int, other: Bool = false) {
+        guard let i = index(of: id), i < lines.count, let hint = lines[i].hint else { return }
+        let written = other ? hint.otherWritten : hint.written
+        guard !written.isEmpty else { return }
         let atEnd = editor?.id == id && editor?.state.isAtEnd == true
-        remember("Write Degrees")
-        entries[i].text = hint.written
+        remember("Correction")
+        entries[i].text = written
         changed()
         if atEnd { requestFocus(id, caret: .end) }
     }

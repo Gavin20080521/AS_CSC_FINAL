@@ -91,6 +91,18 @@ bool is_ratio(const Expression& e) {
     return e.kind == Kind::Number;
 }
 
+// Whether a bracket is still open at the end, as in u · [4, 5, 6 and |u.
+bool has_open_bracket(std::span<const Token> tokens) {
+    int depth = 0;
+    bool in_bars = false;
+    for (const Token& token : tokens) {
+        if (opens(token.kind)) ++depth;
+        if (closes(token.kind)) --depth;
+        if (token.kind == TokenKind::Bar) in_bars = !in_bars;
+    }
+    return depth != 0 || in_bars;
+}
+
 // <, ≤, > and ≥, which give the range of an equation, as in x^2 = 2, x > 0.
 bool is_less(TokenKind kind) { return kind == TokenKind::Less || kind == TokenKind::LessEqual; }
 
@@ -436,6 +448,9 @@ class Calculation {
             line.kind = LineKind::Number;    // or a curve, if there is an x in it
             work.tokens = std::move(tokens);
             return find_points(i);
+        }
+        if (const auto problem = equations_in_other_signs(tokens, line.text)) {
+            return set_problem(i, *problem);
         }
         if (find_system(i, read)) return;
 
@@ -1477,7 +1492,8 @@ class Calculation {
             find_result(i);
             const bool can_have_hint =
                 lines_[i].problem.message.empty() && !work.fit && work.letters.empty();
-            if (can_have_hint) lines_[i].hint = angle_hint(i);
+            if (can_have_hint) lines_[i].hint = vector_hint(i);
+            if (can_have_hint && !lines_[i].hint) lines_[i].hint = angle_hint(i);
         }
         active_.pop_back();
         work.state = State::Done;
@@ -2082,7 +2098,11 @@ class Calculation {
             return false;
         }
         if (lines_[other].kind == LineKind::Points) {
-            wrong(i, std::format("{} is a point, which has no single value", shown));
+            const std::string_view numbers = coordinates_of(other);
+            wrong(i, std::format("{0} is a point, which has no single value. {1}", shown,
+                                 numbers.empty() ? "A vector is written in [ ]"
+                                                 : std::format("For a vector, write {} = [{}]",
+                                                               shown, numbers)));
             return false;
         }
         std::string message;
@@ -3430,6 +3450,18 @@ class Calculation {
         return uses.ans && is_in_line(ans_line_[i]);
     }
 
+    // "1, 2" for line `i`, P = (1, 2) or P(1, 2); "" if that is long.
+    std::string_view coordinates_of(std::size_t i) const {
+        const std::vector<Token>& tokens = work_[i].tokens;
+        const auto open = std::ranges::find(tokens, TokenKind::Open, &Token::kind);
+        const auto close = std::ranges::find_last(tokens, TokenKind::Close, &Token::kind);
+        if (open == tokens.end() || close.empty()) return "";
+        const std::string_view text = lines_[i].text;
+        const std::string_view numbers =
+            trimmed_cell(text.substr(open->to, close.front().from - open->to));
+        return numbers.size() <= 16 ? numbers : "";
+    }
+
     // The expressions of line `i`: what it calculates; for a fit, its sides; for an equation too,
     // with the ends of its range; for points, their coordinates.
     std::vector<const Expression*> expressions_of(std::size_t i) const {
@@ -3479,9 +3511,98 @@ class Calculation {
                      [this](std::size_t other) { return work_[other].radians; });
     }
 
+    // In a textbook, u · v is the dot product of two vectors, u × v their cross product and |u| the
+    // length of one. But they are lists, so line `i`, which has a result, calculates number by
+    // number: then the user should know.
+    std::optional<LineHint> vector_hint(std::size_t i) const {
+        if (has_open_bracket(work_[i].tokens) || has_open_bracket(work_[i].right_tokens) ||
+            lines_[i].kind == LineKind::Equation) {
+            return std::nullopt;  // it is still typed, or compares two lists
+        }
+        const std::string_view text = lines_[i].text;
+        for (const Expression* const e : expressions_of(i)) {
+            const Expression* const found = calculated_with_vectors(*e, i);
+            if (found == nullptr) continue;
+            const auto part = [&](std::size_t k) {
+                const Expression& vector = *found->parts[k];
+                return text.substr(vector.from, vector.to - vector.from);
+            };
+            const bool is_product = found->parts.size() == 2;
+            const std::string inside = is_product ? std::format("({}, {})", part(0), part(1))
+                                                  : std::format("({})", part(0));
+            std::string before(text.substr(0, found->from));
+            const auto last = static_cast<unsigned char>(before.empty() ? ' ' : before.back());
+            if (std::isalnum(last) || last >= 0x80) before += ' ';  // a|u| becomes a norm(u)
+            const auto written = [&](std::string_view name) {
+                return std::format("{}{}{}{}", before, name, inside, text.substr(found->to));
+            };
+            const auto button = [&](std::string_view name, std::string_view title) {
+                return inside.size() <= 12 ? std::format("{}{}", name, inside) : std::string(title);
+            };
+            LineHint hint;
+            if (is_product) {
+                hint = {.message = "Number by number. For vectors:",
+                        .written = written("dot"),
+                        .write_button = button("dot", "Dot Product")};
+                if (length_of(*found->parts[0]) == 3) {
+                    hint.other_written = written("cross");
+                    hint.other_button = button("cross", "Cross Product");
+                }
+            } else {
+                hint = {.message = "Number by number. The length of a vector:",
+                        .written = written("norm"),
+                        .write_button = button("norm", "Length")};
+            }
+            if (written("cross").size() > expr::kMaxInputLength) return std::nullopt;
+            return hint;
+        }
+        return std::nullopt;
+    }
+
+    // The first product in `e`, a part of line `i`, of two lists that have 2 numbers each, or 3,
+    // and a · between them, or the first absolute value of such a list. Not where a list is needed,
+    // as in sum(u · v), which is the dot product, (u · v)[1] and [u · v; 1, 2, 3].
+    const Expression* calculated_with_vectors(const Expression& e, std::size_t i) const {
+        if (e.kind == Kind::Special || e.kind == Kind::Index || e.kind == Kind::List ||
+            e.kind == Kind::Integral) {
+            return nullptr;
+        }
+        for (const ExpressionPtr& part : e.parts) {
+            if (const Expression* const found = calculated_with_vectors(*part, i)) return found;
+        }
+        if (e.to == 0) return nullptr;
+        if (e.kind == Kind::Builtin && e.builtin->id == expr::Builtin::Abs) {
+            const std::size_t length = length_of(*e.parts[0]);
+            return length == 2 || length == 3 ? &e : nullptr;
+        }
+        if (e.kind != Kind::Multiply) return nullptr;
+        const Expression& left = *e.parts[0];
+        const Expression& right = *e.parts[1];
+        const auto is_sign = [&](const Token& token) {
+            return token.kind == TokenKind::Times && token.from >= left.to &&
+                   token.to <= right.from;
+        };
+        if (!std::ranges::any_of(work_[i].tokens, is_sign) &&
+            !std::ranges::any_of(work_[i].right_tokens, is_sign)) {
+            return nullptr;  // u v
+        }
+        const std::size_t length = length_of(left);
+        return (length == 2 || length == 3) && length_of(right) == length ? &e : nullptr;
+    }
+
+    // How many numbers the list has that `e`, a part of a line whose names have their values,
+    // stands for; 0 if it is none.
+    std::size_t length_of(const Expression& e) const {
+        if (!is_list(e, &values_)) return 0;
+        const auto prepared = with_names(e, values_);
+        if (!prepared || has_matrices(*prepared->expression)) return 0;
+        const auto found = without_lists(prepared->expression, values_, angle_mode_, integrals());
+        return found && found->list ? found->list->numbers.size() : 0;
+    }
+
     // Whether an angle of line `i`, which has a result, was most likely meant in degrees where
     // angles are in radians, or the other way around: then the user should know.
-    std::optional<AngleHint> angle_hint(std::size_t i) const {
+    std::optional<LineHint> angle_hint(std::size_t i) const {
         const Work& work = work_[i];
         std::vector<const std::vector<Token>*> written{&work.tokens, &work.right_tokens};
         for (const WrittenEquation& equation : work.system) {
@@ -3515,7 +3636,7 @@ class Calculation {
             if (in_degrees() || like_degrees) std::ranges::move(ends, std::back_inserter(odd));
         }
         if (odd.empty()) return std::nullopt;
-        AngleHint hint = hint_about(odd, lines_[i].text, angle_mode_);
+        LineHint hint = hint_about(odd, lines_[i].text, angle_mode_);
         // The integral of sin(x) from 0 to 90° is 1, but in degrees the one from 0 to 90 is 57.3.
         if (lines_[i].integral && !in_degrees()) hint.use_button.clear();
         return hint;

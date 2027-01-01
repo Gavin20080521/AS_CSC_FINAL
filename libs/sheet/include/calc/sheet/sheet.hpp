@@ -75,14 +75,18 @@ struct LineIntegral {
     bool to_draggable = false;
 };
 
-// sin(30) where angles are in radians, or sin(pi/6) where they are in degrees: most likely not what
-// was meant (step 21).
-struct AngleHint {
-    std::string message{};  // "30 radians, not 30°", or "π/6 degrees, not radians"
-    // Where angles are in radians, the line with a ° where it is missing, "sin(30°)", and what the
-    // button that writes it says, "Write 30°". Both are empty if there is nothing to write.
+// A result that is most likely not what was meant: that of sin(30) where angles are in radians, of
+// sin(pi/6) where they are in degrees (step 21), or of u · v for two vectors (step 23).
+struct LineHint {
+    // "30 radians, not 30°", "π/6 degrees, not radians", or "Number by number. For vectors:"
+    std::string message{};
+    // The line as it was most likely meant, "sin(30°)" or "dot(u, v)", and what the button that
+    // writes it says, "Write 30°" or "dot(u, v)". Both are empty if there is nothing to write.
     std::string written{};
     std::string write_button{};
+    // The same for another meaning, "cross(u, v)", or both are empty.
+    std::string other_written{};
+    std::string other_button{};
     // What the button that changes the unit of the whole sheet says, "Use Degrees". Empty if that
     // would not help.
     std::string use_button{};
@@ -209,7 +213,7 @@ struct Line {
     // for, u and a. While it is typed, it can have the letters and no `fit` yet.
     std::optional<LineFit> fit{};
     std::vector<std::string> letters{};
-    std::optional<AngleHint> hint{};
+    std::optional<LineHint> hint{};
     // The curve, a side of the equation or what the integral integrates has sin, cos or tan of
     // something that changes with x: in degrees, that can only be seen from −360 to 360.
     bool wave = false;

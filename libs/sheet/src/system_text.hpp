@@ -4,9 +4,12 @@
 // of calc_sheet.
 
 #include <cstddef>
+#include <optional>
 #include <span>
+#include <string_view>
 #include <vector>
 
+#include "calc/sheet/problem.hpp"
 #include "symbols.hpp"
 
 namespace calc::sheet {
@@ -30,6 +33,11 @@ std::vector<LinePart> equations_in(std::span<const Token> tokens);
 // Whether they only say what different names are, as a = 2, b = 3 does. But a = 2b, b = a - 1 are
 // equations.
 bool are_definitions(std::span<const Token> tokens, std::span<const LinePart> equations);
+
+// What to say about { x + y = 5, x − y = 1 }, x + y = 5 and x − y = 1, or x^2 = 2 and x > 0, and
+// how `text`, the line with these tokens, is written with commas only. Nothing for other lines.
+std::optional<Problem> equations_in_other_signs(std::span<const Token> tokens,
+                                                std::string_view text);
 
 // Whether the parts of a line are seen one below the other, as the equations of a system are.
 // Behind the comma after 2x + y = 5, that is so before the next = is there. But a range, as in

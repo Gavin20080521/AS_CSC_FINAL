@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "probability.hpp"
+#include "table_maker.hpp"
 
 namespace calc::sheet {
 namespace {
@@ -87,6 +89,69 @@ bool are_definitions(std::span<const Token> tokens, std::span<const LinePart> eq
             return std::ranges::contains(names, token.text);
         });
     });
+}
+
+std::optional<Problem> equations_in_other_signs(std::span<const Token> tokens,
+                                                std::string_view text) {
+    const std::size_t end = tokens.size() - 1;
+    const std::size_t equals = first_sign(tokens, TokenKind::Equals);
+    if (equals == 0 || equals >= end) return std::nullopt;
+    const auto written_as = [&](std::string message, std::string instead) {
+        return Problem{.message = std::move(message),
+                       .from = tokens[0].from,
+                       .to = tokens[end - 1].to,
+                       .instead = std::move(instead)};
+    };
+
+    if (tokens[0].kind == TokenKind::OpenBracket) {
+        int depth = 0;
+        std::size_t close = end;  // of this bracket
+        bool is_list = false;
+        for (std::size_t k = 0; k < end; ++k) {
+            const TokenKind kind = tokens[k].kind;
+            if (opens(kind)) ++depth;
+            if (closes(kind) && --depth == 0 && close == end) close = k;
+            if (k < equals && (kind == TokenKind::Comma || kind == TokenKind::Semicolon)) {
+                is_list = true;
+            }
+        }
+        // In the app, the = closes the bracket: [x + y] = 5, x − y = 1]
+        const bool on_the_left = close + 1 == equals && !is_list;
+        if (close + 1 < end && !on_the_left) return std::nullopt;  // [1, 2] = L
+        const std::size_t inside_to = close < end ? tokens[close].from : tokens[end - 1].to;
+        std::string written(trimmed_cell(text.substr(tokens[0].to, inside_to - tokens[0].to)));
+        if (on_the_left) {
+            const std::size_t last = depth < 0 && closes(tokens[end - 1].kind) ? end - 2 : end - 1;
+            written += text.substr(tokens[close].to, tokens[last].to - tokens[close].to);
+        }
+        return written_as("Equations are written without brackets", std::move(written));
+    }
+
+    std::string written;
+    std::size_t from = 0;  // what comes next in the text
+    int depth = 0;
+    bool has_comma = false;
+    for (std::size_t k = 0; k + 1 < end; ++k) {
+        if (opens(tokens[k].kind)) ++depth;
+        if (closes(tokens[k].kind)) --depth;
+        if (tokens[k].kind == TokenKind::Comma && depth == 0 && tokens[k + 1].text != "and") {
+            has_comma = true;
+        }
+        if (depth != 0 || k < equals || tokens[k].kind != TokenKind::Word ||
+            tokens[k].text != "and") {
+            continue;
+        }
+        const std::span<const Token> behind = tokens.subspan(k);
+        const bool has_range =
+            !has_comma && std::ranges::any_of(behind, is_comparison, &Token::kind);
+        if (!has_range && first_sign(behind, TokenKind::Equals) >= end - k) continue;
+        written += trimmed_cell(text.substr(from, tokens[k].from - from));
+        written += tokens[k - 1].kind == TokenKind::Comma ? " " : ", ";  // x + y = 5, and
+        from = tokens[k].to;
+    }
+    if (written.empty()) return std::nullopt;
+    written += trimmed_cell(text.substr(from));
+    return written_as("Write a comma, not and", std::move(written));
 }
 
 bool is_in_rows(std::span<const Token> tokens, std::span<const Symbol> symbols) {

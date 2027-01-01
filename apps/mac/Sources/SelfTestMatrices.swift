@@ -278,6 +278,25 @@ extension SelfTestRun {
         check(
             "the graph has nothing of them",
             model.lines.prefix(4).allSatisfy { !$0.isDrawn && !$0.hasColor })
+
+        open(["u = [1, 2, 3]", "v = [4, 5, 6]", "u*v", ""])
+        showFarAway()
+        check(
+            "u · v is number by number, and says so",
+            line(2)?.resultText == "[4, 10, 18]" && model.hint(for: 2)?.writeButton == "dot(u, v)",
+            "\(String(describing: model.hint(for: 2)))")
+        clickHint(of: 2, 0, below: true)
+        check(
+            "a button writes the dot product",
+            texts[safe: 2] == "dot(u, v)" && line(2)?.resultText == "32"
+                && model.hint(for: 2) == nil, texts[safe: 2])
+        model.undo()
+        settle(0.3)
+        clickHint(of: 2, 1, below: true)
+        check(
+            "and another one the cross product",
+            texts[safe: 2] == "cross(u, v)" && line(2)?.resultText == "[-3, 6, -3]",
+            "\(texts), \(line(2)?.resultText ?? "")")
     }
 
     // MARK: Systems of equations
@@ -359,5 +378,19 @@ extension SelfTestRun {
             rows(1) == ["No solution"] && rows(2) == ["No solution"]
                 && line(2)?.note?.message == "a is 4 here, because another line says so",
             line(2)?.note?.message)
+
+        open(["", ""])
+        showFarAway()
+        model.requestFocus(id(0), caret: .end)
+        settle()
+        type("{2x+y=5,x-y=1}")
+        let message = line(0)?.problem.message
+        model.correct(id(0))
+        settle()
+        check(
+            "braces around the equations are too much, and a button takes them away",
+            message == "Equations are written without brackets"
+                && texts[safe: 0] == "2x+y=5,x-y=1" && rows(0) == ["x = 2", "y = 1"],
+            "\(message ?? ""), \(texts), \(rows(0))")
     }
 }

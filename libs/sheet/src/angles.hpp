@@ -41,8 +41,8 @@ struct OddAngle {
 };
 
 // What to say about them, at least one, which are from the line `text`.
-AngleHint hint_about(std::span<const OddAngle> angles, std::string_view text,
-                     expr::AngleMode angle_mode);
+LineHint hint_about(std::span<const OddAngle> angles, std::string_view text,
+                    expr::AngleMode angle_mode);
 
 // Whether it is asin, acos or atan.
 bool gives_angle(const expr::BuiltinInfo& function);
