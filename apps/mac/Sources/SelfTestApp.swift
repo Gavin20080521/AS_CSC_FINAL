@@ -78,19 +78,31 @@ enum AppScript {
 
     /// SwiftUI warns of a change that comes while it updates the views, which CTest takes for a
     /// failure, but it does not say what it was. That also depends on the version of macOS. So the
-    /// first ones in the sheet say here where they come from.
-    private static func watch(_ sheets: Sheets) {
-        var left = 2
-        watching = sheets.current.objectWillChange.sink {
-            let calls = Thread.callStackSymbols
-            guard left > 0, calls.contains(where: { $0.contains("AttributeGraph") }) else { return }
-            left -= 1
-            let text = calls.map { String($0.dropFirst(4).prefix(200)) }.joined(separator: "\n")
-            FileHandle.standardError.write(
-                Data("The sheet changes during an update:\n\(text)\n".utf8))
+    /// first ones say here where they come from.
+    private static func watch(_ app: AppDelegate) {
+        let sheets = app.sheets
+        var left = 4
+        func watch(_ name: String, _ changes: ObservableObjectPublisher) {
+            let watching = changes.sink {
+                let calls = Thread.callStackSymbols
+                guard left > 0, calls.contains(where: { $0.contains("AttributeGraph") }) else {
+                    return
+                }
+                left -= 1
+                let text = calls.map { String($0.dropFirst(4).prefix(200)) }
+                    .joined(separator: "\n")
+                FileHandle.standardError.write(
+                    Data("\(name) changes during an update:\n\(text)\n".utf8))
+            }
+            AppScript.watching.append(watching)
         }
+        watch("The list of sheets", sheets.objectWillChange)
+        watch("The sheet", sheets.current.objectWillChange)
+        watch("The view of the graph", sheets.current.viewport.objectWillChange)
+        watch("The keypad", sheets.keypad.objectWillChange)
+        watch("Help", app.help.objectWillChange)
     }
-    private static var watching: AnyCancellable?
+    private static var watching: [AnyCancellable] = []
 
     private static func check(_ what: String, _ ok: Bool, _ detail: @autoclosure () -> String = "")
     {
@@ -101,7 +113,7 @@ enum AppScript {
         try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9))
     }
 
-    private static var sheets: Sheets { AppDelegate.shared!.sheets! }
+    private static var sheets: Sheets { AppDelegate.shared!.sheets }
     /// The one of the sheet
     private static var window: NSWindow? { sheets.keypad.window }
     private static var model: SheetModel { sheets.current }
@@ -141,8 +153,8 @@ enum AppScript {
 
     private static func run() async {
         let limit = Date().addingTimeInterval(20)
-        while AppDelegate.shared?.sheets == nil && Date() < limit { await wait() }
-        guard AppDelegate.shared?.sheets != nil else {
+        while AppDelegate.shared?.openWindow == nil && Date() < limit { await wait() }
+        guard AppDelegate.shared?.openWindow != nil else {
             return check("the window opens", false, "\(NSApp.windows)")
         }
         await wait(0.5)

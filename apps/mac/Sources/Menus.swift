@@ -4,10 +4,20 @@ import AppKit
 import SwiftUI
 
 struct CalcCommands: Commands {
+    @ObservedObject var sheets: Sheets
+    let help: HelpState
+
+    var body: some Commands {
+        SheetCommands(sheets: sheets, model: sheets.current, keypad: sheets.keypad)
+        CommandGroup(replacing: .help) { HelpCommands(help: help) }
+    }
+}
+
+/// Those for the sheet in the window
+private struct SheetCommands: Commands {
     let sheets: Sheets
     @ObservedObject var model: SheetModel
     @ObservedObject var keypad: Keypad
-    let help: HelpState
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
@@ -90,7 +100,6 @@ struct CalcCommands: Commands {
             }
             Divider()
         }
-        CommandGroup(replacing: .help) { HelpCommands(help: help) }
     }
 }
 

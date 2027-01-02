@@ -373,8 +373,7 @@ extension SelfTestRun {
         type("+1")
         sheets.newSheet()
         settle()
-        let delegate = AppDelegate()
-        delegate.sheets = sheets
+        let delegate = AppDelegate(sheets)
         var asked: [SheetModel] = []
         delegate.ask = {
             asked = $0

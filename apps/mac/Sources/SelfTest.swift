@@ -3030,8 +3030,7 @@ final class SelfTestRun {
     private func notSaved() {
         open(["r = 2", "y = r x"])
         model.saveNow()
-        let delegate = AppDelegate()
-        delegate.sheets = sheets
+        let delegate = AppDelegate(sheets)
         var asked: [String?] = []
         var answer = AppDelegate.Answer.stay
         delegate.ask = {
