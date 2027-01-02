@@ -37,6 +37,7 @@ enum RealKeys {
         overFullScreen()
         comingToTheFront()
         again(data)
+        afterTheStart(data)
         printing()
         calc?.forceTerminate()
         print(failures == 0 ? "All checks passed" : "\(failures) checks FAILED")
@@ -425,6 +426,33 @@ enum RealKeys {
         check("when a new version was installed, opening Calc starts it", isNew, "\(open)")
         calc = open.first { !$0.isTerminated }
         check("as the only one", isOnly, "\(open)")
+    }
+
+    /// Commands such as Add Table are gray until the window is there. Nobody presses a shortcut in
+    /// the moment when it comes, but after a second the first one has to work.
+    private static func afterTheStart(_ data: URL) {
+        var tables: Int {
+            let files = FileManager.default.enumerator(at: data, includingPropertiesForKeys: nil)
+            return (files?.compactMap { $0 as? URL } ?? []).filter { $0.pathExtension == "json" }
+                .compactMap { try? String(contentsOf: $0, encoding: .utf8) }
+                .map { $0.components(separatedBy: "\"table\"").count - 1 }.reduce(0, +)
+        }
+        func worked(after seconds: Double) -> Int {
+            (1...5).filter { _ in
+                press(kVK_ANSI_Q, .maskCommand)
+                guard wait(10, until: { calc?.isTerminated == true }) else { return false }
+                calc = nil
+                open(newWith: data)
+                wait(20) { large != nil && front == "Calc" }
+                let before = tables
+                wait(seconds)
+                press(kVK_ANSI_T, .maskCommand)
+                return wait(2) { tables == before + 1 }
+            }.count
+        }
+        print("note  at once after the window came, ⌘T worked \(worked(after: 0)) of 5 times")
+        let times = worked(after: 1)
+        check("a second after the window came, ⌘T works", times == 5, "\(times) of 5 times")
     }
 
     private static var count: Int { windows.filter { $0.owner == "Calc" && $0.layer == 0 }.count }
