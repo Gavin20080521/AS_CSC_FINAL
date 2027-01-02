@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "calc/sheet/borrowed.hpp"
 #include "calc/sheet/completion.hpp"
 #include "calc/sheet/copied.hpp"
 #include "calc/sheet/editor.hpp"
@@ -89,6 +90,12 @@ struct CalcSheet {
     std::deque<std::vector<CalcFormula>> axis_name_parts{};
     std::string latex{};
     std::string mathml{};
+    // What calc_sheet_borrow() needs: what the sheet was made with, and what it lends to others.
+    std::vector<sheet::PlacedTable> placed{};
+    calc::expr::AngleMode angle_mode = calc::expr::AngleMode::Radians;
+    std::optional<std::vector<sheet::LentLine>> lent{};
+    std::vector<KeptTexts> borrowed{};  // for each line
+    std::vector<std::size_t> borrowed_places{};
 
     // Tables: the columns of each, and what the functions about cells returned last.
     std::vector<std::vector<CalcColumn>> columns{};
@@ -586,7 +593,8 @@ CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degree
         sheet::guarded_sheet(lines, placed, [&](const auto& some_lines, const auto& some_tables) {
             return sheet::Sheet(some_lines, mode, some_tables, fitted_itself, all_solutions);
         });
-    auto* made = new CalcSheet{.sheet = std::move(calculated.sheet)};
+    auto* made = new CalcSheet{.sheet = std::move(calculated.sheet), .angle_mode = mode};
+    made->placed = std::move(placed);
     for (const sheet::Table& table : made->sheet.tables()) {
         std::vector<CalcColumn> columns;
         const std::size_t t = made->columns.size();
@@ -785,6 +793,27 @@ const char* const* calc_sheet_copied_texts(CalcSheet* sheet, size_t line, size_t
                                                    : sheet::copied_texts(from);
                                     }),
                                     count);
+}
+
+void calc_sheet_borrow(CalcSheet* sheet, CalcSheet* from) {
+    if (!from->lent) from->lent = guarded([&] { return sheet::lent_lines(from->sheet); });
+    const std::vector<sheet::Borrowed> all = guarded([&] {
+        return sheet::borrowed_lines(sheet->sheet, sheet->placed, sheet->angle_mode, *from->lent);
+    });
+    sheet->borrowed.assign(sheet->lines.size(), {});
+    sheet->borrowed_places.assign(sheet->lines.size(), 0);
+    std::size_t count = 0;
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        sheet->borrowed[i].keep(all[i].texts, &count);
+        sheet->borrowed_places[i] = all[i].place;
+    }
+}
+
+const char* const* calc_sheet_borrowed(const CalcSheet* sheet, size_t line, size_t* count,
+                                       size_t* place) {
+    *count = line < sheet->borrowed.size() ? sheet->borrowed[line].pointers.size() : 0;
+    *place = *count == 0 ? line : sheet->borrowed_places[line];
+    return *count == 0 ? nullptr : sheet->borrowed[line].pointers.data();
 }
 
 const char* const* calc_sheet_rounded_texts(CalcSheet* sheet, const char* text, size_t* count) {

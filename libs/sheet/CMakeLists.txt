@@ -29,6 +29,9 @@
 # equation as numbers times its unknowns (linear_form.cpp); and the solution (equation_system.cpp),
 # by elimination (elimination.cpp) with fractions, as long as they are not too long (quantity.cpp).
 # Matrices such as [2, 1; 1, -1] are calculated with the same fractions (matrices.cpp).
+# What a line gives to homework in another program: text, rounded numbers, LaTeX and MathML
+# (copied.cpp, markup.cpp); and which lines one sheet takes over from another one, so that it has
+# the names that it uses (borrowed.cpp).
 # c_interface/ is the same for Swift, which can call C but not this C++. A mistake in Calc that ends
 # with an exception must not end the app (guarded.cpp).
 # Depends on calc_expr for the arithmetic, and on calc_graph for the numbers from 0 in steps of 0.1,
@@ -36,6 +39,7 @@
 # distributions and what numbers have in common.
 add_library(calc_sheet STATIC
     src/angles.cpp
+    src/borrowed.cpp
     src/bounds.cpp
     src/c_interface.cpp
     src/completion.cpp

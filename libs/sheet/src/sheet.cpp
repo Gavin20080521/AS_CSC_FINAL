@@ -280,6 +280,8 @@ class Calculation {
             const std::string& parameter = work_[i].parameter;
             lines_[i].parameter = is_nameless_column(parameter) ? "" : parameter;
             lines_[i].letters = work_[i].fit ? work_[i].fit->letters : work_[i].letters;
+            lines_[i].needs = names_needed(i);
+            if (std::ranges::contains(lines_[i].needs, kAns)) lines_[i].ans_line = line_of_ans(i);
             if (curves_[i].expression) lines_[i].shape = shape_of(*curves_[i].expression);
         }
         finish_tables();
@@ -2130,7 +2132,7 @@ class Calculation {
 
     // Ans is the result of the nearest line above that calculates a number, or the solution of an
     // equation. 2^10 = 1024 has none: it is only true.
-    bool find_ans(std::size_t i) {
+    std::optional<std::size_t> line_of_ans(std::size_t i) const {
         for (std::size_t other = i; other-- > 0;) {
             const LineKind kind = lines_[other].kind;
             const Work& work = work_[other];
@@ -2138,40 +2140,50 @@ class Calculation {
                 kind == LineKind::Equation &&
                 (work.is_system ? work.unknowns.empty()
                                 : work.equation && lines_[other].unknown.empty());
-            if (kind == LineKind::Empty || lines_[other].has_curve() || only_true ||
-                work.are_points || work.fit || work.tilde ||
-                (work.expression && is_whole_line(*work.expression))) {
-                continue;
+            if (kind != LineKind::Empty && !lines_[other].has_curve() && !only_true &&
+                !work.are_points && !work.fit && !work.tilde &&
+                !(work.expression && is_whole_line(*work.expression))) {
+                return other;
             }
-            calculate(other);
-            const bool solved = !work.why_no_solution.empty();
-            if (!work.solution && !solved && !has_value(i, other, "")) return false;
-            if (lines_[i].kind == LineKind::Wrong) return false;  // they need each other
-            if (solved) {
-                wrong(i, work.why_no_solution);
-                return false;
-            }
-            values_.lists.erase(std::string(kAns));
-            values_.complex.erase(std::string(kAns));
-            values_.matrices.erase(std::string(kAns));
-            if (work.solution && work.solution->im == 0) {
-                values_.ans = work.solution->re;
-            } else if (work.solution) {
-                values_.complex.emplace(kAns, *work.solution);
-            } else if (lines_[other].list) {
-                values_.lists.emplace(kAns, lines_[other].list);
-            } else if (work_[other].matrix) {
-                values_.matrices.emplace(kAns, work_[other].matrix);
-            } else if (lines_[other].complex) {
-                values_.complex.emplace(kAns, *lines_[other].complex);
-            } else {
-                values_.ans = *lines_[other].value;
-            }
-            ans_line_[i] = other;
-            return true;
         }
-        set_problem(i, {.message = "There is no result above to go on from", .unfinished = true});
-        return false;
+        return std::nullopt;
+    }
+
+    bool find_ans(std::size_t i) {
+        const std::optional<std::size_t> found = line_of_ans(i);
+        if (!found) {
+            set_problem(i,
+                        {.message = "There is no result above to go on from", .unfinished = true});
+            return false;
+        }
+        const std::size_t other = *found;
+        const Work& work = work_[other];
+        calculate(other);
+        const bool solved = !work.why_no_solution.empty();
+        if (!work.solution && !solved && !has_value(i, other, "")) return false;
+        if (lines_[i].kind == LineKind::Wrong) return false;  // they need each other
+        if (solved) {
+            wrong(i, work.why_no_solution);
+            return false;
+        }
+        values_.lists.erase(std::string(kAns));
+        values_.complex.erase(std::string(kAns));
+        values_.matrices.erase(std::string(kAns));
+        if (work.solution && work.solution->im == 0) {
+            values_.ans = work.solution->re;
+        } else if (work.solution) {
+            values_.complex.emplace(kAns, *work.solution);
+        } else if (lines_[other].list) {
+            values_.lists.emplace(kAns, lines_[other].list);
+        } else if (work_[other].matrix) {
+            values_.matrices.emplace(kAns, work_[other].matrix);
+        } else if (lines_[other].complex) {
+            values_.complex.emplace(kAns, *lines_[other].complex);
+        } else {
+            values_.ans = *lines_[other].value;
+        }
+        ans_line_[i] = other;
+        return true;
     }
 
     // What Ans is below equation `i`, whose real solutions are `numbers`. There can be others.
@@ -3582,6 +3594,31 @@ class Calculation {
     }
 
     Uses uses_of_line(std::size_t i) const { return uses_of_all(expressions_of(i)); }
+
+    // See Line::needs.
+    std::vector<std::string> names_needed(std::size_t i) const {
+        const Uses uses = uses_of_line(i);
+        std::vector<std::string> names;
+        const auto add = [&names](std::string_view name) {
+            if (!std::ranges::contains(names, name)) names.emplace_back(name);
+        };
+        const auto add_defined = [&](std::string_view name) {
+            if (defined_in_.contains(name)) add(name);
+        };
+        for (const std::string& name : uses.variables) {
+            if (!is_letter_of(i, name)) add_defined(name);
+        }
+        for (const std::string& name : uses.functions) {
+            const std::string_view function = split_derivative_name(name).function;
+            is_curve_of_y(function) ? add("y") : add_defined(function);
+        }
+        for (const std::string& name : uses.randoms) add_defined(name);
+        for (const ColumnCode code : uses.columns) {
+            add(table_names_[code.table].columns[code.column].name);
+        }
+        if (uses.ans) add(kAns);
+        return names;
+    }
 
     // ---- Angles (step 21) ----
 

@@ -163,6 +163,11 @@ struct Line {
     // The names without a value in the line, if all that is missing is a line such as a = 1 for
     // each of them.
     std::vector<std::string> missing{};
+    // The names in the line that other lines or the columns of a table stand for: a and f in
+    // a f(2), y in y(2), and "Ans" if it goes on from the result above, which is that of
+    // `ans_line`.
+    std::vector<std::string> needs{};
+    std::optional<std::size_t> ans_line{};
     std::optional<double> value{};  // Number and Variable
     // Number and Variable: the value, if it is not a real number, as 3 + 4i is not; `value` is
     // empty then. `polar` is the same number with its angle, "≈ 5e^(0.927295218i)" (step 23).
@@ -262,6 +267,8 @@ class Sheet {
     // the names of the columns are known too.
     const Names& names() const { return names_; }
     const Names& names(std::size_t i) const;
+    // The lines that say what y is in others, as y = x^2 does (Line::y_line).
+    const std::vector<std::size_t>& y_lines() const { return y_lines_; }
 
     // What to type on a line below line `i`, which has a curve, for the derivative of that curve:
     // "f'(x)" below f(x) = x^2 and "f''(x)" below f'(x), "y'" below y = x^2, and "(x^2)'" below
@@ -353,7 +360,7 @@ class Sheet {
     std::vector<Table> tables_;
     std::vector<Prepared> curves_;      // for each line, what its curve shows
     std::vector<Prepared> integrands_;  // for each line, what its integral integrates
-    std::vector<std::size_t> y_lines_;  // those that say what y is in other lines, as y = x^2 does
+    std::vector<std::size_t> y_lines_;
     // For each line, the derivative of its curve, made when it is first needed. A Prepared without
     // an expression if there is none.
     mutable std::vector<std::optional<Prepared>> slopes_;

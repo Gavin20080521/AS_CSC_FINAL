@@ -12,6 +12,7 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(Catch2)
 
 add_executable(calc_tests
+    borrowed_tests.cpp
     bounds_tests.cpp
     completion_tests.cpp
     complex_tests.cpp

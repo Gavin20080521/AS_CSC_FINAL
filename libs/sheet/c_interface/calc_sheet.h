@@ -484,6 +484,16 @@ typedef struct CalcWholeLine {
 } CalcWholeLine;
 CalcWholeLine calc_sheet_whole_line(CalcSheet* sheet, size_t line);
 
+// The small window of the app has a sheet of its own (step 24). calc_sheet_borrow() looks for the
+// names that its lines miss in `from`, the sheet in the large window. calc_sheet_borrowed() says
+// which lines to put in then, so that line `line` has them: "v0 = 12" and "h(t) = v0 t" for h(2).
+// None for most lines. They go above line `place`: that is the line itself, or one further up if an
+// Ans would become the result of one of them otherwise. Valid until calc_sheet_borrow() is called
+// again with this sheet.
+void calc_sheet_borrow(CalcSheet* sheet, CalcSheet* from);
+const char* const* calc_sheet_borrowed(const CalcSheet* sheet, size_t line, size_t* count,
+                                       size_t* place);
+
 // What to type on a line below line `line` for the derivative of its curve: "f'(x)", "y'" or
 // "(x^2)'"; and in an integral for the curve itself: "f(x)", "y" or "x^2". "" if there is none, or
 // if it has steps or dots. The text is valid until the next call of one of the two with this sheet.
