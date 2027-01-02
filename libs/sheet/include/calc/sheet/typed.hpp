@@ -6,6 +6,7 @@
 #include <string_view>
 #include <vector>
 
+#include "calc/sheet/formula.hpp"
 #include "calc/sheet/reader.hpp"
 
 namespace calc::sheet {
@@ -134,5 +135,9 @@ void tidy(TypedRow& row);
 
 // Whether two rows look the same, apart from which letters make up a name and from gray signs.
 bool look_same(const TypedRow& one, const TypedRow& other);
+
+// The line as it is seen, as a formula that other programs can have (step 24). Nothing if something
+// is missing in it, or has no meaning where it is.
+std::optional<Formula> formula_of(const TypedRow& line);
 
 }  // namespace calc::sheet

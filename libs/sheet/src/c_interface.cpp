@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "calc/sheet/completion.hpp"
+#include "calc/sheet/copied.hpp"
 #include "calc/sheet/editor.hpp"
 #include "calc/sheet/exact.hpp"
 #include "calc/sheet/formula.hpp"
@@ -25,6 +26,7 @@
 #include "calc/sheet/typed.hpp"
 #include "calc/stats/distribution.hpp"
 #include "calc_sheet.h"
+#include "table_maker.hpp"
 
 namespace sheet = calc::sheet;
 namespace stats = calc::stats;
@@ -32,6 +34,20 @@ using calc::sheet::change_guarded;
 using calc::sheet::guarded;
 
 namespace {
+
+// Texts that a function returned last, and the pointers to them.
+struct KeptTexts {
+    std::vector<std::string> texts{};
+    std::vector<const char*> pointers{};
+
+    const char* const* keep(std::vector<std::string> all, std::size_t* count) {
+        texts = std::move(all);
+        pointers.clear();
+        for (const std::string& text : texts) pointers.push_back(text.c_str());
+        *count = pointers.size();
+        return pointers.data();
+    }
+};
 
 // Typed rows as C structures. The texts stay where they are: in the rows that they were made from.
 struct TypedStorage {
@@ -65,14 +81,21 @@ struct CalcSheet {
     std::string text{};  // of the last calc_sheet_derivative_text() and those like it
     std::array<std::string, 2> random_texts{};
     std::string matrix_name{};
+    KeptTexts copied_texts{};  // of the last calls of the functions for copies
+    KeptTexts rounded_texts{};
+    std::optional<sheet::Formula> whole_line{};
+    std::deque<std::vector<CalcFormula>> whole_line_parts{};
+    std::optional<sheet::Formula> axis_name{};
+    std::deque<std::vector<CalcFormula>> axis_name_parts{};
+    std::string latex{};
+    std::string mathml{};
 
     // Tables: the columns of each, and what the functions about cells returned last.
     std::vector<std::vector<CalcColumn>> columns{};
     std::string cell_text{};
     std::string copied_text{};
     sheet::Sheet::TableHeadings table_headings{};
-    std::vector<std::string> fit_lines{};  // of the last calc_sheet_fit_texts()
-    std::vector<const char*> fit_texts{};
+    KeptTexts fit_texts{};  // of the last calc_sheet_fit_texts()
     sheet::CellDetail detail{};
     std::vector<const char*> detail_copies{};
     std::deque<std::vector<CalcFormula>> detail_formulas{};
@@ -141,6 +164,8 @@ CalcFormulaKind c_kind(sheet::FormulaKind kind) {
             return CalcFormulaIntegral;
         case sheet::FormulaKind::System:
             return CalcFormulaSystem;
+        case sheet::FormulaKind::Lines:
+            return CalcFormulaLines;
         case sheet::FormulaKind::Matrix:
             return CalcFormulaMatrix;
     }
@@ -695,6 +720,7 @@ CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degree
         made->lines.push_back(
             {.kind = is_left_out ? CalcLineWrong : c_kind(line.kind),
              .name = line.name.c_str(),
+             .parameter = line.parameter.c_str(),
              .problem = {.message = is_left_out
                                         ? "Calc cannot calculate this line (a mistake in the app)"
                                         : line.problem.message.c_str(),
@@ -749,6 +775,35 @@ CalcSheet* calc_sheet_create(const char* const* texts, size_t count, bool degree
 void calc_sheet_destroy(CalcSheet* sheet) { delete sheet; }
 
 CalcLine calc_sheet_line(const CalcSheet* sheet, size_t line) { return sheet->lines[line]; }
+
+const char* const* calc_sheet_copied_texts(CalcSheet* sheet, size_t line, size_t row,
+                                           size_t* count) {
+    const sheet::Line& from = sheet->sheet.lines()[line];
+    return sheet->copied_texts.keep(guarded([&] {
+                                        return row < from.rows.size()
+                                                   ? sheet::copied_texts(from.rows[row])
+                                                   : sheet::copied_texts(from);
+                                    }),
+                                    count);
+}
+
+const char* const* calc_sheet_rounded_texts(CalcSheet* sheet, const char* text, size_t* count) {
+    return sheet->rounded_texts.keep(guarded([&] { return sheet::rounded_texts(text); }), count);
+}
+
+CalcWholeLine calc_sheet_whole_line(CalcSheet* sheet, size_t line) {
+    sheet->whole_line =
+        guarded([&] { return sheet::whole_line(sheet->sheet.lines()[line], sheet->typed[line]); });
+    sheet->whole_line_parts.clear();
+    const auto written = [&](std::string (*write)(const sheet::Formula&)) {
+        return sheet->whole_line ? guarded([&] { return write(*sheet->whole_line); }) : "";
+    };
+    sheet->latex = written(sheet::latex);
+    sheet->mathml = written(sheet::mathml);
+    return {.formula = c_formula(sheet->whole_line, sheet->whole_line_parts),
+            .latex = sheet->latex.c_str(),
+            .mathml = sheet->mathml.c_str()};
+}
 
 const char* calc_sheet_derivative_text(CalcSheet* sheet, size_t line) {
     sheet->text = guarded([&] { return sheet->sheet.derivative_text(line); });
@@ -847,11 +902,8 @@ double calc_distribution_probability(CalcDistribution distribution, CalcProbabil
 
 const char* const* calc_sheet_fit_texts(CalcSheet* sheet, size_t table, size_t column,
                                         size_t* count) {
-    sheet->fit_lines = guarded([&] { return sheet->sheet.fit_texts(table, column); });
-    sheet->fit_texts.clear();
-    for (const std::string& line : sheet->fit_lines) sheet->fit_texts.push_back(line.c_str());
-    *count = sheet->fit_texts.size();
-    return sheet->fit_texts.data();
+    return sheet->fit_texts.keep(guarded([&] { return sheet->sheet.fit_texts(table, column); }),
+                                 count);
 }
 
 bool calc_sheet_uses_angles(const CalcSheet* sheet) { return sheet->sheet.uses_angles(); }
@@ -973,6 +1025,33 @@ const char* calc_sheet_cell_input(CalcSheet* sheet, size_t table, size_t column,
 
 const char* calc_sheet_next_row(CalcSheet* sheet, size_t table) {
     sheet->copied_text = guarded([&] { return sheet->sheet.tables()[table].next_text(); });
+    return sheet->copied_text.c_str();
+}
+
+const CalcFormula* calc_sheet_axis_name(CalcSheet* sheet, const char* text) {
+    sheet->axis_name = guarded([&] { return sheet::axis_name(text); });
+    sheet->axis_name_parts.clear();
+    return c_formula(sheet->axis_name, sheet->axis_name_parts);
+}
+
+const char* calc_sheet_shown_heading(CalcSheet* sheet, size_t table, size_t column) {
+    const sheet::Column& from = sheet->sheet.tables()[table].columns()[column];
+    sheet->copied_text = guarded([&] {
+        const std::string name = sheet::text_on_one_row(from.formula);
+        return name + (name.empty() || from.note.empty() ? "" : " ") + from.note;
+    });
+    return sheet->copied_text.c_str();
+}
+
+const char* calc_sheet_rounded_cells(CalcSheet* sheet, const char* cells, size_t places) {
+    sheet->copied_text = guarded([&] {
+        std::string all;
+        for (const std::string& cell : sheet::rounded_cells(lines_of(cells), places)) {
+            all += cell + '\n';
+        }
+        if (!all.empty()) all.pop_back();
+        return all;
+    });
     return sheet->copied_text.c_str();
 }
 

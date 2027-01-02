@@ -116,25 +116,27 @@ TEST_CASE("Random: a line says how X is distributed") {
     const Example examples[] = {
         {"X ~ N(100, 15)",
          "(mean 100, standard deviation 15) [15 Is the Variance: X ~ N(100, sqrt(15))]",
-         "X ∼ N(100, 15)"},
-        {"X~N(100,15^2)", "(mean 100, standard deviation 15)", "X ∼ N(100, 15^{2})"},
-        {"X ~ N(-3, √2)", "(mean −3, standard deviation 1.414213562)", "X ∼ N(-3, \\sqrt{2})"},
-        {"X ~ N(0, 1)", "(mean 0, standard deviation 1)", "X ∼ N(0, 1)"},
-        {"X ~ B(10, 1/4)", "(mean 2.5, standard deviation 1.369306394)", "X ∼ B(10, \\frac{1}{4})"},
-        {"X ~ Bin(10, 0.25)", "(mean 2.5, standard deviation 1.369306394)", "X ∼ B(10, 0.25)"},
+         "X \\sim N(100, 15)"},
+        {"X~N(100,15^2)", "(mean 100, standard deviation 15)", "X \\sim N(100, 15^{2})"},
+        {"X ~ N(-3, √2)", "(mean −3, standard deviation 1.414213562)", "X \\sim N(-3, \\sqrt{2})"},
+        {"X ~ N(0, 1)", "(mean 0, standard deviation 1)", "X \\sim N(0, 1)"},
+        {"X ~ B(10, 1/4)", "(mean 2.5, standard deviation 1.369306394)",
+         "X \\sim B\\left( 10, \\frac{1}{4} \\right)"},
+        {"X ~ Bin(10, 0.25)", "(mean 2.5, standard deviation 1.369306394)", "X \\sim B(10, 0.25)"},
         {"X ~ Geo(1/6)", "(mean 6, standard deviation 5.477225575)",
-         "X ∼ \\operatorname{Geo}(\\frac{1}{6})"},
-        {"X ~ Po(4)", "(mean 4, standard deviation 2)", "X ∼ \\operatorname{Po}(4)"},
-        {"T ~ t(9)", "(mean 0, standard deviation 1.133893419)", "T ∼ t(9)"},
-        {"T ~ t(2)", "(mean 0, but no standard deviation)", "T ∼ t(2)"},
-        {"T ~ t(1)", "(no mean, and no standard deviation)", "T ∼ t(1)"},
-        {"X ~ chi2(3)", "(mean 3, standard deviation 2.449489743)", "X ∼ \\mathrm{χ²}(3)"},
-        {"X ~ F(3, 12)", "(mean 1.2, standard deviation 1.2489996)", "X ∼ F(3, 12)"},
-        {"X ~ U(2, 6)", "(mean 4, standard deviation 1.154700538)", "X ∼ U(2, 6)"},
-        {"X ~ Exp(1/5)", "(mean 5, standard deviation 5)", "X ∼ \\operatorname{Exp}(\\frac{1}{5})"},
-        {"x ~ N(0, 1)", "(mean 0, standard deviation 1)", "X ∼ N(0, 1)"},
-        {"X1 ~ N(0, 1)", "(mean 0, standard deviation 1)", "X_{1} ∼ N(0, 1)"},
-        {"height ~ N(0, 1)", "(mean 0, standard deviation 1)", "\\mathrm{height} ∼ N(0, 1)"},
+         "X \\sim \\operatorname{Geo}\\left( \\frac{1}{6} \\right)"},
+        {"X ~ Po(4)", "(mean 4, standard deviation 2)", "X \\sim \\operatorname{Po}(4)"},
+        {"T ~ t(9)", "(mean 0, standard deviation 1.133893419)", "T \\sim t(9)"},
+        {"T ~ t(2)", "(mean 0, but no standard deviation)", "T \\sim t(2)"},
+        {"T ~ t(1)", "(no mean, and no standard deviation)", "T \\sim t(1)"},
+        {"X ~ chi2(3)", "(mean 3, standard deviation 2.449489743)", "X \\sim \\chi^{2}(3)"},
+        {"X ~ F(3, 12)", "(mean 1.2, standard deviation 1.2489996)", "X \\sim F(3, 12)"},
+        {"X ~ U(2, 6)", "(mean 4, standard deviation 1.154700538)", "X \\sim U(2, 6)"},
+        {"X ~ Exp(1/5)", "(mean 5, standard deviation 5)",
+         "X \\sim \\operatorname{Exp}\\left( \\frac{1}{5} \\right)"},
+        {"x ~ N(0, 1)", "(mean 0, standard deviation 1)", "X \\sim N(0, 1)"},
+        {"X1 ~ N(0, 1)", "(mean 0, standard deviation 1)", "X_{1} \\sim N(0, 1)"},
+        {"height ~ N(0, 1)", "(mean 0, standard deviation 1)", "\\mathit{height} \\sim N(0, 1)"},
     };
     for (const Example& example : examples) {
         INFO(example.text);
@@ -148,7 +150,7 @@ TEST_CASE("Random: a line says how X is distributed") {
 
     // Names in small letters, and as others write them
     for (const std::string_view text : {"X~n(0,1)", "X~normal(0,1)", "X~NORM(0,1)"}) {
-        CHECK(latex(*sheet_of({std::string(text)}).lines()[0].formula) == "X ∼ N(0, 1)");
+        CHECK(latex(*sheet_of({std::string(text)}).lines()[0].formula) == "X \\sim N(0, 1)");
     }
     for (const std::string_view text :
          {"X~geo(1/2)", "X~geom(1/2)", "X~poisson(3)", "X~t(5)", "X~T(5)", "X~unif(2,3)",
@@ -604,7 +606,7 @@ TEST_CASE("Random: columns with probabilities") {
     const Sheet sheet = of({"X ~ B(10, 1/4)", ""});
     const sheet::Table& table = sheet.tables()[0];
     CHECK(latex(table.columns()[1].formula) == "P(X = x)");
-    CHECK(latex(table.columns()[2].formula) == "P(X ≤ x)");
+    CHECK(latex(table.columns()[2].formula) == "P(X \\leq x)");
     CHECK(table.cell(1, 3).text == "0.2502823");
     CHECK(table.detail(2, 3).text == "P(X ≤ 3) ≈ 0.7758750916");
     // A small one stands with its decimal point below the others, and does not widen the column.

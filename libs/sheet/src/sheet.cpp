@@ -1062,7 +1062,7 @@ class Calculation {
                 Column& column = maker.columns()[c];
                 column.heading = proper[c].text;
                 column.name = heading.name;
-                column.note = heading.note;
+                column.note = with_raised_digits(heading.note);
                 const bool calculated = !is_typed(typed, c) && !heading.formula.empty();
                 column.kind = c == 0 && typed.steps() ? ColumnKind::Steps
                               : calculated            ? ColumnKind::Calculated

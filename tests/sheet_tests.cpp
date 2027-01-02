@@ -1500,24 +1500,24 @@ TEST_CASE("Formula: lines are set as in a textbook") {
         {"1+(2+3)", "1 + 2 + 3"},
         {"-(a+1)", "-(a + 1)"},
         {"a-(-a)", "a - (-a)"},
-        {"xsinx", "x\\,\\operatorname{sin}(x)"},
-        {"sin^2 x", "\\operatorname{sin}^{2}(x)"},
-        {"sin(x)^a", "\\operatorname{sin}(x)^{a}"},
-        {"asin(x)", "\\operatorname{sin}^{-1}(x)"},
+        {"xsinx", "x\\,\\sin(x)"},
+        {"sin^2 x", "\\sin^{2}(x)"},
+        {"sin(x)^a", "\\sin(x)^{a}"},
+        {"asin(x)", "\\sin^{-1}(x)"},
         {"sqrt(x+1)", "\\sqrt{x + 1}"},
         {"sqrt(x)^3", "(\\sqrt{x})^{3}"},
         {"cbrt(x)", "\\sqrt[3]{x}"},
         {"root(x, 4)", "\\sqrt[4]{x}"},
         {"|x-1|", "|x - 1|"},
         {"exp(-x)", "e^{-x}"},
-        {"2pi", "2\\pi "},
+        {"2pi", "2\\pi"},
         {"1.5e-3x", "1.5 \\times 10^{-3}\\,x"},
         {"v0 = 2", "v_{0} = 2"},
-        {"v_max = 2", "v_{\\mathrm{max}} = 2"},
-        {"theta = 2", "\\theta  = 2"},
-        {"radius = 3.70", "\\mathrm{radius} = 3.70"},
-        {"length width", "\\mathrm{length} \\cdot \\mathrm{width}"},
-        {"2radius", "2\\,\\mathrm{radius}"},
+        {"v_max = 2", "v_{\\mathit{max}} = 2"},
+        {"theta = 2", "\\theta = 2"},
+        {"radius = 3.70", "\\mathit{radius} = 3.70"},
+        {"length width", "\\mathit{length} \\cdot \\mathit{width}"},
+        {"2radius", "2\\,\\mathit{radius}"},
         {"g(2, 3)", "g(2, 3)"},
         {"*2", "\\operatorname{Ans} \\cdot 2"},
     };
@@ -1541,8 +1541,8 @@ TEST_CASE("Derivative: formulas as a textbook writes them") {
         {{"f(x) = 5"}, "0"},
         {{"f(x) = 2x + 1"}, "2"},
         {{"f(x) = x^2 + 1 - 2x^2"}, "-2x"},
-        {{"a = 3", "f(x) = sin(a x)"}, "a\\,\\operatorname{cos}(ax)"},
-        {{"f(x) = x^2 sin(x)"}, "2x\\,\\operatorname{sin}(x) + x^{2}\\,\\operatorname{cos}(x)"},
+        {{"a = 3", "f(x) = sin(a x)"}, "a\\,\\cos(ax)"},
+        {{"f(x) = x^2 sin(x)"}, "2x\\,\\sin(x) + x^{2}\\,\\cos(x)"},
         {{"f(x) = 1/x"}, "-\\frac{1}{x^{2}}"},
         {{"f(x) = 6/x^2"}, "-\\frac{12}{x^{3}}"},  // and not -12x/x^4
         {{"f(x) = 5/(2x^2)"}, "-\\frac{5}{x^{3}}"},
@@ -1560,21 +1560,19 @@ TEST_CASE("Derivative: formulas as a textbook writes them") {
         {{"f(x) = ln(x/8.3)/2.9"}, "\\frac{1}{2.9x}"},
         {{"f(x) = (x/88.6)^2"}, "\\frac{0.02257336343x}{88.6}"},
         {{"f(x) = e^x"}, "e^{x}"},
-        {{"f(x) = 2^x"}, "2^{x}\\,\\operatorname{ln}(2)"},
+        {{"f(x) = 2^x"}, "2^{x}\\,\\ln(2)"},
         {{"f(x) = exp(-x^2)"}, "-2x\\,e^{-x^{2}}"},
-        {{"f(x) = x^x"}, "x^{x}(\\operatorname{ln}(x) + 1)"},
+        {{"f(x) = x^x"}, "x^{x}(\\ln(x) + 1)"},
         {{"f(x) = ln(x)"}, "\\frac{1}{x}"},
-        {{"f(x) = log(x)"}, "\\frac{1}{x\\,\\operatorname{ln}(10)}"},
+        {{"f(x) = log(x)"}, "\\frac{1}{x\\,\\ln(10)}"},
         {{"f(x) = |x|"}, "\\frac{x}{|x|}"},
-        {{"f(x) = tan(x)"}, "\\frac{1}{\\operatorname{cos}^{2}(x)}"},
+        {{"f(x) = tan(x)"}, "\\frac{1}{\\cos^{2}(x)}"},
         {{"f(x) = asin(x)"}, "\\frac{1}{\\sqrt{1 - x^{2}}}"},
         {{"f(x) = atan(x)"}, "\\frac{1}{x^{2} + 1}"},
-        {{"f(x) = x sin(x) cos(x)"},
-         "\\operatorname{cos}(x)(\\operatorname{sin}(x) + x\\,\\operatorname{cos}(x)) - "
-         "x\\,\\operatorname{sin}^{2}(x)"},
+        {{"f(x) = x sin(x) cos(x)"}, "\\cos(x)(\\sin(x) + x\\,\\cos(x)) - x\\,\\sin^{2}(x)"},
         // A function of a function keeps its name: the chain rule
-        {{"f(x) = x^3", "g(x) = f(2x)"}, "2f′(2x)"},
-        {{"f(x) = x^3", "g(x) = f(x^2)"}, "2xf′(x^{2})"},
+        {{"f(x) = x^3", "g(x) = f(2x)"}, "2f'(2x)"},
+        {{"f(x) = x^3", "g(x) = f(x^2)"}, "2xf'(x^{2})"},
     };
     for (const Example& example : examples) {
         Texts texts = example.definitions;
@@ -1718,9 +1716,9 @@ TEST_CASE("Derivative: degrees") {
         REQUIRE(line.result.has_value());
         return latex(*line.result);
     };
-    CHECK(shown("sin(x)") == "\\frac{\\pi \\,\\operatorname{cos}(x)}{180}");
-    CHECK(shown("sin(2x)") == "\\frac{\\pi \\,\\operatorname{cos}(2x)}{90}");
-    CHECK(shown("asin(x)") == "\\frac{180}{\\pi \\,\\sqrt{1 - x^{2}}}");
+    CHECK(shown("sin(x)") == "\\frac{\\pi\\,\\cos(x)}{180}");
+    CHECK(shown("sin(2x)") == "\\frac{\\pi\\,\\cos(2x)}{90}");
+    CHECK(shown("asin(x)") == "\\frac{180}{\\pi\\,\\sqrt{1 - x^{2}}}");
     CHECK(shown("x^2") == "2x");
     // In degrees, sin has the slope π/180 at 0: one degree is that much of a radian.
     const Sheet sheet = sheet_of({"f(x) = sin(x)", "f'(0)"}, expr::AngleMode::Degrees);
@@ -1834,13 +1832,13 @@ TEST_CASE("Derivative: y', where another line says what y is") {
     CHECK_FALSE(lines[17].y_line);
     CHECK(lines[1].curve_name.empty());
     CHECK(lines[3].curve_name == "y''");
-    CHECK(latex(*lines[2].formula) == "y′");
-    CHECK(latex(*lines[4].formula) == "y′(2)");
-    CHECK(latex(*lines[11].formula) == "xy′ - 2xy′");
+    CHECK(latex(*lines[2].formula) == "y'");
+    CHECK(latex(*lines[4].formula) == "y'(2)");
+    CHECK(latex(*lines[11].formula) == "xy' - 2xy'");
     CHECK(sheet.value_at(2, 2) == 12);
     CHECK_THAT(sheet.value_at(13, 0.3), WithinRel(-8 * std::sin(1.2), 1e-12));
     // y′(x + 1) would be y′ at x + 1.
-    CHECK(latex(*sheet_of({"y = x^2", "y' * (x + 1)"}).lines()[1].formula) == "y′ \\cdot (x + 1)");
+    CHECK(latex(*sheet_of({"y = x^2", "y' * (x + 1)"}).lines()[1].formula) == "y' \\cdot (x + 1)");
 
     const std::string nothing =
         "unfinished: For y', another line has to say what y is, as in y = x^2";
@@ -1888,8 +1886,8 @@ TEST_CASE("Derivative: (x^2)', of what is in the parentheses") {
     CHECK(describe(
               sheet_of({"a = 3", "h(x) = a x^2", "(h(x) + a x)'", "f(x) = (x^3)' + a", "f'(x)"})) ==
           Texts{"variable", "function", "curve h'(x) + a", "function", "curve 6x"});
-    CHECK(latex(*last_line({"(x^2)'"}).formula) == "(x^{2})′");
-    CHECK(latex(*last_line({"2(x^2)''"}).formula) == "2(x^{2})′′");
+    CHECK(latex(*last_line({"(x^2)'"}).formula) == "(x^{2})'");
+    CHECK(latex(*last_line({"2(x^2)''"}).formula) == "2(x^{2})''");
 }
 
 TEST_CASE("Derivative: a new line for the derivative or the integral of a curve") {
@@ -2379,11 +2377,12 @@ TEST_CASE("Exact: a result shows the exact number, then the decimal") {
     // The result as a formula: √2 over 2, then ≈ and the decimal.
     const Line line = last_line({"sin(pi/4)"});
     REQUIRE(line.result.has_value());
-    CHECK(latex(*line.result) == "\\frac{\\sqrt{2}}{2} ≈ 0.7071067812");
+    CHECK(latex(*line.result) == "\\frac{\\sqrt{2}}{2} \\approx 0.7071067812");
     CHECK(latex(*last_line({"1/4 - 5/2"}).result) == "-\\frac{9}{4} = -2.25");
-    CHECK(latex(*last_line({"cos(pi/5)"}).result) == "\\frac{1 + \\sqrt{5}}{4} ≈ 0.8090169944");
-    CHECK(latex(*last_line({"tan(pi/8)"}).result) == "-1 + \\sqrt{2} ≈ 0.4142135624");
-    CHECK(latex(*last_line({"pi*5/6"}).result) == "\\frac{5\\pi }{6} ≈ 2.617993878");
+    CHECK(latex(*last_line({"cos(pi/5)"}).result) ==
+          "\\frac{1 + \\sqrt{5}}{4} \\approx 0.8090169944");
+    CHECK(latex(*last_line({"tan(pi/8)"}).result) == "-1 + \\sqrt{2} \\approx 0.4142135624");
+    CHECK(latex(*last_line({"pi*5/6"}).result) == "\\frac{5\\pi}{6} \\approx 2.617993878");
 }
 
 TEST_CASE("Exact: the coordinates of points on the graph") {
@@ -2487,7 +2486,8 @@ TEST_CASE("Equation: a polynomial has all its real solutions, exact where they c
     CHECK_THAT(line.solutions[1].value, WithinRel((-3 + std::sqrt(65.0)) / 4, 1e-15));
     CHECK(line.solutions[0].period == 0);
     REQUIRE(line.rows.size() == 2);
-    CHECK(sheet::latex(line.rows[0].formula) == "x = \\frac{-3 - \\sqrt{65}}{4} ≈ -2.765564437");
+    CHECK(sheet::latex(line.rows[0].formula) ==
+          "x = \\frac{-3 - \\sqrt{65}}{4} \\approx -2.765564437");
     CHECK(line.rows[0].copies == Texts{"(-3 - √65)/4", "-2.765564437"});
     // What a copy gives is read back as the same number.
     CHECK_THAT(last_line({line.rows[1].copies[0]}).value.value_or(0),
@@ -2553,10 +2553,10 @@ TEST_CASE("Equation: with sin, cos and tan of a x + b, the solutions in one peri
     CHECK_THAT(line.solutions[1].value, WithinRel(5 * std::numbers::pi / 6, 1e-15));
     CHECK_THAT(line.solutions[1].period, WithinRel(2 * std::numbers::pi, 1e-15));
     REQUIRE(line.rows.size() == 3);
-    CHECK(sheet::latex(line.rows[0].formula) == "x = \\frac{\\pi }{6} + 2k\\pi ");
-    CHECK(sheet::latex(line.rows[2].formula) == "k ∈ ℤ");
+    CHECK(sheet::latex(line.rows[0].formula) == "x = \\frac{\\pi}{6} + 2k\\pi");
+    CHECK(sheet::latex(line.rows[2].formula) == "k \\in \\mathbb{Z}");
     CHECK(sheet::latex(*last_line({"sin(x) = 1/2, 0 ≤ x ≤ 2pi"}).formula) ==
-          "\\operatorname{sin}(x) = \\frac{1}{2}, 0 ≤ x ≤ 2\\pi ");
+          "\\sin(x) = \\frac{1}{2}, 0 \\leq x \\leq 2\\pi");
 
     CHECK(describe(
               sheet_of({"sin(x) = 1/2", "tan(x) = 1", "cos(x) = -1/2, 0 ≤ x ≤ 360", "sin(x) = 0"},
@@ -3202,7 +3202,8 @@ TEST_CASE("Equation: the unknown, the other lines, and a range") {
     const Line missing = last_line({"x^2 = 2, 0 ≤ x ≤ b"});
     CHECK(describe(missing) == "unfinished: b is not defined");
     CHECK(missing.missing == Texts{"b"});
-    CHECK(sheet::latex(*last_line({"x^2 = 4, -2 <= x < 2"}).formula) == "x^{2} = 4, -2 ≤ x < 2");
+    CHECK(sheet::latex(*last_line({"x^2 = 4, -2 <= x < 2"}).formula) ==
+          "x^{2} = 4, -2 \\leq x < 2");
 }
 
 TEST_CASE("Integral: how it is written") {
@@ -3259,14 +3260,14 @@ TEST_CASE("Integral: how it is written") {
         INFO("text: " << example.text);
         CHECK(read(example.text, names) == example.meaning);
     }
-    CHECK(sheet::latex(*last_line({"∫(x^2, 0, 1)"}).formula) == "\\int_{0}^{1} x^{2} \\,dx");
+    CHECK(sheet::latex(*last_line({"∫(x^2, 0, 1)"}).formula) == "\\int_{0}^{1} x^{2}\\,dx");
     CHECK(sheet::latex(*last_line({"∫(x^2 - x, 0, 1)"}).formula) ==
-          "\\int_{0}^{1} (x^{2} - x) \\,dx");
+          "\\int_{0}^{1} (x^{2} - x)\\,dx");
     CHECK(sheet::latex(*last_line({"A = ∫(4.9t^2, 0, 2)"}).formula) ==
-          "A = \\int_{0}^{2} 4.9t^{2} \\,dt");
+          "A = \\int_{0}^{2} 4.9t^{2}\\,dt");
     // The r does not belong to the dx.
     CHECK(sheet::latex(*last_line({"r = 3", "∫(x^2, 0, 1) r"}).formula) ==
-          "\\int_{0}^{1} x^{2} \\,dx \\cdot r");
+          "\\int_{0}^{1} x^{2}\\,dx \\cdot r");
 }
 
 TEST_CASE("Integral: its value in a line") {
@@ -3324,7 +3325,7 @@ TEST_CASE("Integral: its value in a line") {
           Texts{"curve", "number 1/3 ≈ 0.3333333333", "number 1/3 ≈ 0.3333333333",
                 "number 1/4 = 0.25", "number 9", "number 1/2 = 0.5", "number 1/2 = 0.5",
                 "equation a = 6", "wrong: x cannot be used in an integral over t yet"});
-    CHECK(latex(*sheet_of(of_y).lines()[1].formula) == "\\int_{0}^{1} y \\,dx");
+    CHECK(latex(*sheet_of(of_y).lines()[1].formula) == "\\int_{0}^{1} y\\,dx");
     CHECK(describe(last_line({"∫(y, 0, 1)"})) == "number 1/2 = 0.5");
     // Between the smallest numbers that a double can have. Once, this did not end.
     CHECK(describe(last_line({"∫(x/10^40, -10^-323, 10^-323)"})) == "number 0");

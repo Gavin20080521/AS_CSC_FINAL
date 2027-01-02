@@ -71,13 +71,16 @@ bool is_unit_word(std::string_view word) {
 
 // ---- Names ----
 
+// The fonts for mathematics do not have such letters.
+bool is_chinese(char32_t c) { return c >= 0x2E80; }
+
 // Whether the text is one name that a column can have. Not e or sin, which mean something already,
-// and nothing in Chinese, which the fonts for mathematics do not have.
+// and nothing in Chinese.
 bool is_column_name(std::string_view text) {
     if (text.empty() || is_digit(text[0]) || text[0] == '_' || text.size() > 64) return false;
     for (std::size_t i = 0; i < text.size();) {
         const expr::Utf8Char c = expr::decode_utf8(text, i);
-        if (c.code_point >= 0x2E80) return false;
+        if (is_chinese(c.code_point)) return false;
         i += c.length;
     }
     const Tokens read = tokenize(text);
@@ -159,6 +162,8 @@ struct Cut {
     std::string_view quantity{};
     std::string_view note{};
     std::string_view inside{};  // the note without its ( ) or /
+
+    bool operator==(const Cut&) const = default;
 };
 
 // t (s), t(s), v [m/s]: cuts off what is in brackets at the end.
@@ -238,11 +243,84 @@ std::string sure_name(std::string_view text, bool typed) {
     return {};
 }
 
+// Whether a name is a sign such as t, θ, v₀ or Ek, and not a word such as Height or 高度.
+bool is_sign(const std::string& name) {
+    const NameParts parts = parts_of_name(name);
+    std::size_t letters = 0;
+    for (std::size_t i = 0; i < parts.main.size(); ++letters) {
+        const expr::Utf8Char c = expr::decode_utf8(parts.main, i);
+        if (is_chinese(c.code_point)) return false;
+        i += c.length;
+    }
+    return !parts.greek.empty() || letters <= 2;
+}
+
+// The text as a formula, if it is one and all of its names are signs: t, T^2, 1/u, f(x), P(X = x).
+std::optional<Formula> mathematics(std::string_view text) {
+    if (is_column_name(text)) {
+        const std::string name = name_of(text);
+        return is_sign(name) ? std::optional(name_formula(name)) : std::nullopt;
+    }
+    const Tokens read = tokenize(text);
+    if (read.problem || read.tokens.size() < 2) return std::nullopt;
+    const auto expression = read_expression(read.tokens, Names{}, "");
+    if (!expression) return std::nullopt;
+    const Uses uses = uses_of(**expression);
+    const auto are_signs = [](const auto& names) { return std::ranges::all_of(names, is_sign); };
+    if (uses.variables.empty() && uses.randoms.empty()) return std::nullopt;
+    const bool only_signs =
+        are_signs(uses.variables) && are_signs(uses.functions) && are_signs(uses.randoms);
+    return only_signs ? std::optional(low_formula_of(**expression)) : std::nullopt;
+}
+
 Heading named(const Cut& cut) {
     return {.name = name_of(cut.quantity), .note = std::string(cut.note)};
 }
 
 }  // namespace
+
+std::string with_raised_digits(std::string_view units) {
+    constexpr std::string_view kDigits[] = {"⁰", "¹", "²", "³", "⁴", "⁵", "⁶", "⁷", "⁸", "⁹"};
+    constexpr std::string_view kMinus = "−";
+    std::string text;
+    for (std::size_t i = 0; i < units.size(); ++i) {
+        std::size_t digit = i + 1;
+        const std::string_view after = units.substr(digit);
+        const bool minus = after.starts_with('-') || after.starts_with(kMinus);
+        if (minus) digit += after.starts_with('-') ? 1 : kMinus.size();
+        if (units[i] != '^' || digit >= units.size() || !is_digit(units[digit])) {
+            text += units[i];
+            continue;
+        }
+        if (minus) text += "⁻";
+        for (; digit < units.size() && is_digit(units[digit]); ++digit) {
+            text += kDigits[units[digit] - '0'];
+        }
+        i = digit - 1;
+    }
+    return text;
+}
+
+Formula axis_name(std::string_view text) {
+    const std::string all = plain(text);
+    const auto words = [](std::string_view some) {
+        return Formula{.kind = FormulaKind::Function, .text = with_raised_digits(some)};
+    };
+    const std::optional<Cut> brackets = cut_brackets(all);
+    const std::optional<Cut> slash = cut_slash(all);
+    const auto with_note = [&](const std::optional<Cut>& cut) -> std::optional<Formula> {
+        const auto quantity = cut ? mathematics(cut->quantity) : std::nullopt;
+        if (!quantity) return std::nullopt;
+        // v / (m/s) and v/(m/s) as they are typed, and v (m/s) also for v(m/s)
+        const bool space = cut == brackets || all[cut->quantity.size()] == ' ';
+        return row({*quantity, words((space ? " " : "") + std::string(cut->note))});
+    };
+    const bool unit = brackets && (brackets->note.front() == '[' || is_unit(brackets->inside));
+    std::optional<Formula> set = with_note(unit ? brackets : slash);
+    if (!set && !all.starts_with('(')) set = mathematics(all);  // f(x), 1/T
+    if (!set) set = with_note(brackets);                        // v (car)
+    return set.value_or(words(all));
+}
 
 bool is_unit(std::string_view text) {
     bool found = false;

@@ -6,6 +6,7 @@
 #include <string_view>
 #include <vector>
 
+#include "calc/sheet/formula.hpp"
 #include "calc/sheet/reader.hpp"
 
 namespace calc::sheet {
@@ -54,5 +55,12 @@ struct NewHeading {
 };
 std::vector<ProperHeading> proper_headings(const std::vector<NewHeading>& headings,
                                            const Names& sheet);
+
+// Units as a textbook prints them: "(m/s²)" for "(m/s^2)", "s⁻¹" for "s^-1".
+std::string with_raised_digits(std::string_view units);
+
+// What is written at the end of an axis of the graph (step 24): t (s), v₀ [m/s], T² and f(x) with
+// their letters as in a formula, and words such as Height (m) as they are.
+Formula axis_name(std::string_view text);
 
 }  // namespace calc::sheet

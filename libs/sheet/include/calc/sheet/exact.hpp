@@ -71,6 +71,8 @@ struct ShownValue {
     Formula formula{};
     std::string text{};                 // "3√2 ≈ 4.242640687", with "-" for minus
     std::vector<std::string> copies{};  // what a copy gives: "3√2", then "4.242640687"
+    std::string name{};                 // "x" for x = 3√2
+    std::size_t numbers = 1;            // 2 for −1 ± 2i, whose copies are two numbers each time
 };
 ShownValue shown_value(double value, bool decimal, const Formula* typed = nullptr,
                        const std::optional<ExactNumber>& known = std::nullopt);

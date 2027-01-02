@@ -71,6 +71,7 @@ typedef enum CalcFormulaKind {
     CalcFormulaIntegral,     // 4 parts: the lower end, the upper end, what is integrated, and the
                              // name of its x, set as ∫ with the ends, then it, then dx
     CalcFormulaSystem,       // equations, one below the other, with a brace in front of them
+    CalcFormulaLines,        // formulas, one below the other: an equation and its solutions
     CalcFormulaMatrix        // the numbers of a matrix, one row after the other; text: how many
                              // columns there are
 } CalcFormulaKind;
@@ -394,6 +395,7 @@ typedef enum CalcCurveShape {
 typedef struct CalcLine {
     CalcLineKind kind;
     const char* name;            // what the line defines, or ""
+    const char* parameter;       // what stands for any number in it: "x", or the t of h(t) = t^2
     CalcProblem problem;         // also of a curve that has no value for any x, as y = 1/0
     const char* const* missing;  // names that only need a line such as a = 1
     size_t missing_count;
@@ -459,6 +461,28 @@ typedef struct CalcLine {
 } CalcLine;
 
 CalcLine calc_sheet_line(const CalcSheet* sheet, size_t line);
+
+// What a line gives to other programs (step 24). All of it is valid until the next call of the same
+// function with this sheet.
+//
+// The result as text. The first is what ⌘C gives: the last number that is seen, "4.34932945", or
+// those of all solutions, "-1.414213562, 1.414213562". Then what else there is of it: "√681/6".
+// None for a line without a result. With `row` the same for one of its rows, and with
+// calc_all_rows for the whole line.
+#define calc_all_rows ((size_t)-1)
+const char* const* calc_sheet_copied_texts(CalcSheet* sheet, size_t line, size_t row,
+                                           size_t* count);
+// The text with its decimals rounded to 0, 1, 2, 3 and 4 places; if all of them are below 1, the
+// places count from the first digit that is not 0. None if it has no decimals.
+const char* const* calc_sheet_rounded_texts(CalcSheet* sheet, const char* text, size_t* count);
+// The line as it is seen, with its result, for a picture, as LaTeX, and as the MathML that Word
+// turns into an equation. The formula is NULL if the line is not finished.
+typedef struct CalcWholeLine {
+    const CalcFormula* formula;
+    const char* latex;
+    const char* mathml;
+} CalcWholeLine;
+CalcWholeLine calc_sheet_whole_line(CalcSheet* sheet, size_t line);
 
 // What to type on a line below line `line` for the derivative of its curve: "f'(x)", "y'" or
 // "(x^2)'"; and in an integral for the curve itself: "f(x)", "y" or "x^2". "" if there is none, or
@@ -660,6 +684,14 @@ CalcCellDetail calc_sheet_cell_detail(CalcSheet* sheet, size_t table, size_t col
 const char* calc_sheet_copied_cell(CalcSheet* sheet, size_t table, size_t column, size_t row);
 const char* calc_sheet_cell_input(CalcSheet* sheet, size_t table, size_t column, size_t row);
 const char* calc_sheet_next_row(CalcSheet* sheet, size_t table);
+// The name of an axis of the graph, such as "t (s)", "v_0 [m/s]" or "Height (m)", as it is set.
+// Valid until the next call of this with the same sheet.
+const CalcFormula* calc_sheet_axis_name(CalcSheet* sheet, const char* text);
+// The heading of a column for a table in a text: "t (s)", "v²", "P(X ≤ x)". Valid as those above.
+const char* calc_sheet_shown_heading(CalcSheet* sheet, size_t table, size_t column);
+// `cells` are those of one column with a line break after each but the last. They come back with
+// `places` decimals, or with as many as the longest of them has. Valid as those above.
+const char* calc_sheet_rounded_cells(CalcSheet* sheet, const char* cells, size_t places);
 
 // Of the numbers in the cells from one corner of a block to the other: how many there are, their
 // sum and their mean. Nothing if there are none. Valid until the next call with the same sheet.

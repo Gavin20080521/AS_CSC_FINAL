@@ -141,7 +141,7 @@ TEST_CASE("Table: typed columns, and columns calculated from them") {
     CHECK(table.columns()[0].note == "(s)");
     CHECK(table.columns()[1].name == "v");
     CHECK(table.columns()[2].kind == ColumnKind::Calculated);
-    CHECK(table.columns()[2].note == "(m^2/s^2)");
+    CHECK(table.columns()[2].note == "(m²/s²)");
     CHECK(latex(table.columns()[2].formula) == "v^{2}");
     CHECK(latex(table.columns()[3].formula) == "p = 1/t");
     CHECK(texts_of(table, 0) == Texts{"0", "0.5", "1", "π/2", "a + 1"});

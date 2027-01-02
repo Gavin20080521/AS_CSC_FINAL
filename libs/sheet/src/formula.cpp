@@ -21,21 +21,6 @@ Formula group(FormulaKind kind, std::vector<Formula> parts) {
     return {.kind = kind, .parts = std::move(parts)};
 }
 
-// Digits such as "2.50" or "1.5e-20": the second one as 1.5 × 10^−20.
-Formula digits_formula(std::string_view digits) {
-    const std::size_t e = digits.find_first_of("eE");
-    if (e == std::string_view::npos) {
-        return digits.starts_with('-') ? row({text(FormulaKind::Number, "−"),
-                                              text(FormulaKind::Number, digits.substr(1))})
-                                       : text(FormulaKind::Number, digits);
-    }
-    std::string_view exponent = digits.substr(e + 1);
-    if (exponent.starts_with('+')) exponent.remove_prefix(1);
-    Formula ten =
-        group(FormulaKind::Power, {text(FormulaKind::Number, "10"), digits_formula(exponent)});
-    return row({digits_formula(digits.substr(0, e)), sign("×"), std::move(ten)});
-}
-
 bool is_number(const Expression& e) { return e.kind == Kind::Number; }
 bool is_sum(const Expression& e) { return e.kind == Kind::Add || e.kind == Kind::Subtract; }
 
@@ -389,6 +374,21 @@ class Typesetter {
 
 }  // namespace
 
+// Digits such as "2.50" or "1.5e-20": the second one as 1.5 × 10^−20.
+Formula digits_formula(std::string_view digits) {
+    const std::size_t e = digits.find_first_of("eE");
+    if (e == std::string_view::npos) {
+        return digits.starts_with('-') ? row({text(FormulaKind::Number, "−"),
+                                              text(FormulaKind::Number, digits.substr(1))})
+                                       : text(FormulaKind::Number, digits);
+    }
+    std::string_view exponent = digits.substr(e + 1);
+    if (exponent.starts_with('+')) exponent.remove_prefix(1);
+    Formula ten =
+        group(FormulaKind::Power, {text(FormulaKind::Number, "10"), digits_formula(exponent)});
+    return row({digits_formula(digits.substr(0, e)), sign("×"), std::move(ten)});
+}
+
 Formula row(std::vector<Formula> parts) {
     if (parts.size() == 1) return std::move(parts.front());
     return group(FormulaKind::Row, std::move(parts));
@@ -431,71 +431,5 @@ Formula chance_formula(std::string_view name) {
 }
 
 Formula number_formula(double value) { return digits_formula(expr::format_for_display(value)); }
-
-std::string latex(const Formula& formula) {
-    const auto part = [&formula](std::size_t i) { return latex(formula.parts[i]); };
-    switch (formula.kind) {
-        case FormulaKind::Row: {
-            std::string all;
-            for (const Formula& piece : formula.parts) all += latex(piece);
-            return all;
-        }
-        case FormulaKind::Number:
-            if (formula.text == "…") return "\\ldots ";
-            return formula.text == "π" ? "\\pi " : formula.text == "−" ? "-" : formula.text;
-        case FormulaKind::Name: {
-            const std::string_view greek = greek_word(formula.text);
-            if (!greek.empty()) return "\\" + std::string(greek) + " ";
-            return formula.text.size() == 1 ? formula.text : "\\mathrm{" + formula.text + "}";
-        }
-        case FormulaKind::Function:
-            return "\\operatorname{" + formula.text + "}";
-        case FormulaKind::Operator:
-            if (formula.text == "−") return " - ";
-            if (formula.text == "·") return " \\cdot ";
-            if (formula.text == "×") return " \\times ";
-            return " " + formula.text + " ";
-        case FormulaKind::Space:
-            return "\\,";
-        case FormulaKind::Fraction:
-            return "\\frac{" + part(0) + "}{" + part(1) + "}";
-        case FormulaKind::Power:
-            return part(0) + "^{" + part(1) + "}";
-        case FormulaKind::Subscript:
-            return part(0) + "_{" + part(1) + "}";
-        case FormulaKind::Root:
-            return formula.parts.size() == 1 ? "\\sqrt{" + part(0) + "}"
-                                             : "\\sqrt[" + part(1) + "]{" + part(0) + "}";
-        case FormulaKind::Choice:
-            if (formula.text == "P") return "{}_{" + part(0) + "}P_{" + part(1) + "}";
-            return "\\binom{" + part(0) + "}{" + part(1) + "}";
-        case FormulaKind::Parentheses:
-            return "(" + part(0) + ")";
-        case FormulaKind::Brackets:
-            return "[" + part(0) + "]";
-        case FormulaKind::Absolute:
-            return "|" + part(0) + "|";
-        case FormulaKind::Text:
-            return "\\text{" + formula.text + "}";
-        case FormulaKind::Integral:
-            return "\\int_{" + part(0) + "}^{" + part(1) + "} " + part(2) + " \\,d" + part(3);
-        case FormulaKind::System: {
-            std::string rows;
-            for (std::size_t i = 0; i < formula.parts.size(); ++i) {
-                rows += (i == 0 ? "" : " \\\\ ") + part(i);
-            }
-            return "\\begin{cases}" + rows + "\\end{cases}";
-        }
-        case FormulaKind::Matrix: {
-            const std::size_t columns = std::stoul(formula.text);
-            std::string numbers;
-            for (std::size_t i = 0; i < formula.parts.size(); ++i) {
-                numbers += (i == 0 ? "" : i % columns == 0 ? " \\\\ " : " & ") + part(i);
-            }
-            return "\\begin{bmatrix}" + numbers + "\\end{bmatrix}";
-        }
-    }
-    return {};  // not reached
-}
 
 }  // namespace calc::sheet

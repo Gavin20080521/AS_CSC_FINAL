@@ -309,6 +309,7 @@ ShownValue shown_value(double value, bool decimal, const Formula* typed,
 ShownValue with_name(std::string_view name, ShownValue value) {
     value.formula = row({name_formula(name), sign("="), std::move(value.formula)});
     value.text = std::format("{} = {}", name, value.text);
+    value.name = name;
     return value;
 }
 
@@ -415,7 +416,11 @@ std::optional<ShownValue> shown_complex(const ComplexParts& number, bool decimal
         return texts;
     };
     const Written plain = written(number, std::nullopt, std::nullopt);
-    ShownValue decimals{plain.formula, plain.text, copies(std::nullopt, std::nullopt)};
+    const std::size_t numbers = number.both ? 2 : 1;
+    ShownValue decimals{.formula = plain.formula,
+                        .text = plain.text,
+                        .copies = copies(std::nullopt, std::nullopt),
+                        .numbers = numbers};
     const Written exact = written(number, re, im);
     const bool is_typed = typed != nullptr && same_formula(exact.formula, *typed);
     if (!is_exact || (is_whole(*re) && is_whole(*im))) {
@@ -424,8 +429,11 @@ std::optional<ShownValue> shown_complex(const ComplexParts& number, bool decimal
     }
     if (is_typed) return decimals;
     const bool equal = shows_exactly(*re) && shows_exactly(*im);
-    ShownValue shown{row({exact.formula, sign(equal ? "=" : "≈"), std::move(decimals.formula)}),
-                     exact.text + (equal ? " = " : " ≈ ") + decimals.text, copies(re, im)};
+    ShownValue shown{
+        .formula = row({exact.formula, sign(equal ? "=" : "≈"), std::move(decimals.formula)}),
+        .text = exact.text + (equal ? " = " : " ≈ ") + decimals.text,
+        .copies = copies(re, im),
+        .numbers = numbers};
     std::ranges::move(decimals.copies, std::back_inserter(shown.copies));
     return shown;
 }

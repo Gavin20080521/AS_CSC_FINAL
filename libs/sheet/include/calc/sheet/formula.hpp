@@ -30,6 +30,7 @@ enum class FormulaKind {
     // the lower end, the upper end, what is integrated, and the name of x (step 20)
     Integral,
     System,  // equations one below the other, with a brace in front of all of them (step 23)
+    Lines,   // formulas one below the other, such as an equation and its solutions (step 24)
     // The numbers of a matrix, one row after the other, between [ and ] as high as all of it: the
     // text says how many columns it has (step 23)
     Matrix
@@ -57,6 +58,8 @@ Formula chance_formula(std::string_view name);
 
 // A result, with at most 10 digits: 2.25, or 1.5 × 10^20 for 1.5e20.
 Formula number_formula(double value);
+// The same for digits as they are typed: 2.50 keeps its 0.
+Formula digits_formula(std::string_view digits);
 
 // Formulas one after the other.
 Formula row(std::vector<Formula> parts);
@@ -65,7 +68,9 @@ Formula parentheses(Formula inside);
 Formula brackets(Formula inside);
 Formula matrix(std::vector<Formula> numbers, std::size_t columns);
 
-// The formula in LaTeX, such as "\frac{1}{2}x^{2}". Tests use it to check formulas.
+// The formula for other programs (step 24): in LaTeX, "\frac{1}{2}x^{2}", and in MathML, "<math
+// …>", which Word turns into an equation when it is pasted as text. Tests read the LaTeX.
 std::string latex(const Formula& formula);
+std::string mathml(const Formula& formula);
 
 }  // namespace calc::sheet

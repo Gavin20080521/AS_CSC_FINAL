@@ -43,6 +43,7 @@ add_library(calc_sheet STATIC
     src/complex_math.cpp
     src/complex_roots.cpp
     src/conditions.cpp
+    src/copied.cpp
     src/curve.cpp
     src/derivative.cpp
     src/editor.cpp
@@ -64,6 +65,7 @@ add_library(calc_sheet STATIC
     src/linear_form.cpp
     src/list_names.cpp
     src/lists.cpp
+    src/markup.cpp
     src/matrices.cpp
     src/names.cpp
     src/near.cpp
@@ -87,6 +89,7 @@ add_library(calc_sheet STATIC
     src/table_names.cpp
     src/tokens.cpp
     src/typed.cpp
+    src/typed_formula.cpp
     src/typed_text.cpp
     src/zeros_beside.cpp
 )

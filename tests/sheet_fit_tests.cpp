@@ -251,7 +251,7 @@ TEST_CASE("Fit line: ln y or y itself") {
     CHECK(by_ln.lines()[1].fit->of_ln);
     CHECK(by_ln.lines()[1].fit->has_choice);
     CHECK(latex(by_ln.lines()[1].fit->y) == "y");
-    CHECK(latex(by_ln.lines()[1].fit->ln_y) == "\\operatorname{ln}(y)");
+    CHECK(latex(by_ln.lines()[1].fit->ln_y) == "\\ln(y)");
     CHECK(found(itself.lines()[1]) == "a = 3.259427916; b = 1.437506566; R² 0.9853");
     CHECK_FALSE(itself.lines()[1].fit->of_ln);
     CHECK(itself.lines()[1].fit->has_choice);

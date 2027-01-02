@@ -627,7 +627,7 @@ TEST_CASE("Box plot: of a list") {
     CHECK(plot->table == 0U);
     CHECK(text_of(plot->rows) == "min 31, Q1 67, median 73.5, Q3 80, max 97");
     REQUIRE(sheet.lines()[2].box_plot->label);
-    CHECK(latex(*sheet.lines()[2].box_plot->label) == "\\frac{\\mathrm{score}}{2}");
+    CHECK(latex(*sheet.lines()[2].box_plot->label) == "\\frac{\\mathit{score}}{2}");
 }
 
 // Σx² is 2 + 8 + 18 + … also where the list is as long as it can be, and calculated in one go.

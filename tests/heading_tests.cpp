@@ -3,6 +3,7 @@
 #include <format>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "calc/sheet/heading.hpp"
@@ -43,6 +44,58 @@ TEST_CASE("Table: what is a unit") {
          {"x", "t", "v", "x+1", "u", "", "2", "a", "θ", "距离", "xm", "R", "f(x)", "n", "s,m"}) {
         CAPTURE(text);
         CHECK_FALSE(calc::sheet::is_unit(text));
+    }
+}
+
+TEST_CASE("Table: units are shown with raised digits") {
+    CHECK(calc::sheet::with_raised_digits("(m/s^2)") == "(m/s²)");
+    CHECK(calc::sheet::with_raised_digits("/ m s^-1") == "/ m s⁻¹");
+    CHECK(calc::sheet::with_raised_digits("(10^−12 F)") == "(10⁻¹² F)");
+    CHECK(calc::sheet::with_raised_digits("(m s⁻¹)") == "(m s⁻¹)");
+    CHECK(calc::sheet::with_raised_digits("2^") == "2^");
+    CHECK(calc::sheet::with_raised_digits("2^-") == "2^-");
+    CHECK(calc::sheet::with_raised_digits("m^n") == "m^n");
+    CHECK(calc::sheet::with_raised_digits("") == "");
+}
+
+// The names at the ends of the axes of the graph (step 24)
+TEST_CASE("Graph: the name of an axis is set like a formula, and its unit is not") {
+    for (const auto& [text, latex] : std::vector<std::pair<std::string, std::string>>{
+             {"x", "x"},
+             {"  t  ", "t"},
+             {"t (s)", R"(t\operatorname{ (s)})"},
+             {"t(s)", R"(t\operatorname{ (s)})"},
+             {"t（s）", R"(t\operatorname{ (s)})"},
+             {"v_0 [m/s]", R"(v_{0}\operatorname{ [m/s]})"},
+             {"v0 (m/s^2)", R"(v_{0}\operatorname{ (m/s²)})"},
+             {"v / (m/s)", R"(v\operatorname{ / (m/s)})"},
+             {"v / m s^-1", R"(v\operatorname{ / m s⁻¹})"},
+             {"t/s", R"(t\operatorname{/s})"},
+             {"theta (rad)", R"(\theta\operatorname{ (rad)})"},
+             {"T^2", "T^{2}"},
+             {"T^2 (s^2)", R"(T^{2}\operatorname{ (s²)})"},
+             {"1/u (1/cm)", R"(1/u\operatorname{ (1/cm)})"},
+             {"1/T", "1/T"},
+             {"f(x)", "f(x)"},
+             {"h(t) (m)", R"(h(t)\operatorname{ (m)})"},
+             {"x + 1", "x + 1"},
+             {"v (car)", R"(v\operatorname{ (car)})"},
+             {"P(X = x)", "P(X = x)"},
+             {"Ek (J)", R"(\mathit{Ek}\operatorname{ (J)})"},
+             // Words, with a unit or without one
+             {"Height (m)", R"(\operatorname{Height (m)})"},
+             {"Distance from the wall / cm", R"(\operatorname{Distance from the wall / cm})"},
+             {"t in seconds", R"(\operatorname{t in seconds})"},
+             {"% of people", R"(\operatorname{\% of people})"},
+             {"高度 (m)", R"(\operatorname{高度 (m)})"},
+             {"高度", R"(\operatorname{高度})"},
+             {"(m)", R"(\operatorname{(m)})"},
+             {"(", R"(\operatorname{(})"},
+             {"2020", R"(\operatorname{2020})"},
+             {"", R"(\operatorname{})"},
+         }) {
+        CAPTURE(text);
+        CHECK(calc::sheet::latex(calc::sheet::axis_name(text)) == latex);
     }
 }
 

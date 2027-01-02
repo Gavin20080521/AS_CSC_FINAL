@@ -155,7 +155,7 @@ TEST_CASE("Points of a line: they are shown as they are typed") {
         {"P=(2, 3)", "P = (2, 3)"},
         {"P(2, 3)", "P(2, 3)"},
         {"P_1(2, 3)", "P_{1}(2, 3)"},
-        {"(1/2,2),(pi,4)", "(\\frac{1}{2}, 2), (\\pi , 4)"},
+        {"(1/2,2),(pi,4)", "\\left( \\frac{1}{2}, 2 \\right), (\\pi, 4)"},
     };
     for (const Example& example : examples) {
         INFO("text: " << example.text);
