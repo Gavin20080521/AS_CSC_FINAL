@@ -70,6 +70,14 @@ final class LineEditor {
         return calc_editor_type_name(pointer, name)
     }
 
+    /// A distribution that has a key of its own on the keypad: N( behind X ~, or X ~ N( in an empty
+    /// line. This is line `line` of the sheet, or a new one if the sheet has no such line. False if
+    /// it means nothing where the cursor is, or if the line is full.
+    func typeDistribution(_ kind: CalcDistributionKind, in sheet: Sheet, line: Int) -> Bool {
+        defer { look() }
+        return calc_editor_type_distribution(pointer, sheet.pointer, line, kind)
+    }
+
     /// A matrix with empty boxes at the cursor; or this size for the one that the cursor is in,
     /// whose numbers stay where there is still a box. False if the line is full.
     func putMatrix(_ size: MatrixSize) -> Bool {

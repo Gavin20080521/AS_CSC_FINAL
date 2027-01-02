@@ -302,6 +302,14 @@ final class SheetModel: ObservableObject {
         closeNames()
     }
 
+    /// A distribution at the cursor: N( behind X ~, or X ~ N( in an empty line. False if it means
+    /// nothing there, or if the line is full.
+    func putDistribution(_ kind: CalcDistributionKind) -> Bool {
+        guard let editor, let i = index(of: editor.id) else { return false }
+        defer { closeNames() }
+        return edit("Typing") { $0.typeDistribution(kind, in: sheet, line: i) }
+    }
+
     /// A new matrix at the cursor, or another size for the one that the cursor is in. False if the
     /// line is full.
     func putMatrix(_ size: MatrixSize) -> Bool {
@@ -390,6 +398,15 @@ final class SheetModel: ObservableObject {
         typingTimer = onMain(after: 0.8) { [weak self] in self?.typingID = nil }
         changed()
         return done
+    }
+
+    /// Where so many new lines go: below the chosen one, or in its place if that is blank. Nil if
+    /// the sheet has no room for them.
+    func place(forLines count: Int) -> Range<Int>? {
+        let chosen = (editor?.id ?? selectedID).flatMap(index) ?? entries.count - 1
+        let replaces = entries[chosen].isBlank
+        guard entries.count + count - (replaces ? 1 : 0) <= SheetModel.maxLines else { return nil }
+        return replaces ? chosen..<chosen + 1 : chosen + 1..<chosen + 1
     }
 
     /// Return: what follows the cursor goes to a new line below, which gets the cursor. In a

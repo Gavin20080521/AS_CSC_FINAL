@@ -121,6 +121,8 @@ struct ProbabilityInfo: Equatable {
 /// One of the distributions to choose from (CalcDistributionName).
 struct DistributionName {
     var kind: CalcDistributionKind
+    var name: String  // as it is typed: "N", "chi2"
+    var shown: String  // "N(μ, σ)", "χ²(ν)"
     var title: String  // "Normal"
     var about: String  // when to use it: "heights, errors"
     var formula: Formula  // X ~ N(μ, σ)
@@ -132,7 +134,8 @@ struct DistributionName {
         return (0..<count).map { i in
             let name = names[i]
             return DistributionName(
-                kind: name.kind, title: String(cString: name.title),
+                kind: name.kind, name: String(cString: name.name),
+                shown: String(cString: name.shown), title: String(cString: name.title),
                 about: String(cString: name.about),
                 formula: name.formula.map { Sheet.formula($0) } ?? Formula(kind: .row),
                 start: Distribution(name.start))

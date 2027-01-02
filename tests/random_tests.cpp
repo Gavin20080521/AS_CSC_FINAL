@@ -405,6 +405,9 @@ TEST_CASE("Random: lines that cannot be read, or are not finished") {
         {"X ~ N", "unfinished: N needs two numbers, as in N(100, 15)"},
         {"X ~ N(100", "unfinished: N needs two numbers, as in N(100, 15)"},
         {"X ~ N(100,", "unfinished: N needs two numbers, as in N(100, 15)"},
+        {"X ~ N()", "unfinished: N needs two numbers, as in N(100, 15)"},
+        {"X ~ N(100)", "unfinished: N needs two numbers, as in N(100, 15)"},
+        {"X ~ N(100,)", "unfinished: N needs two numbers, as in N(100, 15)"},
         {"X ~ Po(", "unfinished: Po needs one number, as in Po(4)"},
         {"X ~ N(1, 2, 3)", "wrong: N needs two numbers, as in N(100, 15)"},
         {"X ~ foo(3)", "wrong: After ~ goes a distribution, as in X ~ N(100, 15)"},
@@ -801,6 +804,8 @@ TEST_CASE("Random: the C interface") {
     std::size_t count = 0;
     const CalcDistributionName* const names = calc_distribution_names(&count);
     REQUIRE(count == 9);
+    CHECK(std::string(names[0].name) == "N");
+    CHECK(std::string(names[0].shown) == "N(μ, σ)");
     CHECK(std::string(names[0].title) == "Normal");
     CHECK(names[0].start.kind == CalcNormal);
     CHECK((names[0].start.first == 0 && names[0].start.second == 1));

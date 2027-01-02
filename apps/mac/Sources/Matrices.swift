@@ -76,16 +76,11 @@ extension SheetModel {
             if !putMatrix(size) { NSSound.beep() }
             return requestFocus(editor.id, caret: .place(editor.state.caret))
         }
-        let chosen = (editor?.id ?? selectedID).flatMap(index) ?? entries.count - 1
-        let replaces = entries[chosen].isBlank
         let line = LineEditor(id: 0, text: "\(sheet.matrixName)=")
-        guard line.putMatrix(size), replaces || entries.count < SheetModel.maxLines else {
-            return NSSound.beep()
-        }
+        guard line.putMatrix(size), let place = place(forLines: 1) else { return NSSound.beep() }
         remember("Add Matrix")
         let new = Entry(id: takeID(), text: line.state.text)
-        entries.replaceSubrange(
-            replaces ? chosen..<chosen + 1 : chosen + 1..<chosen + 1, with: [new])
+        entries.replaceSubrange(place, with: [new])
         changed()
         requestFocus(new.id, caret: .firstBox)
     }

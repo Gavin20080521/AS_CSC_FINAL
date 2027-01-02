@@ -1302,11 +1302,9 @@ class Calculation {
             parts.push_back(formula_of(**number));
             numbers.push_back(*number);
         }
-        if (numbers.size() != count) {
-            const bool more = random.closed || random.numbers.size() > count;
-            return more ? wrong(i, needs_numbers(distribution))
-                        : unfinished(i, needs_numbers(distribution));
-        }
+        // N() is not finished, closed or not: the keypad types both parentheses at once.
+        if (numbers.size() < count) return unfinished(i, needs_numbers(distribution));
+        if (numbers.size() > count) return wrong(i, needs_numbers(distribution));
         const std::string_view shown = distribution.shown.substr(0, distribution.shown.find('('));
         lines_[i].formula = row({name_formula(random.name), sign("∼"), chance_formula(shown),
                                  parentheses(row(std::move(parts)))});

@@ -47,6 +47,14 @@ bool complete(Editor& editor, const Completion& completion);
 // nothing has changed.
 bool type_name(Editor& editor, std::string_view name);
 
+// Types a distribution that has a key of its own: N( behind X ~. In an empty line, and behind an X
+// that nothing defines, what has to be before it comes too: X ~ N(. The cursor is in its
+// parentheses then. False if it means nothing where the cursor is, or if the line is full; then
+// nothing has changed. The editor has line `line` of the sheet, or a new one if the sheet has no
+// such line.
+bool type_distribution(Editor& editor, const Sheet& sheet, std::size_t line,
+                       stats::DistributionKind kind);
+
 // A name that every sheet knows. It is offered while one types, and the keypad has it too.
 struct KnownName {
     std::string_view typed;   // "sin", "sqrt"
@@ -55,6 +63,8 @@ struct KnownName {
     // √, root and ∫ have boxes instead, and Ans, ° and ! take nothing.
     bool takes_parentheses = false;
 };
+// Without the functions of a TI-84 for distributions, such as normalcdf: they are read and offered,
+// but the keypad has X ~ N( ) and P( ) for the same.
 std::span<const KnownName> known_names();
 
 }  // namespace calc::sheet

@@ -11,6 +11,7 @@
 #include "calc/expr/utf8.hpp"
 #include "calc/sheet/special.hpp"
 #include "names.hpp"
+#include "probability.hpp"
 #include "symbols.hpp"
 
 namespace calc::sheet {
@@ -470,11 +471,44 @@ bool type_name(Editor& editor, std::string_view name) {
     return true;
 }
 
+bool type_distribution(Editor& editor, const Sheet& sheet, std::size_t line,
+                       stats::DistributionKind kind) {
+    Editor changed = editor;
+    const std::optional<Selection> chosen = editor.selection();
+    if (chosen && chosen->first < chosen->last) changed.erase();
+    const Place& caret = changed.caret();
+    if (!caret.way.empty() || caret.at < changed.row().items.size()) return false;
+
+    const TypedText text = changed.text_before_caret();
+    const std::vector<Token> tokens = all_tokens(text.text, text.added.wholes);
+    const bool has_tilde = tokens.size() == 3 && tokens[1].kind == TokenKind::Tilde;  // X, ~, End
+    if (!has_tilde) {
+        const Names& names = sheet.names(line);
+        const bool is_empty = tokens.size() == 1;
+        const bool is_new = tokens.size() == 2 && tokens[0].kind == TokenKind::Word &&
+                            can_be_random(tokens[0].text, names) &&
+                            !names.randoms.contains(tokens[0].text);
+        if (!is_empty && !is_new) return false;
+        if (is_empty) {
+            // All of X ~ N(0, 1) was selected: it is still about X.
+            const bool was_random =
+                line < sheet.lines().size() && sheet.lines()[line].distribution.has_value();
+            const std::string name =
+                was_random ? sheet.lines()[line].name : sheet.random_name(kind);
+            if (!changed.type_name(name)) return false;
+        }
+        if (!changed.type("~")) return false;
+    }
+    if (!changed.type_name(std::string(name_of(kind).name) + "(")) return false;
+    editor = std::move(changed);
+    return true;
+}
+
 std::span<const KnownName> known_names() {
     static const std::vector<KnownName> all = [] {
         std::vector<KnownName> names;
-        const std::span<const KnownName> parts[] = {kKnownNames, kChoices, kMarks,
-                                                    kOfLists,    kMoments, kOfDistributions};
+        const std::span<const KnownName> parts[] = {kKnownNames, kChoices, kMarks, kOfLists,
+                                                    kMoments};
         for (const auto& part : parts) {
             for (const KnownName& name : part) {
                 // mean and stdev are those of a list and those of a random variable.

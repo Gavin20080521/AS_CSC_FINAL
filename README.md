@@ -208,9 +208,10 @@ from −360 to 360 until you move it.
 
 The button in the lower left corner, or Command-K, opens a keypad like that of Desmos: the signs
 and functions one needs most, the digits, and ABC for the letters. Its key Functions lists the
-others, from the names that your sheet defines down to the functions of a TI-84. The keys type where
-the cursor is, also in a table and at the ends of a slider, and each is a sign or a name of its own:
-sin behind an a is a times sin.
+others by topic, from powers and roots to matrices and vectors, below the names that your sheet
+defines. The keys type where the cursor is, also in a table and at the ends of a slider, and each is
+a sign or a name of its own: sin behind an a is a times sin. Normal, Binomial and the other
+distributions write `X ~ N( )`, and you type the numbers.
 
 Every line is set as in a textbook, also the one you are typing: what you see is what is
 calculated. `/` opens a fraction, `^` an exponent, `sqrt` a root and `int` an integral, with an

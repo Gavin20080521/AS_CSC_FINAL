@@ -533,6 +533,8 @@ CalcTableHeadings calc_sheet_table_headings(CalcSheet* sheet, size_t line);
 // The distributions, for a list to choose from. Always the same.
 typedef struct CalcDistributionName {
     CalcDistributionKind kind;
+    const char* name;            // as it is typed: "N", "chi2"
+    const char* shown;           // "N(μ, σ)", "χ²(ν)"
     const char* title;           // "Normal"
     const char* about;           // when to use it: "heights, errors"
     const CalcFormula* formula;  // X ~ N(μ, σ)
@@ -772,6 +774,12 @@ bool calc_editor_type(CalcEditor* editor, const char* key);
 // "sin(", or "∫". Unlike the letters of a word, it is always that name: after an a, it is a sin( ),
 // and not asin( ). What is selected goes into its parentheses.
 bool calc_editor_type_name(CalcEditor* editor, const char* name);
+// Types a distribution that has a key of its own on the keypad: N( behind X ~, and X ~ N( in an
+// empty line or behind an X that nothing defines. False if it means nothing where the cursor is, or
+// if the line is full; then nothing has changed. The editor has line `line` of the sheet, or a new
+// one if the sheet has no such line.
+bool calc_editor_type_distribution(CalcEditor* editor, const CalcSheet* sheet, size_t line,
+                                   CalcDistributionKind kind);
 // The cursor is behind the text then, or else before it, as when the next line joins this one.
 bool calc_editor_paste(CalcEditor* editor, const char* text, bool caret_behind);
 
@@ -845,7 +853,8 @@ bool calc_editor_complete(CalcEditor* editor, size_t name);
 // a numerator, or the next equation of a system. False if there is none.
 bool calc_editor_row_beside(const CalcEditor* editor, bool above, size_t* place);
 
-// A name that every sheet knows, for the list of functions on the keypad. The texts are always
+// A name that every sheet knows, for the list of functions on the keypad. Without those of a TI-84
+// for distributions, such as normalcdf: the keypad has X ~ N( ) for these. The texts are always
 // valid.
 typedef struct CalcKnownName {
     const char* typed;       // "sin", "sqrt", "nCr"

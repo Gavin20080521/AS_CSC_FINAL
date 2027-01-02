@@ -132,8 +132,7 @@ std::string Sheet::probability_text(std::size_t i) const {
     return line.distribution ? first_probability(*line.distribution, line.name) : "";
 }
 
-std::array<std::string, 2> Sheet::random_texts(stats::DistributionKind kind) const {
-    const DistributionName& distribution = name_of(kind);
+std::string Sheet::random_name(stats::DistributionKind kind) const {
     std::string x = kind == stats::DistributionKind::Student ? "T" : "X";
     std::string_view others = "XYWVUTSRQ";
     for (int k = 1; names_.variables.contains(x) || names_.functions.contains(x) ||
@@ -141,7 +140,11 @@ std::array<std::string, 2> Sheet::random_texts(stats::DistributionKind kind) con
         x = others.empty() ? std::format("X{}", k++) : std::string(1, others.front());
         if (!others.empty()) others.remove_prefix(1);
     }
-    const std::string text = std::format("{} ~ {}", x, distribution.start);
+    return x;
+}
+
+std::array<std::string, 2> Sheet::random_texts(stats::DistributionKind kind) const {
+    const std::string text = std::format("{} ~ {}", random_name(kind), name_of(kind).start);
     const Sheet alone({text}, angle_mode_);
     return {text, alone.probability_text(0)};
 }

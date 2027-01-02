@@ -23,6 +23,7 @@ using calc::sheet::Completions;
 using calc::sheet::completions;
 using calc::sheet::Editor;
 using calc::sheet::Sheet;
+using calc::stats::DistributionKind;
 
 std::vector<std::string> definitions() {
     return {"radius = 3.7",   "ratio(x) = x/2", "a = 1.5",   "c = 2",
@@ -331,6 +332,93 @@ TEST_CASE("Completion: a full line takes no name, and stays as it is") {
     CHECK(line.editor.text() == before);
 }
 
+TEST_CASE("Completion: distributions that have a key of their own") {
+    using enum DistributionKind;
+    struct Example {
+        std::vector<std::string> above;
+        std::string_view keys;
+        DistributionKind kind;
+        // With a 1 that is typed behind the key, and so into its parentheses. Empty if the key does
+        // nothing there.
+        std::string_view text;
+    };
+    const Example examples[] = {
+        // An empty line gets all of it, with a letter that means nothing yet.
+        {{}, "", Normal, "X~N(1)"},
+        {{}, "", ChiSquared, "X~chi2(1)"},
+        {{}, "", Student, "T~t(1)"},
+        {{"X ~ N(0, 1)", "Y = 2"}, "", Normal, "W~N(1)"},
+        {{"N = 5"}, "", Normal, "X~N(1)"},
+        // A letter alone is the one of the variable, unless it means something already.
+        {{}, "X", Normal, "X~N(1)"},
+        {{}, "Z", Binomial, "Z~B(1)"},
+        {{"X = 2"}, "X", Normal, ""},
+        {{"X ~ N(0, 1)"}, "X", Normal, ""},
+        {{}, "x", Normal, ""},
+        {{}, "2", Normal, ""},
+        // Behind the ~ there is only the distribution.
+        {{}, "X~", Poisson, "X~Po(1)"},
+        {{"X ~ N(0, 1)"}, "Y~", Fisher, "Y~F(1)"},
+        {{}, "weight~", Uniform, "weight~U(1)"},
+        // Anywhere else it means nothing.
+        {{}, "2+", Normal, ""},
+        {{}, "X~N", Normal, ""},
+        {{}, "X~N(", Normal, ""},
+        {{}, "X~N(0,1)", Normal, ""},
+        {{}, "X←", Normal, ""},
+        {{}, "X~←", Normal, ""},
+        {{}, "P(X<3", Normal, ""},
+        {{}, "1/", Normal, ""},
+    };
+    for (const Example& example : examples) {
+        INFO("keys: " << example.keys << ", above: " << example.above.size());
+        Typing line(example.keys, example.above);
+        const std::string before = line.editor.text();
+        const calc::sheet::Place caret = line.editor.caret();
+        if (type_distribution(line.editor, line.sheet, line.lines.size() - 1, example.kind)) {
+            line.look();
+            line.editor.type("1");
+            CHECK(line.editor.text() == example.text);
+        } else {
+            CHECK(example.text.empty());
+            CHECK(line.editor.text() == before);
+            CHECK(line.editor.caret() == caret);
+        }
+    }
+
+    // Each of them is read as the distribution that it is.
+    for (const calc::sheet::DistributionName& name : calc::sheet::distribution_names()) {
+        INFO(name.title);
+        Typing line("", {});
+        REQUIRE(type_distribution(line.editor, line.sheet, 0, name.kind));
+        const std::string_view numbers = name.start.substr(name.start.find('(') + 1);
+        for (const char c : numbers.substr(0, numbers.size() - 1)) {
+            line.look();
+            line.editor.type(std::string(1, c));
+        }
+        line.look();
+        REQUIRE(line.sheet.lines()[0].distribution.has_value());
+        CHECK(line.sheet.lines()[0].distribution->kind == name.kind);
+    }
+
+    // What is selected makes room for it, and X ~ N(0, 1) is still about X then. But a new line
+    // below it is not.
+    Typing line("X~N(0,1)", {});
+    Editor below;
+    CHECK(type_distribution(below, line.sheet, 1, Normal));
+    CHECK(below.text() == "Y~N()");
+    line.editor.select_all();
+    CHECK(type_distribution(line.editor, line.sheet, 0, Binomial));
+    CHECK(line.editor.text() == "X~B()");
+
+    // A full line stays as it is.
+    const std::string full = std::string(calc::expr::kMaxInputLength - 2, 'a') + "~";
+    Editor editor(full);
+    CHECK_FALSE(
+        type_distribution(editor, Sheet({full}, calc::expr::AngleMode::Radians), 0, Normal));
+    CHECK(editor.text() == full);
+}
+
 TEST_CASE("Completion: through the C interface") {
     const char* const lines[] = {"radius = 3.7", "2x + ra"};
     CalcSheet* sheet = calc_sheet_create(lines, 2, false, nullptr, 0, nullptr);
@@ -367,6 +455,16 @@ TEST_CASE("Completion: names that have a key of their own, through the C interfa
     CHECK(calc_editor_state(editor).text == full);
     calc_editor_destroy(editor);
 
+    const char* const texts[] = {"X ~ N(0, 1)", ""};
+    CalcSheet* sheet = calc_sheet_create(texts, 2, false, nullptr, 0, nullptr);
+    editor = calc_editor_create("");
+    CHECK(calc_editor_type_distribution(editor, sheet, 1, CalcBinomial));
+    CHECK(std::string_view(calc_editor_state(editor).text) == "Y~B()");
+    CHECK_FALSE(calc_editor_type_distribution(editor, sheet, 1, CalcBinomial));
+    CHECK(std::string_view(calc_editor_state(editor).text) == "Y~B()");
+    calc_editor_destroy(editor);
+    calc_sheet_destroy(sheet);
+
     // The names, for the list of functions: each can be typed.
     std::set<std::string_view> names;
     for (std::size_t i = 0; i < calc_known_name_count(); ++i) {
@@ -385,6 +483,8 @@ TEST_CASE("Completion: names that have a key of their own, through the C interfa
         CHECK((text.ends_with("()") || text.ends_with("(,)")));  // nCr has two numbers
         calc_editor_destroy(editor);
     }
-    CHECK(names.contains("normalcdf"));
     CHECK(names.contains("nCr"));
+    // The keypad has X ~ N( ) and P( ) for the same. By hand, they are typed and offered as ever.
+    CHECK_FALSE(names.contains("normalcdf"));
+    CHECK(first_typed("normalc") == "normalcdf()|");
 }

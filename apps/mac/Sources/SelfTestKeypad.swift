@@ -102,6 +102,8 @@ extension SelfTestRun {
         keysOfTheKeypad()
         functionsOfTheKeypad()
         namesOnTheKeypad()
+        ansOnTheKeypad()
+        distributionsOnTheKeypad()
         matricesOnTheKeypad()
         examplesOnTheKeypad()
         keypadInFields()
@@ -273,10 +275,14 @@ extension SelfTestRun {
             } + KeypadKey.functions.flatMap(\.keys)
         for key in keys where !key.typed.isEmpty {
             let editor = LineEditor(id: 0, text: "")
-            for stroke in key.typed {
-                _ =
-                    key.typed == [stroke] && stroke.count == 1
-                    ? editor.type(stroke) : editor.typeName(stroke)
+            if case .distribution(let kind) = key.action {
+                _ = editor.typeDistribution(kind, in: model.sheet, line: model.entries.count)
+            } else {
+                for stroke in key.typed {
+                    _ =
+                        key.typed == [stroke] && stroke.count == 1
+                        ? editor.type(stroke) : editor.typeName(stroke)
+                }
             }
             let typed = editor.state.text
             // Alone, a ) or a point is nothing yet.
@@ -292,7 +298,7 @@ extension SelfTestRun {
         check("each key types something else", wrong.isEmpty, "\(wrong)")
 
         // Which names there are is decided in libs/sheet. A new one must get a key.
-        let typed = Set(keys.flatMap(\.typed))
+        let typed = Set((keys + [.ans]).flatMap(\.typed))
         let others = [
             "sqrt": "√", "cbrt": "∛", "abs": "|", "int": "∫", "degrees": "°", "factorial": "!",
             "asin": "arcsin(", "acos": "arccos(", "atan": "arctan(", "exp": "^",
@@ -305,6 +311,18 @@ extension SelfTestRun {
                 && !(others[name].map(typed.contains) ?? false)
         }
         check("every name that Calc knows is on the keypad", missing.isEmpty, "\(missing)")
+        let ofTI84 = typed.filter {
+            $0.hasSuffix("cdf(") || $0.hasSuffix("pdf(") || $0.hasPrefix("inv")
+        }
+        check(
+            "but for those of a TI-84, which X ~ N( ) and P( ) are for",
+            ofTI84.isEmpty && !KeypadKey.functions.contains { $0.title.contains("TI-84") },
+            "\(ofTI84)")
+        let titles = KeypadKey.functions.map(\.title)
+        check(
+            "each group has a topic of its own, and at most nine keys",
+            Set(titles).count == titles.count
+                && KeypadKey.functions.allSatisfy { (1...9).contains($0.keys.count) }, "\(titles)")
 
         var bad: [String] = []
         for width in stride(from: 380.0, through: 1900, by: 95) {
@@ -341,7 +359,12 @@ extension SelfTestRun {
                 let overlap = frames.indices.contains { i in
                     frames[(i + 1)...].contains { $0.intersects(frames[i]) }
                 }
-                if overlap || frames.contains(where: { !all.contains($0) || $0.width < 57 })
+                let isCut = layout.titles.contains {
+                    ($0.text as NSString).size(withAttributes: [.font: KeyGrid.titleFont]).width
+                        > $0.frame.width
+                }
+                if overlap || isCut
+                    || frames.contains(where: { !all.contains($0) || $0.width < 57 })
                     || layout.size.width > room
                     || layout.places.map(\.key) != names + KeypadKey.functions.flatMap(\.keys)
                 {
@@ -425,9 +448,9 @@ extension SelfTestRun {
         openWithKeypad([""], height: 500)
         tap(.functions)
         let isLong = grids.first.map { $0.visibleRect.height < $0.bounds.height } == true
-        tap("poissonpdf(")
+        tap("norm(")
         check(
-            "in a low window, the list scrolls", isLong && text(0) == "poissonpdf()",
+            "in a low window, the list scrolls", isLong && text(0) == "norm()",
             "\(isLong), \(text(0))")
     }
 
@@ -442,13 +465,13 @@ extension SelfTestRun {
         model.requestFocus(id(model.entries.count - 1), caret: .end)
         settle(0.2)
         tap(.functions)
-        let faces = grids.first?.content.places.prefix(8).map(\.key.face) ?? []
+        let faces = grids.first?.content.places.prefix(9).map(\.key.face) ?? []
         check(
             "what the sheet defines comes first, in the order of its lines",
             grids.first?.content.titles.first?.text == "On This Sheet"
                 && faces == [
-                    .call("f"), .line("radius"), .line("X"), .line("c"), .line("P"), .call("f2"),
-                    .line("v"), .sign("sin"),
+                    .sign("Ans"), .call("f"), .line("radius"), .line("X"), .line("c"), .line("P"),
+                    .call("f2"), .line("v"), .line("a^2"),
                 ], "\(faces)")
         tap("f(")
         tap(.functions)
@@ -462,14 +485,82 @@ extension SelfTestRun {
         openWithKeypad((1...30).map { "a\($0) = \($0)" } + [""])
         tap(.functions)
         let list = grids.first
-        let names = list?.content.places.prefix { $0.key.typed.first?.hasPrefix("a") == true }
+        let names = list?.content.places.prefix(18) ?? []
         check(
             "of many names, the last ones are in two rows, and one still sees everything",
-            names?.prefix(18).map(\.key.name) == (13...30).map { "a\($0)" }
-                && Set((names ?? []).prefix(18).map(\.frame.minY)).count == 2
-                && list?.visibleRect == list?.bounds,
-            "\(names?.map(\.key.name) ?? []), \(list?.bounds.size ?? .zero)")
+            names.map(\.key.name) == ["Ans"] + (14...30).map { "a\($0)" }
+                && Set(names.map(\.frame.minY)).count == 2 && list?.visibleRect == list?.bounds,
+            "\(names.map(\.key.name)), \(list?.bounds.size ?? .zero)")
         tap(.functions)
+    }
+
+    /// The result above is one of them, where there is one.
+    private func ansOnTheKeypad() {
+        func isThere() -> Bool { model.definedKeys(18).contains(.ans) }
+        openWithKeypad(["", "f(x) = x^2", "2^10", ""])
+        tap("Functions Ans ÷ 2")
+        check(
+            "Ans is the result above",
+            text(3) == "Ans/2" && model.lines[safe: 3]?.resultText == "512",
+            "\(text(3)) is \(model.lines[safe: 3]?.resultText ?? "")")
+        model.requestFocus(id(2), caret: .end)
+        settle()
+        check("a function gives none", !isThere())
+        model.requestFocus(id(0), caret: .end)
+        settle()
+        check("nor does a line below", !isThere())
+        model.requestFocus(id(4), caret: .end)
+        settle()
+        let isBelow = isThere()
+        model.addTable()
+        settle(0.3)
+        check("the cells of a table know no Ans", isBelow && !isThere(), "\(isBelow)")
+    }
+
+    /// A distribution goes where it means something: behind X ~, or else into a line of its own.
+    private func distributionsOnTheKeypad() {
+        openWithKeypad([""])
+        tap("Functions N(")
+        check(
+            "the key Normal makes an empty line X ~ N( )",
+            text(0) == "X~N()" && cursorLine == id(0) && !model.keypad.showsFunctions, text(0))
+        check("which is not finished, and no mistake", model.lines.first?.kind == .unfinished)
+        tap("1 0 0")
+        check("nor is it one between its numbers", model.lines.first?.kind == .unfinished, text(0))
+        tap(", 1 5")
+        check("they are typed next", text(0) == "X~N(100,15)" && model.isRandom(0), text(0))
+        tap("Functions Po( 4")
+        check(
+            "where a distribution means nothing, it is a new line, with another letter",
+            texts == ["X~N(100,15)", "Y~Po(4)", ""] && cursorLine == id(1) && model.isRandom(1),
+            "\(texts)")
+        model.undo()
+        model.undo()
+        settle(0.2)
+        check("which is one step to undo", texts == ["X~N(100,15)", ""], "\(texts)")
+
+        openWithKeypad([""])
+        type("W~")
+        tap("Functions B( 8")
+        check("behind W ~, it is only the distribution", text(0) == "W~B(8)", text(0))
+        openWithKeypad([""])
+        type("Z")
+        tap("Functions Exp( 2")
+        check("behind a Z, it is the one of Z", text(0) == "Z~Exp(2)", text(0))
+        _ = model.editor?.perform(CalcEditorSelectAll)
+        tap("Functions U(")
+        check("what is selected makes room for it", text(0) == "Z~U()", text(0))
+
+        openWithKeypad(["a = 2", ""])
+        model.addTable()
+        settle(0.3)
+        tap("7")
+        tap("Functions t(")
+        let table = model.entries.firstIndex { $0.table != nil } ?? 0
+        check(
+            "in a table, it is a line below, and what was typed is in its cell",
+            model.entries[table].table?.columns.first?.cells == ["7"]
+                && text(table + 1) == "T~t()" && cursorLine == id(table + 1), "\(texts)")
     }
 
     private func matricesOnTheKeypad() {
@@ -518,6 +609,16 @@ extension SelfTestRun {
         check(
             "and systems of equations",
             systems == ["2x+y=5: ", "x y=6: ", "2x+y=5,x-y=1: x = 2; y = 1", ": "], "\(systems)")
+        let chances = lines(
+            "Functions N( 1 0 0 , 1 5 ⏎ Functions P( Functions X < 1 1 0 ⏎ "
+                + "Functions B( 1 0 , . 3 ⏎ Functions P( Functions Y ≥ 3 ⏎ "
+                + "Functions E( Functions Y ⏎ Functions P( Functions X < ABC a 123 ) = . 9")
+        check(
+            "and random variables",
+            chances == [
+                "X~N(100,15): ", "P(X<110): 0.7475074625", "Y~B(10,.3): ", "P(Y>=3): 0.6172172136",
+                "E(Y): 3", "P(X<a)=.9: a = 119.2232735", ": ",
+            ], "\(chances)")
         let matrices = lines(
             "Functions 2×2 2 → 1 → 1 → − 1 → ⏎ Functions A Functions ⁻¹ ⏎ "
                 + "Functions A Functions ⁻¹ [ 5 , 1 ⏎ Functions A Functions ᵀ ⏎ "

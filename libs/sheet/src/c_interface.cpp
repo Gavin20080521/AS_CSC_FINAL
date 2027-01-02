@@ -517,6 +517,8 @@ DistributionNames made_names() {
         made.formulas.push_back(line(shown).formula.value_or(sheet::Formula{}));
         made.names.push_back(
             {.kind = c_kind(name.kind),
+             .name = name.name.data(),
+             .shown = name.shown.data(),
              .title = name.title.data(),
              .about = name.about.data(),
              .formula = c_formula_kept(made.formulas.back(), made.storage),
@@ -1237,6 +1239,13 @@ bool calc_editor_type(CalcEditor* editor, const char* key) {
 bool calc_editor_type_name(CalcEditor* editor, const char* name) {
     return change_guarded(editor->editor,
                           [&](sheet::Editor& e) { return sheet::type_name(e, name); });
+}
+
+bool calc_editor_type_distribution(CalcEditor* editor, const CalcSheet* sheet, size_t line,
+                                   CalcDistributionKind kind) {
+    return change_guarded(editor->editor, [&](sheet::Editor& e) {
+        return sheet::type_distribution(e, sheet->sheet, line, cpp_kind(kind));
+    });
 }
 
 bool calc_editor_paste(CalcEditor* editor, const char* text, bool caret_behind) {

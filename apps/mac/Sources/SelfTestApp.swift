@@ -281,7 +281,7 @@ enum AppScript {
             "no name is on the sheet yet", isGray("On This Sheet", in: menu("Insert")),
             "\(String(describing: item("On This Sheet", in: menu("Insert"))))")
         await type("f(x)=")
-        await choose("∛", in: menu("Insert", "Powers and Logarithms"))
+        await choose("∛", in: menu("Insert", "Powers, Roots, Absolute Value"))
         await type("x")
         check("an item types where the cursor is", texts.first == "f(x)=∛x", "\(texts)")
         window?.firstResponder?.doCommand(by: #selector(NSResponder.insertNewline(_:)))
@@ -294,6 +294,17 @@ enum AppScript {
         await choose("Matrix…", in: menu("Insert", "Matrices"))
         check("Matrix… opens the squares for its size", model.matrixSizes != nil)
         model.closeMatrixSizes()
+        await choose("N( )", in: menu("Insert", "Distributions"))
+        await type("100,15")
+        check(
+            "a distribution is a line of its own",
+            Array(texts.prefix(3)) == ["f(x)=∛x", "f(8)", "X~N(100,15)"] && model.isRandom(2),
+            "\(texts)")
+        let parts = menu("Insert")?.items.split { $0.isSeparatorItem }.map { $0.map(\.title) }
+        check(
+            "and lines divide the menu as the topics belong together",
+            parts == KeypadKey.parts.map { $0.map(\.title) } + [["On This Sheet"]],
+            "\(String(describing: parts))")
     }
 
     private static func copying() async {

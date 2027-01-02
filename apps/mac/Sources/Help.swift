@@ -137,7 +137,10 @@ extension HelpTopic {
                 Example("Y~B(10,0.3)", "Binomial: 10 tries, each with the chance 0.3"),
                 Example("P(Y>=3)", "3 or more of them. ≥ is >="),
                 Example("E(Y)", "Mean, or expected value. Standard deviation: stdev(Y)"),
-                Example("normalcdf(90,110,100,15)", "As on a TI-84"),
+                Example(
+                    "normalcdf(90,110,100,15)",
+                    "As on a TI-84. So are normalpdf, invNorm, binompdf, binomcdf, tcdf, chi2cdf and the others"
+                ),
             ]),
         HelpTopic(
             title: "Complex Numbers",

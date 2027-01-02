@@ -35,6 +35,7 @@ struct KeypadKey: Equatable {
         case page(Keypad.Page)
         case shift, functions
         case matrix(MatrixSize)  // a new one, or this size for the one that the cursor is in
+        case distribution(CalcDistributionKind)  // behind X ~, or in a line of its own
     }
     /// A sign is what the keyboard gives. A name stands for itself, whatever is before it: with an a
     /// there, sin( is a times sin( ), and not asin( ).
@@ -48,6 +49,7 @@ struct KeypadKey: Equatable {
         case letter(String)  // in italics
         case line(String)  // a formula as the sheet shows it: "a^2"
         case call(String)  // a function of the sheet: "f"
+        case title(String)  // what it is, and not what it types: "Normal" for N(
         case words(String)
         case symbol(String)  // of SF Symbols
         case squares(MatrixSize)  // a square for each size up to this one (SizeSquares)
@@ -70,13 +72,18 @@ struct KeypadKey: Equatable {
         default: return false
         }
     }
-    /// What it types, as the text of a line has it.
+    /// What it types, as the text of a line has it. Of a distribution, what it types behind X ~.
     var typed: [String] {
-        guard case .type(let strokes) = action else { return [] }
-        return strokes.map { stroke in
-            switch stroke {
-            case .sign(let text), .name(let text): return text
+        switch action {
+        case .type(let strokes):
+            return strokes.map { stroke in
+                switch stroke {
+                case .sign(let text), .name(let text): return text
+                }
             }
+        case .distribution(let kind):
+            return DistributionName.all.filter { $0.kind == kind }.map { $0.name + "(" }
+        default: return []
         }
     }
 }
@@ -99,7 +106,7 @@ extension KeypadKey {
             name: letter == letter.uppercased() ? "Capital \(letter)" : letter)
     }
 
-    /// x, y, e and i: always a name of their own.
+    /// x, y, e, i and θ: always a name of their own.
     private static func variable(_ letter: String, _ help: String = "") -> KeypadKey {
         KeypadKey(face: .letter(letter), action: .type([.name(letter)]), name: letter, help: help)
     }
@@ -163,6 +170,15 @@ extension KeypadKey {
     private static let list = sign(
         "[", "List", "A list, as in [3, 5, 8] or [1...10]", face: .sign("[ ]"))
     private static let imaginaryUnit = variable("i", "The imaginary unit: i² = −1")
+    private static let pi = KeypadKey(
+        face: .sign("π"), action: .type([.name("π")]), name: "pi", help: "Pi: pi on the keyboard")
+
+    private static func distribution(_ name: DistributionName) -> KeypadKey {
+        let title = "\(name.title) distribution"
+        return KeypadKey(
+            face: .title(name.title), action: .distribution(name.kind), name: title,
+            help: "\(title) \(name.shown): \(name.about)")
+    }
 
     /// The squares to choose the size of a matrix from. What is clicked is the one under the pointer.
     static func matrix(upTo most: MatrixSize) -> KeypadKey {
@@ -177,6 +193,10 @@ extension KeypadKey {
             face: isFunction ? .call(name) : .line(name),
             action: .type([.name(isFunction ? name + "(" : name)]), name: name, help: help)
     }
+
+    /// It is among the names of the sheet, because it is the result of another line.
+    static let ans = KeypadKey(
+        face: .sign("Ans"), action: .type([.name("Ans")]), name: "Ans", help: "The result above")
 
     /// Rows of groups of keys. All rows of a page are as wide as each other. A key stays where it is
     /// and is always the same, so that one finds it without looking.
@@ -216,10 +236,7 @@ extension KeypadKey {
         [
             [
                 turn(to: .letters, "ABC", "Letters", width: 1), ln,
-                variable("e", "The number e = 2.718…"),
-                KeypadKey(
-                    face: .sign("π"), action: .type([.name("π")]), name: "pi",
-                    help: "Pi: pi on the keyboard"), imaginaryUnit, sign(",", "Comma"),
+                variable("e", "The number e = 2.718…"), pi, imaginaryUnit, sign(",", "Comma"),
             ],
             digits("0") + [
                 sign(".", "Point", tone: .digit), sign("=", "Equals", tone: .digit),
@@ -263,81 +280,91 @@ extension KeypadKey {
         }
     }
 
-    /// The list that the functions key opens: groups of keys, in rows of three.
-    static let functions: [Section] = [
-        Section(
-            title: "Trigonometry",
-            keys: [sin, cos, tan, known("arcsin"), known("arccos"), known("arctan")]),
-        Section(
-            title: "Powers and Logarithms",
-            keys: [
-                root, sign("∛", "Cube root", "Cube root: type cbrt", face: .line("cbrt(a)")),
-                KeypadKey(
-                    face: .line("root(a, n)"), action: .type([.name("root(")]), name: "Any root",
-                    help: "Any root: first the small number, then what is in it"),
-                KeypadKey(
-                    face: .line("e^x"), action: .type([.name("e"), .sign("^")]),
-                    name: "Power of e", help: "Power of e"), ln, known("log"),
-            ]),
-        Section(title: "Calculus", keys: [integral, prime]),
-        Section(
-            title: "Numbers",
-            keys: [
-                bars, sign("!", "Factorial", "Factorial, as in 5!", face: .line("n!")),
-                sign("°", "Degrees", "Degrees, as in 30°: type deg", face: .line("a°")),
-                known("nCr"), known("nPr"),
-                KeypadKey(
-                    face: .sign("Ans"), action: .type([.name("Ans")]), name: "Ans",
-                    help: "The result above"),
-            ]),
-        Section(
-            title: "Complex Numbers",
-            keys: [
-                imaginaryUnit, bars, known("arg"), known("conj"), known("real", face: "re"),
-                known("imag", face: "im"),
-            ]),
-        Section(
-            title: "Lists",
-            keys: [
-                list, known("sum"), known("prod"), known("count"), known("min"), known("max"),
-            ]),
-        Section(
-            title: "Statistics",
-            keys: [
-                known("mean"), known("median"), known("mode"),
-                deviation, known("stdevp"), function("Q1", "Lower quartile"),
-                known("var"), known("varp"), function("Q3", "Upper quartile"),
-                known("stats"), known("histogram"), known("boxplot"),
-            ]),
-        Section(
-            title: "Random Variables",
-            keys: [
-                function("P", "Probability, as in P(X < 3)", face: "P( )"),
-                function("E", "Mean, as in E(X)", face: "E( )"), known("Var"), deviation,
-                sign(
-                    "~", "Is distributed as", "Is distributed as: X ~ N(100, 15)",
-                    face: .line("X~N")),
-            ]),
-        Section(
-            title: "Matrices",
-            keys: [
-                matrix(upTo: MatrixSize(rows: 4, columns: 5)),
-                // Two characters, but one key
-                KeypadKey(
-                    face: .line("A^-1"), action: .type([.name("⁻¹")]), name: "Inverse",
-                    help: "Inverse: ^-1 on the keyboard"),
-                sign("ᵀ", "Transposed", "Transposed: ^T on the keyboard", face: .line("A^T")),
-                known("det"), known("rref"), known("dot"), known("cross"), known("norm"),
-                known("identity"), known("transpose"),
-            ]),
-        Section(
-            title: "Distributions of a TI-84",
-            keys: [
-                "normalcdf", "normalpdf", "invNorm", "binomcdf", "binompdf", "invBinom", "tcdf",
-                "tpdf", "invT", "chi2cdf", "chi2pdf", "invChi2", "Fcdf", "Fpdf", "invF",
-                "geometcdf", "geometpdf", "poissoncdf", "poissonpdf",
-            ].map { known($0) }),
+    /// The list that the functions key opens: groups of keys, in rows of three. A group has one
+    /// topic, and groups that belong together are one part: the menu Insert has a line between two
+    /// of them. A name that libs/sheet reads but that is not here, such as normalcdf, can be typed.
+    static let parts: [[Section]] = [
+        [
+            Section(
+                title: "Powers, Roots, Absolute Value",
+                keys: [
+                    square, power, bars, root,
+                    sign("∛", "Cube root", "Cube root: type cbrt", face: .line("cbrt(a)")),
+                    KeypadKey(
+                        face: .line("root(a, n)"), action: .type([.name("root(")]),
+                        name: "Any root",
+                        help: "Any root: first the small number, then what is in it"),
+                ]),
+            Section(
+                title: "Exponentials and Logarithms",
+                keys: [
+                    KeypadKey(
+                        face: .line("e^x"), action: .type([.name("e"), .sign("^")]),
+                        name: "Power of e", help: "Power of e"), ln, known("log"),
+                ]),
+            Section(
+                title: "Trigonometry",
+                keys: [
+                    sin, cos, tan, known("arcsin"), known("arccos"), known("arctan"),
+                    sign("°", "Degrees", "Degrees, as in 30°: type deg", face: .line("a°")), pi,
+                    variable("θ", "The letter θ, for an angle: type theta"),
+                ]),
+            Section(title: "Calculus", keys: [integral, prime]),
+            Section(
+                title: "Complex Numbers",
+                keys: [
+                    imaginaryUnit, bars, known("arg"), known("conj"), known("real", face: "re"),
+                    known("imag", face: "im"),
+                ]),
+        ],
+        [
+            Section(
+                title: "Lists",
+                keys: [
+                    list, known("sum"), known("prod"), known("count"), known("min"), known("max"),
+                ]),
+            Section(title: "Averages", keys: [known("mean"), known("median"), known("mode")]),
+            Section(
+                title: "Spread and Quartiles",
+                keys: [
+                    deviation, known("stdevp"), function("Q1", "Lower quartile"),
+                    known("var"), known("varp"), function("Q3", "Upper quartile"),
+                ]),
+            Section(
+                title: "Summary and Charts",
+                keys: [known("stats"), known("histogram"), known("boxplot")]),
+        ],
+        [
+            Section(
+                title: "Counting",
+                keys: [
+                    sign("!", "Factorial", "Factorial, as in 5!", face: .line("n!")),
+                    known("nCr"), known("nPr"),
+                ]),
+            Section(
+                title: "Random Variables",
+                keys: [
+                    function("P", "Probability, as in P(X < 3)", face: "P( )"),
+                    function("E", "Mean, as in E(X)", face: "E( )"), known("Var"), deviation,
+                ]),
+            Section(title: "Distributions", keys: DistributionName.all.map(distribution)),
+        ],
+        [
+            Section(
+                title: "Matrices",
+                keys: [
+                    matrix(upTo: MatrixSize(rows: 4, columns: 5)),
+                    // Two characters, but one key
+                    KeypadKey(
+                        face: .line("A^-1"), action: .type([.name("⁻¹")]), name: "Inverse",
+                        help: "Inverse: ^-1 on the keyboard"),
+                    sign("ᵀ", "Transposed", "Transposed: ^T on the keyboard", face: .line("A^T")),
+                    known("det"), known("rref"), known("identity"), known("transpose"),
+                ]),
+            Section(title: "Vectors", keys: [known("dot"), known("cross"), known("norm")]),
+        ],
     ]
+    static let functions = parts.flatMap { $0 }
 }
 
 // MARK: Where they are
@@ -550,8 +577,9 @@ extension SheetModel {
         return true
     }
 
-    /// The names that lines and tables define, each with a key: f( ), A, v. Without those of the
-    /// first page; and if there are too many, without the first ones.
+    /// Ans, if it means something where the cursor is, and the names that lines and tables define,
+    /// each with a key: f( ), A, v. Without those of the first page; and if there are too many,
+    /// without the first ones.
     func definedKeys(_ most: Int) -> [KeypadKey] {
         var names: Set<String> = ["x", "y", "e", "i", ""]
         var keys: [KeypadKey] = []
@@ -570,7 +598,22 @@ extension SheetModel {
                 }
             }
         }
-        return keys.suffix(most)
+        return hasAns ? [.ans] + keys.suffix(most - 1) : keys.suffix(most)
+    }
+
+    /// A line above the one with the cursor has a result to go on from. The cells of a table know no
+    /// Ans.
+    private var hasAns: Bool {
+        guard chosenCells == nil,
+            let i = (editor?.id ?? selectedID).flatMap(index) ?? entries.indices.last
+        else { return false }
+        return lines.prefix(i).contains { line in
+            switch line.kind {
+            case .number, .variable, .list, .matrix: return true
+            case .equation: return !line.rows.isEmpty
+            default: return false
+            }
+        }
     }
 
     /// A key of the keypad does what the keyboard would do, in a line, in a cell of a table or in
@@ -596,6 +639,7 @@ extension SheetModel {
         case .left: typist.doCommand(by: #selector(NSResponder.moveLeft(_:)))
         case .right: typist.doCommand(by: #selector(NSResponder.moveRight(_:)))
         case .enter: typist.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        case .distribution(let kind): typeDistribution(kind)
         default: break
         }
     }

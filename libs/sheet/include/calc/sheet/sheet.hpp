@@ -279,8 +279,11 @@ class Sheet {
     // What to type below X ~ N(100, 15) for a first probability: "P(85 < X < 115)", from one
     // standard deviation below the mean to one above it. Empty for other lines.
     std::string probability_text(std::size_t i) const;
-    // What to type for a new random variable, for the list of distributions to choose from:
-    // "X ~ N(0, 1)" and "P(-1 < X < 1)". With another letter if X means something already.
+    // A name for a new random variable: "X", or "T" for Student's t, or the next letter that means
+    // nothing yet.
+    std::string random_name(stats::DistributionKind kind) const;
+    // What to type for it, for the list of distributions to choose from: "X ~ N(0, 1)" and
+    // "P(-1 < X < 1)".
     std::array<std::string, 2> random_texts(stats::DistributionKind kind) const;
     // A name for a new matrix: "A", or the next letter that means nothing yet.
     std::string matrix_name() const;

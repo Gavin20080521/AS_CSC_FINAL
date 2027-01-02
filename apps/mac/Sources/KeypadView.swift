@@ -136,6 +136,7 @@ final class KeyGrid: NSView, NSViewToolTipOwner {
         var letterSize: CGFloat = 0
         var theme = Theme(dark: false)
     }
+    static let titleFont = NSFont.systemFont(ofSize: 11, weight: .medium)
     var content = Content() {
         didSet {
             guard content != oldValue else { return }
@@ -292,7 +293,7 @@ final class KeyGrid: NSView, NSViewToolTipOwner {
             NSAttributedString(
                 string: title.text,
                 attributes: [
-                    .font: NSFont.systemFont(ofSize: 11, weight: .medium),
+                    .font: KeyGrid.titleFont,
                     .foregroundColor: NSColor(cgColor: theme.quietCG) ?? .secondaryLabelColor,
                 ]
             ).draw(at: CGPoint(x: title.frame.minX, y: title.frame.minY + 4))
@@ -383,6 +384,10 @@ final class KeyGrid: NSView, NSViewToolTipOwner {
             box = FormulaLayout.box(
                 Formula(kind: .function, text: sign), size: isWord ? min(size, 16) : size,
                 color: ink)
+        case .title(let title):
+            // All of a group in one size, and the longest one has some room beside it.
+            box = FormulaLayout.box(
+                Formula(kind: .function, text: title), size: min(size, 13), color: ink)
         case .letter(let letter):
             box = FormulaLayout.box(Formula(kind: .name, text: letter), size: size, color: ink)
         case .line(let text):

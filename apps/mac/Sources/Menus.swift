@@ -240,14 +240,17 @@ private struct InsertCommands: View {
     let model: SheetModel
 
     var body: some View {
-        ForEach(KeypadKey.functions, id: \.title) { section in
-            Menu(section.title) {
-                if section.hasSquares { Button("Matrix…") { model.chooseMatrix(sheets) } }
-                KeyCommands(
-                    sheets: sheets, model: model, keys: section.keys.filter { !$0.typed.isEmpty })
+        ForEach(KeypadKey.parts.indices, id: \.self) { part in
+            ForEach(KeypadKey.parts[part], id: \.title) { section in
+                Menu(section.title) {
+                    if section.hasSquares { Button("Matrix…") { model.chooseMatrix(sheets) } }
+                    KeyCommands(
+                        sheets: sheets, model: model,
+                        keys: section.keys.filter { !$0.typed.isEmpty })
+                }
             }
+            Divider()
         }
-        Divider()
         NameCommands(sheets: sheets, model: model)
     }
 }
@@ -291,8 +294,8 @@ extension KeypadKey {
     }
     /// Signs that are hard to recognize when nothing is before or after them
     private static let signs = [
-        "root(": "ⁿ√", "e^": "eˣ", "'": "f′(x)", "|": "|a|", "!": "n!", "°": "30°", "[": "[ ]",
-        "~": "X ~", "⁻¹": "A⁻¹", "ᵀ": "Aᵀ",
+        "²": "a²", "^": "aᵇ", "root(": "ⁿ√", "e^": "eˣ", "'": "f′(x)", "|": "|a|", "!": "n!",
+        "°": "30°", "[": "[ ]", "⁻¹": "A⁻¹", "ᵀ": "Aᵀ",
     ]
     /// What it is: "Cube root", without how one types it
     var words: String { help.components(separatedBy: ": ")[0] }

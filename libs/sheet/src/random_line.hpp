@@ -24,7 +24,6 @@ struct RandomLine {
     const DistributionName* distribution = nullptr;
     // The tokens of each of its numbers, with an End behind them.
     std::vector<std::vector<Token>> numbers{};
-    bool closed = false;  // whether the ) is there
 };
 
 // Reads the tokens of a line, with the End. Nothing if it is another one, such as y ~ m x + b.

@@ -173,16 +173,33 @@ extension SheetModel {
     /// line or in its place if it is blank. The first number is selected.
     func addDistribution(_ kind: CalcDistributionKind) {
         closeDistributions()
-        let chosen = (editor?.id ?? selectedID).flatMap(index) ?? entries.count - 1
-        let replaces = entries[chosen].isBlank
-        guard entries.count + (replaces ? 1 : 2) <= SheetModel.maxLines else {
-            return NSSound.beep()
-        }
+        guard let place = place(forLines: 2) else { return NSSound.beep() }
         let new = sheet.randomTexts(kind).map { Entry(id: takeID(), text: $0) }
         remember("Add Distribution")
         shadeOnly(nil)  // but the new one
-        entries.replaceSubrange(replaces ? chosen..<chosen + 1 : chosen + 1..<chosen + 1, with: new)
+        entries.replaceSubrange(place, with: new)
         changed()
         requestFocus(new[0].id, caret: .firstNumber)
+    }
+
+    // MARK: The keys with a distribution
+
+    /// A distribution of the keypad's list, and of the menu Insert: N( behind X ~, or X ~ N( in an
+    /// empty line. Where it means nothing, it becomes a line of its own, below the chosen one. Its
+    /// numbers are typed next: the cursor is in its parentheses.
+    func typeDistribution(_ kind: CalcDistributionKind) {
+        openCell?.take()
+        if putDistribution(kind), let editor {
+            return requestFocus(editor.id, caret: .place(editor.state.caret))
+        }
+        let line = LineEditor(id: 0, text: "")
+        guard line.typeDistribution(kind, in: sheet, line: entries.count),
+            let place = place(forLines: 1)
+        else { return NSSound.beep() }
+        remember("Add Distribution")
+        let new = Entry(id: takeID(), text: line.state.text)
+        entries.replaceSubrange(place, with: [new])
+        changed()
+        requestFocus(new.id, caret: .place(line.state.caret))
     }
 }

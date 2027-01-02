@@ -17,7 +17,7 @@ shows things and handles the keyboard, mouse and trackpad:
 | File | What it does |
 |---|---|
 | `CalcApp.swift` | Starts `--self-test`, `--snapshot` or the app; the windows, and which of them is open (`AppDelegate`): without one, Calc is only in the menu bar. Asks before quitting when a sheet cannot be saved |
-| `Menus.swift` | The menus and their shortcuts: File, Edit with the copies of the chosen line, Insert with all functions of the keypad, Math, View, Window, Help. They are for the small window while that has the keyboard |
+| `Menus.swift` | The menus and their shortcuts: File, Edit with the copies of the chosen line, Insert with all functions of the keypad and a line between its parts, Math, View, Window, Help. They are for the small window while that has the keyboard |
 | `QuickCalc.swift` | Quick Calc, the small window that ⌃⌥C opens over any app: opening and closing it, where it was (`QuickPlace`), its sheet, ⤢ into the large window. `QuickPanel` gets the keyboard without making Calc the active app |
 | `QuickCalcView.swift` | How that looks: the bar with its buttons, the lines, the keypad |
 | `Borrowing.swift` | Names that only the sheet in the large window has: the button "Add h(t) = …" under a line of Quick Calc (`BorrowedRow`). Which lines it takes over is decided in C++ (`borrowed.cpp`) |
@@ -47,7 +47,7 @@ shows things and handles the keyboard, mouse and trackpad:
 | `FitModel.swift` | Fitting formulas to a table, as an extension of `SheetModel`: which column (`fittedColumn`), "Fit a Line", the list of "Fit a Curve" (`FormulaList`) with its keys and the curve that the graph shows for the one under the pointer (`preview`), and the buttons under a line that fits something |
 | `FitView.swift` | How that looks: R², r and buttons under a line (`FitNote`), the two buttons under a table (`FitButtons`), the list (`FormulaListView`) |
 | `Distributions.swift` | Random variables as Swift sees them: `Distribution`, `RandomVariable`, the `Event` of a P( ), what the graph needs to shade one (`ProbabilityInfo`), the nine of the list (`DistributionName`), what the C++ writes for the buttons |
-| `DistributionModel.swift` | What one can do with them, as an extension of `SheetModel`: which P( ) is shaded (`shadeOne`), the list of the button Distribution with its keys, the buttons under a line, such as "Add X ~ N(0, 1)" |
+| `DistributionModel.swift` | What one can do with them, as an extension of `SheetModel`: which P( ) is shaded (`shadeOne`), the list of the button Distribution with its keys, the buttons under a line, such as "Add X ~ N(0, 1)", and the keys of the keypad that type `X ~ N( )` (`typeDistribution`) |
 | `DistributionView.swift` | How that looks: the button Distribution and its list, the buttons beside X ~ …, a note with its button under a line (`NoteRow`) |
 | `GraphDistributions.swift` | The bars of X ~ B(10, 1/4) and of histograms (`Bars`, `BarCache`), the shaded part of a curve or of bars, and where its edges can be dragged to |
 | `Statistics.swift` | What `stats(v)`, `histogram(v, 5)` and `boxplot(v)` show, as Swift sees it (`StatisticsInfo`, `HistogramInfo`, `BoxPlotInfo`), and, as an extension of `SheetModel`, what the buttons do that add such lines (`addStatistics`, `addHistogram`, `addBoxPlot`) |
@@ -57,7 +57,7 @@ shows things and handles the keyboard, mouse and trackpad:
 | `GraphPlaces.swift` | Where the graph goes for random variables, histograms and box plots, as an extension of `SheetModel` (`placesInView`), and when a line offers "Find on Graph" (`findLost`) |
 | `Matrices.swift` | The button Matrix with the squares to choose a size from (`MatrixSizesView`; `SizeSquares`, which the keypad has too), and what a choice does (`addMatrix`). Typing in the boxes of a matrix is decided in C++, and `FormulaView.swift` draws them |
 | `OpenList.swift` | What the lists that a button opens over the window have in common: their place, their keys, and what closes them. Only one is open at a time (`OpenedList`) |
-| `Keypad.swift` | The keypad: which keys it has (`KeypadKey.rows`, `KeypadKey.functions`), where they are (`KeypadLayout`, `FunctionLayout`), which names of the sheet have a key (`definedKeys`), and what they do in a line, a table or a field (`SheetModel.press`) |
+| `Keypad.swift` | The keypad: which keys it has (`KeypadKey.rows`, and `KeypadKey.parts` for the list of functions, a group for each topic), where they are (`KeypadLayout`, `FunctionLayout`), which names of the sheet have a key (`definedKeys`, with Ans before them), and what they do in a line, a table or a field (`SheetModel.press`) |
 | `KeypadView.swift` | How that looks: the keys (`KeyGrid`, one `NSView` that never takes the keyboard), the list of functions, the button in the lower left corner (`KeypadToggle`) |
 | `LineEditor.swift` | The line with the cursor: the C++ editor (`CalcEditor`), which decides what a key does in a formula, and what is seen after it (`State`) |
 | `NameList.swift` | The names offered for the letters before the cursor: what the keys do with the list (`NameList`), and how it looks (`NameListView`). Which names there are is decided in C++ (`completion.cpp`) |
@@ -211,7 +211,8 @@ ditto build/release/apps/mac/Calc.app /Applications/Calc.app
   first click, another button can be under the pointer.
 - A key of the keypad does what the keyboard does, through the first responder (`SheetModel.typist`).
   One that types a name uses `typeName`, not the letters one by one: after an a, sin( must not
-  become asin(. A new name in `libs/sheet` needs a key, or the self-test fails.
+  become asin(. A new name in `libs/sheet` needs a key, or the self-test fails. Only the functions of
+  a TI-84 for distributions have none (`kOfDistributions` in `completion.cpp`): they are typed.
 - The cells of a table are worked out in C++ when they are drawn. A column or a row that is not there
   ends the app, so all ways to them in `Sheet` look first (`has`). A key can change a table before
   the window shows it: a click can come for a column that was just deleted.

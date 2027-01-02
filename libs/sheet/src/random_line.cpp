@@ -74,8 +74,9 @@ std::optional<RandomLine> read_random_line(std::span<const Token> tokens, const 
             number.push_back(token);
         }
     }
-    line.closed = tokens[k].kind == TokenKind::Close;
-    if (line.closed && tokens[k + 1].kind != TokenKind::End) return std::nullopt;
+    if (tokens[k].kind == TokenKind::Close && tokens[k + 1].kind != TokenKind::End) {
+        return std::nullopt;
+    }
     if (!number.empty() || !line.numbers.empty()) line.numbers.push_back(std::move(number));
     for (std::vector<Token>& one : line.numbers) one.push_back({TokenKind::End});
     return line;
