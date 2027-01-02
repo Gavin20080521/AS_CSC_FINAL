@@ -35,29 +35,46 @@ enum Main {
 struct CalcApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var sheets = Sheets(folder: Storage.folder(for: CommandLine.arguments))
+    @StateObject private var help = HelpState()
 
     var body: some Scene {
         Window("Calc", id: "sheet") {
             MainView(sheets: sheets)
                 .frame(minWidth: 380, minHeight: 420)
-                .modifier(Known(to: delegate, sheets: sheets))
+                .modifier(Known(to: delegate, sheets: sheets, help: help))
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1180, height: 760)
-        .commands { CalcCommands(sheets: sheets, model: sheets.current, keypad: sheets.keypad) }
+        .commands {
+            CalcCommands(
+                sheets: sheets, model: sheets.current, keypad: sheets.keypad, help: help)
+        }
+        Window("What You Can Write", id: "help") {
+            HelpView(help: help) { saved in
+                sheets.open(saved)
+                delegate.openWindow?()
+            }
+            .frame(minWidth: 640, minHeight: 360)
+        }
+        .defaultSize(width: 920, height: 620)
+        .commandsRemoved()  // it is in the menu Help, and not in Window too
     }
 }
 
-/// Gives the delegate the sheets, and a way to open the window again.
+/// Gives the delegate what there is, and a way to open the window again.
 private struct Known: ViewModifier {
     let to: AppDelegate
     let sheets: Sheets
+    let help: HelpState
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismissWindow) private var dismissWindow
 
     func body(content: Content) -> some View {
         content.onAppear {
             to.sheets = sheets
+            to.help = help
             to.openWindow = { openWindow(id: "sheet") }
+            to.closeHelp = { dismissWindow(id: "help") }
         }
     }
 }
@@ -66,11 +83,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The one of the running app: NSApp.delegate is one of SwiftUI's, which passes calls on.
     private(set) static weak var shared: AppDelegate?
     weak var sheets: Sheets?
+    weak var help: HelpState?
     var openWindow: (() -> Void)?
+    var closeHelp: (() -> Void)?
 
     override init() {
         super.init()
         AppDelegate.shared = self
+    }
+
+    // Without the window of the sheet, Help would keep Calc open.
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: nil, queue: nil
+        ) { [weak self] note in
+            let closed = note.object.map { ObjectIdentifier($0 as AnyObject) }
+            MainActor.assumeIsolated {
+                guard let self, let window = self.sheets?.keypad.window else { return }
+                if closed == ObjectIdentifier(window) { self.closeHelp?() }
+            }
+        }
     }
 
     enum Answer { case stay, copyAndQuit, quit }

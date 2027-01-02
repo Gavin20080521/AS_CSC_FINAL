@@ -35,9 +35,9 @@ extension SelfTestRun {
             if line.hasPrefix("FAIL") { check("in the app, \(what)", false, "see there") }
         }
         check(
-            "the app ends when it is told to",
+            "Calc ends when its window is closed, also while Help is open",
             copy.terminationReason == .exit && copy.terminationStatus == 0
-                && lines.hasSuffix("quits\n"), "\(copy.terminationStatus), \(lines.suffix(200))")
+                && lines.hasSuffix("closes\n"), "\(copy.terminationStatus), \(lines.suffix(200))")
         let saved = try? Data(contentsOf: place.appendingPathComponent("Sheet.json"))
         let texts = saved.flatMap(SavedSheet.init(from:))?.lines.map(\.text) ?? []
         check("what was typed right before that is saved", texts == ["2+3", "y=x+7"], "\(texts)")
@@ -68,8 +68,8 @@ enum AppScript {
                 await run()
                 ProcessInfo.processInfo.endActivity(activity)
                 LineView.pasteboard.releaseGlobally()
-                print("quits")
-                NSApp.terminate(nil)
+                print("closes")
+                window?.performClose(nil)  // and Help is still open
             }
         }
     }
@@ -84,6 +84,8 @@ enum AppScript {
     }
 
     private static var sheets: Sheets { AppDelegate.shared!.sheets! }
+    /// The one of the sheet
+    private static var window: NSWindow? { sheets.keypad.window }
     private static var model: SheetModel { sheets.current }
     private static var texts: [String] { model.entries.map(\.text) }
 
@@ -95,7 +97,7 @@ enum AppScript {
                 let event = NSEvent.keyEvent(
                     with: kind, location: .zero, modifierFlags: [],
                     timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: NSApp.windows.first?.windowNumber ?? 0, context: nil,
+                    windowNumber: window?.windowNumber ?? 0, context: nil,
                     characters: String(key), charactersIgnoringModifiers: String(key),
                     isARepeat: false, keyCode: 0)
                 event.map { NSApp.postEvent($0, atStart: false) }
@@ -133,6 +135,8 @@ enum AppScript {
         await inserting()
         await copying()
         allItems()
+        await helping()
+        window?.makeKey()
         await type("+7")
     }
 
@@ -222,7 +226,7 @@ enum AppScript {
         await choose("∛", in: menu("Insert", "Powers and Logarithms"))
         await type("x")
         check("an item types where the cursor is", texts.first == "f(x)=∛x", "\(texts)")
-        NSApp.windows.first?.firstResponder?.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        window?.firstResponder?.doCommand(by: #selector(NSResponder.insertNewline(_:)))
         await wait()
         await choose("f( )", in: menu("Insert", "On This Sheet"))
         await type("8")
@@ -235,7 +239,7 @@ enum AppScript {
     }
 
     private static func copying() async {
-        NSApp.windows.first?.firstResponder?.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        window?.firstResponder?.doCommand(by: #selector(NSResponder.insertNewline(_:)))
         await type("1/3+1/4")
         await choose("Copy 7/12", in: menu("Edit"))
         check("Edit copies the exact number", pasted == "7/12", pasted)
@@ -243,7 +247,7 @@ enum AppScript {
         check("and rounded ones", pasted == "0.58", pasted)
         await choose("Copy as LaTeX", in: menu("Edit"))
         check("and the whole line", pasted.hasPrefix("\\frac{1}{3}"), pasted)
-        NSApp.windows.first?.firstResponder?.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        window?.firstResponder?.doCommand(by: #selector(NSResponder.insertNewline(_:)))
         await wait()
         let ways = ["Copy Rounded", "Copy as Picture", "Copy as Word Equation", "Copy as LaTeX"]
         check(
@@ -253,14 +257,53 @@ enum AppScript {
         await wait(0.3)
     }
 
+    /// Help opens a window, and its last topic has every shortcut of the menus.
+    private static func helping() async {
+        let help = AppDelegate.shared?.help
+        await choose(HelpTopic.shortcuts, in: menu("Help"))
+        await wait(0.3)
+        check(
+            "Help opens its window, here with the shortcuts",
+            NSApp.windows.contains { $0.title == "What You Can Write" && $0.isVisible }
+                && help?.topic == HelpTopic.shortcuts, "\(NSApp.windows.map(\.title))")
+        await choose("What You Can Write", in: menu("Help"))
+        check("or with the first topic", help?.topic == HelpTopic.all[0].title)
+
+        let groups = HelpTopic.all.last!.groups
+        func keys(_ groups: some Sequence<HelpTopic.Group>) -> Set<Substring> {
+            Set(groups.flatMap(\.keys).flatMap { $0.keys.split(separator: " ") })
+        }
+        // Those of macOS, as Hide and Close, have another action. What is gray now has none.
+        let inMenus = Set(
+            allMenuItems.filter {
+                !$0.keyEquivalent.isEmpty
+                    && ($0.action == nil || $0.action == Selector(("menuAction:")))
+            }.map { item in
+                let marks: [(NSEvent.ModifierFlags, String)] = [
+                    (.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘"),
+                ]
+                return marks.filter { item.keyEquivalentModifierMask.contains($0.0) }.map(\.1)
+                    .joined() + (item.keyEquivalent == "-" ? "−" : item.keyEquivalent.uppercased())
+            }.map { Substring($0) })
+        check(
+            "no shortcut of a menu is missing there", inMenus.isSubset(of: keys(groups)),
+            "\(inMenus.subtracting(keys(groups)))")
+        let others = keys(groups.dropFirst()).subtracting(inMenus)
+        check("and each of them is in a menu", others == ["⌘?"], "\(others)")
+    }
+
+    private static var allMenuItems: [NSMenuItem] {
+        func all(_ menu: NSMenu?) -> [NSMenuItem] {
+            (menu?.items ?? []).flatMap { [$0] + all($0.submenu) }
+        }
+        return all(NSApp.mainMenu)
+    }
+
     private static var pasted: String { LineView.pasteboard.string(forType: .string) ?? "" }
 
     /// The search in the menu Help looks through the names of all items.
     private static func allItems() {
-        func all(_ menu: NSMenu?) -> [NSMenuItem] {
-            (menu?.items ?? []).flatMap { [$0] + all($0.submenu) }
-        }
-        let items = all(NSApp.mainMenu)
+        let items = allMenuItems
         let found = items.filter { $0.title.localizedCaseInsensitiveContains("standard dev") }
         check(
             "the search in Help finds a function by what it does",

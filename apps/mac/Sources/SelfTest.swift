@@ -53,6 +53,7 @@ enum SelfTest {
             ("formulas", test.formulas), ("derivatives", test.derivatives), ("keys", test.keys),
             ("matrices", test.matrices), ("copying", test.copying), ("axes", test.axes),
             ("sheets", test.severalSheets), ("app", test.app),
+            ("help", test.help),
         ]
         let known = Set(parts.map(\.name))
         var wanted = names.isEmpty ? known : Set(names)
@@ -124,12 +125,19 @@ final class SelfTestRun {
     func show(_ all: Sheets, width: CGFloat = 1180, height: CGFloat = 760) {
         window?.close()
         sheets = all
+        show(
+            NSHostingView(rootView: MainView(sheets: sheets, dark: false)), width: width,
+            height: height)
+    }
+
+    /// A window with this view, in place of the one before
+    func show(_ view: NSView, width: CGFloat, height: CGFloat) {
+        window?.close()
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: width, height: height),
             styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered,
             defer: false)
         window.isReleasedWhenClosed = false
-        let view = NSHostingView(rootView: MainView(sheets: sheets, dark: false))
         window.contentView = view
         host = view
         settle(0.5)

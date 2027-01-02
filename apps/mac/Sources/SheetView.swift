@@ -464,6 +464,46 @@ struct HidingCommands: View {
     }
 }
 
+/// What a line shows on the right: its result, or the rows of an equation, of points or of a list,
+/// one under the other (step 20). A right click on one copies it. Below 5 + i, the same number with
+/// its angle is in gray. x = 2 and y = 1, which solve two equations together, have a brace in front
+/// of them (step 23).
+struct ShownResult {
+    var box: Box
+    var text: String
+    var row: Int?  // the row of an equation, which a right click copies alone
+
+    @MainActor
+    static func all(of line: LineInfo, _ theme: Theme, size: CGFloat = RowView.mathSize)
+        -> [ShownResult]
+    {
+        func shown(_ formula: Formula, _ text: String, row: Int? = nil) -> ShownResult {
+            ShownResult(
+                box: FormulaLayout.box(formula, size: size, color: theme.inkCG), text: text,
+                row: row)
+        }
+        if [.equation, .points, .list].contains(line.kind) || line.fit != nil {
+            let joined = line.rows.suffix(line.joinedRows)
+            let single = line.rows.dropLast(joined.count).enumerated().map { k, row in
+                shown(row.formula, row.text, row: k)
+            }
+            if joined.isEmpty { return single }
+            let solution = FormulaLayout.system(
+                joined.map(\.formula), size: size, color: theme.inkCG)
+            return single + [
+                ShownResult(box: solution, text: joined.map(\.text).joined(separator: ", "))
+            ]
+        }
+        let result = line.result.map { shown($0, line.resultText) }
+        let polar = line.polar.map {
+            ShownResult(
+                box: FormulaLayout.box($0.formula, size: size * 0.85, color: theme.quietCG),
+                text: $0.text)
+        }
+        return [result, polar].compactMap { $0 }
+    }
+}
+
 /// One line: a dot in the color of its curve, the line as a formula, which can be typed in, the
 /// result on the right, and under it a message, buttons or a slider.
 struct RowView: View, Equatable {
@@ -548,8 +588,7 @@ struct RowView: View, Equatable {
 
     static let padding: CGFloat = 9  // above and below
     static let dotColumn: CGFloat = 34
-    static let mathSize: CGFloat = 20
-    private static let polarSize: CGFloat = 17
+    nonisolated static let mathSize: CGFloat = 20
 
     var body: some View {
         let content = max(60, row.width - RowView.dotColumn - RowEnd.width)
@@ -660,50 +699,12 @@ struct RowView: View, Equatable {
         }
     }
 
-    /// What the line shows on the right: its result, or the rows of an equation, of points or of a
-    /// list, one under the other (step 20). A right click on one copies it. Below 5 + i, the same
-    /// number with its angle is in gray. x = 2 and y = 1, which solve two equations together, have
-    /// a brace in front of them (step 23).
-    private struct Shown {
-        var box: Box
-        var text: String
-        var row: Int?  // the row of an equation, which a right click copies alone
-    }
-
-    private var shown: [Shown] {
-        if [.equation, .points, .list].contains(line.kind) || line.fit != nil {
-            let joined = line.rows.suffix(line.joinedRows)
-            let single = line.rows.dropLast(joined.count).enumerated().map { k, row in
-                Shown(
-                    box: FormulaLayout.box(row.formula, size: RowView.mathSize, color: theme.inkCG),
-                    text: row.text, row: k)
-            }
-            if joined.isEmpty { return single }
-            let solution = FormulaLayout.system(
-                joined.map(\.formula), size: RowView.mathSize, color: theme.inkCG)
-            return single + [
-                Shown(box: solution, text: joined.map(\.text).joined(separator: ", "))
-            ]
-        }
-        let result = line.result.map {
-            Shown(
-                box: FormulaLayout.box($0, size: RowView.mathSize, color: theme.inkCG),
-                text: line.resultText)
-        }
-        let polar = line.polar.map {
-            Shown(
-                box: FormulaLayout.box($0.formula, size: RowView.polarSize, color: theme.quietCG),
-                text: $0.text)
-        }
-        return [result, polar].compactMap { $0 }
-    }
-
     /// The line as a formula, and its result: beside it if there is room, or else under it. The
     /// buttons of a curve are at the right end, under the line only if it is too long for them.
     private struct SetLine {
         var box: Box
-        var beside: Shown?
-        var others: [Shown]  // under it
+        var beside: ShownResult?
+        var others: [ShownResult]  // under it
         var buttons: Buttons?
         var place = ButtonPlace.beside
         var ascent: CGFloat  // of the line and what is beside it, which share a baseline
@@ -714,7 +715,7 @@ struct RowView: View, Equatable {
     private static let gap: CGFloat = 16  // between the line and its result
 
     private func set(in width: CGFloat) -> SetLine {
-        var shown = shown
+        var shown = ShownResult.all(of: line, theme)
         var style = FormulaStyle(theme)
         // For v'(t), "Write v'(x)" is about all of the line, and nothing in it is wrong.
         let isAll = problem?.bytes.count == entry.text.utf8.count && line.kind == .unfinished
@@ -803,15 +804,15 @@ struct RowView: View, Equatable {
             request: row.request)
     }
 
-    private func results(_ shown: [Shown], maxWidth: CGFloat) -> some View {
+    private func results(_ shown: [ShownResult], maxWidth: CGFloat) -> some View {
         ForEach(shown.indices, id: \.self) { i in resultView(shown[i], maxWidth: maxWidth) }
     }
 
     /// A result, or a row of an equation. A right click opens the menu of the ⧉, for one row with
     /// its own numbers.
-    private func resultView(_ shown: Shown, maxWidth: CGFloat = .infinity, ascent: CGFloat? = nil)
-        -> some View
-    {
+    private func resultView(
+        _ shown: ShownResult, maxWidth: CGFloat = .infinity, ascent: CGFloat? = nil
+    ) -> some View {
         BoxView(box: shown.box, ascent: ascent, maxWidth: maxWidth, label: shown.text)
             .overlay(RightClick { model.copyMenu(of: entry.id, row: shown.row) })
     }

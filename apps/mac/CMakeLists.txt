@@ -26,6 +26,8 @@ set(app_sources
     Sources/GraphPoints.swift
     Sources/GraphStatistics.swift
     Sources/GraphView.swift
+    Sources/Help.swift
+    Sources/HelpView.swift
     Sources/Keypad.swift
     Sources/KeypadView.swift
     Sources/LineEditor.swift
@@ -41,6 +43,7 @@ set(app_sources
     Sources/SelfTestCopying.swift
     Sources/SelfTestDistributions.swift
     Sources/SelfTestFits.swift
+    Sources/SelfTestHelp.swift
     Sources/SelfTestKeypad.swift
     Sources/SelfTestMatrices.swift
     Sources/SelfTestPoints.swift

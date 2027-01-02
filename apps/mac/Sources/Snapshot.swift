@@ -14,7 +14,8 @@
 // its letters or its list of functions; --axes names the axes; --sheets opens the list of the sheets
 // that Calc has saved in FOLDER, and --rename or --delete does that with the one in the window;
 // --page draws only the graph, as it is copied for a page, and also into a PDF file if the name of
-// the file ends with .pdf.
+// the file ends with .pdf. `--snapshot picture.png --help-topic TOPIC [--search WORDS] [--size …]
+// [--dark]` draws the window "What You Can Write" instead.
 import AppKit
 import SwiftUI
 
@@ -85,6 +86,17 @@ enum Snapshot {
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        if let topic = value("--help-topic") {
+            let help = HelpState()
+            help.topic = topic
+            help.search = value("--search") ?? ""
+            window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            let host = NSHostingView(rootView: HelpView(help: help, dark: dark) { _ in })
+            window.contentView = host
+            window.setContentSize(size)
+            Offscreen.settle(host, 1)
+            return save(host, as: output)
+        }
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
@@ -204,11 +216,17 @@ enum Snapshot {
                 return false
             }
         }
+        return save(host, as: output)
+    }
+
+    /// The window of this view as a PNG file
+    private static func save(_ host: NSView, as output: String) -> Bool {
         let frame = host.superview ?? host  // with the title bar and its buttons
         guard let picture = frame.bitmapImageRepForCachingDisplay(in: frame.bounds) else {
             return false
         }
         frame.cacheDisplay(in: frame.bounds, to: picture)
+        drawLists(of: host, in: frame, picture)
         guard let png = picture.representation(using: .png, properties: [:]) else { return false }
         do {
             try png.write(to: URL(fileURLWithPath: output))
@@ -217,6 +235,37 @@ enum Snapshot {
             return false
         }
         return true
+    }
+
+    /// What is on glass, as the list in a sidebar, is only drawn on the screen: here it is added, with
+    /// gray behind the chosen row.
+    private static func drawLists(of host: NSView, in frame: NSView, _ picture: NSBitmapImageRep) {
+        for list in Offscreen.views(NSTableView.self, in: host) {
+            let marks = Offscreen.views(NSVisualEffectView.self, in: list)
+            marks.forEach { $0.isHidden = true }  // they would be black
+            let area = list.visibleRect
+            guard let drawn = list.bitmapImageRepForCachingDisplay(in: area),
+                let context = NSGraphicsContext(bitmapImageRep: picture)
+            else { continue }
+            list.cacheDisplay(in: area, to: drawn)
+            func place(_ rect: NSRect, of view: NSView) -> NSRect {
+                var place = view.convert(rect, to: frame)
+                if frame.isFlipped { place.origin.y = frame.bounds.height - place.maxY }
+                return place
+            }
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = context
+            NSColor.gray.withAlphaComponent(0.25).setFill()
+            for mark in marks {
+                NSBezierPath(
+                    roundedRect: place(mark.bounds, of: mark), xRadius: 7, yRadius: 7
+                ).fill()
+            }
+            drawn.draw(
+                in: place(area, of: list), from: .zero, operation: .sourceOver, fraction: 1,
+                respectFlipped: false, hints: nil)
+            NSGraphicsContext.restoreGraphicsState()
+        }
     }
 }
 

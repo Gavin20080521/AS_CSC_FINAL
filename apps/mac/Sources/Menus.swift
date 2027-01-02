@@ -7,6 +7,7 @@ struct CalcCommands: Commands {
     let sheets: Sheets
     @ObservedObject var model: SheetModel
     @ObservedObject var keypad: Keypad
+    let help: HelpState
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
@@ -88,6 +89,26 @@ struct CalcCommands: Commands {
                 Text("Degrees").tag(true)
             }
             Divider()
+        }
+        CommandGroup(replacing: .help) { HelpCommands(help: help) }
+    }
+}
+
+/// They open the window with the examples, and the last topic in it. ⌘? is not for them: in every app
+/// it opens the menu Help itself, with its search.
+private struct HelpCommands: View {
+    let help: HelpState
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button("What You Can Write") {
+            if help.topic == HelpTopic.shortcuts { help.topic = HelpTopic.all[0].title }
+            openWindow(id: "help")
+        }
+        Button(HelpTopic.shortcuts) {
+            help.search = ""
+            help.topic = HelpTopic.shortcuts
+            openWindow(id: "help")
         }
     }
 }

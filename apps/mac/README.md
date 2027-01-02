@@ -17,7 +17,9 @@ shows things and handles the keyboard, mouse and trackpad:
 | File | What it does |
 |---|---|
 | `CalcApp.swift` | Starts `--self-test`, `--snapshot` or the app; the window; asks before quitting when a sheet cannot be saved (`AppDelegate`) |
-| `Menus.swift` | The menus and their shortcuts: File, Edit with the copies of the chosen line, Insert with all functions of the keypad, Math, View |
+| `Menus.swift` | The menus and their shortcuts: File, Edit with the copies of the chosen line, Insert with all functions of the keypad, Math, View, Help |
+| `Help.swift` | What the window "What You Can Write" has: topics with examples, as they are typed (`HelpTopic.all`), and its search (`HelpState`). The formulas and results beside them are calculated |
+| `HelpView.swift` | How that window looks |
 | `Sheets.swift` | All sheets: which one is in the window, a new one, a copy, renaming, the Trash and back, the list with its keys (`SheetList`). Each sheet is a file and has a `SheetModel` of its own, which stays in memory once it was in the window |
 | `SheetListView.swift` | How that looks: `MainView`, the outermost view of the window, the button with the name of the sheet (`SheetButton`) and the list |
 | `Sheet.swift` | Swift types around the C interface: `Sheet`, `LineInfo`, `Formula`, the rows and solutions of an equation (`ResultRow`, `Solution`), what the graph needs to shade an integral (`IntegralInfo`); exact coordinates (`Sheet.exactLabel`) and exact numbers to type (`Sheet.exactInput`) |
@@ -61,6 +63,7 @@ shows things and handles the keyboard, mouse and trackpad:
 | `SelfTest.swift` | `--self-test`, the checks that CTest runs as `mac_app.1` to `mac_app.9` |
 | `SelfTestTables.swift` | The checks of tables, and random keys, clicks and commands (`anything`) |
 | `SelfTestPoints.swift` | The checks of points and scatter plots |
+| `SelfTestHelp.swift` | The checks of the window "What You Can Write": all its examples are typed key by key too |
 | `SelfTestFits.swift` | The checks of fits, with clicks and keys that go through the app as real ones do (`post`) |
 | `SelfTestDistributions.swift` | The checks of distributions and of counting |
 | `SelfTestKeypad.swift` | The checks of the keypad, with real clicks on its keys |
@@ -107,7 +110,8 @@ open build/debug/apps/mac/Calc.app --args --data-folder /tmp/calc-try
   the squares of the button Matrix, `--keypad numbers` (or `letters`, `functions`) the keypad,
   `--hover X,Y` puts the pointer on the point (X, Y) of the graph, and `--click X,Y` clicks there,
   `--pin X,Y` fixes the label of the marked point nearest to (X, Y) as a click does, `--axes X,Y`
-  names the axes, `--sheets FOLDER` opens the list of the sheets that Calc saved in FOLDER (give it
+  names the axes, `--help-topic TOPIC` draws the window "What You Can Write" instead, with
+  `--search WORDS` what is found there, `--sheets FOLDER` opens the list of the sheets that Calc saved in FOLDER (give it
   a copy), with `--rename` or `--delete` for the one in the window, `--page` draws only the graph as it is copied (into a PDF if the file ends with
   `.pdf`), `--size 1180x760`, `--dark` and `--degrees` are what they say. Look at the picture after
   every change to the window.
@@ -279,6 +283,12 @@ ditto build/release/apps/mac/Calc.app /Applications/Calc.app
   this Mac in one, so the last digits differ. To test with their rounding here:
   `cmake -S . -B build/nofma -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS='-ffp-contract=off -O1'`,
   build the target `calc_tests` there and run it. It found fits that gave numbers by chance.
+- ⌘? belongs to macOS: it opens the menu Help with its search. AppKit takes it away from an item in
+  that menu, without a word.
+- While another window is open, macOS does not quit an app whose main window was closed. So that one
+  closes Help too (`AppDelegate.closeHelp`).
+- What is on glass, as the list at the left of Help, is not in a picture that `cacheDisplay` makes:
+  `Snapshot.swift` draws it by itself.
 - The Mac where this was written has no `timeout` command; CTest's `TIMEOUT` limits the
   self-test.
 - `CGWindowListCopyWindowInfo` says that a new window is not on screen while another app is in
