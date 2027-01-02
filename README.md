@@ -4,9 +4,10 @@ A command-line calculator written in C++23. It started as an AS Computer Science
 project in November 2026; the goal now is simply a good calculator, built in stages toward a
 TI-84-style graphing calculator (see `docs/03-roadmap.md`).
 
-**What it does now** (2027-01-01): a Mac app, [Calc.app](#the-mac-app), where you write
+**What it does now** (2027-01-02): a Mac app, [Calc.app](#the-mac-app), where you write
 mathematics as on paper and the graph is drawn while you type, with tables, points,
-formulas that are fitted to them, probabilities, systems of equations and matrices; and stage 1,
+formulas that are fitted to them, probabilities, systems of equations and matrices. Results,
+formulas and graphs can be copied into homework, or the whole sheet printed. And stage 1,
 a scientific calculator for the terminal, with the first parts of stage 3: functions, tables and
 graphs.
 The list below is the terminal program.
