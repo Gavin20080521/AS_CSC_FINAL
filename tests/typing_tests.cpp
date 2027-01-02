@@ -302,6 +302,37 @@ TEST_CASE("Typing: what belongs to a fraction, an exponent and a root") {
     CHECK(read("log2(8)", {.functions = {"log2"}}) == "log2(8)");
 }
 
+TEST_CASE("Typing: signs that a Mac's keyboard and Word write") {
+    struct Example {
+        std::string_view text, meaning;
+    };
+    const Example examples[] = {
+        // ⌥M and ⌥J type signs that look like Greek letters, and some fonts have other shapes
+        {"µ*9.8", "(μ * 9.8)"},
+        {"µ_k", "μ_k"},
+        {"∆^2", "(Δ ^ 2)"},
+        {"5\u2126", "(5 * Ω)"},
+        {"2ϕ+ϵ", "((2 * φ) + ε)"},
+        // Word makes one character of 1/2
+        {"½x^2", "((1 / 2) * (x ^ 2))"},
+        {"½ m v²", "(((1 / 2) * m) * (v ^ 2))"},
+        {"1/½", "(1 / (1 / 2))"},
+        {"9^½", "(9 ^ (1 / 2))"},
+        {"⅔x", "((2 / 3) * x)"},
+        {"2½", "(2 + (1 / 2))"},
+        {"12¾x", "((12 + (3 / 4)) * x)"},
+        {"x½", "(x * (1 / 2))"},
+    };
+    for (const Example& example : examples) {
+        INFO("text: " << example.text);
+        CHECK(read(example.text) == example.meaning);
+    }
+    // It is one letter, whichever way it was typed
+    const Sheet sheet({"µ = 0.3", "10μ", "∆T = 15", "2ΔT"}, expr::AngleMode::Radians);
+    CHECK(sheet.lines()[1].result_text == "3");
+    CHECK(sheet.lines()[3].result_text == "30");
+}
+
 TEST_CASE("Typing: degrees") {
     CHECK(read("sin(30°)") == "sin((30°))");
     CHECK(read("sin 30°") == "sin((30°))");

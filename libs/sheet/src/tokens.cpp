@@ -66,7 +66,31 @@ constexpr std::pair<char32_t, char32_t> kSameMeaning[] = {
     {0x3011, U']'},
     {0x00BA, 0x00B0},  // º and ˚, which look like ° and are next to it on a Mac's keyboard
     {0x02DA, 0x00B0},
+    {0x00B5, 0x03BC},  // µ, ∆ and Ω, signs that look like Greek letters: ⌥M and ⌥J type them
+    {0x2206, 0x0394},
+    {0x2126, 0x03A9},
+    {0x03D1, 0x03B8},  // ϑ, ϕ and ϵ, other shapes of θ, φ and ε
+    {0x03D5, 0x03C6},
+    {0x03F5, 0x03B5},
 };
+
+// Fractions that are one character, such as the ½ that Word makes of 1/2.
+struct Fraction {
+    char32_t code;
+    char over;
+    char under;
+};
+constexpr Fraction kFractions[] = {
+    {0x00BD, '1', '2'}, {0x00BC, '1', '4'}, {0x00BE, '3', '4'}, {0x2153, '1', '3'},
+    {0x2154, '2', '3'}, {0x2155, '1', '5'}, {0x2156, '2', '5'}, {0x2157, '3', '5'},
+    {0x2158, '4', '5'}, {0x2159, '1', '6'}, {0x215A, '5', '6'}, {0x215B, '1', '8'},
+    {0x215C, '3', '8'}, {0x215D, '5', '8'}, {0x215E, '7', '8'},
+};
+
+const Fraction* fraction_of(char32_t c) {
+    const auto* fraction = std::ranges::find(kFractions, c, &Fraction::code);
+    return fraction == std::end(kFractions) ? nullptr : fraction;
+}
 
 // Raised characters, as in x² and 10⁻³, and the one of a transposed matrix, Aᵀ.
 constexpr std::pair<char32_t, char32_t> kRaised[] = {
@@ -85,6 +109,13 @@ char32_t plain_character(char32_t c) {
     if (c >= 0x2080 && c <= 0x2089) c = c - 0x2080 + U'0';  // the ₀ of v₀
     const auto* same = std::ranges::find(kSameMeaning, c, &std::pair<char32_t, char32_t>::first);
     return same == std::end(kSameMeaning) ? c : same->second;
+}
+
+// A letter as names have it: x for ｘ, and the Greek μ for the µ of a Mac's keyboard.
+std::string letter_of(const Character& c) {
+    if (c.code < 0x80) return std::string(1, static_cast<char>(c.code));
+    if (c.code >= 0x800) return std::string(c.typed);
+    return {static_cast<char>(0xC0 | (c.code >> 6)), static_cast<char>(0x80 | (c.code & 0x3F))};
 }
 
 // The characters of a line, with a 0 in the place of any number of spaces.
@@ -239,6 +270,10 @@ class Tokenizer {
             read_word();
             return std::nullopt;
         }
+        if (fraction_of(c)) {
+            read_fraction();
+            return std::nullopt;
+        }
         const std::string_view typed = characters_[next_].typed;
         const std::size_t first = next_++;
         if (c == 0) return std::nullopt;  // a space
@@ -353,6 +388,10 @@ class Tokenizer {
             if (to_the_end_) add(TokenKind::Number, text);
             return problem_from(first, std::format("{} has too many points", text));
         }
+        if (points == 0 && fraction_of(peek()) && expr::parse_exact(text)) {
+            read_fraction(text);
+            return std::nullopt;
+        }
         // An e is an exponent only if digits follow it: 2e5 and 2e-3 are numbers, but 2e^x is 2
         // times e^x, and 2e is 2 times e.
         const bool sign = peek(1) == U'+' || peek(1) == U'-';
@@ -363,6 +402,21 @@ class Tokenizer {
             take_digits();
         }
         return add_number(text, first);
+    }
+
+    // ½ is (1/2), and 2½ is (2 + 1/2).
+    void read_fraction(const std::string& whole = {}) {
+        const Fraction& fraction = *fraction_of(peek());
+        ++next_;
+        add(TokenKind::Open);
+        if (!whole.empty()) {
+            add(TokenKind::Number, whole, *expr::parse_exact(whole));
+            add(TokenKind::Plus);
+        }
+        add(TokenKind::Number, std::string(1, fraction.over), fraction.over - '0');
+        add(TokenKind::Divide);
+        add(TokenKind::Number, std::string(1, fraction.under), fraction.under - '0');
+        add(TokenKind::Close);
     }
 
     // The number that was read from the character `first` on.
@@ -384,10 +438,7 @@ class Tokenizer {
         std::string text;
         while ((is_letter(peek()) || is_digit(peek()) || peek() == U'_') && !raised() &&
                (text.empty() || !is_cut())) {
-            const Character& c = characters_[next_++];
-            // A letter stays as it was typed, except for the full-width ones such as ｘ.
-            text +=
-                c.code < 0x80 ? std::string(1, static_cast<char>(c.code)) : std::string(c.typed);
+            text += letter_of(characters_[next_++]);
         }
         const std::size_t line = text.find('_');
         if (line != std::string::npos && line + 1 < text.size() &&
