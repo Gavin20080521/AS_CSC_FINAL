@@ -150,6 +150,7 @@ final class TableGrid: NSView, NSMenuItemValidation, NSTextFieldDelegate, NSView
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
+    override var canBecomeKeyView: Bool { isInShownWindow && super.canBecomeKeyView }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     // MARK: Where the cells are

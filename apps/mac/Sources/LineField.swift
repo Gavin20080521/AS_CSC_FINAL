@@ -62,6 +62,7 @@ final class LineView: NSView, NSTextInputClient, NSMenuItemValidation {
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
+    override var canBecomeKeyView: Bool { isInShownWindow && super.canBecomeKeyView }
 
     /// The editor of the sheet, if this line has the cursor. Keys go to the sheet's editor even if
     /// it is not this one: the cursor is on its way to another line then.
@@ -737,6 +738,13 @@ final class LineView: NSView, NSTextInputClient, NSMenuItemValidation {
 
 extension NSRange {
     fileprivate static let notFound = NSRange(location: NSNotFound, length: 0)
+}
+
+extension NSView {
+    /// For `canBecomeKeyView` of the lines and tables: the sheet says which of them has the cursor.
+    /// AppKit gives the keyboard to the first view that can have it, just before it shows a window.
+    /// On macOS 26, SwiftUI is still making the window then, and the sheet must not change.
+    var isInShownWindow: Bool { window?.isVisible == true }
 }
 
 struct LineField: NSViewRepresentable {

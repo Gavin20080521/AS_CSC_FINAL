@@ -288,6 +288,8 @@ extension SelfTestRun {
     private func buttonsOfX() {
         open(["X ~ N(100, 15)", ""])
         showFarAway()
+        model.requestFocus(id(0), caret: .end)
+        settle(0.1)
         click(.probability, of: 0)
         check(
             "the button P( ) adds a probability below, with its first number selected",

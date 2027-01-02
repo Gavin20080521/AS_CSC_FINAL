@@ -605,7 +605,11 @@ final class SelfTestRun {
     /// What a line says that has no result, the part of it that is red, and the button beside it.
     func messages() {
         open(["f(x) = x^2", "5/(2 - 2)", "1,000 + 5", "y = x/0", "7", ""])
+        window.makeFirstResponder(nil)
         showFarAway()
+        check(
+            "a window that is shown leaves it to the sheet where the cursor is", cursorLine == nil,
+            "\(String(describing: cursorLine))")
         model.requestFocus(id(4), caret: .end)
         settle(0.3)
         check(
@@ -1561,6 +1565,8 @@ final class SelfTestRun {
     private func slideWithTheMouse() {
         open(["a = 0", "f(x) = a x", ""])
         showFarAway()
+        model.requestFocus(id(0), caret: .end)
+        settle(0.1)
         defer { window.orderOut(nil) }
         guard let low = numberField(0, .low), let high = numberField(0, .high) else {
             return check("the ends have fields", false)

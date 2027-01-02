@@ -79,7 +79,7 @@ extension SelfTestRun {
             settle(0.02)
             type(line)
         }
-        showFarAway()  // which gives the keyboard to the first line or table
+        showFarAway()
         model.requestFocus(id(model.entries.count - 1), caret: .end)
         settle()
     }

@@ -256,6 +256,8 @@ final class NumberTextField: NSTextField {
     weak var coordinator: NumberField.Coordinator?
     private var isNew = false  // the cursor came with this event
 
+    override var canBecomeKeyView: Bool { isInShownWindow && super.canBecomeKeyView }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard takesCursor, window != nil else { return }
