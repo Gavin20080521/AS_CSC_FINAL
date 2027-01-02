@@ -35,6 +35,7 @@ enum RealKeys {
         overAnotherApp(homework)
         clicking()
         overFullScreen()
+        comingToTheFront()
         again(data)
         calc?.forceTerminate()
         print(failures == 0 ? "All checks passed" : "\(failures) checks FAILED")
@@ -305,6 +306,45 @@ enum RealKeys {
         check("where it gets the keys", copied == "32", copied)
         press(kVK_ANSI_F, [.maskCommand, .maskControl])
         wait(3)
+    }
+
+    /// Each time, macOS has to bring an app to the front that was not in the Dock until then.
+    private static func comingToTheFront() {
+        func check(_ what: String, _ times: Int, _ act: () -> Void) {
+            var seconds: [String] = []
+            for _ in 1...times {
+                let editor = URL(fileURLWithPath: "/System/Applications/TextEdit.app")
+                NSWorkspace.shared.openApplication(at: editor, configuration: .init())
+                wait(5) { front == "TextEdit" }
+                wait(0.5)
+                act()
+                let start = Date()
+                let isThere = wait(5) { large != nil && front == "Calc" }
+                seconds.append(
+                    isThere ? String(format: "%.1f", -start.timeIntervalSinceNow) : "never")
+                press(kVK_ANSI_W, .maskCommand)
+                wait(5) { large == nil && calc?.activationPolicy == .accessory }
+                if !isThere { break }
+            }
+            print("note  after seconds: \(seconds.joined(separator: " "))")
+            self.check("\(what) brings its window to the front", !seconds.contains("never"))
+        }
+        check("opening Calc from the Finder", 6) { open() }
+        check("Open Calc in the menu of its icon", 3) {
+            guard let icon else { return }
+            click(icon, .right)
+            let menu = windows.first {
+                $0.owner == "Calc" && $0.layer == NSWindow.Level.popUpMenu.rawValue
+            }
+            guard let frame = menu?.frame else { return }
+            click(CGPoint(x: frame.minX + 40, y: frame.minY + 16))
+        }
+        check("⤢ in the small window", 3) {
+            pressShortcut()
+            type("2+2")
+            guard let frame = small?.frame else { return }
+            click(CGPoint(x: frame.maxX - 20, y: frame.minY + 19))
+        }
     }
 
     private static func again(_ data: URL) {

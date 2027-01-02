@@ -164,10 +164,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func showSettings() { bringToFront { $0.openSettings?() } }
 
     private func bringToFront(_ open: (AppDelegate) -> Void) {
-        if !AppDelegate.isTest { NSApp.setActivationPolicy(.regular) }
+        guard !AppDelegate.isTest else { return open(self) }
+        NSApp.setActivationPolicy(.regular)
         open(self)
-        if !AppDelegate.isTest { NSApp.activate() }
+        NSApp.activate()
+        // While Calc gets its icon in the Dock back, macOS can lose that it is to come to the front,
+        // and its window stays behind others. Then Calc is opened once more, as from the Finder.
+        onMain(after: 0.3) { [weak self] in
+            guard let self, !NSApp.isActive else { return }
+            askedAgain = Date()
+            NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: .init())
+        }
     }
+    private var askedAgain = Date.distantPast
 
     private func largeWindowClosed(_ window: NSWindow) {
         guard !isQuitting else { return }
@@ -202,7 +211,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// A click on the icon in the Dock, or Calc is opened while it is open already.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        openLargeWindow()
+        if -askedAgain.timeIntervalSinceNow > 2 { openLargeWindow() } else { NSApp.activate() }
         return false
     }
 
