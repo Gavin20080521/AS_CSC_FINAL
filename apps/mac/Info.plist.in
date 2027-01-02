@@ -8,6 +8,8 @@
 	<string>Calc</string>
 	<key>CFBundleExecutable</key>
 	<string>Calc</string>
+	<key>CFBundleIconFile</key>
+	<string>Calc</string>
 	<key>CFBundleIdentifier</key>
 	<string>io.github.gavin20080521.calc</string>
 	<key>CFBundleInfoDictionaryVersion</key>

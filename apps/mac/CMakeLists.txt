@@ -57,6 +57,7 @@ set(app_sources
     Sources/Theme.swift
 )
 list(TRANSFORM app_sources PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/)
+set(app_icon ${CMAKE_CURRENT_SOURCE_DIR}/Resources/Calc.icns)  # icon.swift beside it draws it
 
 # No -g: with it, swiftc puts a Calc.dSYM folder into Contents/MacOS, which does not belong there.
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
@@ -70,9 +71,11 @@ configure_file(Info.plist.in ${CMAKE_CURRENT_BINARY_DIR}/Info.plist @ONLY)
 add_custom_command(
     OUTPUT ${app_executable}
     COMMAND ${CMAKE_COMMAND} -E rm -rf ${app_bundle}
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${app_bundle}/Contents/MacOS
+    COMMAND ${CMAKE_COMMAND} -E make_directory
+        ${app_bundle}/Contents/MacOS ${app_bundle}/Contents/Resources
     COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_BINARY_DIR}/Info.plist
         ${app_bundle}/Contents/Info.plist
+    COMMAND ${CMAKE_COMMAND} -E copy ${app_icon} ${app_bundle}/Contents/Resources/Calc.icns
     COMMAND xcrun swiftc -parse-as-library -swift-version 5 -module-name Calc ${swift_flags}
         -target ${CMAKE_SYSTEM_PROCESSOR}-apple-macosx${CMAKE_OSX_DEPLOYMENT_TARGET}
         -I ${PROJECT_SOURCE_DIR}/libs/sheet/c_interface
@@ -80,8 +83,8 @@ add_custom_command(
         $<TARGET_FILE:calc_stats> $<TARGET_FILE:calc_expr> -lc++
         -o ${app_executable}
     COMMAND codesign --force --sign - ${app_bundle}
-    DEPENDS ${app_sources} ${CMAKE_CURRENT_BINARY_DIR}/Info.plist calc_sheet calc_graph calc_stats
-        calc_expr
+    DEPENDS ${app_sources} ${app_icon} ${CMAKE_CURRENT_BINARY_DIR}/Info.plist calc_sheet calc_graph
+        calc_stats calc_expr
     COMMENT "Building Calc.app"
     VERBATIM
 )
