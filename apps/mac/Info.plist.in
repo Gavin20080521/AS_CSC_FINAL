@@ -30,6 +30,8 @@
 	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>A graphing calculator. https://github.com/Gavin20080521/AS_CSC_FINAL</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>The Print panel looks for printers near you. Calc itself does not use the network.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 </dict>

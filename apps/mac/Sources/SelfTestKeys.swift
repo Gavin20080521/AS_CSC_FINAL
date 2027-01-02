@@ -245,8 +245,8 @@ enum RealKeys {
 
     private static let editor = URL(fileURLWithPath: "/System/Applications/TextEdit.app")
 
-    /// The homework with the cursor in it. In one of three runs, TextEdit was in front and took no
-    /// keys, even after a click into its window. Then it is started again.
+    /// The homework with the cursor in it. In one of three runs, TextEdit hung when it had to save
+    /// the file (commit 3fef3a8), and took no keys any more. Then it is started again.
     private static func canWrite(in homework: URL, _ text: () -> String) -> Bool {
         for _ in 1...4 {
             let configuration = NSWorkspace.OpenConfiguration()
@@ -433,7 +433,12 @@ enum RealKeys {
     private static func printing() {
         press(kVK_ANSI_P, .maskCommand)
         check("⌘P opens the panel of macOS for printing", wait(15) { count == 2 })
-        if wait(5, until: { !question.isEmpty }) { print("note  macOS asks: \(question)") }
+        // A Mac without a printer looks for one in the network.
+        if wait(5, until: { !question.isEmpty }) {
+            check(
+                "and says why Calc wants to find devices",
+                question.contains { $0.contains("looks for printers") }, "\(question.prefix(8))")
+        }
         press(kVK_Escape)
         check("and Esc closes it", wait(5) { count == 1 })
     }

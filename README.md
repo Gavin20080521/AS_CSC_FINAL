@@ -242,7 +242,9 @@ of the graph, or Shift-Command-C, copies the graph drawn for paper: white, and w
 can read in an essay. Export Graph… in the File menu saves it as a PDF or a PNG.
 
 Command-P prints the whole sheet: its name, each line with its result, the tables and the graph, in
-black on white. Export as PDF… in the File menu puts the same pages into a file.
+black on white. Export as PDF… in the File menu puts the same pages into a file. The first time,
+macOS may ask whether Calc may find devices on the local network, because its Print panel looks for
+printers there. Calc itself does not use the network.
 
 At the ends of the axes are their names: x and y, or the t of `h(t) = …`, or the headings of the
 table that the graph shows, such as t (s). A click on one changes it.
