@@ -1,13 +1,15 @@
 // `Calc --self-test-keys FOLDER` checks Quick Calc as it is used (docs/07-mac-app.md, section 3, step
 // 24): it opens Calc, with its icon in the menu bar, presses real keys while TextEdit is in front,
 // and looks at what is on the screen and in the clipboard. That would disturb whoever uses the Mac,
-// so it runs only on GitHub, in a job of its own.
+// so it runs only on GitHub, in a job of its own. The checks are made by a copy of the program
+// outside of Calc.app: macOS takes a program inside it for the Calc that is open.
 import AppKit
 import Carbon.HIToolbox
 
 @MainActor
 enum RealKeys {
     private static var failures = 0
+    private static var app = Bundle.main.bundleURL
     private static var calc: NSRunningApplication?
 
     static func run(_ folder: URL) -> Bool {
@@ -16,6 +18,11 @@ enum RealKeys {
             print("This takes the keyboard, the mouse and the clipboard: it runs only on GitHub")
             return false
         }
+        guard app.pathExtension != "app" else {
+            atLogin()
+            return runCopy(folder) && failures == 0
+        }
+        app = URL(fileURLWithPath: CommandLine.arguments.last ?? "")
         NSApplication.shared.setActivationPolicy(.prohibited)
         print(
             "note  may press keys: \(CGPreflightPostEventAccess()), may look: \(AXIsProcessTrusted())"
@@ -29,16 +36,53 @@ enum RealKeys {
         clicking()
         overFullScreen()
         again(data)
-        atLogin()
         calc?.forceTerminate()
         print(failures == 0 ? "All checks passed" : "\(failures) checks FAILED")
         return failures == 0
     }
 
+    private static func runCopy(_ folder: URL) -> Bool {
+        let copy = folder.appendingPathComponent("KeysTest")
+        let process = Process()
+        process.executableURL = copy
+        process.arguments = ["--self-test-keys", folder.path, app.path]
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: Bundle.main.executableURL ?? app, to: copy)
+            try process.run()
+        } catch {
+            check("a copy of the program runs", false, "\(error)")
+            return false
+        }
+        process.waitUntilExit()
+        return process.terminationStatus == 0
+    }
+
     private static func check(_ what: String, _ ok: Bool, _ detail: @autoclosure () -> String = "")
     {
-        if !ok { failures += 1 }
-        print(ok ? "ok    \(what)" : "FAIL  \(what): \(detail()); in front: \(front)")
+        print(ok ? "ok    \(what)" : "FAIL  \(what): \(detail())")
+        guard !ok else { return }
+        failures += 1
+        guard let calc else { return }
+        print("      in front: \(front); windows: \(windows)")
+        print("      those of Calc: \(all.filter { $0.process == calc.processIdentifier })")
+        print(doing(calc.processIdentifier))
+    }
+
+    /// What the main thread of a program is doing
+    private static func doing(_ process: pid_t) -> String {
+        let sample = Process()
+        let output = Pipe()
+        sample.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
+        sample.arguments = ["\(process)", "1", "100", "-file", "/dev/stdout"]
+        sample.standardOutput = output
+        sample.standardError = FileHandle.nullDevice
+        guard (try? sample.run()) != nil else { return "" }
+        let text = String(
+            decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        let lines = text.split(separator: "\n")
+        let thread = lines.drop { !$0.contains("main-thread") }.prefix(45)
+        return thread.map { "      " + $0.prefix(150) }.joined(separator: "\n")
     }
 
     /// Waits until something is so, and says whether it is.
@@ -56,21 +100,24 @@ enum RealKeys {
     }
 
     private struct Shown: CustomStringConvertible {
-        let owner: String, layer: Int, frame: CGRect
-        var description: String { "\(owner) \(layer) \(frame)" }
+        let owner: String, process: pid_t, layer: Int, frame: CGRect, isShown: Bool
+        var description: String { "\(owner) \(layer) \(frame)\(isShown ? "" : " not shown")" }
     }
-    private static var windows: [Shown] {
-        let all =
-            CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]
+    /// All windows, also those that are closed or on another screen of Mission Control
+    private static var all: [Shown] {
+        let all = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]]
         return (all ?? []).compactMap { window in
             guard let bounds = window[kCGWindowBounds as String] as? NSDictionary,
                 let frame = CGRect(dictionaryRepresentation: bounds)
             else { return nil }
             return Shown(
                 owner: window[kCGWindowOwnerName as String] as? String ?? "",
-                layer: window[kCGWindowLayer as String] as? Int ?? 0, frame: frame)
+                process: window[kCGWindowOwnerPID as String] as? pid_t ?? 0,
+                layer: window[kCGWindowLayer as String] as? Int ?? 0, frame: frame,
+                isShown: window[kCGWindowIsOnscreen as String] as? Bool ?? false)
         }
     }
+    private static var windows: [Shown] { all.filter(\.isShown) }
     /// The small window
     private static var small: Shown? {
         windows.first { $0.owner == "Calc" && $0.layer == NSWindow.Level.floating.rawValue }
@@ -98,6 +145,7 @@ enum RealKeys {
         for key in text.utf16 {
             for isDown in [true, false] {
                 let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: isDown)
+                event?.flags = []  // without it, those of the last shortcut
                 event?.keyboardSetUnicodeString(stringLength: 1, unicodeString: [key])
                 event?.post(tap: .cghidEventTap)
                 wait(0.03)
@@ -110,10 +158,11 @@ enum RealKeys {
         let types: [CGEventType] =
             button == .left ? [.leftMouseDown, .leftMouseUp] : [.rightMouseDown, .rightMouseUp]
         for type in [.mouseMoved] + types {
-            CGEvent(
+            let event = CGEvent(
                 mouseEventSource: nil, mouseType: type, mouseCursorPosition: point,
-                mouseButton: button
-            )?.post(tap: .cghidEventTap)
+                mouseButton: button)
+            event?.flags = []
+            event?.post(tap: .cghidEventTap)
             wait(0.1)
         }
         wait(0.3)
@@ -145,24 +194,21 @@ enum RealKeys {
     private static func start(_ data: URL) {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.arguments = ["--data-folder", data.path]
-        configuration.createsNewApplicationInstance = true  // this process is a Calc, too
-        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration)
-        { app, error in
+        configuration.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: app, configuration: configuration) { opened, error in
             onMain {
                 if let error { print("note  \(error)") }
-                if let app { calc = app }
+                if calc == nil { calc = opened }  // a second one ends at once
             }
         }
     }
 
     private static func opening(_ data: URL) {
         start(data)
-        check(
-            "Calc opens with its window", wait(20) { large != nil && front == "Calc" }, "\(windows)"
-        )
+        check("Calc opens with its window", wait(20) { large != nil && front == "Calc" })
         wait(1)
         press(kVK_ANSI_W, .maskCommand)
-        check("⌘W closes the window", wait(5) { large == nil }, "\(windows)")
+        check("⌘W closes the window", wait(5) { large == nil })
         check("Calc goes on", calc?.isTerminated == false)
         check("without an icon in the Dock", wait(5) { calc?.activationPolicy == .accessory })
         check("but with one in the menu bar", wait(5) { icon != nil })
@@ -172,15 +218,15 @@ enum RealKeys {
         let editor = URL(fileURLWithPath: "/System/Applications/TextEdit.app")
         NSWorkspace.shared.open(
             [homework], withApplicationAt: editor, configuration: NSWorkspace.OpenConfiguration())
-        check("TextEdit is in front", wait(20) { front == "TextEdit" }, "\(windows)")
+        check("TextEdit is in front", wait(20) { front == "TextEdit" })
         wait(2)
         pressShortcut()
-        check("⌃⌥C opens the small window there", wait(3) { small != nil }, "\(windows)")
+        check("⌃⌥C opens the small window there", wait(3) { small != nil })
         check("and TextEdit stays in front", front == "TextEdit")
         type("2+3")
         press(kVK_ANSI_C, .maskCommand)
         check("what is typed goes into it, and ⌘C copies the result", copied == "5", copied)
-        check("and closes it", wait(3) { small == nil }, "\(windows)")
+        check("and closes it", wait(3) { small == nil })
         press(kVK_ANSI_V, .maskCommand)
         press(kVK_ANSI_S, .maskCommand)
         var text: String { (try? String(contentsOf: homework, encoding: .utf8)) ?? "nothing" }
@@ -197,7 +243,7 @@ enum RealKeys {
         pressShortcut()
         let page = windows.first { $0.owner == "TextEdit" && $0.layer == 0 }?.frame ?? .zero
         click(CGPoint(x: page.midX, y: page.maxY - 30))
-        check("a click into the homework leaves it open", small != nil, "\(windows)")
+        check("a click into the homework leaves it open", small != nil)
         type("7")
         press(kVK_ANSI_S, .maskCommand)
         check("and the keys are for the homework then", wait(5) { text == "57" }, text)
@@ -209,16 +255,19 @@ enum RealKeys {
     }
 
     private static func clicking() {
-        guard let icon else { return check("the icon is in the menu bar", false, "\(windows)") }
+        guard let icon else { return check("the icon is in the menu bar", false) }
         click(icon)
-        check("a click on the icon opens it", wait(3) { small != nil }, "\(icon), \(windows)")
+        check("a click on the icon opens it", wait(3) { small != nil }, "\(icon)")
         click(icon)
-        check("and another one closes it", wait(3) { small == nil }, "\(windows)")
-        let before = windows.count
+        check("and another one closes it", wait(3) { small == nil })
+        var menu: Shown? {
+            windows.first { $0.owner == "Calc" && $0.layer == NSWindow.Level.popUpMenu.rawValue }
+        }
         click(icon, .right)
-        check("a right click opens the menu", wait(3) { windows.count > before }, "\(windows)")
-        press(kVK_Escape)
+        check("a right click opens the menu", wait(3) { menu != nil })
         check("and no small window", small == nil)
+        press(kVK_Escape)
+        check("Esc closes the menu", wait(3) { menu == nil })
     }
 
     private static func overFullScreen() {
@@ -228,10 +277,10 @@ enum RealKeys {
                 $0.owner == "TextEdit" && $0.frame.size == CGDisplayBounds(CGMainDisplayID()).size
             }
         }
-        check("TextEdit fills the screen", isFull, "\(windows)")
+        check("TextEdit fills the screen", isFull)
         wait(2)
         pressShortcut()
-        check("⌃⌥C opens the small window there, too", wait(3) { small != nil }, "\(windows)")
+        check("⌃⌥C opens the small window there, too", wait(3) { small != nil })
         check("and it stays TextEdit's screen", front == "TextEdit")
         type("2^5")
         press(kVK_ANSI_C, .maskCommand)
@@ -242,15 +291,12 @@ enum RealKeys {
 
     private static func again(_ data: URL) {
         start(data)
-        check(
-            "opening Calc again shows its window",
-            wait(10) { large != nil && front == "Calc" }, "\(windows)")
+        check("opening Calc again shows its window", wait(10) { large != nil && front == "Calc" })
         check("and its icon in the Dock", calc?.activationPolicy == .regular)
         press(kVK_ANSI_Comma, .maskCommand)
         check(
             "⌘, opens the settings",
-            wait(5) { windows.filter { $0.owner == "Calc" && $0.layer == 0 }.count == 2 },
-            "\(windows)")
+            wait(5) { windows.filter { $0.owner == "Calc" && $0.layer == 0 }.count == 2 })
     }
 
     /// Whether macOS lets an app that is signed only on the Mac itself open at login
