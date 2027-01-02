@@ -193,10 +193,13 @@ enum RealKeys {
 
     // MARK: The steps
 
-    private static func start(_ data: URL) {
+    /// Opens Calc as Finder does, or, with a folder for the sheets, a new one in any case.
+    private static func open(newWith data: URL? = nil) {
         let configuration = NSWorkspace.OpenConfiguration()
-        configuration.arguments = ["--data-folder", data.path]
-        configuration.createsNewApplicationInstance = true
+        if let data {
+            configuration.arguments = ["--data-folder", data.path]
+            configuration.createsNewApplicationInstance = true
+        }
         NSWorkspace.shared.openApplication(at: app, configuration: configuration) { opened, error in
             onMain {
                 if let error { print("note  \(error)") }
@@ -204,9 +207,13 @@ enum RealKeys {
             }
         }
     }
+    /// All Calcs that are running
+    private static var open: [NSRunningApplication] {
+        NSWorkspace.shared.runningApplications.filter { $0.bundleURL?.path == app.path }
+    }
 
     private static func opening(_ data: URL) {
-        start(data)
+        open(newWith: data)
         check("Calc opens with its window", wait(20) { large != nil && front == "Calc" })
         wait(1)
         press(kVK_ANSI_W, .maskCommand)
@@ -301,13 +308,32 @@ enum RealKeys {
     }
 
     private static func again(_ data: URL) {
-        start(data)
+        open()
         check("opening Calc again shows its window", wait(10) { large != nil && front == "Calc" })
         check("and its icon in the Dock", calc?.activationPolicy == .regular)
         press(kVK_ANSI_Comma, .maskCommand)
         check(
             "⌘, opens the settings",
             wait(5) { windows.filter { $0.owner == "Calc" && $0.layer == 0 }.count == 2 })
+        press(kVK_ANSI_W, .maskCommand)
+        press(kVK_ANSI_W, .maskCommand)
+        check("⌘W closes both", wait(5) { large == nil })
+
+        var isOnly: Bool { open.map(\.processIdentifier) == calc.map { [$0.processIdentifier] } }
+        open(newWith: data)
+        check("a second Calc shows the first one", wait(15) { large != nil && front == "Calc" })
+        check("and ends", wait(5) { isOnly }, "\(open)")
+        press(kVK_ANSI_W, .maskCommand)
+        check("which is in the menu bar again", wait(5) { large == nil && icon != nil })
+
+        let program = app.appendingPathComponent("Contents/MacOS/Calc").path
+        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: program)
+        wait(1)
+        open()
+        let isNew = wait(20) { calc?.isTerminated == true && large != nil && front == "Calc" }
+        check("when a new version was installed, opening Calc starts it", isNew, "\(open)")
+        calc = open.first { !$0.isTerminated }
+        check("as the only one", isOnly, "\(open)")
     }
 
     /// Whether macOS lets an app that is signed only on the Mac itself open at login

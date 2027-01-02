@@ -65,13 +65,21 @@ enum OneCalc {
         other.terminate() && wait(10, until: isDone)
     }
 
+    /// Opens the other one as Finder does, but only when this one has ended: macOS 26 takes this one
+    /// for the Calc that is open already.
     private static func show(_ other: NSRunningApplication) {
         guard let url = other.bundleURL, url.pathExtension == "app" else { return }
-        var isDone = false
-        NSWorkspace.shared.openApplication(at: url, configuration: .init()) { _, _ in
-            DispatchQueue.main.async { isDone = true }
+        let opener = Process()
+        opener.executableURL = URL(fileURLWithPath: "/bin/sh")
+        opener.arguments = [
+            "-c", "while kill -0 $0 2> /dev/null; do sleep 0.05; done; exec /usr/bin/open \"$1\"",
+            "\(getpid())", url.path,
+        ]
+        do {
+            try opener.run()
+        } catch {
+            NSLog("Calc could not show the one that is open: %@", error.localizedDescription)
         }
-        _ = wait(5) { isDone }
     }
 
     private static func wait(_ seconds: Double, until isDone: () -> Bool) -> Bool {
@@ -121,6 +129,7 @@ enum OneCalc {
     static func startNew(orElse failed: @escaping @MainActor () -> Void) {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.createsNewApplicationInstance = true
+        configuration.arguments = Array(CommandLine.arguments.dropFirst())
         NSWorkspace.shared.openApplication(
             at: Bundle.main.bundleURL, configuration: configuration
         ) { _, error in

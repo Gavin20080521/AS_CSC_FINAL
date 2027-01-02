@@ -259,6 +259,13 @@ ditto build/release/apps/mac/Calc.app /Applications/Calc.app
   itself keeps the click there (`NumberField`).
 - The self-test and pictures never take the keyboard, and Quick Calc is no key window there
   (`QuickPanel.canBecomeKey`). What needs the real keyboard is checked only by `--self-test-keys`.
+- The button of an icon in the menu bar waits until the mouse button is let go. When its action
+  opens a menu, the menu takes that event, and the app hangs until the next click: `MenuBarIcon`
+  opens the menu before the button gets the click.
+- For a moment there are two Calcs, when one is started while another is open. macOS 26 takes the
+  second one for the one that is open: `OneCalc.show` opens the first one when the second has ended.
+- A `CGEvent` without flags has those of the last shortcut that was posted: a click after
+  Control-Option-C was a right click. The checks with real keys always say which flags they want.
 - `NSRunningApplication.launchDate` is nil for a program that was not started by macOS's Launch
   Services: `OneCalc` asks the kernel when it was started.
 - While Calc quits, its windows still report that they close. `AppDelegate.isQuitting` tells that

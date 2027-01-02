@@ -66,6 +66,7 @@ Whether the small window gets the keyboard while another app is in front can be 
 keys, which would disturb whoever uses the Mac. So that is a job of GitHub Actions of its own, "Quick
 Calc over other apps": `Calc --self-test-keys` presses Control-Option-C over TextEdit, types,
 copies and pastes, clicks on √x in the menu bar, and does the same over a window in full screen.
+Then it opens Calc again: as Finder does, as a second program, and after a new version was installed.
 
 The app's system log is printed too, and SwiftUI's warnings about the window, such as "Cycle
 detected", fail the test. How the app feels to use (the trackpad, the look, a Chinese input

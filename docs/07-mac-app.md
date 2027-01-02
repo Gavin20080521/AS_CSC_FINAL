@@ -475,7 +475,7 @@
 - 小窗里没有图。⤢ 把这几行变成大窗口里新的一页，带着图；小窗空出来。
 - 键盘按钮打开同一个键盘，先收着；Functions 的列表可以伸到窗外。
 - **关掉大窗口时，Calc 不再退出**，不然快捷键就不管用了。它在菜单栏右边留一个图标 √x：单击开小窗，右键有 Open Calc、Settings… 和 Quit Calc。第一次关的时候说一句；⌘Q 才是退出。
-- **Settings（⌘,）** 只有三项：换快捷键；Show in Menu Bar，关掉就和现在一样，关窗口就退出；Open at Login，平常是关的 [待核实]。
+- **Settings（⌘,）** 只有三项：换快捷键；Show in Menu Bar，关掉就和现在一样，关窗口就退出；Open at Login，平常是关的。只在本机签了名的 App 也能打开它 [已验证]。
 - 系统自己没有用 ⌃⌥C [已验证]。别的 App 已经用了同一个时，系统不告诉 Calc [已验证]，所以能换。
 - 写的时候加的：
   - 小窗开着，但键盘在别的 App 时，⌃⌥C 先把键盘还给小窗，再按一次才收起。
@@ -867,8 +867,9 @@
    - 借名字：`libs/sheet/src/borrowed.cpp`。先把要抄的行放在小窗那几行上面试算一遍，原来有的结果有一个变了就不给。测试是 `tests/borrowed_tests.cpp`，里面有三千对随机的纸；App 这边是 `Borrowing.swift`。
    - 关窗口不退出：`AppDelegate`（`CalcApp.swift`）决定开哪个窗口、Dock 里有没有图标。macOS 15 起，大窗口由它来开，不由 SwiftUI 开，所以开机时可以没有窗口。
    - 只留一个 Calc：`OneCalc.swift`，靠数据文件夹里的 `Calc.lock`。0.29 以前的 Calc 没有这个文件，按名字和版本找。
-   - App 检查的 `quick`（`SelfTestQuick.swift`）和 `app`。小窗在自检里不拿键盘；真的按键、点图标、盖在全屏的 App 上，由 `--self-test-keys`（`SelfTestKeys.swift`）在 GitHub 上检查。截图用 `--quick 文件`，Settings 用 `--settings`。
-   - 还要用户看的：Open at Login 平常用起来行不行；图标和那句话在真的屏幕上的样子。
+   - App 检查的 `quick`（`SelfTestQuick.swift`）和 `app`。小窗在自检里不拿键盘；真的按键、点图标、盖在全屏的 App 上、再开一个 Calc，由 `--self-test-keys`（`SelfTestKeys.swift`）在 GitHub 上检查。截图用 `--quick 文件`，Settings 用 `--settings`。
+   - 真的按键找到两个错（2027-01-02）：右键点图标、关掉菜单以后，Calc 一直停着，到下一次点鼠标才动；在 macOS 26 上再开一个 Calc，原来那个不出现。
+   - 还要用户看的：下次登录时 Calc 是不是自己开了；图标和那句话在真的屏幕上的样子。
 
 写规则以前试过的：
 
@@ -876,7 +877,7 @@
 - **图**：`ImageRenderer` 能把现在的 `GraphPainter` 画进 PDF，线是线、字是字，432 × 288 点的一张只有 15 KB [已验证]。刻度要按纸的大小重新选：高 264 点时，y 轴上有时只剩一个数，要密一点。
 - **快捷键**：Carbon 的 `RegisterEventHotKey`，不用系统权限 [公认]。⌃⌥C 能登记。别的 App 已经登记了同一个时也照样成功，除非它要的是独占的 [已验证]。只有 ⌥ 或者 ⌥⇧ 的，macOS 15 不给登记 [公认]。
 - **小窗要有自己的 `SheetModel`**：它管着一个窗口的全部（光标、键盘、打开的列表、撤销、保存），两个窗口合用一个会互相影响。
-- 大窗口关掉以后去掉 Dock 里的图标，再打开时回来：可以 [已验证]。还没有试 [待核实]：Word 16.118 把剪贴板里的 MathML 贴成公式；只有本机签名的 App 能不能 Open at Login。
+- 大窗口关掉以后去掉 Dock 里的图标，再打开时回来：可以 [已验证]。还没有试 [待核实]：Word 16.118 把剪贴板里的 MathML 贴成公式。
 
 第 21、22 步 2026-12-28 推送，App 0.22 和 `calc` 装好了。GitHub 的 Mac 是 macOS 26，第一次在那里检查这两步，改了两处：它的 Swift 不接受的一种写法（46f2b60），和点公式列表旁边关不掉列表（11b4355）。2026-12-29 起 CI 的三项都通过（5ebf79c）。
 
