@@ -16,7 +16,8 @@ shows things and handles the keyboard, mouse and trackpad:
 
 | File | What it does |
 |---|---|
-| `CalcApp.swift` | Starts `--self-test`, `--snapshot` or the app; the window, menus (File, Edit, View, Math) and keyboard shortcuts; asks before quitting when a sheet cannot be saved (`AppDelegate`) |
+| `CalcApp.swift` | Starts `--self-test`, `--snapshot` or the app; the window; asks before quitting when a sheet cannot be saved (`AppDelegate`) |
+| `Menus.swift` | The menus and their shortcuts: File, Edit with the copies of the chosen line, Insert with all functions of the keypad, Math, View |
 | `Sheets.swift` | All sheets: which one is in the window, a new one, a copy, renaming, the Trash and back, the list with its keys (`SheetList`). Each sheet is a file and has a `SheetModel` of its own, which stays in memory once it was in the window |
 | `SheetListView.swift` | How that looks: `MainView`, the outermost view of the window, the button with the name of the sheet (`SheetButton`) and the list |
 | `Sheet.swift` | Swift types around the C interface: `Sheet`, `LineInfo`, `Formula`, the rows and solutions of an equation (`ResultRow`, `Solution`), what the graph needs to shade an integral (`IntegralInfo`); exact coordinates (`Sheet.exactLabel`) and exact numbers to type (`Sheet.exactInput`) |
@@ -68,6 +69,7 @@ shows things and handles the keyboard, mouse and trackpad:
 | `SelfTestMatrices.swift` | The checks of systems of equations and of matrices |
 | `SelfTestCopying.swift` | The checks of what is copied, and of the names of the axes |
 | `SelfTestSheets.swift` | The checks of several sheets and their list |
+| `SelfTestApp.swift` | The checks of the whole app with its menus: a copy of the program starts as Calc does, unseen, and works through a list of steps (`AppScript`) |
 | `Snapshot.swift` | `--snapshot`, a picture of the window without showing it |
 
 ## Build, look, test
@@ -190,6 +192,13 @@ ditto build/release/apps/mac/Calc.app /Applications/Calc.app
 
 ## Traps found so far
 
+- SwiftUI brings a menu up to date when it opens, and AppKit asks for that before it looks for a
+  shortcut, but only for a key of the system: after an event from `NSEvent.keyEvent`, ⌘Z found
+  "Undo" as gray as it was at launch. `NSEvent(cgEvent:)` makes one that works (`AppScript.press`).
+- AppKit reads the arguments of the program too: after an option without a value, it takes
+  `--data-folder FOLDER` for that value and FOLDER for a document to open, and SwiftUI opens no
+  window. So an option without a value comes last.
+- SwiftUI cannot make a submenu gray: `.disabled(true)` makes only what is in it gray (`Submenu`).
 - An open menu (`NSMenu.popUp`) waits for the user. The self-test never opens one
   (`MenuPlace.show`): it looks into it, and sends the action of an item.
 - Web pages such as Google Docs take no PDF from the clipboard. So a `Picture` is always there as a

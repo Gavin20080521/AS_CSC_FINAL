@@ -1,0 +1,301 @@
+// The checks of the whole app, with the menus that SwiftUI makes: `Calc --self-test app` runs only
+// these. The other parts make a window of their own, without them. Here a copy of the program starts
+// as Calc does, with `--self-test-app`, and works through a list of steps. Nobody sees it: its
+// windows are transparent, and it never becomes the active app.
+import AppKit
+import SwiftUI
+
+extension SelfTestRun {
+    /// Starts the copy and takes over its checks.
+    func app() {
+        let place = folder.appendingPathComponent("app", isDirectory: true)
+        let program = place.appendingPathComponent("CalcSelfTest")
+        try? FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: place) }
+        try? #"{"version": 1, "lines": [{"text": "2+3"}]}"#.write(
+            to: place.appendingPathComponent("Sheet.json"), atomically: true, encoding: .utf8)
+        let copy = Process()
+        let output = Pipe()
+        copy.executableURL = program
+        // In the other order, AppKit would take the folder for a document to open.
+        copy.arguments = ["--data-folder", place.path, "--self-test-app"]
+        copy.standardOutput = output
+        do {
+            try FileManager.default.copyItem(at: Bundle.main.executableURL!, to: program)
+            try copy.run()
+        } catch {
+            return check("the app starts", false, "\(error)")
+        }
+        let lines = String(
+            decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        copy.waitUntilExit()
+        for line in lines.split(separator: "\n") {
+            let what = String(line.dropFirst(6))
+            if line.hasPrefix("ok") { check(what, true) }
+            if line.hasPrefix("FAIL") { check("in the app, \(what)", false, "see there") }
+        }
+        check(
+            "the app ends when it is told to",
+            copy.terminationReason == .exit && copy.terminationStatus == 0
+                && lines.hasSuffix("quits\n"), "\(copy.terminationStatus), \(lines.suffix(200))")
+        let saved = try? Data(contentsOf: place.appendingPathComponent("Sheet.json"))
+        let texts = saved.flatMap(SavedSheet.init(from:))?.lines.map(\.text) ?? []
+        check("what was typed right before that is saved", texts == ["2+3", "y=x+7"], "\(texts)")
+    }
+}
+
+/// What the copy does.
+@MainActor
+enum AppScript {
+    /// Before the app starts
+    static func start() {
+        setvbuf(stdout, nil, _IOLBF, 0)
+        alarm(60)  // ends it, should it wait for something that never comes
+        LineView.pasteboard = NSPasteboard.withUniqueName()
+        MenuPlace.show = { _, _, _ in }  // an open menu would wait for the user
+        NSWindow.leaveNoTraces()
+        let center = NotificationCenter.default
+        center.addObserver(
+            forName: NSApplication.willFinishLaunchingNotification, object: nil, queue: nil
+        ) { _ in
+            MainActor.assumeIsolated { _ = NSApp.setActivationPolicy(.prohibited) }
+        }
+        center.addObserver(
+            forName: NSApplication.didFinishLaunchingNotification, object: nil, queue: nil
+        ) { _ in
+            Task { @MainActor in
+                let activity = Offscreen.stayAwake("Calc checks itself")
+                await run()
+                ProcessInfo.processInfo.endActivity(activity)
+                LineView.pasteboard.releaseGlobally()
+                print("quits")
+                NSApp.terminate(nil)
+            }
+        }
+    }
+
+    private static func check(_ what: String, _ ok: Bool, _ detail: @autoclosure () -> String = "")
+    {
+        print(ok ? "ok    \(what)" : "FAIL  \(what): \(detail())")
+    }
+
+    private static func wait(_ seconds: Double = 0.1) async {
+        try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9))
+    }
+
+    private static var sheets: Sheets { AppDelegate.shared!.sheets! }
+    private static var model: SheetModel { sheets.current }
+    private static var texts: [String] { model.entries.map(\.text) }
+
+    // MARK: Keys
+
+    private static func type(_ text: String) async {
+        for key in text {
+            for kind in [NSEvent.EventType.keyDown, .keyUp] {
+                let event = NSEvent.keyEvent(
+                    with: kind, location: .zero, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: NSApp.windows.first?.windowNumber ?? 0, context: nil,
+                    characters: String(key), charactersIgnoringModifiers: String(key),
+                    isARepeat: false, keyCode: 0)
+                event.map { NSApp.postEvent($0, atStart: false) }
+            }
+        }
+        await wait()
+    }
+
+    /// Where the letters are on every keyboard with Latin letters that CI or a developer has
+    private static let codes: [Character: CGKeyCode] = ["d": 2, "z": 6, "k": 40, "n": 45, "o": 31]
+
+    /// A shortcut. AppKit compares it with the keys of the system's event.
+    private static func press(_ key: Character, shift: Bool = false) {
+        for isDown in [true, false] {
+            let event = CGEvent(
+                keyboardEventSource: nil, virtualKey: codes[key]!, keyDown: isDown)
+            event?.flags = shift ? [.maskCommand, .maskShift] : .maskCommand
+            event.flatMap(NSEvent.init(cgEvent:)).map { NSApp.postEvent($0, atStart: false) }
+        }
+    }
+
+    // MARK: The steps
+
+    private static func run() async {
+        let limit = Date().addingTimeInterval(20)
+        while AppDelegate.shared?.sheets == nil && Date() < limit { await wait() }
+        guard AppDelegate.shared?.sheets != nil else {
+            return check("the window opens", false, "\(NSApp.windows)")
+        }
+        await wait(0.5)
+        check(
+            "the window opens with the sheet, and the cursor in its empty line",
+            texts == ["2+3", ""] && model.editor?.id == model.entries.last?.id, "\(texts)")
+        await shortcuts()
+        await inserting()
+        await copying()
+        allItems()
+        await type("+7")
+    }
+
+    private static func shortcuts() async {
+        await type("y=x")
+        press("d")
+        await wait()
+        check(
+            "a shortcut works before its menu was ever open: ⌘D",
+            texts == ["2+3", "y=x", "y'", ""], "\(texts)")
+        press("z")
+        await wait()
+        check("⌘Z takes it back", texts == ["2+3", "y=x", ""], "\(texts)")
+        press("z", shift: true)
+        await wait()
+        check("⇧⌘Z brings it again", texts == ["2+3", "y=x", "y'", ""], "\(texts)")
+        for shift in [false, true, false] {
+            press("z", shift: shift)
+            await wait(0.03)
+        }
+        await wait()
+        check(
+            "typed quickly, each one does its own thing once", texts == ["2+3", "y=x", ""],
+            "\(texts)")
+        press("n")
+        await wait(0.3)
+        check("⌘N brings a new sheet", texts == [""] && sheets.opened.count == 2, "\(texts)")
+        await type("1+1")
+        press("z")
+        await wait()
+        check(
+            "⌘Z is about the sheet in the window",
+            texts[0].count < 3 && sheets.opened[0].entries.count == 3, "\(texts)")
+        press("o")
+        await wait(0.3)
+        check("⌘O opens the list of sheets", sheets.list?.rows.count == 2)
+        press("o")
+        await wait(0.3)
+        check("⌘O closes it again", sheets.list == nil)
+        press("k")
+        await wait(0.3)
+        check("⌘K opens the keypad", sheets.keypad.isOpen)
+    }
+
+    /// The menu with this name, as it is when it opens
+    private static func menu(_ names: String...) -> NSMenu? {
+        var menu = NSApp.mainMenu
+        for name in names {
+            menu = menu?.item(withTitle: name)?.submenu
+            menu.map { $0.delegate?.menuNeedsUpdate?($0) }
+        }
+        return menu
+    }
+
+    /// The first item that begins like this
+    private static func item(_ name: String, in menu: NSMenu?) -> NSMenuItem? {
+        menu?.items.first { $0.title.hasPrefix(name) }
+    }
+
+    private static func isGray(_ name: String, in menu: NSMenu?) -> Bool {
+        item(name, in: menu).map { !$0.isEnabled } ?? false
+    }
+
+    private static func choose(_ name: String, in menu: NSMenu?) async {
+        guard let menu, let item = item(name, in: menu), item.isEnabled else {
+            return check("one can choose \(name)", false, "\(menu?.items.map(\.title) ?? [])")
+        }
+        menu.performActionForItem(at: menu.index(of: item))
+        await wait()
+    }
+
+    private static func inserting() async {
+        press("n")
+        await wait(0.3)
+        let missing = KeypadKey.functions.flatMap { section in
+            section.keys.filter { !$0.typed.isEmpty }.map(\.written).filter {
+                item($0 + "  ", in: menu("Insert", section.title)) == nil
+            }
+        }
+        check(
+            "the menu Insert has all that the list of the keypad has", missing.isEmpty, "\(missing)"
+        )
+        check(
+            "no name is on the sheet yet", isGray("On This Sheet", in: menu("Insert")),
+            "\(String(describing: item("On This Sheet", in: menu("Insert"))))")
+        await type("f(x)=")
+        await choose("∛", in: menu("Insert", "Powers and Logarithms"))
+        await type("x")
+        check("an item types where the cursor is", texts.first == "f(x)=∛x", "\(texts)")
+        NSApp.windows.first?.firstResponder?.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        await wait()
+        await choose("f( )", in: menu("Insert", "On This Sheet"))
+        await type("8")
+        check(
+            "the names of the sheet are there too", model.lines[safe: 1]?.resultText == "2",
+            "\(texts)")
+        await choose("Matrix…", in: menu("Insert", "Matrices"))
+        check("Matrix… opens the squares for its size", model.matrixSizes != nil)
+        model.closeMatrixSizes()
+    }
+
+    private static func copying() async {
+        NSApp.windows.first?.firstResponder?.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        await type("1/3+1/4")
+        await choose("Copy 7/12", in: menu("Edit"))
+        check("Edit copies the exact number", pasted == "7/12", pasted)
+        await choose("0.58", in: menu("Edit", "Copy Rounded"))
+        check("and rounded ones", pasted == "0.58", pasted)
+        await choose("Copy as LaTeX", in: menu("Edit"))
+        check("and the whole line", pasted.hasPrefix("\\frac{1}{3}"), pasted)
+        NSApp.windows.first?.firstResponder?.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        await wait()
+        let ways = ["Copy Rounded", "Copy as Picture", "Copy as Word Equation", "Copy as LaTeX"]
+        check(
+            "an empty line has nothing to copy", ways.allSatisfy { isGray($0, in: menu("Edit")) },
+            "\(ways.filter { !isGray($0, in: menu("Edit")) })")
+        sheets.show(sheets.opened[0])
+        await wait(0.3)
+    }
+
+    private static var pasted: String { LineView.pasteboard.string(forType: .string) ?? "" }
+
+    /// The search in the menu Help looks through the names of all items.
+    private static func allItems() {
+        func all(_ menu: NSMenu?) -> [NSMenuItem] {
+            (menu?.items ?? []).flatMap { [$0] + all($0.submenu) }
+        }
+        let items = all(NSApp.mainMenu)
+        let found = items.filter { $0.title.localizedCaseInsensitiveContains("standard dev") }
+        check(
+            "the search in Help finds a function by what it does",
+            found.contains { $0.title.hasPrefix("stdev( )") }, "\(found.map(\.title))")
+        let keys = items.filter { !$0.keyEquivalent.isEmpty }.map {
+            "\($0.keyEquivalentModifierMask.rawValue) \($0.keyEquivalent)"
+        }
+        check(
+            "no shortcut is there twice", Set(keys).count == keys.count,
+            "\(keys.filter { key in keys.filter { $0 == key }.count > 1 })")
+    }
+}
+
+extension NSWindow {
+    /// From now on, nobody sees a window of this process nor can click in it, and macOS does not
+    /// remember where it was.
+    fileprivate static func leaveNoTraces() {
+        func replace(_ old: Selector, _ new: Selector) {
+            guard let old = class_getInstanceMethod(self, old),
+                let new = class_getInstanceMethod(self, new)
+            else { return }
+            method_exchangeImplementations(old, new)
+        }
+        replace(
+            #selector(NSWindow.order(_:relativeTo:)), #selector(NSWindow.orderUnseen(_:relativeTo:))
+        )
+        replace(
+            #selector(NSWindow.setFrameAutosaveName(_:)), #selector(NSWindow.forgetPlace(_:)))
+    }
+
+    @objc private func orderUnseen(_ place: OrderingMode, relativeTo other: Int) {
+        alphaValue = 0
+        ignoresMouseEvents = true
+        orderUnseen(place, relativeTo: other)  // the one that it was exchanged with
+    }
+
+    @objc private func forgetPlace(_ name: FrameAutosaveName) -> Bool { true }
+}

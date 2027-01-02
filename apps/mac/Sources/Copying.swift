@@ -13,6 +13,11 @@ struct LineCopies {
         var text: String
         var rounded: [String] = []
         var table: CopiedTable?  // all numbers of stats(v), with what they are
+
+        /// In a menu. A list can have a thousand numbers.
+        @MainActor var title: String {
+            table == nil ? "Copy \(SheetModel.short(text))" : "Copy All Numbers"
+        }
     }
     var texts: [Text]  // the first is what ⌘C gives
     var whole: WholeLine?
@@ -23,6 +28,13 @@ struct WholeLine {
     var formula: Formula
     var latex: String
     var mathML: String  // Word turns it into an equation
+
+    /// The ways to copy it, as the menus have them
+    @MainActor static let ways: [(title: String, copy: (WholeLine, SheetModel) -> Void)] = [
+        ("Copy as Picture", { line, model in model.copy(Picture(of: line.formula)) }),
+        ("Copy as Word Equation", { line, model in model.copy(line.mathML) }),
+        ("Copy as LaTeX", { line, model in model.copy(line.latex) }),
+    ]
 }
 
 extension Sheet {
@@ -133,9 +145,7 @@ extension SheetModel {
             }
         }
         var items: [NSMenuItem] = copies.texts.map { copied in
-            item(
-                copied.table == nil ? "Copy \(SheetModel.short(copied.text))" : "Copy All Numbers"
-            ) { $0.copy(copied) }
+            item(copied.title) { $0.copy(copied) }
         }
         if row == nil { items.first?.keyEquivalent = "c" }
         let rounded = copies.texts.map(\.rounded).filter { !$0.isEmpty }
@@ -152,21 +162,15 @@ extension SheetModel {
             items.append(title)
         }
         guard let whole = copies.whole else { return items }
-        items += [
-            .separator(),
-            item("Copy as Picture") { $0.copy(Picture(of: whole.formula)) },
-            item("Copy as Word Equation") { $0.copy(whole.mathML) },
-            item("Copy as LaTeX") { $0.copy(whole.latex) },
-        ]
-        return items
+        items.append(.separator())
+        return items + WholeLine.ways.map { way in item(way.title) { way.copy(whole, $0) } }
     }
 
-    private func copy(_ text: LineCopies.Text) {
+    func copy(_ text: LineCopies.Text) {
         if let table = text.table { copy(table) } else { copy(text.text) }
     }
 
-    /// A list can have a thousand numbers.
-    private static func short(_ text: String) -> String {
+    static func short(_ text: String) -> String {
         text.count > 48 ? "\(text.prefix(40))…" : text
     }
 
@@ -311,6 +315,17 @@ extension SheetModel {
         showCopied(cells.table)
     }
 
+    /// All of a table, as it is or rounded
+    func copyTable(_ id: Int, places: Int? = nil) {
+        guard let cells = allCells(of: id), let all = copied(cells) else { return }
+        copy(places.map { rounded(all, $0) } ?? all)
+        showCopied(id)
+    }
+
+    static func decimals(_ places: Int) -> String {
+        places == 1 ? "1 Decimal" : "\(places) Decimals"
+    }
+
     /// The menu of the ⧉ beside a table: all of it, as it is or rounded.
     func copyTableMenu(of id: Int) -> NSMenu {
         let menu = NSMenu()
@@ -328,7 +343,7 @@ extension SheetModel {
             let table = rounded(all, places)
             if table.rows == last { break }  // no number has that many
             last = table.rows
-            submenu.addItem(item(places == 1 ? "1 Decimal" : "\(places) Decimals", table))
+            submenu.addItem(item(SheetModel.decimals(places), table))
         }
         if submenu.numberOfItems > 1 {
             let title = NSMenuItem(title: "Copy Rounded", action: nil, keyEquivalent: "")

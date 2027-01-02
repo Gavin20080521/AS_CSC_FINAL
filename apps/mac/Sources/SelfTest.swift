@@ -52,7 +52,7 @@ enum SelfTest {
             ("complex", test.complexNumbers), ("systems", test.systems),
             ("formulas", test.formulas), ("derivatives", test.derivatives), ("keys", test.keys),
             ("matrices", test.matrices), ("copying", test.copying), ("axes", test.axes),
-            ("sheets", test.severalSheets),
+            ("sheets", test.severalSheets), ("app", test.app),
         ]
         let known = Set(parts.map(\.name))
         var wanted = names.isEmpty ? known : Set(names)

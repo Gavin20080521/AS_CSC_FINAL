@@ -14,9 +14,10 @@ enum Main {
                 exit(SelfTest.run(Array(arguments[(i + 1)...])) ? 0 : 1)
             }
             if arguments.contains("--snapshot") { exit(Snapshot.run(arguments) ? 0 : 1) }
+            if arguments.contains("--self-test-app") { AppScript.start() }
             // Anything else, such as --help, does not open the window with the user's sheet.
             let unknown = arguments.dropFirst().first {
-                $0.hasPrefix("--") && $0 != "--data-folder"
+                $0.hasPrefix("--") && !["--data-folder", "--self-test-app"].contains($0)
             }
             if let unknown {
                 print(
@@ -62,8 +63,15 @@ private struct Known: ViewModifier {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// The one of the running app: NSApp.delegate is one of SwiftUI's, which passes calls on.
+    private(set) static weak var shared: AppDelegate?
     weak var sheets: Sheets?
     var openWindow: (() -> Void)?
+
+    override init() {
+        super.init()
+        AppDelegate.shared = self
+    }
 
     enum Answer { case stay, copyAndQuit, quit }
     /// Asks what to do about sheets that cannot be saved; the self-test answers itself.
@@ -243,91 +251,5 @@ struct ContentView: View {
             Button("") { model.zoomToFit() }.keyboardShortcut("0", modifiers: [.command, .option])
         }
         .hidden()
-    }
-}
-
-struct CalcCommands: Commands {
-    let sheets: Sheets
-    @ObservedObject var model: SheetModel
-    @ObservedObject var keypad: Keypad
-
-    var body: some Commands {
-        CommandGroup(replacing: .newItem) {
-            Button("New Sheet") { sheets.newSheet() }.keyboardShortcut("n", modifiers: .command)
-            Button("Open Sheet…") { sheets.toggleList() }
-                .keyboardShortcut("o", modifiers: .command)
-            Divider()
-            Button("Rename Sheet…") { sheets.startRenaming() }
-            Button("Duplicate Sheet") { sheets.duplicate() }
-            Button("Delete Sheet") { sheets.delete() }
-        }
-        CommandGroup(replacing: .importExport) {
-            Button("Export Graph…") { model.exportGraph() }
-        }
-        CommandGroup(replacing: .undoRedo) {
-            Button(model.undoName.map { "Undo \($0)" } ?? "Undo") { model.undo() }
-                .keyboardShortcut("z", modifiers: .command)
-                .disabled(model.undoName == nil)
-            Button(model.redoName.map { "Redo \($0)" } ?? "Redo") { model.redo() }
-                .keyboardShortcut("z", modifiers: [.command, .shift])
-                .disabled(model.redoName == nil)
-        }
-        CommandGroup(after: .pasteboard) {
-            Divider()
-            Button("Copy Graph") { model.copyGraph() }
-                .keyboardShortcut("c", modifiers: [.command, .shift])
-            Divider()
-            Button("Clear Sheet") { model.clear() }
-        }
-        CommandMenu("Math") {
-            Button("Add Derivative") { model.addDerivative() }
-                .keyboardShortcut("d", modifiers: .command)
-                .disabled(model.curveSource == nil)
-            Button(model.areaIsProbability ? "Add Probability" : "Add Integral") { model.addArea() }
-                .keyboardShortcut("i", modifiers: .command)
-                .disabled(model.areaSource == nil)
-            Button("Add Table") { model.addTable() }
-                .keyboardShortcut("t", modifiers: .command)
-            Button("Add Statistics") { model.addStatistics() }
-                .disabled(model.statisticsSource == nil)
-            Divider()
-            Menu("Add Distribution") {
-                ForEach(DistributionName.all, id: \.title) { name in
-                    Button(name.title) { model.addDistribution(name.kind) }
-                }
-            }
-        }
-        CommandGroup(before: .toolbar) {
-            Button("Zoom In") { model.zoom(by: 1.5) }.keyboardShortcut("+", modifiers: .command)
-            Button("Zoom Out") { model.zoom(by: 1 / 1.5) }
-                .keyboardShortcut("-", modifiers: .command)
-            Button("Standard View") { model.standardView() }
-                .keyboardShortcut("0", modifiers: .command)
-            Button("Zoom to Fit") { model.zoomToFit() }
-                .keyboardShortcut("0", modifiers: [.command, .option])
-            Divider()
-            HidingCommands(
-                model: model, drawing: model.drawnSource,
-                hidden: model.isHidden(model.drawnSource),
-                shortcut: KeyboardShortcut("h", modifiers: [.command, .shift]))
-            Toggle(
-                "Connect the Points",
-                isOn: Binding(
-                    get: { model.isConnected(model.drawnSource) },
-                    set: { _ in model.drawnSource.map(model.connectPoints) })
-            )
-            .disabled(model.drawnSource?.column == nil)
-            Divider()
-            Button(keypad.isOpen ? "Hide Keypad" : "Show Keypad") { model.toggleKeypad() }
-                .keyboardShortcut("k", modifiers: .command)
-            Divider()
-            Picker(
-                "Angles", selection: Binding(get: { model.degrees }, set: { model.setDegrees($0) })
-            ) {
-                Text("Radians").tag(false)
-                Text("Degrees").tag(true)
-            }
-            Divider()
-        }
     }
 }

@@ -240,7 +240,7 @@ extension KeypadKey {
             sign("(", "Left parenthesis"), sign(")", "Right parenthesis"), sign("=", "Equals"),
             sign(",", "Comma"),
             sign("'", "Prime", "Derivative, as in f′(x): ' on the keyboard", face: .sign("′")),
-            sign("~", "Is distributed as", "As in X ~ N(100, 15)", face: .sign("∼")),
+            sign("~", "Is distributed as", "Is distributed as: X ~ N(100, 15)", face: .sign("∼")),
             sign("_", "Index", "The next letters are lower, as in v_max", face: .line("a_b")),
         ]
         return [
@@ -315,7 +315,8 @@ extension KeypadKey {
                 function("P", "Probability, as in P(X < 3)", face: "P( )"),
                 function("E", "Mean, as in E(X)", face: "E( )"), known("Var"), deviation,
                 sign(
-                    "~", "Is distributed as", "As in X ~ N(100, 15)", face: .line("X~N")),
+                    "~", "Is distributed as", "Is distributed as: X ~ N(100, 15)",
+                    face: .line("X~N")),
             ]),
         Section(
             title: "Matrices",

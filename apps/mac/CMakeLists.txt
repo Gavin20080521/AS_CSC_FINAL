@@ -31,10 +31,12 @@ set(app_sources
     Sources/LineEditor.swift
     Sources/LineField.swift
     Sources/Matrices.swift
+    Sources/Menus.swift
     Sources/NameList.swift
     Sources/NumberField.swift
     Sources/OpenList.swift
     Sources/SelfTest.swift
+    Sources/SelfTestApp.swift
     Sources/SelfTestComplex.swift
     Sources/SelfTestCopying.swift
     Sources/SelfTestDistributions.swift

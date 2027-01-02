@@ -56,8 +56,9 @@ histograms and box plots, complex numbers, systems of equations, matrices, undo,
 dragging, zooming and pointer, hiding curves, messages with the part of a line that is wrong,
 what other programs get of a line, a table and the graph, the names of the axes, several
 sheets and the list of them, saving and reopening, a sheet that cannot be saved, or that ends the app each time it is opened,
-hundreds of random keys and clicks, and the layout of long lines and narrow windows, 1012 checks
-in all on 2027-01-01.
+hundreds of random keys and clicks, and the layout of long lines and narrow windows, 1035 checks
+in all on 2027-01-01. One part starts a copy of the whole app, which nobody sees, and uses its menus
+and their shortcuts.
 `Calc --self-test undo` runs one part of them.
 The app's system log is printed too, and SwiftUI's warnings about the window, such as "Cycle
 detected", fail the test. How the app feels to use (the trackpad, the look, a Chinese input
