@@ -127,6 +127,11 @@ enum RealKeys {
         windows.first { $0.owner == "Calc" && $0.layer == NSWindow.Level.floating.rawValue }
     }
     private static var large: Shown? { windows.first { $0.owner == "Calc" && $0.layer == 0 } }
+    /// The large window is there, and the keys are for it, and not for a Calc that is just ending.
+    private static var isReady: Bool {
+        guard let large else { return false }
+        return large.process == NSWorkspace.shared.frontmostApplication?.processIdentifier
+    }
     private static var copied: String {
         NSPasteboard.general.string(forType: .string) ?? "nothing"
     }
@@ -181,20 +186,33 @@ enum RealKeys {
             ? value : nil
     }
 
-    private static func words(in element: AXUIElement, _ depth: Int = 0) -> [String] {
-        let own = [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].compactMap {
+    private static func words(of element: AXUIElement) -> [String] {
+        [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].compactMap {
             value($0, of: element) as? String
-        }
-        let parts = value(kAXChildrenAttribute, of: element) as? [AXUIElement] ?? []
-        return own.filter { !$0.isEmpty }
-            + (depth < 8 ? parts.flatMap { words(in: $0, depth + 1) } : [])
+        }.filter { !$0.isEmpty }
     }
-    /// What macOS asks in a window of its own, for example whether a program may use the network
-    private static var question: [String] {
+    private static func middle(of element: AXUIElement) -> CGPoint? {
+        guard let place = value(kAXPositionAttribute, of: element),
+            let extent = value(kAXSizeAttribute, of: element)
+        else { return nil }
+        var (point, size) = (CGPoint.zero, CGSize.zero)
+        AXValueGetValue(place as! AXValue, .cgPoint, &point)
+        AXValueGetValue(extent as! AXValue, .cgSize, &size)
+        return CGPoint(x: point.x + size.width / 2, y: point.y + size.height / 2)
+    }
+    /// An element and all that is in it
+    private static func parts(of element: AXUIElement, _ depth: Int = 0) -> [AXUIElement] {
+        let inside = value(kAXChildrenAttribute, of: element) as? [AXUIElement] ?? []
+        return [element] + (depth < 8 ? inside.flatMap { parts(of: $0, depth + 1) } : [])
+    }
+
+    /// The window in which macOS asks something, for example whether a program may use the network
+    private static var asking: [AXUIElement] {
         windows.filter { $0.owner == "UserNotificationCenter" }.flatMap {
-            words(in: AXUIElementCreateApplication($0.process))
+            parts(of: AXUIElementCreateApplication($0.process))
         }
     }
+    private static var question: [String] { asking.flatMap(words) }
 
     /// Where the icon in the menu bar is
     private static var icon: CGPoint? {
@@ -202,14 +220,9 @@ enum RealKeys {
             let bar = value(
                 kAXExtrasMenuBarAttribute,
                 of: AXUIElementCreateApplication(calc.processIdentifier)),
-            let item = (value(kAXChildrenAttribute, of: bar as! AXUIElement) as? [AXUIElement])?
-                .first, let place = value(kAXPositionAttribute, of: item),
-            let extent = value(kAXSizeAttribute, of: item)
+            let items = value(kAXChildrenAttribute, of: bar as! AXUIElement) as? [AXUIElement]
         else { return nil }
-        var (point, size) = (CGPoint.zero, CGSize.zero)
-        AXValueGetValue(place as! AXValue, .cgPoint, &point)
-        AXValueGetValue(extent as! AXValue, .cgSize, &size)
-        return CGPoint(x: point.x + size.width / 2, y: point.y + size.height / 2)
+        return items.first.flatMap(middle)
     }
 
     // MARK: The steps
@@ -235,7 +248,7 @@ enum RealKeys {
 
     private static func opening(_ data: URL) {
         open(newWith: data)
-        check("Calc opens with its window", wait(20) { large != nil && front == "Calc" })
+        check("Calc opens with its window", wait(20) { isReady })
         wait(1)
         press(kVK_ANSI_W, .maskCommand)
         check("⌘W closes the window", wait(5) { large == nil })
@@ -373,7 +386,7 @@ enum RealKeys {
                 wait(0.5)
                 act()
                 let start = Date()
-                let isThere = wait(5) { large != nil && front == "Calc" }
+                let isThere = wait(5) { isReady }
                 seconds.append(
                     isThere ? String(format: "%.1f", -start.timeIntervalSinceNow) : "never")
                 press(kVK_ANSI_W, .maskCommand)
@@ -403,7 +416,7 @@ enum RealKeys {
 
     private static func again(_ data: URL) {
         open()
-        check("opening Calc again shows its window", wait(10) { large != nil && front == "Calc" })
+        check("opening Calc again shows its window", wait(10) { isReady })
         check("and its icon in the Dock", calc?.activationPolicy == .regular)
         press(kVK_ANSI_Comma, .maskCommand)
         check("⌘, opens the settings", wait(5) { count == 2 })
@@ -413,7 +426,7 @@ enum RealKeys {
 
         var isOnly: Bool { open.map(\.processIdentifier) == calc.map { [$0.processIdentifier] } }
         open(newWith: data)
-        check("a second Calc shows the first one", wait(15) { large != nil && front == "Calc" })
+        check("a second Calc shows the first one", wait(15) { isReady })
         check("and ends", wait(5) { isOnly }, "\(open)")
         press(kVK_ANSI_W, .maskCommand)
         check("which is in the menu bar again", wait(5) { large == nil && icon != nil })
@@ -422,14 +435,13 @@ enum RealKeys {
         try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: program)
         wait(1)
         open()
-        let isNew = wait(20) { calc?.isTerminated == true && large != nil && front == "Calc" }
+        let isNew = wait(20) { calc?.isTerminated == true && isReady }
         check("when a new version was installed, opening Calc starts it", isNew, "\(open)")
         calc = open.first { !$0.isTerminated }
         check("as the only one", isOnly, "\(open)")
     }
 
-    /// Commands such as Add Table are gray until the window is there. Nobody presses a shortcut in
-    /// the moment when it comes, but after a second the first one has to work.
+    /// Commands such as Add Table are gray until the window is there, and have to work right after.
     private static func afterTheStart(_ data: URL) {
         var tables: Int {
             let files = FileManager.default.enumerator(at: data, includingPropertiesForKeys: nil)
@@ -437,22 +449,18 @@ enum RealKeys {
                 .compactMap { try? String(contentsOf: $0, encoding: .utf8) }
                 .map { $0.components(separatedBy: "\"table\"").count - 1 }.reduce(0, +)
         }
-        func worked(after seconds: Double) -> Int {
-            (1...5).filter { _ in
-                press(kVK_ANSI_Q, .maskCommand)
-                guard wait(10, until: { calc?.isTerminated == true }) else { return false }
-                calc = nil
-                open(newWith: data)
-                wait(20) { large != nil && front == "Calc" }
-                let before = tables
-                wait(seconds)
-                press(kVK_ANSI_T, .maskCommand)
-                return wait(2) { tables == before + 1 }
-            }.count
+        let worked = (1...5).filter { _ in
+            press(kVK_ANSI_Q, .maskCommand)
+            guard wait(10, until: { calc?.isTerminated == true }) else { return false }
+            calc = nil
+            open(newWith: data)
+            wait(20) { isReady }
+            wait(0.3)
+            let before = tables
+            press(kVK_ANSI_T, .maskCommand)
+            return wait(2) { tables == before + 1 }
         }
-        print("note  at once after the window came, ⌘T worked \(worked(after: 0)) of 5 times")
-        let times = worked(after: 1)
-        check("a second after the window came, ⌘T works", times == 5, "\(times) of 5 times")
+        check("right after Calc has opened, ⌘T works", worked.count == 5, "only \(worked)")
     }
 
     private static var count: Int { windows.filter { $0.owner == "Calc" && $0.layer == 0 }.count }
@@ -461,11 +469,16 @@ enum RealKeys {
     private static func printing() {
         press(kVK_ANSI_P, .maskCommand)
         check("⌘P opens the panel of macOS for printing", wait(15) { count == 2 })
-        // A Mac without a printer looks for one in the network.
+        // A Mac without a printer looks for one in the network, and macOS asks about that.
         if wait(5, until: { !question.isEmpty }) {
             check(
                 "and says why Calc wants to find devices",
                 question.contains { $0.contains("looks for printers") }, "\(question.prefix(8))")
+            let no = asking.first { words(of: $0).first == "Don’t Allow" }
+            no.flatMap(middle).map { click($0) }
+            check(
+                "one can refuse, and the panel stays",
+                wait(5) { question.isEmpty && front == "Calc" } && count == 2)
         }
         press(kVK_Escape)
         check("and Esc closes it", wait(5) { count == 1 })
