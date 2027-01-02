@@ -254,8 +254,15 @@ class Converter {
             name = row_of(variable);
         }
         if (integrated.empty()) failed_ = true;
-        return group(FormulaKind::Integral,
-                     {part(item.rows[0]), part(item.rows[1]), row_of(integrated), std::move(name)});
+        Formula inside_formula = row_of(integrated);
+        // The app shows where the integral ends. In a textbook, the sum x² − x has parentheses.
+        const bool is_sum = std::ranges::any_of(
+            integrated.subspan(integrated.empty() ? 0 : 1), [](const TypedItem& one) {
+                return one.kind == TypedKind::Operator && (one.text == "+" || one.text == "−");
+            });
+        if (is_sum) inside_formula = parentheses(std::move(inside_formula));
+        return group(FormulaKind::Integral, {part(item.rows[0]), part(item.rows[1]),
+                                             std::move(inside_formula), std::move(name)});
     }
 
     bool failed_ = false;

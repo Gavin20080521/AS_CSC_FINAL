@@ -22,13 +22,13 @@ using Pair = std::pair<std::string_view, std::string_view>;
 
 // Signs that LaTeX has a command for
 constexpr auto kCommands = std::to_array<Pair>(
-    {{"−", "-"},           {"·", "\\cdot"},    {"×", "\\times"},     {"±", "\\pm"},
-     {"≈", "\\approx"},    {"≠", "\\neq"},     {"≤", "\\leq"},       {"≥", "\\geq"},
-     {"∼", "\\sim"},       {"∈", "\\in"},      {"ℤ", "\\mathbb{Z}"}, {"π", "\\pi"},
-     {"…", "\\ldots"},     {"°", "^{\\circ}"}, {"′", "'"},           {"χ²", "\\chi^{2}"},
-     {"x̄", "\\bar{x}"},    {"%", "\\%"},       {"$", "\\$"},         {"#", "\\#"},
-     {"&", "\\&"},         {"_", "\\_"},       {"{", "\\{"},         {"}", "\\}"},
-     {"\\", "\\backslash"}});
+    {{"−", "-"},        {"·", "\\cdot"},      {"×", "\\times"},     {"±", "\\pm"},
+     {"≈", "\\approx"}, {"≠", "\\neq"},       {"≤", "\\leq"},       {"≥", "\\geq"},
+     {"∼", "\\sim"},    {"∈", "\\in"},        {"ℤ", "\\mathbb{Z}"}, {"π", "\\pi"},
+     {"…", "\\ldots"},  {"°", "^{\\circ}"},   {"′", "'"},           {"χ²", "\\chi^{2}"},
+     {"x̄", "\\bar{x}"}, {"ħ", "\\hbar"},      {"%", "\\%"},         {"$", "\\$"},
+     {"#", "\\#"},      {"&", "\\&"},         {"_", "\\_"},         {"{", "\\{"},
+     {"}", "\\}"},      {"\\", "\\backslash"}});
 // Functions that it knows by their names
 constexpr auto kNamed = std::to_array<std::string_view>(
     {"sin", "cos", "tan", "ln", "log", "exp", "arg", "det", "min", "max"});
@@ -50,20 +50,22 @@ void add(std::string& text, std::string_view piece) {
     text += piece;
 }
 
+// How many bytes the first sign of the text has.
+std::size_t first_sign(std::string_view text) {
+    std::size_t length = 1;
+    while (length < text.size() && expr::is_continuation_byte(text[length])) ++length;
+    return length;
+}
+
 // The text with its signs as commands, one by one: "x̄" is two signs for a computer.
 std::string with_commands(std::string_view text) {
     std::string all;
     while (!text.empty()) {
         const auto* found = std::ranges::find_if(
             kCommands, [text](const Pair& command) { return text.starts_with(command.first); });
-        std::size_t length = 1;
-        if (found != kCommands.end()) {
-            length = found->first.size();
-            add(all, found->second);
-        } else {
-            while (length < text.size() && expr::is_continuation_byte(text[length])) ++length;
-            add(all, text.substr(0, length));
-        }
+        const bool is_known = found != kCommands.end();
+        const std::size_t length = is_known ? found->first.size() : first_sign(text);
+        add(all, is_known ? found->second : text.substr(0, length));
         text.remove_prefix(length);
     }
     return all;
@@ -125,12 +127,34 @@ std::string row_as_latex(const std::vector<Formula>& parts) {
     return all;
 }
 
-std::string name_as_latex(const std::string& name) {
-    const std::string_view greek = greek_word(name);
-    if (!greek.empty()) return "\\" + std::string(greek);
-    const std::string text = with_commands(name);
-    const bool is_word = text == name && name.size() > 1;  // radius
-    return is_word ? "\\mathit{" + text + "}" : text;
+// θ and Δx, for which LaTeX has \theta and \Delta x, and radius, which is one word
+std::string name_as_latex(std::string_view name) {
+    const std::string signs = with_commands(name);
+    if (signs != name) return signs;  // x̄ and χ²
+    // The letters of other alphabets, as in 速度, are not known where there are formulas.
+    const auto is_foreign = [](std::string_view text) {
+        return !text.empty() && static_cast<unsigned char>(text[0]) >= 0x80 &&
+               greek_word(text.substr(0, first_sign(text))).empty();
+    };
+    std::string all;
+    while (!name.empty()) {
+        std::size_t length = 0;
+        while (length < name.size() && is_letter(name[length])) ++length;
+        if (length > 0) {
+            const std::string letters(name.substr(0, length));
+            add(all, length > 1 ? "\\mathit{" + letters + "}" : letters);
+        } else if (is_foreign(name)) {
+            while (is_foreign(name.substr(length))) length += first_sign(name.substr(length));
+            add(all, "\\text{" + std::string(name.substr(0, length)) + "}");
+        } else {
+            length = first_sign(name);
+            const std::string_view sign = name.substr(0, length);
+            const std::string_view greek = greek_word(sign);
+            add(all, greek.empty() ? sign : "\\" + std::string(greek));
+        }
+        name.remove_prefix(length);
+    }
+    return all;
 }
 
 std::string function_as_latex(const std::string& name) {

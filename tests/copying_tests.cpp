@@ -230,6 +230,11 @@ TEST_CASE("Copying: the whole line with its result") {
         {{"10 nPr 3"}, "{}_{10}P_{3} = 720"},
         {{"∫(x^2, 0, 1)"}, "\\int_{0}^{1} x^{2}\\,dx = \\frac{1}{3} \\approx 0.3333333333"},
         {{"∫(t^2 dt, 0, 1)"}, "\\int_{0}^{1} t^{2}\\,dt = \\frac{1}{3} \\approx 0.3333333333"},
+        {{"∫(x^2 - x, 0, 1)"},
+         "\\int_{0}^{1} (x^{2} - x)\\,dx = -\\frac{1}{6} \\approx -0.1666666667"},
+        {{"∫(-x + 1 dx, 0, 1)"}, "\\int_{0}^{1} (-x + 1)\\,dx = \\frac{1}{2} = 0.5"},
+        {{"∫(-x, 0, 1)"}, "\\int_{0}^{1} -x\\,dx = -\\frac{1}{2} = -0.5"},
+        {{"Δx = 5", "Δx/2"}, "\\frac{\\Delta x}{2} = \\frac{5}{2} = 2.5"},
         {{"L = [3, 5, 8]", "L/3"},
          "\\frac{L}{3} = \\left[ 1, \\frac{5}{3}, \\frac{8}{3} \\right] \\approx [1, 1.666666667, "
          "2.666666667]"},
@@ -414,4 +419,8 @@ TEST_CASE("Copying: LaTeX has no sign that it would take for a command") {
     CHECK(name("χ²") == "\\chi^{2}");
     CHECK(name("x") == "x");
     CHECK(name("height") == "\\mathit{height}");
+    CHECK(name("Δt") == "\\Delta t");
+    CHECK(name("Δspeed") == "\\Delta\\mathit{speed}");
+    CHECK(name("ħ") == "\\hbar");
+    CHECK(name("速度") == "\\text{速度}");
 }
