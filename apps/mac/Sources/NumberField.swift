@@ -32,12 +32,20 @@ struct NumberField: View {
     let order: Int
     let framed: Bool
     let theme: Theme
+    var narrowest: CGFloat = 26
+    var widest: CGFloat = 96
+    /// The cursor goes here as soon as the field is there.
+    var takesCursor = false
     /// The cursor is here now.
     let began: () -> Void
     /// Takes what was typed; false if it cannot be that.
     let accept: (String) -> Bool
     /// The cursor goes back to where it came from.
     let done: () -> Void
+    /// Tab, if no other field of the group is there; nil: the same as Return.
+    var tabbed: (() -> Void)?
+    /// The cursor is somewhere else, whatever brought it there.
+    var left: () -> Void = {}
 
     @LocalState private var typed: String?  // while the cursor is here
     @LocalState private var isWrong = false
@@ -51,7 +59,7 @@ struct NumberField: View {
         ).size().width
         Field(
             shown: shown, name: name, help: help, group: group, order: order,
-            font: NumberField.font,
+            takesCursor: takesCursor, font: NumberField.font,
             color: isWrong ? theme.bad : framed || typed != nil ? theme.ink : theme.quiet,
             changed: {
                 typed = $0
@@ -65,9 +73,10 @@ struct NumberField: View {
             ended: {
                 typed = nil
                 isWrong = false
-            }, done: done
+                left()
+            }, done: done, tabbed: tabbed ?? done
         )
-        .frame(width: max(26, min(96, ceil(width) + 16)), height: 16)
+        .frame(width: max(narrowest, min(widest, ceil(width) + 16)), height: 16)
         .padding(.vertical, (NumberField.height - 16) / 2)
         .background {
             let shape = RoundedRectangle(cornerRadius: 5)
@@ -87,6 +96,7 @@ struct NumberField: View {
         let help: String
         let group: Int
         let order: Int
+        let takesCursor: Bool
         let font: NSFont
         let color: Color
         let changed: (String) -> Void
@@ -94,11 +104,13 @@ struct NumberField: View {
         let accept: (String) -> Bool
         let ended: () -> Void
         let done: () -> Void
+        let tabbed: () -> Void
 
         func makeCoordinator() -> Coordinator { Coordinator(self) }
 
         func makeNSView(context: Context) -> NumberTextField {
             let view = NumberTextField()
+            view.takesCursor = takesCursor
             view.isBordered = false
             view.drawsBackground = false
             view.focusRingType = .none
@@ -164,9 +176,9 @@ struct NumberField: View {
             case #selector(NSResponder.insertNewline(_:)):
                 if take(textView.string) { leave(view) }
             case #selector(NSResponder.insertTab(_:)):
-                if take(textView.string) { leave(view, to: view.neighbor(1)) }
+                if take(textView.string) { leave(view, by: 1) }
             case #selector(NSResponder.insertBacktab(_:)):
-                if take(textView.string) { leave(view, to: view.neighbor(-1)) }
+                if take(textView.string) { leave(view, by: -1) }
             case #selector(NSResponder.cancelOperation(_:)):
                 atStart = nil
                 leave(view)
@@ -189,9 +201,11 @@ struct NumberField: View {
             return true
         }
 
-        private func leave(_ view: NumberTextField, to other: NumberTextField? = nil) {
+        /// Return and Esc go back; Tab goes `step` fields on.
+        private func leave(_ view: NumberTextField, by step: Int = 0) {
+            let other = step == 0 ? nil : view.neighbor(step)
             view.window?.makeFirstResponder(other)
-            if other == nil { field.done() }
+            if other == nil { step == 0 ? field.done() : field.tabbed() }
         }
 
         /// The cursor goes elsewhere. This can come while SwiftUI takes the view out of the window,
@@ -238,8 +252,18 @@ extension NSTextView {
 final class NumberTextField: NSTextField {
     var group = 0
     var order = 0
+    var takesCursor = false
     weak var coordinator: NumberField.Coordinator?
     private var isNew = false  // the cursor came with this event
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard takesCursor, window != nil else { return }
+        onMain { [weak self] in
+            guard let self, currentEditor() == nil else { return }
+            window?.makeFirstResponder(self)
+        }
+    }
 
     override func becomeFirstResponder() -> Bool {
         guard super.becomeFirstResponder() else { return false }

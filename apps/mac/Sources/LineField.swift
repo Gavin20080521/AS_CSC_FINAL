@@ -20,6 +20,12 @@ enum CaretTarget: Equatable {
     case heading(Int)  // of a column of a table, to type it
 }
 
+/// Where the cursor is: in a line or in the cells of a table.
+struct CursorPlace: Equatable {
+    var id: Int
+    var caret: CaretTarget
+}
+
 final class LineView: NSView, NSTextInputClient, NSMenuItemValidation {
     /// Where Copy and Paste write and read; the self-test uses its own, to leave the user's
     /// clipboard alone.
@@ -648,11 +654,15 @@ final class LineView: NSView, NSTextInputClient, NSMenuItemValidation {
             }
         }
         let menu = NSMenu()
-        menu.addItem(withTitle: "Cut", action: #selector(cut(_:)), keyEquivalent: "")
-        menu.addItem(withTitle: "Copy", action: #selector(copy(_:)), keyEquivalent: "")
+        if editor?.state.selection.isEmpty == false {
+            menu.addItem(withTitle: "Cut", action: #selector(cut(_:)), keyEquivalent: "")
+            menu.addItem(withTitle: "Copy", action: #selector(copy(_:)), keyEquivalent: "")
+        }
         menu.addItem(withTitle: "Paste", action: #selector(paste(_:)), keyEquivalent: "")
-        menu.addItem(.separator())
         menu.addItem(withTitle: "Select All", action: #selector(selectAll(_:)), keyEquivalent: "")
+        let copies = model?.copyItems(of: lineID) ?? []  // the same as those of the ⧉
+        if !copies.isEmpty { menu.addItem(.separator()) }
+        for item in copies { menu.addItem(item) }
         return menu
     }
 
@@ -661,7 +671,9 @@ final class LineView: NSView, NSTextInputClient, NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         guard let state = editor?.state else { return false }
         switch item.action {
-        case #selector(cut(_:)), #selector(copy(_:)), #selector(delete(_:)):
+        case #selector(copy(_:)):
+            return !state.text.allSatisfy(\.isWhitespace)
+        case #selector(cut(_:)), #selector(delete(_:)):
             return !state.selection.isEmpty
         case #selector(paste(_:)), #selector(pasteAsPlainText(_:)):
             return LineView.pasteboard.string(forType: .string) != nil
@@ -672,9 +684,10 @@ final class LineView: NSView, NSTextInputClient, NSMenuItemValidation {
         }
     }
 
+    /// What is selected, or else the result of the line.
     @objc func copy(_ sender: Any?) {
-        guard let text = editor?.state.selectedText, !text.isEmpty else { return }
-        model?.copy(text)
+        guard let text = editor?.state.selectedText else { return }
+        if text.isEmpty { model?.copyLine(lineID) } else { model?.copy(text) }
     }
 
     @objc func cut(_ sender: Any?) {

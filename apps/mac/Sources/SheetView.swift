@@ -96,6 +96,7 @@ struct SheetView: View {
             row.slider = model.slider(of: i)
             row.playing = model.playingID == id
             row.isLost = model.lost.contains(id)
+            row.copied = model.copiedID == id
             return .line(row)
         }
     }
@@ -113,6 +114,7 @@ struct SheetView: View {
         row.typedHeading = model.typedHeading?.table == id ? model.typedHeading?.column : nil
         row.dragging = model.dragging
         row.request = model.focusRequest?.id == id ? model.focusRequest : nil
+        row.copied = model.copiedID == id
         guard let state = model.table(id) else { return row }
         row.dots = model.columnDots(state)
         if let column = model.fittedColumn(state) {
@@ -483,6 +485,7 @@ struct RowView: View, Equatable {
         var endsHint: String?  // of a new integral: where its ends come from
         var names: NameList?  // offered for the letters before the cursor
         var isLost = false  // it has something that cannot be seen where the graph is
+        var copied = false  // less than a second ago
         var id: Int { entry.id }
     }
     let model: SheetModel  // only for what a click does
@@ -543,12 +546,11 @@ struct RowView: View, Equatable {
 
     static let padding: CGFloat = 9  // above and below
     static let dotColumn: CGFloat = 34
-    static let deleteColumn: CGFloat = 30
     static let mathSize: CGFloat = 20
     private static let polarSize: CGFloat = 17
 
     var body: some View {
-        let content = max(60, row.width - RowView.dotColumn - RowView.deleteColumn)
+        let content = max(60, row.width - RowView.dotColumn - RowEnd.width)
         let set = set(in: content)
         let middle = middle(set, content)
         HStack(alignment: .top, spacing: 0) {
@@ -558,7 +560,7 @@ struct RowView: View, Equatable {
                 details
             }
             .frame(width: content, alignment: .leading)
-            deleteButton.frame(width: RowView.deleteColumn, height: 28).padding(.top, middle)
+            end.frame(width: RowEnd.width, height: 28).padding(.top, middle)
         }
         .padding(.vertical, RowView.padding)
         .frame(width: row.width, alignment: .leading)
@@ -663,36 +665,33 @@ struct RowView: View, Equatable {
     private struct Shown {
         var box: Box
         var text: String
-        var copies: [String]
+        var row: Int?  // the row of an equation, which a right click copies alone
     }
 
     private var shown: [Shown] {
         if [.equation, .points, .list].contains(line.kind) || line.fit != nil {
             let joined = line.rows.suffix(line.joinedRows)
-            let single = line.rows.dropLast(joined.count).map {
+            let single = line.rows.dropLast(joined.count).enumerated().map { k, row in
                 Shown(
-                    box: FormulaLayout.box($0.formula, size: RowView.mathSize, color: theme.inkCG),
-                    text: $0.text, copies: $0.copies)
+                    box: FormulaLayout.box(row.formula, size: RowView.mathSize, color: theme.inkCG),
+                    text: row.text, row: k)
             }
             if joined.isEmpty { return single }
-            let text = joined.map(\.text).joined(separator: ", ")
-            var copies = [text]
-            for copy in joined.flatMap(\.copies) where !copies.contains(copy) {
-                copies.append(copy)
-            }
             let solution = FormulaLayout.system(
                 joined.map(\.formula), size: RowView.mathSize, color: theme.inkCG)
-            return single + [Shown(box: solution, text: text, copies: copies)]
+            return single + [
+                Shown(box: solution, text: joined.map(\.text).joined(separator: ", "))
+            ]
         }
         let result = line.result.map {
             Shown(
                 box: FormulaLayout.box($0, size: RowView.mathSize, color: theme.inkCG),
-                text: line.resultText, copies: line.copies)
+                text: line.resultText)
         }
         let polar = line.polar.map {
             Shown(
                 box: FormulaLayout.box($0.formula, size: RowView.polarSize, color: theme.quietCG),
-                text: $0.text, copies: $0.copies)
+                text: $0.text)
         }
         return [result, polar].compactMap { $0 }
     }
@@ -806,19 +805,13 @@ struct RowView: View, Equatable {
         ForEach(shown.indices, id: \.self) { i in resultView(shown[i], maxWidth: maxWidth) }
     }
 
-    /// A result, or a row of an equation, which a right click copies: as the exact number or as
-    /// the decimal (step 20).
+    /// A result, or a row of an equation. A right click opens the menu of the ⧉, for one row with
+    /// its own numbers.
     private func resultView(_ shown: Shown, maxWidth: CGFloat = .infinity, ascent: CGFloat? = nil)
         -> some View
     {
         BoxView(box: shown.box, ascent: ascent, maxWidth: maxWidth, label: shown.text)
-            .contextMenu {
-                ForEach(shown.copies, id: \.self) { text in
-                    // A list can have a thousand numbers.
-                    let title = text.count > 48 ? "\(text.prefix(40))…" : text
-                    Button("Copy \(title)") { model.copy(text) }
-                }
-            }
+            .overlay(RightClick { model.copyMenu(of: entry.id, row: shown.row) })
     }
 
     /// Under the line: why it has no result, and its slider.
@@ -944,18 +937,14 @@ struct RowView: View, Equatable {
         Chip(title: title, help: help, theme: theme, action: action)
     }
 
-    @ViewBuilder private var deleteButton: some View {
+    @ViewBuilder private var end: some View {
         if !(row.isLast && entry.text.isEmpty) {
-            let shown = hovering || row.focused
-            Button {
+            let shown = hovering || row.focused || row.copied
+            RowEnd(copied: row.copied, theme: theme, canCopy: !entry.isBlank) {
+                model.copyMenu(of: entry.id)
+            } delete: {
                 model.remove(entry.id)
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold)).foregroundStyle(theme.quiet)
-                    .frame(width: 22, height: 22).contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .help("Delete this line")
             .opacity(shown ? 1 : 0)
             .allowsHitTesting(shown)
         }

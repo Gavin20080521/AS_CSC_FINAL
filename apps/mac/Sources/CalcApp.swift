@@ -239,6 +239,9 @@ struct CalcCommands: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {}
+        CommandGroup(replacing: .importExport) {
+            Button("Export Graph…") { model.exportGraph() }
+        }
         CommandGroup(replacing: .undoRedo) {
             Button(model.undoName.map { "Undo \($0)" } ?? "Undo") { model.undo() }
                 .keyboardShortcut("z", modifiers: .command)
@@ -248,6 +251,9 @@ struct CalcCommands: Commands {
                 .disabled(model.redoName == nil)
         }
         CommandGroup(after: .pasteboard) {
+            Divider()
+            Button("Copy Graph") { model.copyGraph() }
+                .keyboardShortcut("c", modifiers: [.command, .shift])
             Divider()
             Button("Clear Sheet") { model.clear() }
         }

@@ -16,15 +16,16 @@ shows things and handles the keyboard, mouse and trackpad:
 
 | File | What it does |
 |---|---|
-| `CalcApp.swift` | Starts `--self-test`, `--snapshot` or the app; the window, menus (Edit, View, Math) and keyboard shortcuts; asks before quitting when the sheet cannot be saved (`AppDelegate`) |
+| `CalcApp.swift` | Starts `--self-test`, `--snapshot` or the app; the window, menus (File, Edit, View, Math) and keyboard shortcuts; asks before quitting when the sheet cannot be saved (`AppDelegate`) |
 | `Sheet.swift` | Swift types around the C interface: `Sheet`, `LineInfo`, `Formula`, the rows and solutions of an equation (`ResultRow`, `Solution`), what the graph needs to shade an integral (`IntegralInfo`); exact coordinates (`Sheet.exactLabel`) and exact numbers to type (`Sheet.exactInput`) |
 | `SheetModel.swift` | The state of the window: lines, colors (of curves, equations for x and integrals), the line with the cursor (`editor`) and what each key does to the sheet, the names that are offered (`names`), what the button beside a message changes (`correct`), undo and redo, sliders, ⌘D and ⌘I (which curve, and where the new line goes; the C++ writes its text), which ends a new integral has and why (`ends`, `endsHint`), dragging the ends of integrals, radians and degrees, what the buttons of a hint do (`writeHint`, `closeHint`), saving, and why it did not work (`saveFailure`) |
 | `GraphModel.swift` | What is on the graph, as an extension of `SheetModel`: the colors of lines and of columns (`assignColors`, `columnDots`), what is hidden or connected (a `Drawing` is a line or a column of a table), what the graph shows until it is moved (`standardView`, see below), Zoom to Fit, which dot was clicked |
 | `Storage.swift` | `Sheet.json`: where it is, its format, what happens to a file that cannot be read or that ended the app twice while it was opened, or to one that cannot even be moved aside |
-| `SheetView.swift` | The left side: rows, results and the solutions of equations one under the other (`Shown`; a right click copies one), messages (`problem` says when) with a button that puts the line right (`correction`), hints about results that were most likely not meant (`meant`: sin(30), u · v), sliders, "Add a slider", the buttons d/dx, ∫ and table beside each curve (`CurveButtons`), the buttons Distribution, Matrix and Table above the lines (`TopBar`) |
+| `SheetView.swift` | The left side: rows, results and the solutions of equations one under the other (`Shown`), messages (`problem` says when) with a button that puts the line right (`correction`), hints about results that were most likely not meant (`meant`: sin(30), u · v), sliders, "Add a slider", the buttons d/dx, ∫ and table beside each curve (`CurveButtons`), the buttons Distribution, Matrix and Table above the lines (`TopBar`) |
 | `SliderSpan.swift` | The ends and the step of a slider: which it has, where it stops, what it writes into the line, what of it is kept (`SliderSettings`) |
 | `SliderRow.swift` | How a slider looks: ▶, the ends, the slider, its step |
-| `NumberField.swift` | A number that becomes a text field when it is clicked |
+| `NumberField.swift` | A number that becomes a text field when it is clicked; the names of the axes use it too |
+| `Copying.swift` | What other programs get: the copies of a line (`LineCopies`) and of a table (`CopiedTable`) with their menus, ⧉ and × at the end of a row (`RowEnd`), a formula or the graph as PDF and PNG (`Picture`, `GraphPage`), Export Graph… The texts come from C++: `copied.cpp`, and `markup.cpp` for LaTeX and MathML |
 | `TableData.swift` | Tables as Swift sees them: as typed (`TypedTable`), what the sheet found out about them (`TableInfo`, `CellInfo`, `CellDetail`), and what was pasted (`PastedColumns`) |
 | `TableModel.swift` | What one can do with a table, as an extension of `SheetModel`: add one, choose cells (`ChosenCells`), type, copy and paste, change rows, columns and headings, x from … to … step … |
 | `TableGrid.swift` | The cells and headings of a table: one `NSView` that draws those that can be seen, takes the keyboard and the mouse, and puts a text field over the cell in which one types; `TableLayout` says how wide the columns are |
@@ -49,9 +50,10 @@ shows things and handles the keyboard, mouse and trackpad:
 | `LineField.swift` | `LineView`, the view of a line, whether it has the cursor or not: draws the formula, the cursor and what is selected; takes the keyboard, the mouse, the clipboard and the input method |
 | `FormulaView.swift` | `FormulaLayout` sets a line as it is typed (`TypedRow`) or a result (`Formula`) as in a textbook, with the STIX Two fonts of macOS (the ∫ from STIX Two Math); `FormulaStyle` has its colors, and which part of a line is wrong; `Stop` is a place where the cursor can be |
 | `Graph.swift` | `Plane` (the view of the graph; `Viewport.moved` says whether the user moved it), curves for the screen (`CurveCache`), the marked points and their fixed labels (`PointCache`; `Mark.coordinates` writes them exactly, as (√3, 0)), the dashed lines at solutions (`SolutionLine`), the shaded areas of integrals with their edges and handles (`ShadeCache`, `Shade`), grid steps, numbers as text |
+| `AxisNames.swift` | The names of the axes: which ones fit the sheet (`fittingName`), those that the user gave (`AxisNames`), where they and the numbers go (`AxisCache`, `AxisPlace`, `AxisNumbers`), the field that a click opens |
 | `GraphPoints.swift` | The points of lines and columns: where they are on the screen (`DotCache`), which one is under the pointer and what is said about it, the rings around the chosen row (`Ring`), the part of the plane that shows them all (`Extent`) |
 | `CurveNames.swift` | Where the names of the curves go: beside their curves, on nothing else (`NamePlaces`) |
-| `GraphView.swift` | The right side: painting curves, points, solution lines and shaded areas, mouse and trackpad (dragging along a curve or an end of an integral, clicking a point or a solution line), the card under the pointer with value, slope and tangent, the solution or the integral, zoom buttons |
+| `GraphView.swift` | The right side: painting curves, points, solution lines and shaded areas, mouse and trackpad (dragging along a curve or an end of an integral, clicking a point or a solution line), the card under the pointer with value, slope and tangent, the solution or the integral, the buttons that copy and zoom. `GraphPainter` draws for the screen and, with `Theme.printed`, for paper |
 | `Theme.swift` | Colors for light and dark mode, and the 8 colors of curves and of their names |
 | `SelfTest.swift` | `--self-test`, the checks that CTest runs as `mac_app.1` to `mac_app.9` |
 | `SelfTestTables.swift` | The checks of tables, and random keys, clicks and commands (`anything`) |
@@ -62,6 +64,7 @@ shows things and handles the keyboard, mouse and trackpad:
 | `SelfTestStatistics.swift` | The checks of lists, statistics, histograms and box plots |
 | `SelfTestComplex.swift` | The checks of complex numbers |
 | `SelfTestMatrices.swift` | The checks of systems of equations and of matrices |
+| `SelfTestCopying.swift` | The checks of what is copied, and of the names of the axes |
 | `Snapshot.swift` | `--snapshot`, a picture of the window without showing it |
 
 ## Build, look, test
@@ -97,9 +100,11 @@ open build/debug/apps/mac/Calc.app --args --data-folder /tmp/calc-try
   names is in the picture too, `--formulas N,K` opens the list of "Fit a Curve" under the table in
   line N with the pointer on formula K, `--distributions K` the list of distributions, `--matrix`
   the squares of the button Matrix, `--keypad numbers` (or `letters`, `functions`) the keypad,
-  `--hover X,Y` puts the pointer on the point (X, Y) of the graph, `--pin X,Y` fixes the label
-  of the marked point nearest to (X, Y) as a click does, `--size 1180x760`, `--dark` and
-  `--degrees` are what they say. Look at the picture after every change to the window.
+  `--hover X,Y` puts the pointer on the point (X, Y) of the graph, and `--click X,Y` clicks there,
+  `--pin X,Y` fixes the label of the marked point nearest to (X, Y) as a click does, `--axes X,Y`
+  names the axes, `--page` draws only the graph as it is copied (into a PDF if the file ends with
+  `.pdf`), `--size 1180x760`, `--dark` and `--degrees` are what they say. Look at the picture after
+  every change to the window.
 - `--data-folder` keeps `Sheet.json` in another folder, so trying the app does not touch the
   user's sheet in `~/Library/Application Support/io.github.gavin20080521.calc`. Without any of
   these options, the app opens that sheet, and saves it. An option that it does not know ends it.
@@ -181,6 +186,10 @@ ditto build/release/apps/mac/Calc.app /Applications/Calc.app
 
 ## Traps found so far
 
+- An open menu (`NSMenu.popUp`) waits for the user. The self-test never opens one
+  (`MenuPlace.show`): it looks into it, and sends the action of an item.
+- Web pages such as Google Docs take no PDF from the clipboard. So a `Picture` is always there as a
+  PNG too, with 2 or 4 dots for each point.
 - A view can be drawn while it is still higher than what is in it: after rows of a table are
   deleted, SwiftUI makes the view smaller a moment later. What it draws must not go by its height
   (`TableGrid.rows(in:)`).

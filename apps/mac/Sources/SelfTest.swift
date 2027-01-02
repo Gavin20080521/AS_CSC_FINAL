@@ -33,6 +33,7 @@ enum SelfTest {
             name: NSPasteboard.Name("io.github.gavin20080521.calc.test.\(getpid())"))
         LineView.pasteboard = pasteboard
         defer { pasteboard.releaseGlobally() }
+        MenuPlace.show = { _, _, _ in }  // an open menu would wait for the user
 
         let test = SelfTestRun(folder: folder, pasteboard: pasteboard)
         // CTest runs every ninth of them in one process: in this order, all take about as long.
@@ -50,7 +51,7 @@ enum SelfTest {
             ("changes", test.changes), ("rows", test.calmRows), ("buttons", test.curveButtons),
             ("complex", test.complexNumbers), ("systems", test.systems),
             ("formulas", test.formulas), ("derivatives", test.derivatives), ("keys", test.keys),
-            ("matrices", test.matrices),
+            ("matrices", test.matrices), ("copying", test.copying), ("axes", test.axes),
         ]
         let known = Set(parts.map(\.name))
         var wanted = names.isEmpty ? known : Set(names)
@@ -83,9 +84,11 @@ final class SelfTestRun {
     let pasteboard: NSPasteboard
     private(set) var count = 0
     private(set) var failures = 0
-    private(set) var model: SheetModel!
+    var model: SheetModel!
     private(set) var window: NSWindow!
     private(set) var host: NSView!
+    /// What a random choice in a menu should have copied, but did not.
+    var uncopied: String?
 
     init(folder: URL, pasteboard: NSPasteboard) {
         self.folder = folder
@@ -179,7 +182,7 @@ final class SelfTestRun {
     func pressUp() { press(126, "\u{F700}") }
     func pressDown() { press(125, "\u{F701}") }
     func pressBackspace() { press(51, "\u{7F}") }
-    private func pressEscape() { press(53, "\u{1B}") }
+    func pressEscape() { press(53, "\u{1B}") }
     func pressTab() { press(48, "\t") }
     func pressLeft(_ modifiers: NSEvent.ModifierFlags = []) {
         press(123, "\u{F702}", modifiers: modifiers)
@@ -2106,7 +2109,7 @@ final class SelfTestRun {
         open(["f(x) = x^2 - 2", "2 + 3", long, ""])
         model.select(nil)
         showFarAway()
-        let right = ContentView.sheetWidth(for: 1180) - RowView.deleteColumn
+        let right = ContentView.sheetWidth(for: 1180) - RowEnd.width
         /// Clicks d/dx (0), ∫ (1) or the table (2) beside line i, or under it if the line is too long
         /// for that.
         func click(_ button: Int, of i: Int, isUnder: Bool = false) {

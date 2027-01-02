@@ -15,7 +15,7 @@ extension SelfTestRun {
     private func solutionsButton(_ i: Int) -> CGPoint? {
         guard let next = field(i + 1) else { return nil }
         let frame = next.convert(next.bounds, to: host)
-        let right = ContentView.sheetWidth(for: host.bounds.width) - RowView.deleteColumn
+        let right = ContentView.sheetWidth(for: host.bounds.width) - RowEnd.width
         // The next line is higher if it has a tall formula, so this one must have none.
         return CGPoint(x: right - 60, y: frame.minY - 2 * RowView.padding - 1 - 10)
     }

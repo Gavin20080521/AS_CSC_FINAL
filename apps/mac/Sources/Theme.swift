@@ -4,6 +4,7 @@ import SwiftUI
 
 struct Theme: Equatable {
     var dark: Bool
+    var printed = false  // for paper, which is white
 
     /// The curves take these colors in this order. Next to each other, they stay apart for people
     /// with the common kinds of color blindness too.
@@ -20,7 +21,7 @@ struct Theme: Equatable {
         0x1370D2, 0xC04D01, 0x018066, 0x996803, 0xB64D7A, 0x028417, 0x6A4CE2, 0xD62F35,
     ]
 
-    var paper: Color { color(0xF7FAF6, 0x121A16) }  // behind the graph
+    var paper: Color { printed ? .white : color(0xF7FAF6, 0x121A16) }  // behind the graph
     var minorGrid: Color { color(0xE7F0E5, 0x1A251F) }
     var majorGrid: Color { color(0xD0E0CE, 0x283830) }
     var axis: Color { color(0x7E9A86, 0x6F8A78) }

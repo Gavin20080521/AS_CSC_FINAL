@@ -908,9 +908,7 @@ final class TableGrid: NSView, NSMenuItemValidation, NSTextFieldDelegate, NSView
         return true
     }
 
-    @objc func copy(_ sender: Any?) {
-        if let text = model?.copiedCells { model?.copy(text) }
-    }
+    @objc func copy(_ sender: Any?) { model?.copyCells() }
 
     @objc func cut(_ sender: Any?) {
         copy(sender)

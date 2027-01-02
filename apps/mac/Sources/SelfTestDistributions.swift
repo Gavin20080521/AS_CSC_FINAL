@@ -82,7 +82,7 @@ extension SelfTestRun {
     /// Clicks one of the two buttons at the right end of X ~ N(100, 15).
     private func click(_ button: Button, of i: Int) {
         guard let line = field(i) else { return check("line \(i) is there", false) }
-        let right = ContentView.sheetWidth(for: host.bounds.width) - RowView.deleteColumn
+        let right = ContentView.sheetWidth(for: host.bounds.width) - RowEnd.width
         let x =
             button == .table
             ? right - SignButtonSize.width / 2
@@ -107,7 +107,7 @@ extension SelfTestRun {
         let message = width(note?.message ?? "", 12, .regular)
         let room =
             ContentView.sheetWidth(for: host.bounds.width) - RowView.dotColumn
-            - RowView.deleteColumn
+            - RowEnd.width
         let all = widths.reduce(0, +) + CGFloat(widths.count - 1) * 6
         let isBeside = message + 8 + all <= room
         let frame = field.convert(field.bounds, to: host)

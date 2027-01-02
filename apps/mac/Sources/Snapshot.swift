@@ -1,6 +1,6 @@
 // `Calc --snapshot picture.png [--size 1180x760] [--dark] [--degrees] [--lines lines.txt]
 // [--hide N,N…] [--focus N [--type KEYS]] [--formulas N,K] [--distributions K] [--matrix]
-// [--hover X,Y] [--pin X,Y] [--keypad numbers|letters|functions]`
+// [--hover X,Y] [--pin X,Y] [--click X,Y] [--keypad numbers|letters|functions] [--axes X,Y] [--page]`
 // draws the window into a PNG file without showing it: for the pictures in the docs, and to look at
 // the window without a screen. If the file of --lines ends with .json, it is a saved sheet, with its
 // sliders and so on. --hide hides lines on the graph, as a click on their dots does; --focus gives
@@ -8,9 +8,10 @@
 // ⇧ is for the arrow behind it, and ⌘D ⌘I ⌘T ⌘Z are those commands; --formulas opens the list of
 // "Fit a Curve" under the table in line N, with formula K chosen; --distributions opens the list of
 // distributions, with the pointer on number K; --matrix opens the squares of the button Matrix;
-// --hover puts the pointer over the point (X, Y) of the graph; --pin fixes the label of the marked
-// point nearest to (X, Y), as a click does; --keypad opens the keypad, with its letters or its list
-// of functions.
+// --hover puts the pointer over the point (X, Y) of the graph; --click clicks there; --pin fixes the
+// label of the marked point nearest to (X, Y), as a click on it does; --keypad opens the keypad, with its letters or its list
+// of functions; --axes names the axes; --page draws only the graph, as it is copied for a page, and
+// also into a PDF file if the name of the file ends with .pdf.
 import AppKit
 import SwiftUI
 
@@ -61,6 +62,10 @@ enum Snapshot {
         let model = SheetModel(storage: nil, texts: texts, saved: saved)
         model.dropFocusRequest()
         if arguments.contains("--degrees") { model.setDegrees(true) }
+        if let names = value("--axes")?.components(separatedBy: ","), names.count == 2 {
+            model.setName(of: .x, names[0])
+            model.setName(of: .y, names[1])
+        }
         for i in value("--hide")?.split(separator: ",").compactMap({ Int($0) }) ?? []
         where model.entries.indices.contains(i) {
             model.toggleHidden(model.entries[i].id)
@@ -152,12 +157,35 @@ enum Snapshot {
                 Offscreen.settle(host, 0.3)
             }
         }
+        if let point = value("--click")?.split(separator: ",").compactMap({ Double($0) }),
+            point.count == 2, let graph = Offscreen.views(GraphEventView.self, in: host).first
+        {
+            let at = model.viewport.plane.point(point[0], point[1], in: graph.bounds.size)
+            func event(_ type: NSEvent.EventType) -> NSEvent {
+                NSEvent.mouseEvent(
+                    with: type, location: graph.convert(at, to: nil), modifierFlags: [],
+                    timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                    clickCount: 1, pressure: 1)!
+            }
+            graph.mouseDown(with: event(.leftMouseDown))
+            graph.mouseUp(with: event(.leftMouseUp))
+            Offscreen.settle(host, 0.5)
+        }
         if let point = value("--hover")?.split(separator: ",").compactMap({ Double($0) }),
             point.count == 2, let graph = Offscreen.views(GraphEventView.self, in: host).first
         {
             graph.hover?.location = model.viewport.plane.point(
                 point[0], point[1], in: graph.bounds.size)
             Offscreen.settle(host, 0.3)
+        }
+        if arguments.contains("--page") {
+            do {
+                try model.saveGraph(to: URL(fileURLWithPath: output))
+                return true
+            } catch {
+                print("Cannot write \(output): \(error.localizedDescription)")
+                return false
+            }
         }
         let frame = host.superview ?? host  // with the title bar and its buttons
         guard let picture = frame.bitmapImageRepForCachingDisplay(in: frame.bounds) else {

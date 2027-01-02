@@ -439,7 +439,7 @@ extension SelfTestRun {
         if let grid = grid(0) {
             let frame = grid.convert(grid.bounds, to: host)
             click(0, 0, 0)
-            let x = ContentView.sheetWidth(for: 1180) - RowView.deleteColumn / 2
+            let x = ContentView.sheetWidth(for: 1180) - RowEnd.width / 4
             clickAt(CGPoint(x: x, y: frame.minY + 17))
         }
         check(
@@ -678,7 +678,7 @@ extension SelfTestRun {
             let table = model.table(id)
             let column = dice((table?.typed.columns.count ?? 1))
             let row = dice(table?.shownRows ?? 1)
-            let what = dice(4) == 0 ? 97 + dice(5) : dice(tables.isEmpty ? 7 : 61)
+            let what = dice(4) == 0 ? 97 + dice(7) : dice(tables.isEmpty ? 7 : 61)
             let drawing = Drawing(id: id, column: column)
             log.append("\(what) at \(i): \(column), \(row); chosen \(chosen)")
             trace(log[log.count - 1])
@@ -729,12 +729,14 @@ extension SelfTestRun {
             case 97: anythingComplex(&dice)
             case 100: anythingInRows(&dice)
             case 101: anythingInMatrices(&dice)
+            case 102: anythingCopied(&dice)
+            case 103: anythingOnAxes(&dice)
             case 98: anythingStatistical(&dice)
             case 99: anythingRandom(&dice)
             default: for _ in 0...dice(4) { keys(dice.pick(typed), wait: 0) }
             }
             settle(0.01)
-            found = trouble()
+            found = trouble() ?? uncopied
             if found != nil { break }
         }
         check(

@@ -2,9 +2,10 @@
 // zeros, maxima, minima and crossings, the numbers of tables and points such as (2, 3) as dots, the
 // solutions of equations as dashed vertical lines, the shaded areas of integrals, the bars and
 // probabilities of random variables, histograms and box plots, the value and slope under the
-// pointer, and the zoom buttons.
+// pointer, the names of the axes, and the buttons that copy and zoom it.
 // Dragging and two fingers move it; pinching and the mouse wheel zoom at the pointer. Dragging on a
 // curve moves a point along it; dragging an edge of a shaded area moves that end of the integral.
+// A click on the name of an axis changes it.
 import AppKit
 import SwiftUI
 
@@ -27,22 +28,56 @@ struct GraphView: View {
                 HoverLayer(
                     model: model, viewport: viewport, points: points, hover: hover, theme: theme)
                 GraphEvents(model: model, hover: hover)
+                if let axis = model.namedAxis {
+                    let painter = GraphPainter(
+                        model: model, plane: viewport.shown, theme: theme, size: size)
+                    ForEach(painter.axisLabels.filter { $0.axis == axis }) {
+                        AxisNameField(model: model, label: $0, theme: theme)
+                    }
+                }
             }
             .onAppear { model.graphSize = size }
             .onChange(of: size) { _, new in model.graphSize = new }
         }
         .background(theme.paper)
         .overlay(alignment: .bottomTrailing) {
-            ZoomButtons(model: model, theme: theme).padding(14)
+            GraphButtons(model: model, copied: model.copiedID == SheetModel.graphID, theme: theme)
+                .padding(14)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Graph")
     }
 }
 
-/// The bottom right corner, where the zoom buttons are: no labels go there.
-private let buttonsCorner = CGSize(width: 190, height: 64)
+/// Above the button that copied the graph, for a second.
+private struct CopiedNote: View {
+    let theme: Theme
 
+    var body: some View {
+        Text("Copied").font(.system(size: 12, weight: .medium)).foregroundStyle(theme.ink)
+            .padding(.horizontal, 10).frame(height: 26)
+            .background {
+                let shape = RoundedRectangle(cornerRadius: 8)
+                shape.fill(theme.sheet)
+                shape.stroke(theme.majorGrid)
+            }
+    }
+}
+
+/// What is worked out to draw the graph: the curves, and where everything goes.
+@MainActor
+struct GraphParts {
+    var curves = CurveCache()
+    var names = NamePlaces()
+    var dots = DotCache()
+    var shades = ShadeCache()
+    var bars = BarCache()
+    var boxes = BoxCache()
+    var axes = AxisCache()
+}
+
+/// Draws the graph on the screen, or for a page if the theme is for paper: then only what belongs
+/// to the sheet, and nothing that is chosen, can be dragged or is not written yet.
 @MainActor
 struct GraphPainter {
     let model: SheetModel
@@ -50,62 +85,132 @@ struct GraphPainter {
     let theme: Theme
     let size: CGSize
 
-    /// How many times the graph was drawn: the self-test checks that it is drawn when it changes,
-    /// and only then.
+    /// How many times the graph was drawn on the screen: the self-test checks that it is drawn when
+    /// it changes, and only then.
     static var paintCount = 0
 
+    /// What is worked out for the screen is kept until it changes. A page has its own.
+    private var parts: GraphParts { theme.printed ? GraphParts() : model.parts }
+    private var place: AxisPlace {
+        AxisPlace(plane: plane, size: size, degrees: model.xInDegrees, printed: theme.printed)
+    }
+    private var chosenID: Int? { theme.printed ? nil : model.selectedID }
+
+    /// All that the graph shows, apart from the axes.
+    private struct Contents {
+        var bars: [Bars]
+        var boxes: [BoxPicture]
+        var shades: [Shade]
+        var solutions: [SolutionLine]
+        var curves: [CurveCache.Curve]
+        var series: [DotCache.Series]
+        var marks: [PointCache.Mark]
+    }
+
+    private func contents(_ parts: GraphParts) -> Contents {
+        // A page marks the same points as the screen.
+        let (seen, room) = theme.printed ? (model.viewport.plane, model.graphSize) : (plane, size)
+        return Contents(
+            bars: parts.bars.bars(of: model, plane: plane, size: size),
+            boxes: parts.boxes.boxes(of: model, plane: plane, size: size),
+            shades: parts.shades.drawn(of: model, plane: plane, size: size),
+            solutions: SolutionLine.lines(of: model, plane: plane, size: size),
+            curves: theme.printed
+                ? CurveCache.fine(of: model, plane: plane, size: size)
+                : parts.curves.curves(of: model, plane: plane, size: size),
+            series: parts.dots.series(of: model, plane: plane, size: size),
+            marks: model.points.marks(of: model, plane: seen, size: room).filter {
+                visible(plane.point($0.x, $0.y, in: size))
+            })
+    }
+
+    /// The names of the axes, where no curve goes through them if there is such a place.
+    private func axisLabels(_ parts: GraphParts, _ contents: Contents) -> [AxisLabel] {
+        parts.axes.labels(of: model, place) { frame in
+            func isIn(_ q: CGPoint, _ radius: CGFloat) -> Bool {
+                frame.insetBy(dx: -radius, dy: -radius).contains(q)
+            }
+            return !contents.curves.contains { $0.meets(frame.insetBy(dx: -2, dy: -2)) }
+                && !contents.series.contains { one in
+                    one.dots.contains { isIn($0.at, one.radius + 2) }
+                }
+                && !contents.marks.contains { isIn(plane.point($0.x, $0.y, in: size), 7) }
+                && !contents.solutions.contains {
+                    (frame.minX - 2...frame.maxX + 2).contains(plane.point($0.x, 0, in: size).x)
+                }
+                && !contents.bars.contains { $0.bars.contains { $0.frame.intersects(frame) } }
+                && !contents.boxes.contains { $0.frame.intersects(frame) }
+                && !contents.shades.contains { shade in
+                    shade.edges.contains { edge in
+                        CGRect(
+                            x: edge.x, y: edge.top, width: 0, height: edge.bottom - edge.top
+                        ).union(edge.handle).insetBy(dx: -2, dy: -2).intersects(frame)
+                    }
+                }
+        }
+    }
+
+    /// The name of an axis under the pointer, or the place for one.
+    func axisLabel(at p: CGPoint) -> AxisLabel? {
+        let parts = parts
+        return axisLabels(parts, contents(parts)).first {
+            $0.frame.insetBy(dx: -4, dy: -4).contains(p)
+        }
+    }
+
+    var axisLabels: [AxisLabel] {
+        let parts = parts
+        return axisLabels(parts, contents(parts))
+    }
+
     func paint(_ g: GraphicsContext) {
-        GraphPainter.paintCount += 1
+        if !theme.printed { GraphPainter.paintCount += 1 }
+        let parts = parts
+        let contents = contents(parts)
+        let (bars, boxes, curves) = (contents.bars, contents.boxes, contents.curves)
+        let (series, marks) = (contents.series, contents.marks)
+        let labels = axisLabels(parts, contents)
         grid(g)
-        let bars = model.bars.bars(of: model, plane: plane, size: size)
         for one in bars.sorted(by: { isBefore($0.id, $1.id) }) {
-            GraphPainter.draw(one, chosen: one.id == model.selectedID, g, theme)
+            GraphPainter.draw(one, chosen: one.id == chosenID, g, theme)
         }
         // Those of the distribution under the pointer in the list
-        if let one = model.distributions?.bars(plane: plane, size: size) {
+        if !theme.printed, let one = model.distributions?.bars(plane: plane, size: size) {
             GraphPainter.draw(one, chosen: false, g, theme)
         }
-        numbers(g)
-        let boxes = model.boxes.boxes(of: model, plane: plane, size: size)
+        numbers(parts.axes.numbers(place), labels, g)
         for box in boxes {
-            GraphPainter.draw(box, chosen: box.id == model.selectedID, g, theme)
+            GraphPainter.draw(box, chosen: box.id == chosenID, g, theme)
             name(box, g)
         }
-        for shade in model.shades.drawn(of: model, plane: plane, size: size) {
-            GraphPainter.fill(shade, chosen: shade.id == model.selectedID, g, theme)
+        for shade in contents.shades {
+            GraphPainter.fill(shade, chosen: shade.id == chosenID, g, theme)
         }
-        for line in SolutionLine.lines(of: model, plane: plane, size: size) {
+        for line in contents.solutions {
             GraphPainter.stroke(
-                line, plane: plane, size: size, wide: line.id == model.selectedID, g, theme)
+                line, plane: plane, size: size, wide: line.id == chosenID, g, theme)
         }
-        let curves = model.curves.curves(of: model, plane: plane, size: size)
         for curve in curves.sorted(by: { isBefore($0.id, $1.id) }) {
             // The curve of a Z without a line stays thin when its P( ) is chosen: only what is
             // shaded has a thicker one.
             let isOfPart = model.lines[safe: curve.line]?.probability != nil
-            GraphPainter.draw(
-                curve, chosen: curve.id == model.selectedID && !isOfPart, g, theme)
+            GraphPainter.draw(curve, chosen: curve.id == chosenID && !isOfPart, g, theme)
         }
         // That of a formula which could be taken for a table, or of a distribution
-        let preview = model.formulas?.preview(plane: plane, size: size)
-        for curve in [preview, model.distributions?.curve(plane: plane, size: size)] {
+        let preview = theme.printed ? nil : model.formulas?.preview(plane: plane, size: size)
+        let other = theme.printed ? nil : model.distributions?.curve(plane: plane, size: size)
+        for curve in [preview, other] {
             if let curve { GraphPainter.draw(curve, chosen: true, g, theme) }
         }
-        let series = model.dots.series(of: model, plane: plane, size: size)
         for one in series { GraphPainter.connect(one, g, theme) }
         for one in series where !one.hasRings {
             GraphPainter.draw(one, big: isChosen(one), g, theme)
         }
-        let chosen = model.shades.shades(of: model, plane: plane, size: size).first {
-            $0.id == model.selectedID
-        }
+        let chosen = contents.shades.first { $0.id == chosenID }
         // The handles of the chosen integral are on top of the curves, with the values of its ends.
         let values = chosen.map { ends(of: $0, g) } ?? []
         for edge in chosen?.edges ?? [] {
             GraphPainter.stroke(edge, color: theme.curve(chosen?.color ?? 0), .chosen, g, theme)
-        }
-        let marks = model.points.marks(of: model, plane: plane, size: size).filter {
-            visible(plane.point($0.x, $0.y, in: size))
         }
         for (mark, small) in beads(marks, curves: curves.count) {
             GraphPainter.bead(
@@ -116,10 +221,13 @@ struct GraphPainter {
         for one in series where one.hasRings {
             GraphPainter.draw(one, big: isChosen(one), g, theme)
         }
-        GraphPainter.draw(model.dots.rings(of: model, plane: plane, size: size), g, theme)
+        if !theme.printed {
+            GraphPainter.draw(parts.dots.rings(of: model, plane: plane, size: size), g, theme)
+        }
+        let others = labels.filter { $0.name.formula != nil }.map(\.frame) + values.map(\.frame)
         names(
             curves, preview, series, bars, marks,
-            values.map(\.frame) + boxes.map { $0.frame.insetBy(dx: -4, dy: -2) }, g)
+            others + boxes.map { $0.frame.insetBy(dx: -4, dy: -2) }, parts.names, g)
         for (text, frame) in values {
             g.fill(
                 Path(roundedRect: frame, cornerRadius: 4), with: .color(theme.paper.opacity(0.85)))
@@ -134,7 +242,7 @@ struct GraphPainter {
 
     /// What belongs to the chosen line comes last, so that it is on top.
     private func isBefore(_ one: Int, _ other: Int) -> Bool {
-        one != model.selectedID && other == model.selectedID
+        one != chosenID && other == chosenID
     }
 
     static func draw(
@@ -205,7 +313,7 @@ struct GraphPainter {
     /// A line with points is chosen: then they are bigger, as its curve would be thicker. In a
     /// table, a ring shows what is chosen.
     private func isChosen(_ series: DotCache.Series) -> Bool {
-        series.points.source == model.selectedID.map { Drawing(id: $0) }
+        series.points.source == chosenID.map { Drawing(id: $0) }
     }
 
     /// The lines from point to point of a column, if they are connected.
@@ -358,12 +466,13 @@ struct GraphPainter {
     static func stroke(
         _ edge: Shade.Edge, color: Color, _ style: EdgeStyle, _ g: GraphicsContext, _ theme: Theme
     ) {
-        let reach = edge.draggable ? edge.reach : edge.top...edge.bottom
+        let hasHandle = edge.draggable && !theme.printed
+        let reach = hasHandle ? edge.reach : edge.top...edge.bottom
         var line = Path()
         line.move(to: CGPoint(x: edge.x, y: reach.lowerBound))
         line.addLine(to: CGPoint(x: edge.x, y: reach.upperBound))
         g.stroke(line, with: .color(color), lineWidth: style == .held ? 3 : 1.5)
-        guard edge.draggable else { return }
+        guard hasHandle else { return }
         let handle = Path(roundedRect: edge.handle, cornerRadius: 3.5)
         g.fill(handle, with: .color(color))
         g.stroke(handle, with: .color(theme.paper), lineWidth: 1.5)
@@ -410,100 +519,60 @@ struct GraphPainter {
     private func grid(_ g: GraphicsContext) {
         let xs = plane.xRange(in: size)
         let ys = plane.yRange(in: size)
-        let stepX = gridSteps(scale: plane.scaleX, degrees: model.xInDegrees)
-        let stepY = gridSteps(scale: plane.scaleY)
-        func lines(_ dx: Double, _ dy: Double, _ color: Color) {
+        let (stepX, stepY) = gridSteps(place)
+        // On the screen, each line has whole points for itself.
+        func round(_ x: CGFloat) -> CGFloat { theme.printed ? x : x.rounded() }
+        func lines(_ dx: Double, _ dy: Double, _ color: Color, _ width: CGFloat) {
             var path = Path()
             for x in multiples(of: dx, in: xs) {
-                let h = plane.point(x, 0, in: size).x.rounded()
+                let h = round(plane.point(x, 0, in: size).x)
                 path.move(to: CGPoint(x: h, y: 0))
                 path.addLine(to: CGPoint(x: h, y: size.height))
             }
             for y in multiples(of: dy, in: ys) {
-                let v = plane.point(0, y, in: size).y.rounded()
+                let v = round(plane.point(0, y, in: size).y)
                 path.move(to: CGPoint(x: 0, y: v))
                 path.addLine(to: CGPoint(x: size.width, y: v))
             }
-            g.stroke(path, with: .color(color), lineWidth: 1)
+            g.stroke(path, with: .color(color), lineWidth: theme.printed ? width : 1)
         }
-        lines(stepX.minor, stepY.minor, theme.minorGrid)
-        lines(stepX.major, stepY.major, theme.majorGrid)
+        lines(stepX.minor, stepY.minor, theme.minorGrid, 0.5)
+        lines(stepX.major, stepY.major, theme.majorGrid, 0.75)
 
         let origin = plane.point(0, 0, in: size)
         var axes = Path()
         if origin.y >= 0 && origin.y <= size.height {
-            axes.move(to: CGPoint(x: 0, y: origin.y.rounded()))
-            axes.addLine(to: CGPoint(x: size.width, y: origin.y.rounded()))
+            axes.move(to: CGPoint(x: 0, y: round(origin.y)))
+            axes.addLine(to: CGPoint(x: size.width, y: round(origin.y)))
         }
         if origin.x >= 0 && origin.x <= size.width {
-            axes.move(to: CGPoint(x: origin.x.rounded(), y: 0))
-            axes.addLine(to: CGPoint(x: origin.x.rounded(), y: size.height))
+            axes.move(to: CGPoint(x: round(origin.x), y: 0))
+            axes.addLine(to: CGPoint(x: round(origin.x), y: size.height))
         }
         g.stroke(axes, with: .color(theme.axis), lineWidth: 1.25)
     }
 
-    /// The numbers along the axes; along the edge when an axis is out of sight.
-    private func numbers(_ g: GraphicsContext) {
-        let xs = plane.xRange(in: size)
-        let ys = plane.yRange(in: size)
-        let stepX = gridSteps(scale: plane.scaleX, degrees: model.xInDegrees)
-        let stepY = gridSteps(scale: plane.scaleY)
-        let origin = plane.point(0, 0, in: size)
-        let corner = CGRect(
-            x: size.width - buttonsCorner.width, y: size.height - buttonsCorner.height,
-            width: buttonsCorner.width, height: buttonsCorner.height)
-        let labelY: CGFloat
-        let anchorX: UnitPoint
-        if origin.y < 0 {
-            (labelY, anchorX) = (5, .top)
-        } else if origin.y > size.height - 22 {
-            (labelY, anchorX) = (size.height - 5, .bottom)
-        } else {
-            (labelY, anchorX) = (origin.y + 5, .top)
+    /// The numbers along the axes, and what the axes are called, with a soft background, so that
+    /// they stay readable over grid lines.
+    private func numbers(_ numbers: AxisNumbers, _ names: [AxisLabel], _ g: GraphicsContext) {
+        func background(_ frame: CGRect) {
+            g.fill(
+                Path(roundedRect: frame.insetBy(dx: -2, dy: -0.5), cornerRadius: 3),
+                with: .color(theme.paper.opacity(0.85)))
         }
-        for x in multiples(of: stepX.major, in: xs) where abs(x) > stepX.major / 2 {
-            let h = plane.point(x, 0, in: size).x
-            label(
-                NumberText.axis(x, step: stepX.major), at: CGPoint(x: h, y: labelY), anchorX, g,
-                avoiding: corner)
+        for number in numbers.all {
+            background(number.frame)
+            g.draw(
+                Text(number.text).font(Font(numbers.font)).foregroundStyle(theme.tick),
+                at: CGPoint(x: number.frame.midX, y: number.frame.midY))
         }
-        let labelX: CGFloat
-        let anchorY: UnitPoint
-        if origin.x < 40 {
-            (labelX, anchorY) = (6, .leading)
-        } else if origin.x > size.width - 6 {
-            (labelX, anchorY) = (size.width - 6, .trailing)
-        } else {
-            (labelX, anchorY) = (origin.x - 6, .trailing)
+        for name in names where theme.printed || name.axis != model.namedAxis {
+            guard let box = name.box(theme.inkCG) else { continue }
+            background(name.frame)
+            g.withCGContext { cg in
+                box.draw(cg, CGPoint(x: name.frame.minX + 3, y: name.frame.minY + 1 + box.ascent))
+            }
         }
-        for y in multiples(of: stepY.major, in: ys) where abs(y) > stepY.major / 2 {
-            let v = plane.point(0, y, in: size).y
-            label(
-                NumberText.axis(y, step: stepY.major), at: CGPoint(x: labelX, y: v), anchorY, g,
-                avoiding: corner)
-        }
-        if origin.x > 12 && origin.x < size.width && origin.y >= 0 && origin.y < size.height - 18 {
-            label(
-                "0", at: CGPoint(x: origin.x - 5, y: origin.y + 4), .topTrailing, g,
-                avoiding: corner)
-        }
-    }
-
-    /// A number with a soft background, so that it stays readable over grid lines.
-    private func label(
-        _ text: String, at p: CGPoint, _ anchor: UnitPoint, _ g: GraphicsContext,
-        avoiding corner: CGRect
-    ) {
-        let resolved = g.resolve(Text(text).font(.system(size: 11)).foregroundStyle(theme.tick))
-        let measured = resolved.measure(in: CGSize(width: 400, height: 100))
-        let frame = CGRect(
-            x: p.x - anchor.x * measured.width, y: p.y - anchor.y * measured.height,
-            width: measured.width, height: measured.height)
-        guard !frame.intersects(corner) else { return }
-        g.fill(
-            Path(roundedRect: frame.insetBy(dx: -2, dy: -0.5), cornerRadius: 3),
-            with: .color(theme.paper.opacity(0.85)))
-        g.draw(resolved, at: p, anchor: anchor)
     }
 
     /// Each curve's name beside it, in its color, near the right edge where there is room: f for
@@ -512,7 +581,8 @@ struct GraphPainter {
     /// v over those of histogram(v, 5). `ends`: other things that no name should cover.
     private func names(
         _ curves: [CurveCache.Curve], _ preview: CurveCache.Curve?, _ dots: [DotCache.Series],
-        _ bars: [Bars], _ marks: [PointCache.Mark], _ ends: [CGRect], _ g: GraphicsContext
+        _ bars: [Bars], _ marks: [PointCache.Mark], _ ends: [CGRect], _ places: NamePlaces,
+        _ g: GraphicsContext
     ) {
         let points = dots.filter { $0.points.source.column == nil }.compactMap { one in
             one.dots.first.map {
@@ -530,14 +600,15 @@ struct GraphPainter {
         let all = points + corners + curves
         let curves = curves + [preview].compactMap { $0 }
         let sorted =
-            [preview].compactMap { $0 } + all.filter { $0.id == model.selectedID }
-            + all.filter { $0.id != model.selectedID }
+            [preview].compactMap { $0 } + all.filter { $0.id == chosenID }
+            + all.filter { $0.id != chosenID }
         let named = sorted.compactMap { curve -> (curve: CurveCache.Curve, box: Box)? in
             let line =
                 curve.id == preview?.id
                 ? model.formulas?.sheet?.lines[curve.line] : model.lines[curve.line]
             guard let line, let formula = GraphPainter.name(of: line) else { return nil }
-            let box = FormulaLayout.box(formula, size: 17, color: theme.nameCG(curve.color))
+            let box = FormulaLayout.box(
+                formula, size: theme.printed ? 14 : 17, color: theme.nameCG(curve.color))
             if line.fit == nil { return box.width < 160 ? (curve, box) : nil }
             // The numbers of a fit are what one looks for, so they can take more room.
             let scale = min(1, size.width * 0.6 / box.width)
@@ -550,10 +621,7 @@ struct GraphPainter {
         var others =
             [
                 CGRect(x: 0, y: across, width: size.width, height: 20),
-                CGRect(x: down, y: 0, width: 38, height: size.height),
-                CGRect(
-                    x: size.width - buttonsCorner.width, y: size.height - buttonsCorner.height,
-                    width: buttonsCorner.width, height: buttonsCorner.height),
+                CGRect(x: down, y: 0, width: 38, height: size.height), place.buttons,
             ] + ends
         for mark in marks {
             let q = plane.point(mark.x, mark.y, in: size)
@@ -568,7 +636,7 @@ struct GraphPainter {
             let h = plane.point(line.x, 0, in: size).x
             others.append(CGRect(x: h - 1, y: 0, width: 2, height: size.height))
         }
-        model.namePlaces.place(
+        places.place(
             named.map {
                 .init(
                     curve: $0.curve,
@@ -576,7 +644,7 @@ struct GraphPainter {
                 )
             }, curves: curves, others: others, plane: plane, size: size)
         for (curve, box) in named {
-            guard let frame = model.namePlaces.frames[curve.id] else { continue }
+            guard let frame = places.frames[curve.id] else { continue }
             g.fill(
                 Path(roundedRect: frame, cornerRadius: 4),
                 with: .color(theme.paper.opacity(0.8)))
@@ -772,6 +840,12 @@ struct HoverLayer: View {
                 }
                 return
             }
+            // The name of an axis, or the place for one, says that it can be changed.
+            let painter = GraphPainter(model: model, plane: plane, theme: theme, size: size)
+            if hover.traced == nil, let label = painter.axisLabel(at: location) {
+                draw(label, g, size)
+                return
+            }
             // An end that can be dragged says where it is.
             if hover.traced == nil,
                 let (shade, edge) = model.shades.edge(
@@ -891,6 +965,20 @@ struct HoverLayer: View {
         .allowsHitTesting(false)
     }
 
+    private func draw(_ label: AxisLabel, _ g: GraphicsContext, _ size: CGSize) {
+        guard label.axis != model.namedAxis else { return }
+        let frame = label.frame.insetBy(dx: -1, dy: -1)
+        let shape = Path(roundedRect: frame, cornerRadius: 5)
+        if label.name.formula == nil { g.fill(shape, with: .color(theme.sheet)) }
+        g.stroke(shape, with: .color(theme.axis), lineWidth: 1)
+        let title =
+            label.name.formula == nil ? "Click to name this axis" : "Click to change this name"
+        Card.draw(
+            HoverLayer.texts([title, "Such as t (s) or Height (m)"]),
+            near: CGPoint(x: frame.midX, y: frame.maxY + 30), keeping: frame, g, size: size,
+            theme: theme)
+    }
+
     private func highlight(_ shade: Shade, _ g: GraphicsContext) {
         g.fill(shade.path, with: .color(theme.curve(shade.color).opacity(0.14)))
     }
@@ -915,7 +1003,7 @@ final class GraphEventView: NSView {
     private var dragged = false
     private var tracing: Int?  // the line of the curve that was pressed: dragging follows it
     private var edge: Int?  // the line of the integral whose end was pressed: dragging moves it
-    private var overEdge = false  // the pointer shows that an end can be dragged
+    private var overEdge = false  // the pointer shows that an end can be dragged, or a name changed
 
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
@@ -1036,6 +1124,11 @@ final class GraphEventView: NSView {
             model.select(mark.id)
             return
         }
+        if let label = axisLabel(at: p) {
+            model.openName(of: label.axis)
+            hover?.location = nil
+            return
+        }
         // A click on an end of an integral chooses its line.
         if let edge {
             model.select(edge)
@@ -1055,6 +1148,9 @@ final class GraphEventView: NSView {
         let box = model.boxes.box(at: p, of: model, plane: plane, size: bounds.size)?.box
         model.select(tracing ?? bars?.id ?? box?.id)
     }
+
+    /// A right click
+    override func menu(for event: NSEvent) -> NSMenu? { model?.graphMenu() }
 
     override func scrollWheel(with event: NSEvent) {
         if event.hasPreciseScrollingDeltas {  // two fingers on a trackpad
@@ -1085,15 +1181,25 @@ final class GraphEventView: NSView {
         }
     }
 
-    /// ↔ over an end of an integral that can be dragged, the arrow elsewhere.
+    private func axisLabel(at p: CGPoint) -> AxisLabel? {
+        guard let model else { return nil }
+        let painter = GraphPainter(
+            model: model, plane: model.viewport.plane, theme: Theme(dark: false), size: bounds.size)
+        return painter.axisLabel(at: p)
+    }
+
+    /// ↔ over an end of an integral that can be dragged, I over the name of an axis, the arrow
+    /// elsewhere.
     private func showCursor(at p: CGPoint) {
         guard let model else { return }
+        let onName = axisLabel(at: p) != nil
         let over =
-            model.shades.edge(
+            onName
+            || model.shades.edge(
                 near: p, of: model, plane: model.viewport.plane, size: bounds.size, within: 6)
-            != nil
+                != nil
         if over {
-            NSCursor.resizeLeftRight.set()
+            (onName ? NSCursor.iBeam : .resizeLeftRight).set()
         } else if overEdge {
             NSCursor.arrow.set()
         }
@@ -1118,12 +1224,18 @@ struct GraphEvents: NSViewRepresentable {
     }
 }
 
-struct ZoomButtons: View {
+/// At the lower right of the graph: ⧉ copies it, and the others zoom.
+struct GraphButtons: View {
     let model: SheetModel
+    let copied: Bool
     let theme: Theme
+    /// The corner of the graph where they are: nothing else goes there.
+    static let corner = CGSize(width: 228, height: 64)
 
     var body: some View {
         HStack(spacing: 0) {
+            button("square.on.square", "Copy Graph (⇧⌘C)") { model.copyGraph() }
+            Divider().frame(height: 16)
             button("minus", "Zoom Out (⌘−)") { model.zoom(by: 1 / 1.5) }
             Divider().frame(height: 16)
             button("plus", "Zoom In (⌘+)") { model.zoom(by: 1.5) }
@@ -1136,7 +1248,11 @@ struct ZoomButtons: View {
         }
         .background(
             RoundedRectangle(cornerRadius: 8).fill(theme.sheet)
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(theme.majorGrid)))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(theme.majorGrid))
+        )
+        .overlay(alignment: .topLeading) {
+            if copied { CopiedNote(theme: theme).offset(y: -34) }
+        }
     }
 
     private func button(_ symbol: String, _ help: String, _ action: @escaping () -> Void)

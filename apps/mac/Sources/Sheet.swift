@@ -7,7 +7,7 @@ import Foundation
 struct Formula: Equatable {
     enum Kind: Equatable {
         case row, number, name, function, operatorSign, space, fraction, power, subscripted, root,
-            choice, parentheses, brackets, absolute, text, integral, system
+            choice, parentheses, brackets, absolute, text, integral, system, lines
         case matrix  // its numbers row by row; `text` is how many are beside each other, "2"
     }
 
@@ -165,6 +165,7 @@ struct LineProblem: Equatable {
 struct LineInfo: Equatable {
     var kind = LineKind.empty
     var name = ""
+    var parameter = ""  // what stands for any number in it: "x", or the t of h(t) = t^2
     var problem = LineProblem()
     var message: String { problem.message }
     var missing: [String] = []
@@ -241,7 +242,8 @@ struct LineInfo: Equatable {
 
     // NaN is not equal to itself, but two lines without a value are the same.
     static func == (a: LineInfo, b: LineInfo) -> Bool {
-        a.kind == b.kind && a.name == b.name && a.problem == b.problem && a.missing == b.missing
+        a.kind == b.kind && a.name == b.name && a.parameter == b.parameter
+            && a.problem == b.problem && a.missing == b.missing
             && a.typed == b.typed && a.formula == b.formula && a.result == b.result
             && a.resultText == b.resultText
             && a.copies == b.copies && (a.value == b.value || (a.value.isNaN && b.value.isNaN))
@@ -386,6 +388,7 @@ final class Sheet {
         var info = LineInfo()
         info.kind = kind(line.kind)
         info.name = String(cString: line.name)
+        info.parameter = String(cString: line.parameter)
         info.problem = LineProblem(
             message: String(cString: line.problem.message), canWait: line.problem.can_wait,
             bytes: line.problem.from..<max(line.problem.from, line.problem.to),
@@ -589,6 +592,7 @@ final class Sheet {
         case CalcFormulaText: return .text
         case CalcFormulaIntegral: return .integral
         case CalcFormulaSystem: return .system
+        case CalcFormulaLines: return .lines
         case CalcFormulaMatrix: return .matrix
         default: return .row
         }

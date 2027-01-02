@@ -593,30 +593,30 @@ extension SheetModel {
 
     // MARK: Copy and paste
 
-    /// The chosen cells as a spreadsheet takes them, with the headings if they are chosen too.
-    var copiedCells: String? {
-        guard let cells = chosenCells else { return nil }
-        return text(of: cells)
-    }
-
-    private func text(of cells: ChosenCells) -> String? {
+    /// Some cells for other programs, with the headings if they are chosen too.
+    func copied(_ cells: ChosenCells) -> CopiedTable? {
         guard let table = table(cells.table) else { return nil }
-        return cells.rows.map { row in
-            cells.columns.map { column in
-                row == ChosenCells.heading
-                    ? table.typed.columns[column].heading
-                    : sheet.copiedCell(table.place, column, row)
-            }.joined(separator: "\t")
-        }.joined(separator: "\n")
+        let hasHeadings = cells.rows.contains(ChosenCells.heading)
+        return CopiedTable(
+            typedHeadings: hasHeadings
+                ? cells.columns.map { table.typed.columns[$0].heading } : nil,
+            headings: hasHeadings
+                ? cells.columns.map { sheet.shownHeading(table.place, $0) } : nil,
+            rows: cells.rows.filter { $0 != ChosenCells.heading }.map { row in
+                cells.columns.map { sheet.copiedCell(table.place, $0, row) }
+            })
     }
 
-    /// A whole table as text; nil if `id` is a line.
-    func tableText(_ id: Int) -> String? {
+    /// Those of a whole table with its headings; nil if `id` is a line.
+    func allCells(of id: Int) -> ChosenCells? {
         guard let table = table(id) else { return nil }
         var all = ChosenCells(id, 0, ChosenCells.heading)
         (all.toColumn, all.toRow) = (table.typed.columns.count - 1, table.info.rows - 1)
-        return text(of: all)
+        return all
     }
+
+    /// A whole table as text; nil if `id` is a line.
+    func tableText(_ id: Int) -> String? { allCells(of: id).flatMap { copied($0)?.text } }
 
     /// ⌘V in a table: the cells go to the right and down from the chosen one. An empty table
     /// becomes the one that is pasted, but a single column goes into the chosen one, with its

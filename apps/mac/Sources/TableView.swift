@@ -21,6 +21,7 @@ struct TableView: View, Equatable {
         var dots: [ColumnDot?] = []  // one for each column
         var fits: FitButtons.Content?  // if there are points that a formula can be fitted to
         var statistics: StatisticsButton.Content?  // if there are numbers
+        var copied = false  // less than a second ago
     }
     let model: SheetModel  // only for what a click does, and for the values of this version
     let row: Row
@@ -37,7 +38,7 @@ struct TableView: View, Equatable {
     static let addColumn: CGFloat = 28
 
     var body: some View {
-        let room = row.width - RowView.dotColumn - RowView.deleteColumn
+        let room = row.width - RowView.dotColumn - RowEnd.width
         let layout = layout(in: room - TableView.addColumn)
         HStack(alignment: .top, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
@@ -52,7 +53,7 @@ struct TableView: View, Equatable {
                 words(room)
             }
             .frame(width: room, alignment: .leading)
-            deleteButton.frame(width: RowView.deleteColumn, height: TableLayout.headHeight)
+            end.frame(width: RowEnd.width, height: TableLayout.headHeight)
         }
         .padding(.leading, RowView.dotColumn)
         .padding(.vertical, 11)
@@ -248,9 +249,14 @@ struct TableView: View, Equatable {
         }
     }
 
-    private var deleteButton: some View {
-        let shown = hovering || row.cells != nil
-        return SideButton(symbol: "xmark", help: "Delete this table", theme: theme, size: 10) {
+    private var end: some View {
+        let shown = hovering || row.cells != nil || row.copied
+        return RowEnd(
+            copied: row.copied, theme: theme, copyHelp: "Copy the table",
+            deleteHelp: "Delete this table"
+        ) {
+            model.copyTableMenu(of: row.id)
+        } delete: {
             model.removeTable(row.id)
         }
         .opacity(shown ? 1 : 0)

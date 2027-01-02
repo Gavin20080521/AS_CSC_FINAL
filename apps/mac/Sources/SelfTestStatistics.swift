@@ -107,7 +107,7 @@ extension SelfTestRun {
     /// Clicks x̄ at the right end of a line with a list.
     private func clickMean(_ i: Int) {
         guard let line = field(i) else { return check("line \(i) is there", false) }
-        let right = ContentView.sheetWidth(for: host.bounds.width) - RowView.deleteColumn
+        let right = ContentView.sheetWidth(for: host.bounds.width) - RowEnd.width
         click(
             CGPoint(
                 x: right - SignButtonSize.width / 2, y: line.convert(line.bounds, to: host).midY))

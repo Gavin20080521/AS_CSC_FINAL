@@ -231,8 +231,17 @@ says nothing while the cursor is in it.
 Results are exact where a textbook writes them exactly: `1/3 + 1/4` gives 7/12 ≈ 0.5833333333,
 `sin(pi/4)` gives √2/2 ≈ 0.7071067812, `1/4 - 5/2` gives −9/4 = −2.25. A line with a decimal
 point, such as `2.5 * 3`, or one that uses such a line, gets only the decimal, as `pi radius^2`
-does above. A right click on a result copies it, exactly or as a decimal. The points on the
-graph are exact too, as in (√3, 0).
+does above. The points on the graph are exact too, as in (√3, 0).
+
+Command-C copies the result of the line with the cursor: 4.34932945 of `stdev(L)`, which is
+√681/6 ≈ 4.34932945. The sign ⧉ at the end of the line, and a right click, have the rest: the
+exact result, the number with 0 to 4 decimals, and the whole line as a picture, as an equation for
+Word, or as LaTeX. The cells of a table are pasted as a table. The first button at the lower right
+of the graph, or Shift-Command-C, copies the graph drawn for paper: white, and with letters that one
+can read in an essay. Export Graph… in the File menu saves it as a PDF or a PNG.
+
+At the ends of the axes are their names: x and y, or the t of `h(t) = …`, or the headings of the
+table that the graph shows, such as t (s). A click on one changes it.
 
 A line with one `=` that is not a definition is an equation, and the sheet solves it: each
 solution on a row of its own, from small to large, exact where it can be. `2x^2 + 3x - 7 = 0`
@@ -245,7 +254,7 @@ pole, a corner or an end of the curve, and farther out in larger and larger step
 many to list, the line asks for a range. Without x, an equation solves for the one name that has
 no value (`2r + 3 = 11` gives r = 4); with nothing to solve for, it says whether it is true
 (`2^10 = 1024`). The graph draws a dashed line at each solution for x, so `x = 2` is a vertical
-line.
+line. The next line goes on from a solution, if there is only one: `*2` or `h(Ans)`.
 
 Command-D (in the Math menu), or the button d/dx beside a curve, adds its derivative on
 the line below, with its formula as a textbook writes it, and its curve: `f'(x)` below
@@ -353,6 +362,7 @@ open /Applications/Calc.app
 | Up, Down | from a denominator to its numerator and back; otherwise the line above or below |
 | Tab, Shift-Tab | the next or the previous empty box, or box of a matrix, or the other end of an integral, or the next number of `X ~ N(0, 1)` or of a P( ); if there is none, the next or the previous line |
 | Tab, or Down, Up and Return, in a list of names | types the first name, or the one that you choose |
+| Command-C, or ⧉ | copies the result; ⧉ has other forms of it, and the whole line |
 | Shift with the arrows, a drag, a double click, Command-A | selects; then `(`, `/`, `^` or √ takes what is selected into parentheses, above a fraction line, and so on |
 | Backspace | deletes one sign; behind a fraction, the last one in it |
 | Backspace at the start of a line | joins it to the line above; an empty line is deleted |
@@ -364,7 +374,7 @@ open /Applications/Calc.app
 | Option-Up, Option-Down | on a line with a slider: one step more or less, or a hundredth of its range |
 | the arrows, Tab, Return in a table | to another cell; Return in the last row adds a row |
 | typing in a table | replaces the cell; a double click changes a part of it, and Backspace empties it |
-| Shift with the arrows, or a drag, in a table | chooses cells; Command-C copies them so that Numbers and Excel can paste them, and Command-V pastes from there |
+| Shift with the arrows, or a drag, in a table | chooses cells; Command-C copies them so that Word, Numbers and Excel can paste them, and Command-V pastes from there. The ⧉ beside the table copies all of it |
 | a right click in a table | adds and deletes rows and columns; on a heading, it also makes the column the horizontal axis or connects its points |
 | a click on the colored dot, or Shift-Command-H | hides what the line draws on the graph, or shows it again; the line still counts for the others. The View menu, and a right click on the dot, also have Hide All Others and Show All on Graph |
 | Esc | closes the list of names; without one, leaves the line |
@@ -376,6 +386,8 @@ open /Applications/Calc.app
 | Command-+, Command-−, or the buttons in the corner | zoom in or out at the middle |
 | Command-0 | the standard view: 0 in the middle, the same scale on both axes; or all the points of a table, if they need another |
 | Option-Command-0 | fits the points and, from top to bottom, the curves |
+| Shift-Command-C, or the button ⧉ in the corner | copies the graph for an essay |
+| a click on the name of an axis | changes it, to `t (s)` or Height (m); Tab goes to the other one. An empty name is none |
 | the pointer on a curve | shows its value and its slope there, with the tangent; a click chooses its line |
 | drag on a curve | moves the point along the curve |
 | the dots on the graph | zeros, maxima, minima and crossings of the chosen curve, or of all curves when no line is chosen (small dots when there are many curves); the pointer on a dot says what it is and where, a click keeps that label on the graph |
@@ -399,8 +411,8 @@ with Latin letters, even if a Chinese input method is on, and switches back afte
 `Calc.app/Contents/MacOS/Calc --self-test` opens the window without showing it and checks
 typing in formulas, the names that are offered, the keys, the keypad, sliders, tables, fits,
 undo, exact results, equations, derivatives, integrals, probabilities, lists, complex numbers,
-matrices, the graph's mouse and trackpad handling, its points and saving; `ctest` runs it as the
-tests `mac_app.1` to `mac_app.9`.
+matrices, copying, the graph's mouse and trackpad handling, its points, the names of its axes
+and saving; `ctest` runs it as the tests `mac_app.1` to `mac_app.9`.
 `--snapshot picture.png` draws the window into a picture.
 
 The app is signed only on the Mac that built it. Copied to another Mac, it is blocked the

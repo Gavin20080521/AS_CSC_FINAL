@@ -162,6 +162,8 @@ struct FormulaLayout {
                 over: box(parts[3], size), size)
         case .system:
             return system(parts.map { box($0, size) }, size)
+        case .lines:
+            return lines(parts.map { box($0, size) }, size)
         case .matrix where !parts.isEmpty:
             return matrix(parts.map { box($0, size) }, formula.text, size, closing: style.ink)
         default:  // a row, or a part missing (which libs/sheet never sends)
@@ -529,11 +531,8 @@ struct FormulaLayout {
         return inParentheses ? both : parentheses(both, size, closing: style.ink)
     }
 
-    /// Equations one below the other, with a brace in front of them. Their middle is where the bar
-    /// of a fraction goes. They are as far from each other as lines are, and further if something
-    /// tall is in them.
-    private func system(_ rows: [Box], _ size: CGFloat) -> Box {
-        guard let first = rows.first, let last = rows.last else { return join([]) }
+    /// Where the baselines are of formulas that are one below the other, from that of the first one.
+    private func baselines(of rows: [Box], _ size: CGFloat) -> [CGFloat] {
         let (up, down) = (size * FormulaLayout.lineAscent, size * FormulaLayout.lineDescent)
         var baselines: [CGFloat] = [0]
         for (above, row) in zip(rows, rows.dropFirst()) {
@@ -541,6 +540,27 @@ struct FormulaLayout {
                 baselines[baselines.count - 1] + max(down, above.descent + size * 0.12)
                     + max(up, row.ascent + size * 0.2))
         }
+        return baselines
+    }
+
+    /// An equation and its solutions, for another program.
+    private func lines(_ rows: [Box], _ size: CGFloat) -> Box {
+        let baselines = baselines(of: rows, size)
+        return Box(
+            width: rows.map(\.width).max() ?? 0, ascent: rows.first?.ascent ?? 0,
+            descent: (baselines.last ?? 0) + (rows.last?.descent ?? 0)
+        ) { cg, p in
+            for (row, y) in zip(rows, baselines) { row.draw(cg, CGPoint(x: p.x, y: p.y + y)) }
+        }
+    }
+
+    /// Equations one below the other, with a brace in front of them. Their middle is where the bar
+    /// of a fraction goes. They are as far from each other as lines are, and further if something
+    /// tall is in them.
+    private func system(_ rows: [Box], _ size: CGFloat) -> Box {
+        guard let first = rows.first, let last = rows.last else { return join([]) }
+        let (up, down) = (size * FormulaLayout.lineAscent, size * FormulaLayout.lineDescent)
+        let baselines = baselines(of: rows, size)
         let end = baselines[baselines.count - 1]
         let height = first.ascent + end + last.descent
         let top = -axis(size) - height / 2

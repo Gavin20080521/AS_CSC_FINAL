@@ -146,6 +146,17 @@ final class CurveCache {
         /// Only whole numbers x have a value, as in y = x!: each piece is a point.
         var isDots = false
 
+        /// Whether it goes through a rectangle.
+        func meets(_ rect: CGRect) -> Bool {
+            pieces.contains { piece in
+                if piece.count == 1 { return rect.contains(piece[0]) }
+                return zip(piece, piece.dropFirst()).contains { a, b in
+                    a.x <= rect.maxX && b.x >= rect.minX && min(a.y, b.y) <= rect.maxY
+                        && max(a.y, b.y) >= rect.minY
+                }
+            }
+        }
+
         /// The dots do not touch each other while there is room for that.
         var dotRadius: CGFloat {
             guard pieces.count > 1 else { return 4 }
@@ -155,6 +166,22 @@ final class CurveCache {
 
     private var key: (version: Int, plane: Plane, size: CGSize)?
     private var cached: [Curve] = []
+
+    /// The same with four places for each point across: for paper, where a curve is smooth also
+    /// when it is made larger.
+    static func fine(of model: SheetModel, plane: Plane, size: CGSize) -> [Curve] {
+        var larger = plane
+        (larger.scaleX, larger.scaleY) = (4 * plane.scaleX, 4 * plane.scaleY)
+        let curves = CurveCache().curves(
+            of: model, plane: larger, size: CGSize(width: 4 * size.width, height: 4 * size.height))
+        return curves.map { curve in
+            var smaller = curve
+            smaller.pieces = curve.pieces.map { piece in
+                piece.map { CGPoint(x: $0.x / 4, y: $0.y / 4) }
+            }
+            return smaller
+        }
+    }
 
     func curves(of model: SheetModel, plane: Plane, size: CGSize) -> [Curve] {
         if let key, key.version == model.version, key.plane == plane, key.size == size {
@@ -773,15 +800,24 @@ struct SolutionLine: Equatable {
     }
 }
 
+typealias GridSteps = (major: Double, minor: Double)
+
+func gridSteps(_ place: AxisPlace) -> (x: GridSteps, y: GridSteps) {
+    (
+        gridSteps(scale: place.plane.scaleX, degrees: place.degrees, apart: place.apart),
+        gridSteps(scale: place.plane.scaleY, apart: place.apart)
+    )
+}
+
 /// The distance between grid lines for `scale` points per unit: 1, 2 or 5 times a power of ten,
-/// at least 90 points apart. The thin lines split a step in 5, or a step of 2 in 4. For angles in
+/// at least `apart` points. The thin lines split a step in 5, or a step of 2 in 4. For angles in
 /// degrees, it is 90, 180 and such.
-func gridSteps(scale: Double, degrees: Bool = false) -> (major: Double, minor: Double) {
-    let wanted = 90 / scale
+func gridSteps(scale: Double, degrees: Bool = false, apart: Double = 90) -> GridSteps {
+    let wanted = apart / scale
     if degrees && wanted > 10 {
         let steps = [(15.0, 5.0), (30, 10), (45, 15), (90, 30), (180, 45), (360, 90), (720, 180)]
         // These numbers are short, so they can be closer to each other.
-        if let step = steps.first(where: { $0.0 * scale >= 60 }) { return step }
+        if let step = steps.first(where: { $0.0 * scale >= apart * 2 / 3 }) { return step }
     }
     let power = pow(10, floor(log10(wanted)))
     for m in [1.0, 2, 5] where m * power >= wanted * 0.999 {

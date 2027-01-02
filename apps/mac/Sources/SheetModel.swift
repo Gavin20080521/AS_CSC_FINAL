@@ -1,8 +1,8 @@
 // The lines of the sheet and the state of the window. Every change of the lines goes through here,
 // so that each one can be undone and is saved. What is only about tables is in TableModel.swift,
 // about fitting formulas to them in FitModel.swift, about random variables in
-// DistributionModel.swift, about statistics in Statistics.swift, and what the graph shows in
-// GraphModel.swift and GraphPlaces.swift.
+// DistributionModel.swift, about statistics in Statistics.swift, what can be copied in
+// Copying.swift, and what the graph shows in GraphModel.swift and GraphPlaces.swift.
 import AppKit
 import CalcSheetC
 import Foundation
@@ -45,6 +45,7 @@ final class SheetModel: ObservableObject {
         var name: String  // for the menu: Undo Typing, Undo Delete Line
         var entries: [Entry]
         var degrees: Bool
+        var axes: AxisNames
         var editor: LineEditor?  // a copy: the line that had the cursor, and where it was
         var cells: ChosenCells?  // or the table, and what was chosen in it
         var together = 0  // how many steps before it are undone with it: 2 for the n of sin
@@ -111,6 +112,12 @@ final class SheetModel: ObservableObject {
     @Published var distributions: DistributionList?
     /// The size of a matrix to choose, which the button above the sheet opens.
     @Published var matrixSizes: MatrixSizes?
+    /// What the user called the axes of the graph, and the one whose name is open to be changed
+    /// (AxisNames.swift).
+    @Published var axisNames = AxisNames()
+    @Published var namedAxis: Axis?
+    /// Where the cursor was before, in the sheet.
+    var beforeName: CursorPlace?
     /// The lines whose random variables, histograms or box plots cannot be seen where the graph is
     /// (findLost).
     @Published var lost: Set<Int> = []
@@ -118,6 +125,10 @@ final class SheetModel: ObservableObject {
     var lastPlaced: Int?
     /// Where the letters begin whose list was closed with Esc: none opens for them again.
     private var declined: Int?
+    /// The line that something was copied from less than a second ago: it says so. Or the graph.
+    @Published private(set) var copiedID: Int?
+    static let graphID = -1
+    private var copiedEnd: DispatchWorkItem?
     @Published private(set) var undoName: String?
     @Published private(set) var redoName: String?
 
@@ -130,6 +141,12 @@ final class SheetModel: ObservableObject {
     let shades = ShadeCache()
     let bars = BarCache()
     let boxes = BoxCache()
+    let axes = AxisCache()
+    var parts: GraphParts {
+        GraphParts(
+            curves: curves, names: namePlaces, dots: dots, shades: shades, bars: bars, boxes: boxes,
+            axes: axes)
+    }
     private(set) var sheet = Sheet(TypedSheet(texts: []))
     private(set) var version = 0  // counts the calculations, for CurveCache
     /// The tables as the C++ has them, by the id of their entry, and where each is in
@@ -202,6 +219,7 @@ final class SheetModel: ObservableObject {
                 zip(entries, saved.lines).filter { $1.hintClosed == true }.map(\.0.id))
             degrees = saved.degrees ?? false
             if let view = saved.view { viewport.plane = view.clamped() }
+            axisNames = AxisNames(x: saved.xName, y: saved.yName)
             keypad.isOpen = saved.keypad ?? false
         } else {
             entries = (texts ?? SheetModel.welcome).map { Entry(id: takeID(), text: $0) }
@@ -502,10 +520,11 @@ final class SheetModel: ObservableObject {
         if !fits { NSSound.beep() }
     }
 
-    /// A result, as a right click on it copies it: "3√2" or "4.242640687" (step 20).
-    func copy(_ text: String) {
-        LineView.pasteboard.clearContents()
-        LineView.pasteboard.setString(text, forType: .string)
+    /// "Copied" beside line `id`, or beside the buttons of the graph, for a second.
+    func showCopied(_ id: Int) {
+        copiedEnd?.cancel()
+        copiedID = id
+        copiedEnd = onMain(after: 1) { [weak self] in self?.copiedID = nil }
     }
 
     // MARK: Lines
@@ -530,9 +549,10 @@ final class SheetModel: ObservableObject {
     }
 
     func clear() {
-        guard entries.contains(where: { !$0.isEmpty }) else { return }
+        guard entries.contains(where: { !$0.isEmpty }) || axisNames != AxisNames() else { return }
         remember("Clear Sheet")
         entries = []
+        axisNames = AxisNames()
         changed()
         if let first = entries.first { requestFocus(first.id, caret: .end) }
     }
@@ -1004,6 +1024,12 @@ final class SheetModel: ObservableObject {
 
     // MARK: Focus and selection
 
+    /// Where the cursor of the sheet is.
+    var cursor: CursorPlace? {
+        if let editor { return CursorPlace(id: editor.id, caret: .place(editor.state.caret)) }
+        return chosenCells.map { CursorPlace(id: $0.table, caret: .cells($0)) }
+    }
+
     func requestFocus(_ id: Int, caret: CaretTarget) {
         guard let i = index(of: id) else { return }
         if entries[i].table != nil {
@@ -1107,8 +1133,8 @@ final class SheetModel: ObservableObject {
     private func now(_ name: String, editor before: LineEditor? = nil, together: Int = 0) -> Step {
         let editor = before ?? self.editor.map(LineEditor.init(copyOf:))
         return Step(
-            name: name, entries: entries, degrees: degrees, editor: editor, cells: chosenCells,
-            together: together)
+            name: name, entries: entries, degrees: degrees, axes: axisNames, editor: editor,
+            cells: chosenCells, together: together)
     }
 
     func remember(_ name: String, editor before: LineEditor? = nil, together: Int = 0) {
@@ -1140,6 +1166,7 @@ final class SheetModel: ObservableObject {
             if let all = open[entries[i].id] { entries[i].table?.showsAll = all }
         }
         if degrees != step.degrees { degrees = step.degrees }
+        if axisNames != step.axes { axisNames = step.axes }
         lastTyping = nil
         nudged = nil
         changed()
@@ -1220,7 +1247,7 @@ final class SheetModel: ObservableObject {
                     fitsItself: $0.fitsItself ? true : nil,
                     allSolutions: $0.allSolutions ? true : nil,
                     table: $0.table.map(SavedTable.init))
-            }, degrees: degrees, view: viewport.moved ? viewport.plane : nil,
+            }, degrees: degrees, view: viewport.moved ? viewport.plane : nil, axes: axisNames,
             keypad: keypad.isOpen ? true : nil)
     }
 
