@@ -3,6 +3,7 @@
 // as Calc does, with `--self-test-app`, and works through a list of steps. Nobody sees it: its
 // windows are transparent, and it never becomes the active app.
 import AppKit
+import Combine
 import SwiftUI
 
 extension SelfTestRun {
@@ -54,6 +55,7 @@ enum AppScript {
         LineView.pasteboard = NSPasteboard.withUniqueName()
         MenuPlace.show = { _, _, _ in }  // an open menu would wait for the user
         NSWindow.leaveNoTraces()
+        AppDelegate.began = watch
         let center = NotificationCenter.default
         center.addObserver(
             forName: NSApplication.willFinishLaunchingNotification, object: nil, queue: nil
@@ -73,6 +75,22 @@ enum AppScript {
             }
         }
     }
+
+    /// SwiftUI warns of a change that comes while it updates the views, which CTest takes for a
+    /// failure, but it does not say what it was. That also depends on the version of macOS. So the
+    /// first ones in the sheet say here where they come from.
+    private static func watch(_ sheets: Sheets) {
+        var left = 2
+        watching = sheets.current.objectWillChange.sink {
+            let calls = Thread.callStackSymbols
+            guard left > 0, calls.contains(where: { $0.contains("AttributeGraph") }) else { return }
+            left -= 1
+            let text = calls.map { String($0.dropFirst(4).prefix(200)) }.joined(separator: "\n")
+            FileHandle.standardError.write(
+                Data("The sheet changes during an update:\n\(text)\n".utf8))
+        }
+    }
+    private static var watching: AnyCancellable?
 
     private static func check(_ what: String, _ ok: Bool, _ detail: @autoclosure () -> String = "")
     {

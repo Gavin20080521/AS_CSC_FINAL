@@ -82,7 +82,9 @@ private struct Known: ViewModifier {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The one of the running app: NSApp.delegate is one of SwiftUI's, which passes calls on.
     private(set) static weak var shared: AppDelegate?
-    weak var sheets: Sheets?
+    weak var sheets: Sheets? { didSet { sheets.map(AppDelegate.began) } }
+    /// The self-test watches the sheets from the start.
+    static var began: (Sheets) -> Void = { _ in }
     weak var help: HelpState?
     var openWindow: (() -> Void)?
     var closeHelp: (() -> Void)?
