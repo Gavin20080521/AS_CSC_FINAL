@@ -132,6 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 onMain { self.showInDock() }
             }
         }
+        if !AppDelegate.isTest { OneCalc.watch { [weak self] in self?.openLargeWindow() } }
         useShortcut(true)
         setStaysOpen(staysOpen)
         if staysOpen && LoginItem.startedIt { showInDock() } else { openLargeWindow() }

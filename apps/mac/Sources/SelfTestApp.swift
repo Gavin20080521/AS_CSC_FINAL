@@ -27,6 +27,10 @@ extension SelfTestRun {
         } catch {
             return check("the app starts", false, "\(error)")
         }
+        let started = OneCalc.arguments(of: copy.processIdentifier)
+        check(
+            "what a program was started with is known",
+            started.dropFirst() == ["--data-folder", place.path, "--self-test-app"], "\(started)")
         let lines = String(
             decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         copy.waitUntilExit()
