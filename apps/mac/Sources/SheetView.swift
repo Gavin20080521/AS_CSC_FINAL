@@ -50,7 +50,9 @@ struct SheetView: View {
                         reader.scrollTo(request.id)
                     }
                 }
-                .onAppear {  // a long sheet opens at its end, where the cursor is
+                .onAppear {
+                    model.shown()
+                    // A long sheet opens at its end, where the cursor is.
                     if let request = model.focusRequest { reader.scrollTo(request.id) }
                 }
             }
@@ -81,7 +83,7 @@ struct SheetView: View {
             if let table = table(entry) { return .table(table) }
             var row = RowView.Row(
                 entry: entry, line: line, isLast: i == count - 1, theme: theme, width: width)
-            row.request = model.focusRequest?.id == id ? model.focusRequest : nil
+            row.request = model.request(for: id)
             row.focused = model.focusedID == id || row.request != nil
             row.selected = model.selectedID == id
             row.names = model.names?.line == id ? model.names : nil
@@ -113,7 +115,7 @@ struct SheetView: View {
         row.note = model.tableNote?.table == id ? model.tableNote?.text : nil
         row.typedHeading = model.typedHeading?.table == id ? model.typedHeading?.column : nil
         row.dragging = model.dragging
-        row.request = model.focusRequest?.id == id ? model.focusRequest : nil
+        row.request = model.request(for: id)
         row.copied = model.copiedID == id
         guard let state = model.table(id) else { return row }
         row.dots = model.columnDots(state)

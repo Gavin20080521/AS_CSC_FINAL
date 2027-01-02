@@ -87,6 +87,8 @@ final class SheetModel: ObservableObject {
     /// The line with the cursor, once something was typed in it: what it lacks may come next.
     @Published private(set) var editedID: Int?
     @Published private(set) var focusRequest: FocusRequest?
+    /// Its lines are in a window. The cursor waits for that (`request(for:)`).
+    @Published private(set) var isShown = false
     /// A slider moves, dragged or by itself, or an edge of a shaded area does.
     @Published private(set) var dragging = false
     /// The line whose slider goes back and forth by itself.
@@ -1065,6 +1067,14 @@ final class SheetModel: ObservableObject {
     }
 
     func focusRequestDone() { focusRequest = nil }
+
+    /// What line `id` is asked for. Nothing before the sheet is there: on macOS 26, its view would
+    /// take the cursor while SwiftUI is still making the window.
+    func request(for id: Int) -> FocusRequest? {
+        isShown && focusRequest?.id == id ? focusRequest : nil
+    }
+
+    func shown() { if !isShown { isShown = true } }
 
     /// The cursor goes nowhere.
     func dropFocusRequest() {
