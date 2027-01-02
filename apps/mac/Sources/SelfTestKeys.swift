@@ -154,14 +154,16 @@ enum RealKeys {
         wait(0.3)
     }
 
-    private static func click(_ point: CGPoint, _ button: CGMouseButton = .left) {
+    private static func click(
+        _ point: CGPoint, _ button: CGMouseButton = .left, _ flags: CGEventFlags = []
+    ) {
         let types: [CGEventType] =
             button == .left ? [.leftMouseDown, .leftMouseUp] : [.rightMouseDown, .rightMouseUp]
         for type in [.mouseMoved] + types {
             let event = CGEvent(
                 mouseEventSource: nil, mouseType: type, mouseCursorPosition: point,
                 mouseButton: button)
-            event?.flags = []
+            event?.flags = flags
             event?.post(tap: .cghidEventTap)
             wait(0.1)
         }
@@ -263,11 +265,20 @@ enum RealKeys {
         var menu: Shown? {
             windows.first { $0.owner == "Calc" && $0.layer == NSWindow.Level.popUpMenu.rawValue }
         }
-        click(icon, .right)
-        check("a right click opens the menu", wait(3) { menu != nil })
-        check("and no small window", small == nil)
-        press(kVK_Escape)
-        check("Esc closes the menu", wait(3) { menu == nil })
+        for (what, button, flags) in [
+            ("a right click", CGMouseButton.right, CGEventFlags()),
+            ("Control-click", .left, .maskControl),
+        ] {
+            click(icon, button, flags)
+            check("\(what) opens the menu", wait(3) { menu != nil })
+            check("and no small window", small == nil)
+            press(kVK_Escape)
+            check("Esc closes the menu", wait(3) { menu == nil })
+            pressShortcut()
+            check("and ⌃⌥C still opens the small window", wait(3) { small != nil })
+            pressShortcut()
+            check("and closes it", wait(3) { small == nil })
+        }
     }
 
     private static func overFullScreen() {

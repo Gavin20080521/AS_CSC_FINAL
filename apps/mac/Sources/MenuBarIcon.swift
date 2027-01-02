@@ -13,6 +13,7 @@ final class MenuBarIcon: NSObject {
     private let click: () -> Void
     private let choices: [Choice]
     private var item: NSStatusItem?
+    private var rightClicks: Any?
     private var message: NSPopover?
 
     init(click: @escaping () -> Void, choices: [Choice]) {
@@ -32,7 +33,8 @@ final class MenuBarIcon: NSObject {
             guard newValue else {
                 closeMessage()
                 item.map(NSStatusBar.system.removeStatusItem)
-                item = nil
+                rightClicks.map(NSEvent.removeMonitor)
+                (item, rightClicks) = (nil, nil)
                 return
             }
             let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -43,18 +45,30 @@ final class MenuBarIcon: NSObject {
             item.button?.setAccessibilityLabel("Quick Calc")
             item.button?.target = self
             item.button?.action = #selector(clicked)
-            item.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])
+            item.button?.sendAction(on: .leftMouseDown)
             self.item = item
+            // Before the button gets them: it would wait until the mouse button is let go, which the
+            // menu has seen already, and Calc would hang until the next click.
+            rightClicks = NSEvent.addLocalMonitorForEvents(
+                matching: [.leftMouseDown, .rightMouseDown]
+            ) { [weak self] event in
+                let isRight =
+                    event.type == .rightMouseDown || event.modifierFlags.contains(.control)
+                guard let self, isRight, let window = event.window,
+                    window === self.item?.button?.window
+                else { return event }
+                self.openMenu()
+                return nil
+            }
         }
     }
 
     /// What `say` shows is read, or is not right any more.
     func closeMessage() { message?.close() }
 
-    @objc private func clicked() {
-        let event = NSApp.currentEvent
-        guard event?.type == .rightMouseDown || event?.modifierFlags.contains(.control) == true
-        else { return click() }
+    @objc private func clicked() { click() }
+
+    private func openMenu() {
         closeMessage()
         item?.menu = menu
         item?.button?.performClick(nil)
