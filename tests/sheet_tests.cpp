@@ -637,6 +637,57 @@ TEST_CASE("Sheet: a line that starts with an operator goes on from the result ab
           Texts{"number 5", "function", "number 7", "number 6", "number 12"});
 }
 
+TEST_CASE("Sheet: a line can go on from the solution of an equation") {
+    struct Example {
+        std::vector<std::string> lines;
+        std::string_view last;
+    };
+    const Example examples[] = {
+        {{"2r + 3 = 11", "*2"}, "number 8"},
+        {{"h(t) = 1 - t^2/4", "2t - 1 = 0", "h(Ans)"}, "number 15/16 = 0.9375"},
+        {{"-4.9t^2 + 2t + 15 = 0, t > 0", "*2"}, "number 3.93115847"},
+        {{"7", "x = 2", "*3"}, "number 6"},
+        {{"5", "x = Ans + 1", "*2"}, "number 12"},
+        // As exact as the solution is
+        {{"3x = 1", "+1/6"}, "number 1/2 = 0.5"},
+        {{"3x = 0.5", "*2"}, "number 0.3333333333"},
+        {{"x^3 = 2", "*1"}, "number 1.25992105"},
+        // Equations that find letters, or several unknowns
+        {{"X ~ N(100, 15)", "P(X < q) = 0.95", "+1"}, "number 125.6728044"},
+        {{"4p = 8, 3p = 6", "*2"}, "number 4"},
+        {{"2z = 3 + 4i", "+1"}, "number 5/2 + 2i = 2.5 + 2i"},
+        {{"7", "x^2 = 2x - 1", "*5"}, "number 5"},
+        {{"x^3 = 8", "+1"}, "number 3"},  // the others are not real
+        // A result further up is never taken instead.
+        {{"7", "x^2 = 4", "*2"},
+         "wrong: Ans can be −2 or 2. For only 2, add , x > 0 to the equation"},
+        {{"x^2 = 4, -5 < x < 5", "*2"}, "wrong: Ans can be −2 or 2, so Ans has no single value"},
+        {{"x^3 = x", "*2"}, "wrong: Ans can be −1, 0 or 1, so Ans has no single value"},
+        {{"x^4 = 5x^2 - 4", "*2"},
+         "wrong: The equation above has 4 solutions, so Ans has no single value"},
+        {{"z^2 = -4", "*2"},
+         "wrong: The equation above has 2 solutions, so Ans has no single value"},
+        {{"sin(x) = 1/2", "*2"},
+         "wrong: The equation above has more than one solution, so Ans has no single value"},
+        {{"x + 1 = x + 1", "*2"}, "wrong: Every x is a solution above, so Ans has no single value"},
+        {{"x + 1 = x", "*2"}, "wrong: The equation above has no solution"},
+        {{"x^2 = -1", "*2"}, "wrong: The equation above has no real solution"},
+        {{"2x + y = 5, x - y = 1", "*2"},
+         "wrong: The line above gives x and y, so Ans has no single value"},
+        {{"x + y = 2, 2x + 2y = 4", "*2"},
+         "wrong: The equations above have more than one solution, so Ans has no single value"},
+        {{"x + y = 2, x + y = 3", "*2"}, "wrong: The equations above have no solution"},
+        {{"7", "2x + = 5", "*2"}, "unfinished: The line above has no value yet"},
+        // Curves have no result, and neither has what is only true.
+        {{"7", "2x + y = 5", "*2"}, "number 14"},
+        {{"7", "2 + 2 = 4", "*2"}, "number 14"},
+    };
+    for (const Example& example : examples) {
+        CAPTURE(example.lines);
+        CHECK(describe(sheet_of(example.lines)).back() == example.last);
+    }
+}
+
 TEST_CASE("Sheet: errors inside a function say where") {
     const Sheet sheet = sheet_of({"f(x) = 1/x", "g(x) = f(x-2)", "g(2)", "1/(1-1)"});
     CHECK(message(sheet.lines()[2]) == "f(0): Division by zero, because x is 0");
@@ -3110,9 +3161,9 @@ TEST_CASE("Equation: the unknown, the other lines, and a range") {
     CHECK(describe(last_line({"2 = x"})) == "equation x = 2");
     CHECK(describe(last_line({"x = 1/2"})) == "equation x = 1/2 = 0.5");
 
-    // An equation has no result for Ans.
+    // 2^10 = 1024 has no result for Ans, but the lines above it can have one.
     CHECK(describe(sheet_of({"5", "x = 3", "Ans + 1", "2^10 = 1024", "Ans", "2^10 = 1000"})) ==
-          Texts{"number 5", "equation", "number 6", "equation true", "number 6",
+          Texts{"number 5", "equation", "number 4", "equation true", "number 4",
                 "equation false: 1024 ≠ 1000"});
 
     struct Example {

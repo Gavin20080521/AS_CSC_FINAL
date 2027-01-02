@@ -393,6 +393,12 @@ class Calculation {
 
         GridPtr matrix{};  // the value, if it is one: A^-1 (step 23)
 
+        // Of an equation that is solved, for a line that goes on from it (step 24): its solution,
+        // if it has only one, or why Ans has no value there.
+        std::optional<Complex> solution{};
+        bool solution_is_rounded = false;
+        std::string why_no_solution{};
+
         // A column of a table (step 22): the index of the table, and of the column in it.
         std::optional<std::size_t> table{};
         std::size_t column = 0;
@@ -2122,20 +2128,37 @@ class Calculation {
         return false;
     }
 
-    // Ans is the result of the nearest line above that calculates a number.
+    // Ans is the result of the nearest line above that calculates a number, or the solution of an
+    // equation. 2^10 = 1024 has none: it is only true.
     bool find_ans(std::size_t i) {
         for (std::size_t other = i; other-- > 0;) {
             const LineKind kind = lines_[other].kind;
-            if (kind == LineKind::Empty || lines_[other].has_curve() || work_[other].equation ||
-                work_[other].are_points || work_[other].fit || work_[other].tilde ||
-                (work_[other].expression && is_whole_line(*work_[other].expression))) {
+            const Work& work = work_[other];
+            const bool only_true =
+                kind == LineKind::Equation &&
+                (work.is_system ? work.unknowns.empty()
+                                : work.equation && lines_[other].unknown.empty());
+            if (kind == LineKind::Empty || lines_[other].has_curve() || only_true ||
+                work.are_points || work.fit || work.tilde ||
+                (work.expression && is_whole_line(*work.expression))) {
                 continue;
             }
-            if (!need(i, other)) return false;
+            calculate(other);
+            const bool solved = !work.why_no_solution.empty();
+            if (!work.solution && !solved && !has_value(i, other, "")) return false;
+            if (lines_[i].kind == LineKind::Wrong) return false;  // they need each other
+            if (solved) {
+                wrong(i, work.why_no_solution);
+                return false;
+            }
             values_.lists.erase(std::string(kAns));
             values_.complex.erase(std::string(kAns));
             values_.matrices.erase(std::string(kAns));
-            if (lines_[other].list) {
+            if (work.solution && work.solution->im == 0) {
+                values_.ans = work.solution->re;
+            } else if (work.solution) {
+                values_.complex.emplace(kAns, *work.solution);
+            } else if (lines_[other].list) {
                 values_.lists.emplace(kAns, lines_[other].list);
             } else if (work_[other].matrix) {
                 values_.matrices.emplace(kAns, work_[other].matrix);
@@ -2149,6 +2172,67 @@ class Calculation {
         }
         set_problem(i, {.message = "There is no result above to go on from", .unfinished = true});
         return false;
+    }
+
+    // What Ans is below equation `i`, whose real solutions are `numbers`. There can be others.
+    void set_solution(std::size_t i, const std::vector<double>& numbers, std::size_t others = 0) {
+        constexpr std::size_t kMostListed = 3;
+        Work& work = work_[i];
+        const std::size_t count = numbers.size() + others;
+        if (count == 1 && others == 0) {
+            work.solution = Complex{numbers.front(), 0};
+        } else if (count == 0) {
+            work.why_no_solution = "The equation above has no solution";
+        } else if (others > 0 || count > kMostListed) {
+            work.why_no_solution = std::format(
+                "The equation above has {} solutions, so Ans has no single value", count);
+        } else {
+            std::vector<std::string> texts;
+            for (const double number : numbers) texts.push_back(shown_number(number));
+            const std::string& unknown = lines_[i].unknown;
+            const bool has_range = work.from || work.to;
+            work.why_no_solution =
+                count == 2 && numbers[0] < 0 && numbers[1] > 0 && work.equation && !has_range
+                    ? std::format("Ans can be {}. For only {}, add , {} > 0 to the equation",
+                                  listed(texts, "or"), texts[1], unknown)
+                    : std::format("Ans can be {}, so Ans has no single value", listed(texts, "or"));
+        }
+    }
+    void set_solution(std::size_t i, const Solutions& solved, bool only_real) {
+        using Outcome = Solutions::Outcome;
+        Work& work = work_[i];
+        if (solved.outcome == Outcome::Every) {
+            work.why_no_solution = std::format(
+                "Every {} is a solution above, so Ans has no single value", lines_[i].unknown);
+        } else if (std::ranges::any_of(solved.list,
+                                       [](const Solution& s) { return s.period != 0; })) {
+            work.why_no_solution =
+                "The equation above has more than one solution, so Ans has no single value";
+        } else if (only_real && solved.list.empty() && !solved.complex.empty()) {
+            work.why_no_solution = "The equation above has no real solution";
+        } else {
+            std::vector<double> numbers;
+            for (const Solution& solution : solved.list) numbers.push_back(solution.value);
+            std::size_t others = 0;
+            if (!only_real) {
+                for (const ComplexSolution& solution : solved.complex) others += solution.count();
+            }
+            if (numbers.empty() && others == 1) {
+                work.solution = solved.complex.front().value;
+            } else {
+                set_solution(i, numbers, others);
+            }
+            work.solution_is_rounded = numbers.size() == 1 && solved.list.front().is_rounded;
+        }
+    }
+    // The same for a line that finds several letters: `numbers` are what the first one can be.
+    void set_solution(std::size_t i, const std::vector<std::string>& letters,
+                      const std::vector<double>& numbers) {
+        if (letters.size() == 1) return set_solution(i, numbers);
+        std::vector<std::string> names;
+        for (const std::string& letter : letters) names.push_back(shown_name(letter));
+        work_[i].why_no_solution = std::format(
+            "The line above gives {}, so Ans has no single value", listed(names, "and"));
     }
 
     // What a column is called in a message.
@@ -2648,6 +2732,7 @@ class Calculation {
                 values_.variables[letter] = found->second;
             }
         }
+        set_solution(i, work.letters, work.found[work.letters.front()]);
         show_rows(i, std::move(rows));
     }
 
@@ -3420,8 +3505,9 @@ class Calculation {
         return !uses.columns.empty() ||  // numbers of a table are measured ones
                std::ranges::any_of(
                    uses.randoms, [this](const std::string& x) { return is_standard_normal(x); }) ||
-               is_in(expressions, i, has_decimal,
-                     [this](std::size_t other) { return lines_[other].decimal; });
+               is_in(expressions, i, has_decimal, [this](std::size_t other) {
+                   return lines_[other].decimal || work_[other].solution_is_rounded;
+               });
     }
 
     // Whether `test` is true for one of the expressions of line `i`, or `is_in_line` for a line
@@ -4007,7 +4093,10 @@ class Calculation {
         // A z in normalpdf(z) = 0.1 is always a real number.
         const bool only_real =
             !solved.polynomial && (needs_real(*left->expression) || needs_real(*right->expression));
-        if (!only_real && (line.unknown == "z" || left->complex || right->complex)) {
+        const bool with_complex =
+            !only_real && (line.unknown == "z" || left->complex || right->complex);
+        set_solution(i, solved, !with_complex);
+        if (with_complex) {
             show_all_solutions(i, solved);
         } else {
             offer_complex_solutions(i, solved);
@@ -4286,12 +4375,21 @@ class Calculation {
         }
         if (solution.outcome == Outcome::None || work.unknowns.empty()) {
             const bool none = solution.outcome == Outcome::None;
+            work_[i].why_no_solution = "The equations above have no solution";
             line.note = note_about_values(i);
             return show_rows(i, {shown_words(!work.unknowns.empty() ? "No solution"
                                              : none                 ? "false"
                                                                     : "true")});
         }
         const bool many = solution.outcome == Outcome::Many;
+        if (many) {
+            work_[i].why_no_solution =
+                "The equations above have more than one solution, so Ans has no single value";
+        } else if (work.unknowns.size() == 1) {
+            work_[i].solution = Complex{solution.unknowns.front().value.constant.value(), 0};
+        } else {
+            set_solution(i, work.unknowns, {});
+        }
         if (!many && says_solutions(i)) return;
         std::vector<ShownValue> rows = system_rows(solution, work.unknowns, line.decimal);
         std::string text;
