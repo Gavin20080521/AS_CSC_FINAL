@@ -563,7 +563,7 @@ extension SheetModel {
     /// A file with the name of the sheet, or `name` if it has none
     func askWhere(_ name: String, _ types: [UTType], _ write: @escaping (URL) throws -> Void) {
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = title.isEmpty ? name : title
+        panel.nameFieldStringValue = title.isEmpty ? name : Sheets.fileName(title)
         panel.allowedContentTypes = types
         if #available(macOS 15, *) { panel.showsContentTypes = types.count > 1 }
         let save = { [weak panel] (answer: NSApplication.ModalResponse) in

@@ -140,6 +140,8 @@ extension SelfTestRun {
         check(
             "a saved print has the name of the sheet", model.printing().jobTitle == "Lab 4",
             model.printing().jobTitle)
+        let name = Sheets.fileName("Lab 4: 1/2 a")
+        check("as far as it can be the name of a file", name == "Lab 4 - 1-2 a", name)
 
         model.toggleHidden(Drawing(id: id(0), column: 1))
         for i in 1...2 { model.toggleHidden(Drawing(id: id(i), column: nil)) }

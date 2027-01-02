@@ -374,7 +374,8 @@ final class Sheets: ObservableObject {
     }
 
     /// What a file can be called: without / and :, and not too long.
-    private static func fileName(_ title: String) -> String {
+    static func fileName(_ title: String) -> String {
+        let title = title.replacingOccurrences(of: ": ", with: " - ")
         var name = String(title.map { "/:".contains($0) ? "-" : $0 })
         if name.hasPrefix(".") { name = "-" + name.dropFirst() }
         while name.utf8.count > 200 { name.removeLast() }

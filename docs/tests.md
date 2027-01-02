@@ -57,7 +57,7 @@ dragging, zooming and pointer, hiding curves, messages with the part of a line t
 what other programs get of a line, a table and the graph, the names of the axes, printed pages,
 several sheets and the list of them, the examples of the Help window typed key by key, the small window of
 Quick Calc, saving and reopening, a sheet that cannot be saved, or that ends the app each time it is opened,
-hundreds of random keys and clicks, and the layout of long lines and narrow windows, 1179 checks
+hundreds of random keys and clicks, and the layout of long lines and narrow windows, 1180 checks
 in all on 2027-01-02. One part starts a copy of the whole app, which nobody sees, and uses its menus
 and their shortcuts.
 `Calc --self-test undo` runs one part of them.
