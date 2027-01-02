@@ -152,6 +152,16 @@ void add_result(std::vector<Formula>& parts, const Formula& result, bool equal) 
     parts.push_back(result);
 }
 
+// R² = 0.9995, or R² > 0.9999999999
+Formula r_squared(const std::string& text) {
+    const bool has_sign = text.starts_with('>');
+    return row({{.kind = FormulaKind::Power,
+                 .parts = {{.kind = FormulaKind::Name, .text = "R"},
+                           {.kind = FormulaKind::Number, .text = "2"}}},
+                sign(has_sign ? ">" : "="),
+                {.kind = FormulaKind::Number, .text = has_sign ? text.substr(2) : text}});
+}
+
 Formula lines_of(std::vector<Formula> lines) {
     if (lines.size() == 1) return std::move(lines.front());
     return {.kind = FormulaKind::Lines, .parts = std::move(lines)};
@@ -278,12 +288,8 @@ std::vector<std::string> copied_texts(const Line& line) {
 std::optional<Formula> whole_line(const Line& line, const TypedRow& typed) {
     if (line.fit && line.fit->column && !line.fit->copied.empty()) {
         std::vector<Formula> lines{line.fit->label};
-        if (!line.fit->r_squared_text.empty()) {
-            lines.push_back(row({{.kind = FormulaKind::Power,
-                                  .parts = {{.kind = FormulaKind::Name, .text = "R"},
-                                            {.kind = FormulaKind::Number, .text = "2"}}},
-                                 sign("="),
-                                 {.kind = FormulaKind::Number, .text = line.fit->r_squared_text}}));
+        if (const std::string& text = line.fit->r_squared_text; !text.empty()) {
+            lines.push_back(r_squared(text));
         }
         return lines_of(std::move(lines));
     }
@@ -330,7 +336,10 @@ std::optional<Formula> whole_line(const Line& line, const TypedRow& typed) {
             for (const ShownValue& one : line.rows) add_result(parts, one.formula, true);
             break;
         default:
-            if (line.result) add_result(parts, *line.result, is_equal(line));
+            // The result of 3 + 4i is 3 + 4i.
+            if (line.result && latex(*line.result) != latex(parts.front())) {
+                add_result(parts, *line.result, is_equal(line));
+            }
     }
     return row(std::move(parts));
 }

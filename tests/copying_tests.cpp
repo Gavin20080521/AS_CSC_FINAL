@@ -251,6 +251,11 @@ TEST_CASE("Copying: the whole line with its result") {
          "\\begin{cases}x = 2 \\\\ y = 1\\end{cases}\\end{aligned}"},
         {{"x + 1 = x"}, "\\begin{aligned}& x + 1 = x \\\\ & \\text{No solution}\\end{aligned}"},
         {{"2^10 = 1024"}, "2^{10} = 1024"},  // without "true"
+        // It is its own result
+        {{"5"}, "5"},
+        {{"-5"}, "-5"},
+        {{"3 + 4i"}, "3 + 4i"},
+        {{"5.0"}, "5.0 = 5"},
         // No result
         {{"f(x) = x^2/2"}, "f(x) = \\frac{x^{2}}{2}"},
         {{"X ~ N(100, 15)"}, "X \\sim N(100, 15)"},

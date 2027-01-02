@@ -15,10 +15,12 @@
 #include <vector>
 
 #include "calc/sheet/completion.hpp"
+#include "calc/sheet/copied.hpp"
 #include "calc/sheet/editor.hpp"
 #include "calc/sheet/formula.hpp"
 #include "calc/sheet/sheet.hpp"
 #include "calc/sheet/table.hpp"
+#include "calc/sheet/typed.hpp"
 #include "calc_sheet.h"
 
 namespace {
@@ -323,6 +325,20 @@ TEST_CASE("Fit line: exact points give exact numbers") {
     CHECK(copied({{"x", "1 2 3 4"}, {"y", "0.3 0.6 0.9 1.2"}}, "y = m x + b") == "y = 0.3x");
     CHECK(copied({{"x", "1 2 3 4"}, {"y", "7 5 3 1"}}, "y = b + m x") == "y = 9 - 2x");
     CHECK(copied({{"x", "1 2 3 4"}, {"y", "2 5 10 17"}}, "y = a x^2 + b x + c") == "y = x^2 + 1");
+}
+
+TEST_CASE("Fit line: the formula and R² for a text") {
+    const auto whole = [](const std::string& cells) {
+        const Sheet all = below({{"x", "0 1 2 3"}, {"y", cells}}, {"y = m x + b"});
+        const auto formula = calc::sheet::whole_line(
+            all.lines()[1], calc::sheet::read_typed(all.lines()[1].text, all.names(1), "x"));
+        return formula ? calc::sheet::latex(*formula) : "nothing";
+    };
+    CHECK(whole("0 1 2 4") ==
+          "\\begin{aligned}& y = 1.3x - 0.2 \\\\ & R^{2} = 0.9657\\end{aligned}");
+    CHECK(whole("1 3 5 7") == "\\begin{aligned}& y = 2x + 1 \\\\ & R^{2} = 1\\end{aligned}");
+    CHECK(whole("1 3 5 7.000001") ==
+          "\\begin{aligned}& y = 2x + 1 \\\\ & R^{2} > 0.9999999999\\end{aligned}");
 }
 
 TEST_CASE("Fit line: letters that have a value stay") {
