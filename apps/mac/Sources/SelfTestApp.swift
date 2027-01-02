@@ -77,22 +77,23 @@ enum AppScript {
     }
 
     /// SwiftUI warns of a change that comes while it updates the views, which CTest takes for a
-    /// failure, but it does not say what it was. That also depends on the version of macOS. So the
-    /// first ones say here where they come from.
+    /// failure, but it does not say what it was. That also depends on the version of macOS. So
+    /// each change says where it comes from, until the window is there.
     private static func watch(_ app: AppDelegate) {
         let sheets = app.sheets
-        var left = 4
+        var left = 12
         func watch(_ name: String, _ changes: ObservableObjectPublisher) {
             let watching = changes.sink {
-                let calls = Thread.callStackSymbols
-                guard left > 0, calls.contains(where: { $0.contains("AttributeGraph") }) else {
-                    return
-                }
+                guard left > 0, !isOpened else { return }
                 left -= 1
-                let text = calls.map { String($0.dropFirst(4).prefix(200)) }
+                // "3   AppKit   0x000000018c5d2f60 -[NSWindow makeFirstResponder:] + 548"
+                let calls = Thread.callStackSymbols.map {
+                    let parts = $0.split(separator: " ", maxSplits: 3)
+                    return parts.count > 3 ? "\(parts[1]) \(parts[3].prefix(150))" : $0
+                }
+                let text = calls.drop { !$0.contains("Combine") }.drop { $0.contains("Combine") }
                     .joined(separator: "\n")
-                FileHandle.standardError.write(
-                    Data("\(name) changes during an update:\n\(text)\n".utf8))
+                FileHandle.standardError.write(Data("\(name) changes:\n\(text)\n".utf8))
             }
             AppScript.watching.append(watching)
         }
@@ -103,6 +104,7 @@ enum AppScript {
         watch("Help", app.help.objectWillChange)
     }
     private static var watching: [AnyCancellable] = []
+    private static var isOpened = false
 
     private static func check(_ what: String, _ ok: Bool, _ detail: @autoclosure () -> String = "")
     {
@@ -158,6 +160,7 @@ enum AppScript {
             return check("the window opens", false, "\(NSApp.windows)")
         }
         await wait(0.5)
+        isOpened = true
         check(
             "the window opens with the sheet, and the cursor in its empty line",
             texts == ["2+3", ""] && model.editor?.id == model.entries.last?.id, "\(texts)")
