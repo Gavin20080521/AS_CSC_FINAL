@@ -224,12 +224,31 @@ enum RealKeys {
         check("but with one in the menu bar", wait(5) { icon != nil })
     }
 
-    private static func overAnotherApp(_ homework: URL) {
+    /// The homework with the cursor in it. Now and then, TextEdit opens without it at first.
+    private static func canWrite(in homework: URL, _ text: () -> String) -> Bool {
         let editor = URL(fileURLWithPath: "/System/Applications/TextEdit.app")
-        NSWorkspace.shared.open(
-            [homework], withApplicationAt: editor, configuration: NSWorkspace.OpenConfiguration())
-        check("TextEdit is in front", wait(20) { front == "TextEdit" })
-        wait(2)
+        for _ in 1...3 {
+            NSWorkspace.shared.open(
+                [homework], withApplicationAt: editor,
+                configuration: NSWorkspace.OpenConfiguration())
+            wait(20) { front == "TextEdit" }
+            wait(2)
+            type("1")
+            press(kVK_ANSI_S, .maskCommand)
+            let isWritten = wait(5) { text() == "1" }
+            if isWritten {
+                press(kVK_Delete)
+                press(kVK_ANSI_S, .maskCommand)
+                return wait(5) { text().isEmpty }
+            }
+            press(kVK_Escape)
+        }
+        return false
+    }
+
+    private static func overAnotherApp(_ homework: URL) {
+        var text: String { (try? String(contentsOf: homework, encoding: .utf8)) ?? "nothing" }
+        check("one can write in TextEdit", canWrite(in: homework) { text }, text)
         pressShortcut()
         check("⌃⌥C opens the small window there", wait(3) { small != nil })
         check("and TextEdit stays in front", front == "TextEdit")
@@ -239,7 +258,6 @@ enum RealKeys {
         check("and closes it", wait(3) { small == nil })
         press(kVK_ANSI_V, .maskCommand)
         press(kVK_ANSI_S, .maskCommand)
-        var text: String { (try? String(contentsOf: homework, encoding: .utf8)) ?? "nothing" }
         check("⌘V puts it where the cursor still is in the homework", wait(5) { text == "5" }, text)
 
         pressShortcut()

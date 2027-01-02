@@ -211,7 +211,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// A click on the icon in the Dock, or Calc is opened while it is open already.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if -askedAgain.timeIntervalSinceNow > 2 { openLargeWindow() } else { NSApp.activate() }
+        // Calc asked for it itself a moment ago, only to come to the front.
+        let isOwn = -askedAgain.timeIntervalSinceNow < 2
+        askedAgain = .distantPast
+        if isOwn { NSApp.activate() } else { openLargeWindow() }
         return false
     }
 
