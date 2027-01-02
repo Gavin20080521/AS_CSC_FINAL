@@ -54,10 +54,10 @@ is pasted into them, points and scatter plots, fits and the list of formulas to 
 distributions with their curves, bars and shaded probabilities, lists, statistics,
 histograms and box plots, complex numbers, systems of equations, matrices, undo, the graph's
 dragging, zooming and pointer, hiding curves, messages with the part of a line that is wrong,
-what other programs get of a line, a table and the graph, the names of the axes,
-saving and reopening, a sheet that cannot be saved, or that ends the app each time it is opened,
-hundreds of random keys and clicks, and the layout of long lines and narrow windows, 970 checks in
-all on 2027-01-01.
+what other programs get of a line, a table and the graph, the names of the axes, several
+sheets and the list of them, saving and reopening, a sheet that cannot be saved, or that ends the app each time it is opened,
+hundreds of random keys and clicks, and the layout of long lines and narrow windows, 1012 checks
+in all on 2027-01-01.
 `Calc --self-test undo` runs one part of them.
 The app's system log is printed too, and SwiftUI's warnings about the window, such as "Cycle
 detected", fail the test. How the app feels to use (the trackpad, the look, a Chinese input

@@ -66,10 +66,9 @@ extension SelfTestRun {
     }
     func click(_ p: CGPoint, clicks: Int = 1) {
         for n in 1...clicks {
-            post([
-                mouse(.leftMouseDown, at: p, in: host, clicks: n),
-                mouse(.leftMouseUp, at: p, in: host, clicks: n),
-            ])
+            post([mouse(.leftMouseDown, at: p, in: host, clicks: n)])
+            settle(0.05)  // a person is not faster, and the window can change meanwhile
+            post([mouse(.leftMouseUp, at: p, in: host, clicks: n)])
             settle(0.05)
         }
         settle(0.2)

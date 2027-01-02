@@ -3,7 +3,7 @@
 # Makefile generator cannot compile Swift, so a custom command runs swiftc, which xcrun finds in
 # Xcode or in the Command Line Tools. The app is signed only on this Mac ("ad hoc").
 
-set(CALC_APP_VERSION 0.27)  # the step of docs/07-mac-app.md that the app has reached
+set(CALC_APP_VERSION 0.28)  # the step of docs/07-mac-app.md that the app has reached
 
 set(app_bundle ${CMAKE_CURRENT_BINARY_DIR}/Calc.app)
 set(app_executable ${app_bundle}/Contents/MacOS/Calc)
@@ -42,11 +42,14 @@ set(app_sources
     Sources/SelfTestKeypad.swift
     Sources/SelfTestMatrices.swift
     Sources/SelfTestPoints.swift
+    Sources/SelfTestSheets.swift
     Sources/SelfTestStatistics.swift
     Sources/SelfTestTables.swift
     Sources/Sheet.swift
+    Sources/SheetListView.swift
     Sources/SheetModel.swift
     Sources/SheetView.swift
+    Sources/Sheets.swift
     Sources/SliderRow.swift
     Sources/SliderSpan.swift
     Sources/Snapshot.swift
@@ -57,8 +60,7 @@ set(app_sources
     Sources/TableGrid.swift
     Sources/TableModel.swift
     Sources/TableView.swift
-    Sources/Theme.swift
-)
+    Sources/Theme.swift)
 list(TRANSFORM app_sources PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/)
 set(app_icon ${CMAKE_CURRENT_SOURCE_DIR}/Resources/Calc.icns)  # icon.swift beside it draws it
 

@@ -1,4 +1,4 @@
-// Calc, the Mac app (docs/07-mac-app.md): the sheet on the left, the graph on the right.
+// Calc, the Mac app (docs/07-mac-app.md): a sheet on the left, its graph on the right, and the menus.
 import AppKit
 import SwiftUI
 
@@ -33,63 +33,69 @@ enum Main {
 
 struct CalcApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @StateObject private var model = SheetModel(
-        storage: Storage(folder: Storage.folder(for: CommandLine.arguments)).starting())
+    @StateObject private var sheets = Sheets(folder: Storage.folder(for: CommandLine.arguments))
 
     var body: some Scene {
         Window("Calc", id: "sheet") {
-            ContentView(model: model)
+            MainView(sheets: sheets)
                 .frame(minWidth: 380, minHeight: 420)
-                .modifier(Known(to: delegate, model: model))
+                .modifier(Known(to: delegate, sheets: sheets))
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1180, height: 760)
-        .commands { CalcCommands(model: model, keypad: model.keypad) }
+        .commands { CalcCommands(sheets: sheets, model: sheets.current, keypad: sheets.keypad) }
     }
 }
 
-/// Gives the delegate the model, and a way to open the window again.
+/// Gives the delegate the sheets, and a way to open the window again.
 private struct Known: ViewModifier {
     let to: AppDelegate
-    let model: SheetModel
+    let sheets: Sheets
     @Environment(\.openWindow) private var openWindow
 
     func body(content: Content) -> some View {
         content.onAppear {
-            to.model = model
+            to.sheets = sheets
             to.openWindow = { openWindow(id: "sheet") }
         }
     }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    weak var model: SheetModel?
+    weak var sheets: Sheets?
     var openWindow: (() -> Void)?
 
     enum Answer { case stay, copyAndQuit, quit }
-    /// Asks what to do about a sheet that cannot be saved; the self-test answers itself.
-    var ask: (_ reason: String) -> Answer = AppDelegate.alert
+    /// Asks what to do about sheets that cannot be saved; the self-test answers itself.
+    var ask: @MainActor (_ unsaved: [SheetModel]) -> Answer = AppDelegate.alert
 
-    // One window, one sheet: closing it quits, as Calculator does. The sheet is saved on the way.
+    // One window: closing it quits, as Calculator does. The sheets are saved on the way.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let model, !model.saveBeforeQuitting() else { return .terminateNow }
-        switch ask(model.saveFailure ?? "") {
+        guard let sheets else { return .terminateNow }
+        let unsaved = sheets.saveBeforeQuitting()
+        guard !unsaved.isEmpty else { return .terminateNow }
+        switch ask(unsaved) {
         case .stay:
+            sheets.show(unsaved[0])
             onMain { [weak self] in self?.openWindow?() }  // it can be closed already
             return .terminateCancel
-        case .copyAndQuit: model.copyAllLines()
+        case .copyAndQuit:
+            unsaved[0].copy(unsaved.map(\.allLines).joined(separator: "\n\n"))
         case .quit: break
         }
         return .terminateNow
     }
 
-    private static func alert(_ reason: String) -> Answer {
+    @MainActor private static func alert(_ unsaved: [SheetModel]) -> Answer {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Calc cannot save this sheet"
-        alert.informativeText = "\(reason)\n\nIf you quit now, your last changes are lost."
+        alert.messageText =
+            unsaved.count == 1
+            ? "Calc cannot save this sheet" : "Calc cannot save \(unsaved.count) sheets"
+        alert.informativeText =
+            "\(unsaved[0].saveFailure ?? "")\n\nIf you quit now, your last changes are lost."
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Copy All Lines and Quit")
         alert.addButton(withTitle: "Quit Anyway").hasDestructiveAction = true
@@ -101,14 +107,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+/// A sheet and its graph.
 struct ContentView: View {
+    let sheets: Sheets
     @ObservedObject var model: SheetModel
     @ObservedObject private var keypad: Keypad
     /// Light or dark for pictures; nil follows the system.
-    var dark: Bool?
+    let dark: Bool?
     @Environment(\.colorScheme) private var colorScheme
 
-    init(model: SheetModel, dark: Bool? = nil) {
+    init(sheets: Sheets, model: SheetModel, dark: Bool?) {
+        self.sheets = sheets
         self.model = model
         keypad = model.keypad
         self.dark = dark
@@ -205,19 +214,23 @@ struct ContentView: View {
                         model: model, theme: theme, width: width,
                         covered: KeypadToggle.height(isOpen: keypad.isOpen))
                     theme.majorGrid.frame(width: 1)
-                    GraphView(
-                        model: model, viewport: model.viewport, points: model.points, theme: theme)
+                    graph(theme)
                 }
             } else {
                 VStack(spacing: 0) {
                     SheetView(model: model, theme: theme, width: size.width)
                         .frame(height: ContentView.sheetHeight(for: size.height))
                     theme.majorGrid.frame(height: 1)
-                    GraphView(
-                        model: model, viewport: model.viewport, points: model.points, theme: theme)
+                    graph(theme)
                 }
             }
         }
+    }
+
+    private func graph(_ theme: Theme) -> some View {
+        GraphView(
+            sheets: sheets, model: model, viewport: model.viewport, points: model.points,
+            theme: theme)
     }
 
     /// Keys of the View menu that work in the window too: ⌘= is ⌘+ without Shift.
@@ -234,11 +247,20 @@ struct ContentView: View {
 }
 
 struct CalcCommands: Commands {
+    let sheets: Sheets
     @ObservedObject var model: SheetModel
     @ObservedObject var keypad: Keypad
 
     var body: some Commands {
-        CommandGroup(replacing: .newItem) {}
+        CommandGroup(replacing: .newItem) {
+            Button("New Sheet") { sheets.newSheet() }.keyboardShortcut("n", modifiers: .command)
+            Button("Open Sheet…") { sheets.toggleList() }
+                .keyboardShortcut("o", modifiers: .command)
+            Divider()
+            Button("Rename Sheet…") { sheets.startRenaming() }
+            Button("Duplicate Sheet") { sheets.duplicate() }
+            Button("Delete Sheet") { sheets.delete() }
+        }
         CommandGroup(replacing: .importExport) {
             Button("Export Graph…") { model.exportGraph() }
         }

@@ -1,33 +1,66 @@
-// Where the sheet is kept between launches: Sheet.json in the app's folder in Application Support.
-// The window saves a moment after each change and when the app quits; there is no Save command.
+// Where the sheets are kept between launches: in the app's folder in Application Support, the first
+// one in Sheet.json and the others in Sheets (Sheets.swift). The window saves a moment after each
+// change and when the app quits; there is no Save command.
 import Foundation
 
-/// What is saved. `view` is nil until the graph is moved. A file without `degrees`, `view`,
-/// `xName`, `keypad`, `hidden` or `hintClosed` still opens; a file with a newer `version` is kept
-/// aside, because this app cannot know what is in it.
-struct SavedSheet: Codable {
+/// What is saved. `view` is nil until the graph is moved. A file without `name`, `degrees`, `view`,
+/// `xName`, `hidden` or `hintClosed` still opens; a file with a newer `version` is kept aside,
+/// because this app cannot know what is in it.
+struct SavedSheet: Codable, Equatable {
     static let currentVersion = 2
 
     /// A sheet without tables is as before, so that a Calc from before step 22 opens it. It does
     /// not know version 2, and keeps such a file aside instead of losing the tables.
     var version: Int
+    var name: String?  // of the sheet, if it has one (step 24)
     var lines: [SavedLine]
     var degrees: Bool?
     var view: Plane?
     var xName: String?  // what the user called the axes (step 24); "" for no name
     var yName: String?
-    var keypad: Bool?  // it is open
+    private(set) var keypad: Bool?  // it is open: only in a file from before step 24
 
     init(
-        lines: [SavedLine], degrees: Bool? = nil, view: Plane? = nil, axes: AxisNames = AxisNames(),
-        keypad: Bool? = nil
+        name: String = "", lines: [SavedLine], degrees: Bool? = nil, view: Plane? = nil,
+        axes: AxisNames = AxisNames()
     ) {
         version = lines.contains { $0.table != nil } ? SavedSheet.currentVersion : 1
+        self.name = name.isEmpty ? nil : name
         self.lines = lines
         self.degrees = degrees
         self.view = view
         (xName, yName) = (axes.x, axes.y)
-        self.keypad = keypad
+    }
+
+    /// Nil if the file cannot be read, or is one of a newer Calc.
+    init?(from data: Data) {
+        guard let sheet = try? JSONDecoder().decode(SavedSheet.self, from: data),
+            (1...SavedSheet.currentVersion).contains(sheet.version)
+        else { return nil }
+        self = sheet
+    }
+}
+
+/// What Calc remembers besides the sheets, in Calc.json.
+struct SavedState: Codable, Equatable {
+    var sheet: String?  // the file of the one in the window
+    var keypad: Bool?  // it is open
+
+    private static func file(in folder: URL) -> URL { folder.appendingPathComponent("Calc.json") }
+
+    func save(in folder: URL) {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? encoder.encode(self).write(to: SavedState.file(in: folder), options: .atomic)
+    }
+}
+
+extension SavedState {
+    /// Nothing, if there is no such file or it cannot be read: the sheets do not need it.
+    init(in folder: URL) {
+        let data = try? Data(contentsOf: SavedState.file(in: folder))
+        self = data.flatMap { try? JSONDecoder().decode(SavedState.self, from: $0) } ?? SavedState()
     }
 }
 
@@ -114,17 +147,39 @@ struct SavedSlider: Codable, Equatable {
     }
 }
 
+/// The file of one sheet.
 final class Storage {
+    static let first = "Sheet.json"
+
     let folder: URL
+    let name: String  // of the file within the folder: "Sheet.json", "Sheets/…"
+    let file: URL
     /// Set when a file that could not be read could not be moved aside either: why not. Then
     /// nothing is saved, so that the file is never overwritten.
     private(set) var blocked: Error?
     /// Where the last sheet is, if it had to be moved aside.
     private(set) var aside: URL?
 
-    init(folder: URL) { self.folder = folder }
+    init(folder: URL, name: String = first) {
+        self.folder = folder
+        self.name = name
+        file = folder.appendingPathComponent(name)
+    }
 
-    var file: URL { folder.appendingPathComponent("Sheet.json") }
+    var exists: Bool { FileManager.default.fileExists(atPath: file.path) }
+
+    /// When the file was changed; nil if there is none.
+    var changed: Date? {
+        get {
+            let all = try? FileManager.default.attributesOfItem(atPath: file.path)
+            return all?[.modificationDate] as? Date
+        }
+        set {
+            guard let newValue else { return }
+            try? FileManager.default.setAttributes(
+                [.modificationDate: newValue], ofItemAtPath: file.path)
+        }
+    }
 
     static var standardFolder: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -146,7 +201,7 @@ final class Storage {
     private var openingFile: URL { folder.appendingPathComponent("Opening.txt") }
     private var isStarting = false
 
-    /// For the app when it starts, before the sheet is loaded.
+    /// For a sheet that comes into the window, before it is loaded.
     func starting() -> Storage {
         isStarting = true
         let ended = (try? String(contentsOf: openingFile, encoding: .utf8)).flatMap { Int($0) } ?? 0
@@ -170,12 +225,7 @@ final class Storage {
     /// with this name.
     func load() -> SavedSheet? {
         do {
-            let data = try Data(contentsOf: file)
-            if let sheet = try? JSONDecoder().decode(SavedSheet.self, from: data),
-                (1...SavedSheet.currentVersion).contains(sheet.version)
-            {
-                return sheet
-            }
+            if let sheet = SavedSheet(from: try Data(contentsOf: file)) { return sheet }
         } catch {
             if Storage.saysMissing(error) { return nil }
         }
@@ -185,7 +235,8 @@ final class Storage {
 
     func save(_ sheet: SavedSheet) throws {
         if blocked != nil { try moveAside() }  // it may work by now
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try encoder.encode(sheet).write(to: file, options: .atomic)

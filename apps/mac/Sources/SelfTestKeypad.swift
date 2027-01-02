@@ -140,17 +140,14 @@ extension SelfTestRun {
                 && graph - (graphView?.bounds.height ?? 0) == keypadHeight,
             "\(grids.count), \(graph) → \(graphView?.bounds.height ?? 0)")
         check("and the cursor stays in its line", cursorLine == id(1))
-        model.saveNow()
         check(
             "it is open again the next time",
-            SheetModel(storage: Storage(folder: folder)).keypad.isOpen && model.undoName == nil)
+            Sheets(folder: folder).keypad.isOpen && model.undoName == nil)
         click(toggle)
         check(
             "the same button on top of it closes it", !model.keypad.isOpen && grids.isEmpty,
             "\(grids.count)")
-        model.saveNow()
-        check(
-            "and it stays closed", !SheetModel(storage: Storage(folder: folder)).keypad.isOpen)
+        check("and it stays closed", !Sheets(folder: folder).keypad.isOpen)
         click(toggle, clicks: 2)
         check("a double click opens it, too", model.keypad.isOpen && text(1).isEmpty, text(1))
 

@@ -16,11 +16,13 @@ shows things and handles the keyboard, mouse and trackpad:
 
 | File | What it does |
 |---|---|
-| `CalcApp.swift` | Starts `--self-test`, `--snapshot` or the app; the window, menus (File, Edit, View, Math) and keyboard shortcuts; asks before quitting when the sheet cannot be saved (`AppDelegate`) |
+| `CalcApp.swift` | Starts `--self-test`, `--snapshot` or the app; the window, menus (File, Edit, View, Math) and keyboard shortcuts; asks before quitting when a sheet cannot be saved (`AppDelegate`) |
+| `Sheets.swift` | All sheets: which one is in the window, a new one, a copy, renaming, the Trash and back, the list with its keys (`SheetList`). Each sheet is a file and has a `SheetModel` of its own, which stays in memory once it was in the window |
+| `SheetListView.swift` | How that looks: `MainView`, the outermost view of the window, the button with the name of the sheet (`SheetButton`) and the list |
 | `Sheet.swift` | Swift types around the C interface: `Sheet`, `LineInfo`, `Formula`, the rows and solutions of an equation (`ResultRow`, `Solution`), what the graph needs to shade an integral (`IntegralInfo`); exact coordinates (`Sheet.exactLabel`) and exact numbers to type (`Sheet.exactInput`) |
-| `SheetModel.swift` | The state of the window: lines, colors (of curves, equations for x and integrals), the line with the cursor (`editor`) and what each key does to the sheet, the names that are offered (`names`), what the button beside a message changes (`correct`), undo and redo, sliders, ⌘D and ⌘I (which curve, and where the new line goes; the C++ writes its text), which ends a new integral has and why (`ends`, `endsHint`), dragging the ends of integrals, radians and degrees, what the buttons of a hint do (`writeHint`, `closeHint`), saving, and why it did not work (`saveFailure`) |
+| `SheetModel.swift` | The state of one sheet: lines, colors (of curves, equations for x and integrals), the line with the cursor (`editor`) and what each key does to the sheet, the names that are offered (`names`), what the button beside a message changes (`correct`), undo and redo, sliders, ⌘D and ⌘I (which curve, and where the new line goes; the C++ writes its text), which ends a new integral has and why (`ends`, `endsHint`), dragging the ends of integrals, radians and degrees, what the buttons of a hint do (`writeHint`, `closeHint`), saving, and why it did not work (`saveFailure`) |
 | `GraphModel.swift` | What is on the graph, as an extension of `SheetModel`: the colors of lines and of columns (`assignColors`, `columnDots`), what is hidden or connected (a `Drawing` is a line or a column of a table), what the graph shows until it is moved (`standardView`, see below), Zoom to Fit, which dot was clicked |
-| `Storage.swift` | `Sheet.json`: where it is, its format, what happens to a file that cannot be read or that ended the app twice while it was opened, or to one that cannot even be moved aside |
+| `Storage.swift` | The file of a sheet: where it is, its format (`SavedSheet`), what happens to one that cannot be read or that ended the app twice while it was opened, or to one that cannot even be moved aside. `Calc.json` (`SavedState`) says which sheet was in the window |
 | `SheetView.swift` | The left side: rows, results and the solutions of equations one under the other (`Shown`), messages (`problem` says when) with a button that puts the line right (`correction`), hints about results that were most likely not meant (`meant`: sin(30), u · v), sliders, "Add a slider", the buttons d/dx, ∫ and table beside each curve (`CurveButtons`), the buttons Distribution, Matrix and Table above the lines (`TopBar`) |
 | `SliderSpan.swift` | The ends and the step of a slider: which it has, where it stops, what it writes into the line, what of it is kept (`SliderSettings`) |
 | `SliderRow.swift` | How a slider looks: ▶, the ends, the slider, its step |
@@ -65,6 +67,7 @@ shows things and handles the keyboard, mouse and trackpad:
 | `SelfTestComplex.swift` | The checks of complex numbers |
 | `SelfTestMatrices.swift` | The checks of systems of equations and of matrices |
 | `SelfTestCopying.swift` | The checks of what is copied, and of the names of the axes |
+| `SelfTestSheets.swift` | The checks of several sheets and their list |
 | `Snapshot.swift` | `--snapshot`, a picture of the window without showing it |
 
 ## Build, look, test
@@ -102,12 +105,13 @@ open build/debug/apps/mac/Calc.app --args --data-folder /tmp/calc-try
   the squares of the button Matrix, `--keypad numbers` (or `letters`, `functions`) the keypad,
   `--hover X,Y` puts the pointer on the point (X, Y) of the graph, and `--click X,Y` clicks there,
   `--pin X,Y` fixes the label of the marked point nearest to (X, Y) as a click does, `--axes X,Y`
-  names the axes, `--page` draws only the graph as it is copied (into a PDF if the file ends with
+  names the axes, `--sheets FOLDER` opens the list of the sheets that Calc saved in FOLDER (give it
+  a copy), with `--rename` or `--delete` for the one in the window, `--page` draws only the graph as it is copied (into a PDF if the file ends with
   `.pdf`), `--size 1180x760`, `--dark` and `--degrees` are what they say. Look at the picture after
   every change to the window.
-- `--data-folder` keeps `Sheet.json` in another folder, so trying the app does not touch the
-  user's sheet in `~/Library/Application Support/io.github.gavin20080521.calc`. Without any of
-  these options, the app opens that sheet, and saves it. An option that it does not know ends it.
+- `--data-folder` keeps the sheets in another folder, so trying the app does not touch the
+  user's sheets in `~/Library/Application Support/io.github.gavin20080521.calc`. Without any of
+  these options, the app opens those, and saves them. An option that it does not know ends it.
 
 At the end of each step, the release version goes into Applications for the user to try:
 

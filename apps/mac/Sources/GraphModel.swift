@@ -325,13 +325,14 @@ extension SheetModel {
 
 extension Plane {
     /// Shows these parts of the axes with room around them: the numbers along the axes are there,
-    /// and the zoom buttons. `below`: the least room under the x axis, for box plots.
+    /// the name of the sheet and the other buttons. `below`: the least room under the x axis, for
+    /// box plots.
     mutating func fit(
         x: ClosedRange<Double>? = nil, y: ClosedRange<Double>? = nil, in size: CGSize,
         below: CGFloat = 0
     ) {
         let (left, right) = (min(56, size.width * 0.2), min(30, size.width * 0.1))
-        let (top, bottom) = (min(36, size.height * 0.1), min(84, size.height * 0.2))
+        let (top, bottom) = (min(50, size.height * 0.2), min(84, size.height * 0.2))
         if let x, x.lowerBound < x.upperBound, size.width > 0 {
             scaleX = (size.width - left - right) / (x.upperBound - x.lowerBound)
             centerX = x.lowerBound + (size.width / 2 - left) / scaleX

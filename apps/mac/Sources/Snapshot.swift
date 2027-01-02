@@ -1,6 +1,7 @@
 // `Calc --snapshot picture.png [--size 1180x760] [--dark] [--degrees] [--lines lines.txt]
 // [--hide N,N…] [--focus N [--type KEYS]] [--formulas N,K] [--distributions K] [--matrix]
-// [--hover X,Y] [--pin X,Y] [--click X,Y] [--keypad numbers|letters|functions] [--axes X,Y] [--page]`
+// [--hover X,Y] [--pin X,Y] [--click X,Y] [--keypad numbers|letters|functions] [--axes X,Y]
+// [--sheets FOLDER [--rename | --delete]] [--page]`
 // draws the window into a PNG file without showing it: for the pictures in the docs, and to look at
 // the window without a screen. If the file of --lines ends with .json, it is a saved sheet, with its
 // sliders and so on. --hide hides lines on the graph, as a click on their dots does; --focus gives
@@ -9,9 +10,11 @@
 // "Fit a Curve" under the table in line N, with formula K chosen; --distributions opens the list of
 // distributions, with the pointer on number K; --matrix opens the squares of the button Matrix;
 // --hover puts the pointer over the point (X, Y) of the graph; --click clicks there; --pin fixes the
-// label of the marked point nearest to (X, Y), as a click on it does; --keypad opens the keypad, with its letters or its list
-// of functions; --axes names the axes; --page draws only the graph, as it is copied for a page, and
-// also into a PDF file if the name of the file ends with .pdf.
+// label of the marked point nearest to (X, Y), as a click on it does; --keypad opens the keypad, with
+// its letters or its list of functions; --axes names the axes; --sheets opens the list of the sheets
+// that Calc has saved in FOLDER, and --rename or --delete does that with the one in the window;
+// --page draws only the graph, as it is copied for a page, and also into a PDF file if the name of
+// the file ends with .pdf.
 import AppKit
 import SwiftUI
 
@@ -59,7 +62,10 @@ enum Snapshot {
         let activity = Offscreen.stayAwake("Calc draws a picture of its window")
         defer { ProcessInfo.processInfo.endActivity(activity) }
         NSApplication.shared.setActivationPolicy(.prohibited)
-        let model = SheetModel(storage: nil, texts: texts, saved: saved)
+        let sheets =
+            value("--sheets").map { Sheets(folder: URL(fileURLWithPath: $0, isDirectory: true)) }
+            ?? Sheets(SheetModel(storage: nil, texts: texts, saved: saved))
+        let model = sheets.current
         model.dropFocusRequest()
         if arguments.contains("--degrees") { model.setDegrees(true) }
         if let names = value("--axes")?.components(separatedBy: ","), names.count == 2 {
@@ -82,7 +88,7 @@ enum Snapshot {
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        let host = NSHostingView(rootView: ContentView(model: model, dark: dark))
+        let host = NSHostingView(rootView: MainView(sheets: sheets, dark: dark))
         window.contentView = host
         window.setContentSize(size)
         Offscreen.settle(host, 0.8)
@@ -139,6 +145,17 @@ enum Snapshot {
         if let k = value("--distributions").flatMap({ Int($0) }) {
             model.showDistributions()
             model.selectDistribution(k)
+            Offscreen.settle(host, 0.5)
+        }
+        if let folder = value("--sheets") {
+            sheets.trash = { file in  // not that of the user
+                let place = URL(fileURLWithPath: "\(folder)/\(file.lastPathComponent)")
+                try FileManager.default.moveItem(at: file, to: place)
+                return place
+            }
+            sheets.openList()
+            if arguments.contains("--rename") { sheets.startRenaming() }
+            if arguments.contains("--delete") { sheets.delete() }
             Offscreen.settle(host, 0.5)
         }
         if arguments.contains("--matrix") {

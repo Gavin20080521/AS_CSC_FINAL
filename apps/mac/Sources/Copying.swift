@@ -530,7 +530,7 @@ extension SheetModel {
     /// File → Export Graph…: asks where, and whether as PDF or PNG.
     func exportGraph() {
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = "Graph"
+        panel.nameFieldStringValue = title.isEmpty ? "Graph" : title
         panel.allowedContentTypes = [.pdf, .png]
         if #available(macOS 15, *) { panel.showsContentTypes = true }
         let save = { [weak self, weak panel] (answer: NSApplication.ModalResponse) in

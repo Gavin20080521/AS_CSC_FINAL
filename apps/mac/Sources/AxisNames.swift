@@ -186,18 +186,30 @@ struct AxisPlace: Equatable {
     var size: CGSize
     var degrees: Bool  // x is an angle in degrees
     var printed: Bool  // on a page, where the graph is smaller and has no buttons
+    var title = ""  // of the sheet, which is on one of the buttons
 
     /// How far the numbers are from each other at least.
     var apart: CGFloat { printed ? 45 : 90 }
     var numberFont: NSFont { .systemFont(ofSize: printed ? 10 : 11) }
     /// The letters of the names
     var fontSize: CGFloat { printed ? 14 : 16 }
-    /// The corner at the lower right, where the buttons are
-    @MainActor var buttons: CGRect {
-        let corner = printed ? .zero : GraphButtons.corner
-        return CGRect(
-            x: size.width - corner.width, y: size.height - corner.height, width: corner.width,
-            height: corner.height)
+    /// Where nothing else goes
+    @MainActor var buttons: [CGRect] {
+        printed ? [] : AxisPlace.buttons(in: size, title: title)
+    }
+    @MainActor func isOnButton(_ frame: CGRect) -> Bool {
+        buttons.contains { $0.intersects(frame) }
+    }
+
+    /// The name of the sheet at the upper left, and the other buttons at the lower right
+    @MainActor static func buttons(in size: CGSize, title: String) -> [CGRect] {
+        let corner = GraphButtons.corner
+        return [
+            SheetButton.frame(title, in: size).insetBy(dx: -3, dy: -3),
+            CGRect(
+                x: size.width - corner.width, y: size.height - corner.height, width: corner.width,
+                height: corner.height),
+        ]
     }
 }
 
@@ -287,7 +299,7 @@ final class AxisCache {
         var frames: [CGRect] = []
         func add(_ x: CGFloat, _ y: CGFloat) {
             let frame = CGRect(x: x, y: y, width: label.width, height: label.height)
-            if room.contains(frame) && !frame.intersects(place.buttons) { frames.append(frame) }
+            if room.contains(frame) && !place.isOnButton(frame) { frames.append(frame) }
         }
         switch axis {
         case .x:  // at the right, above the axis or below its numbers
@@ -338,7 +350,7 @@ struct AxisNumbers {
             let frame = CGRect(
                 x: p.x - anchor.x * size.width, y: p.y - anchor.y * size.height, width: size.width,
                 height: size.height)
-            return frame.intersects(place.buttons) ? nil : Number(text: text, frame: frame)
+            return place.isOnButton(frame) ? nil : Number(text: text, frame: frame)
         }
 
         let labelY: CGFloat

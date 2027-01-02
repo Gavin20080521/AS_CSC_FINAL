@@ -52,6 +52,7 @@ enum SelfTest {
             ("complex", test.complexNumbers), ("systems", test.systems),
             ("formulas", test.formulas), ("derivatives", test.derivatives), ("keys", test.keys),
             ("matrices", test.matrices), ("copying", test.copying), ("axes", test.axes),
+            ("sheets", test.severalSheets),
         ]
         let known = Set(parts.map(\.name))
         var wanted = names.isEmpty ? known : Set(names)
@@ -84,7 +85,12 @@ final class SelfTestRun {
     let pasteboard: NSPasteboard
     private(set) var count = 0
     private(set) var failures = 0
-    var model: SheetModel!
+    var sheets: Sheets!
+    /// The sheet in the window
+    var model: SheetModel! {
+        get { sheets?.current }
+        set { sheets = Sheets(newValue, in: folder) }
+    }
     private(set) var window: NSWindow!
     private(set) var host: NSView!
     /// What a random choice in a menu should have copied, but did not.
@@ -112,14 +118,18 @@ final class SelfTestRun {
     }
 
     private func show(_ sheet: SheetModel, width: CGFloat = 1180, height: CGFloat = 760) {
+        show(Sheets(sheet, in: folder), width: width, height: height)
+    }
+
+    func show(_ all: Sheets, width: CGFloat = 1180, height: CGFloat = 760) {
         window?.close()
-        model = sheet
+        sheets = all
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: width, height: height),
             styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered,
             defer: false)
         window.isReleasedWhenClosed = false
-        let view = NSHostingView(rootView: ContentView(model: model, dark: false))
+        let view = NSHostingView(rootView: MainView(sheets: sheets, dark: false))
         window.contentView = view
         host = view
         settle(0.5)
@@ -3013,11 +3023,11 @@ final class SelfTestRun {
         open(["r = 2", "y = r x"])
         model.saveNow()
         let delegate = AppDelegate()
-        delegate.model = model
-        var asked: [String] = []
+        delegate.sheets = sheets
+        var asked: [String?] = []
         var answer = AppDelegate.Answer.stay
         delegate.ask = {
-            asked.append($0)
+            asked.append($0[0].saveFailure)
             return answer
         }
         var opened = 0

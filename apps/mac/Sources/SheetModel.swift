@@ -1,8 +1,9 @@
-// The lines of the sheet and the state of the window. Every change of the lines goes through here,
-// so that each one can be undone and is saved. What is only about tables is in TableModel.swift,
-// about fitting formulas to them in FitModel.swift, about random variables in
-// DistributionModel.swift, about statistics in Statistics.swift, what can be copied in
-// Copying.swift, and what the graph shows in GraphModel.swift and GraphPlaces.swift.
+// The lines of a sheet, and all that the window knows about it. Every change of the lines goes
+// through here, so that each one can be undone and is saved. Which sheet is in the window is in
+// Sheets.swift. What is only about tables is in TableModel.swift, about fitting formulas to them in
+// FitModel.swift, about random variables in DistributionModel.swift, about statistics in
+// Statistics.swift, what can be copied in Copying.swift, and what the graph shows in
+// GraphModel.swift and GraphPlaces.swift.
 import AppKit
 import CalcSheetC
 import Foundation
@@ -60,6 +61,8 @@ final class SheetModel: ObservableObject {
     /// and 8 MB in one of 20.
     static let undoLimit = 2000
 
+    /// The name of the sheet; "" if it has none.
+    @Published private(set) var title = ""
     @Published var entries: [Entry] = []  // changed only here, in TableModel and in GraphModel
     @Published private(set) var lines: [LineInfo] = []  // lines[i] is what entries[i] means
     @Published private(set) var degrees = false
@@ -133,7 +136,7 @@ final class SheetModel: ObservableObject {
     @Published private(set) var redoName: String?
 
     let viewport = Viewport()
-    let keypad = Keypad()
+    let keypad: Keypad  // of the window
     let curves = CurveCache()
     let namePlaces = NamePlaces()
     let points = PointCache()
@@ -172,7 +175,10 @@ final class SheetModel: ObservableObject {
     /// Where the last sheet is that Calc could not open, until the user closes the note about it.
     @Published private(set) var asideSheet: URL?
 
-    private let storage: Storage?
+    /// Nil for a picture of the window, and while the sheet is in the Trash: nothing is saved then.
+    var storage: Storage?
+    /// Where the cursor was when another sheet came into the window.
+    private var left: CursorPlace?
     private var nextID = 1
     private var serial = 0
     private var undoStack: [Step] = []
@@ -200,11 +206,15 @@ final class SheetModel: ObservableObject {
     private var kept: SavedSheet?
     private var observers: [NSObjectProtocol] = []
 
-    /// The saved sheet from `storage`, or `texts` or `saved` if given (they are not saved until they
-    /// change).
-    init(storage: Storage?, texts: [String]? = nil, saved: SavedSheet? = nil) {
+    /// The sheet from `storage`, which is `saved` if it is loaded already, or a sheet with other
+    /// `texts`.
+    init(
+        storage: Storage?, texts: [String]? = nil, saved: SavedSheet? = nil, keypad: Keypad? = nil
+    ) {
         self.storage = storage
+        self.keypad = keypad ?? Keypad()
         if texts == nil, let saved = saved ?? storage?.load() {
+            title = saved.name ?? ""
             entries = saved.lines.map { line in
                 let table = line.table?.table
                 return Entry(
@@ -220,7 +230,6 @@ final class SheetModel: ObservableObject {
             degrees = saved.degrees ?? false
             if let view = saved.view { viewport.plane = view.clamped() }
             axisNames = AxisNames(x: saved.xName, y: saved.yName)
-            keypad.isOpen = saved.keypad ?? false
         } else {
             entries = (texts ?? SheetModel.welcome).map { Entry(id: takeID(), text: $0) }
         }
@@ -230,7 +239,7 @@ final class SheetModel: ObservableObject {
             self?.scheduleSave()
             self?.findLost()
         }
-        kept = self.saved
+        if texts == nil { kept = self.saved }
         guard let storage else { return }
         saveFailure = storage.blocked?.localizedDescription
         asideSheet = storage.aside
@@ -1189,6 +1198,39 @@ final class SheetModel: ObservableObject {
 
     // MARK: Saving
 
+    func rename(_ title: String) {
+        guard title != self.title else { return }
+        self.title = title
+        scheduleSave()
+    }
+
+    /// Nothing is written here, and the sheet has no name.
+    var isBlank: Bool { title.isEmpty && entries.allSatisfy(\.isBlank) }
+
+    /// Another sheet comes into the window. What is typed in a field counts, and what moves by itself
+    /// stops. Returns false if the sheet cannot be saved.
+    @discardableResult
+    func leave() -> Bool {
+        openCell?.take()
+        let place = cursor
+        keypad.window?.makeFirstResponder(nil)
+        stopEditing()
+        stopPlaying()
+        closeLists()
+        if namedAxis != nil { namedAxis = nil }
+        left = place
+        return saveNow()
+    }
+
+    /// The sheet is in the window again, with the cursor where it was.
+    func comeBack() {
+        let last = entries.last.map { CursorPlace(id: $0.id, caret: .end) }
+        guard let place = left.flatMap({ index(of: $0.id) == nil ? nil : $0 }) ?? last else {
+            return
+        }
+        requestFocus(place.id, caret: place.caret)
+    }
+
     func scheduleSave() {
         guard storage != nil else { return }
         saveTimer?.cancel()
@@ -1202,6 +1244,10 @@ final class SheetModel: ObservableObject {
         saveTimer = nil
         guard let storage else { return true }
         let now = saved
+        // A sheet that one only looks at keeps its date.
+        if now == kept && saveFailure == nil && storage.blocked == nil && storage.exists {
+            return true
+        }
         do {
             let aside = storage.aside
             try storage.save(now)
@@ -1228,17 +1274,19 @@ final class SheetModel: ObservableObject {
     }
 
     /// For another app, or for the next start of Calc: pasted into a line, they become lines again.
-    func copyAllLines() {
-        let count = saved.lines.count
-        copy(
-            entries.prefix(count).map { tableText($0.id) ?? $0.text }.joined(separator: "\n"))
+    var allLines: String {
+        entries.prefix(saved.lines.count).map { tableText($0.id) ?? $0.text }
+            .joined(separator: "\n")
     }
+
+    func copyAllLines() { copy(allLines) }
 
     /// The sheet as it is saved; empty lines at the end are left out.
     var saved: SavedSheet {
         var kept = entries
         while let last = kept.last, last.isBlank { kept.removeLast() }
         return SavedSheet(
+            name: title,
             lines: kept.map {
                 SavedLine(
                     text: $0.text, color: $0.color, hidden: $0.hidden ? true : nil,
@@ -1247,20 +1295,24 @@ final class SheetModel: ObservableObject {
                     fitsItself: $0.fitsItself ? true : nil,
                     allSolutions: $0.allSolutions ? true : nil,
                     table: $0.table.map(SavedTable.init))
-            }, degrees: degrees, view: viewport.moved ? viewport.plane : nil, axes: axisNames,
-            keypad: keypad.isOpen ? true : nil)
+            }, degrees: degrees, view: viewport.moved ? viewport.plane : nil, axes: axisNames)
     }
 
     // MARK: Calculating
 
     func changed() {
+        closeLists()
+        recalculate()
+        scheduleSave()
+    }
+
+    /// The lists that open over the window
+    func closeLists() {
         closeNames()
         closeFormulas()
         closeDistributions()
         closeMatrixSizes()
         keypad.closeFunctions()
-        recalculate()
-        scheduleSave()
     }
 
     /// The graph shows something else, but no line has changed.

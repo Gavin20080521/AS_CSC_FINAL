@@ -400,10 +400,16 @@ open /Applications/Calc.app
 | drag an edge of a shaded area | moves that end of the integral to a round number, or onto a zero, maximum, minimum or crossing nearby, written exactly, as `sqrt(3)`; an end written with a name, such as `b`, is moved by its slider |
 | a click beside the curves | chooses no line |
 
-The sheet is saved by itself half a second after each change, with the view of the graph and
-the angle unit, in `~/Library/Application Support/io.github.gavin20080521.calc/Sheet.json`.
-A file that the app cannot read is kept under another name, and the app starts with a new
-sheet. If the sheet cannot be saved, for example because the disk is full, a note above the
+For another exercise, Command-N or the name at the upper left of the graph gives you a new sheet,
+where f(x) can be something else. A click on that name opens the list of all sheets, the last one
+at the top, with their first lines; the ⋯ there renames, duplicates and deletes. A deleted sheet
+goes to the Trash, and until the list is closed, Undo brings it back. Each sheet has its own graph,
+angle unit and undo.
+
+A sheet is saved by itself half a second after each change, with the view of the graph and
+the angle unit: each one is a file in
+`~/Library/Application Support/io.github.gavin20080521.calc`. A file that the app cannot read is
+kept under another name, and the app starts with a new sheet. If the sheet cannot be saved, for example because the disk is full, a note above the
 lines says why, with the buttons Try Again and Copy All Lines; it goes away when a save
 works again, and until then quitting asks first. While a line has the cursor, the app types
 with Latin letters, even if a Chinese input method is on, and switches back afterwards.
@@ -411,8 +417,8 @@ with Latin letters, even if a Chinese input method is on, and switches back afte
 `Calc.app/Contents/MacOS/Calc --self-test` opens the window without showing it and checks
 typing in formulas, the names that are offered, the keys, the keypad, sliders, tables, fits,
 undo, exact results, equations, derivatives, integrals, probabilities, lists, complex numbers,
-matrices, copying, the graph's mouse and trackpad handling, its points, the names of its axes
-and saving; `ctest` runs it as the tests `mac_app.1` to `mac_app.9`.
+matrices, copying, several sheets, the graph's mouse and trackpad handling, its points, the names
+of its axes and saving; `ctest` runs it as the tests `mac_app.1` to `mac_app.9`.
 `--snapshot picture.png` draws the window into a picture.
 
 The app is signed only on the Mac that built it. Copied to another Mac, it is blocked the

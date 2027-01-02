@@ -2,7 +2,7 @@
 // zeros, maxima, minima and crossings, the numbers of tables and points such as (2, 3) as dots, the
 // solutions of equations as dashed vertical lines, the shaded areas of integrals, the bars and
 // probabilities of random variables, histograms and box plots, the value and slope under the
-// pointer, the names of the axes, and the buttons that copy and zoom it.
+// pointer, the names of the axes, the buttons that copy and zoom it, and the name of the sheet.
 // Dragging and two fingers move it; pinching and the mouse wheel zoom at the pointer. Dragging on a
 // curve moves a point along it; dragging an edge of a shaded area moves that end of the integral.
 // A click on the name of an axis changes it.
@@ -10,6 +10,7 @@ import AppKit
 import SwiftUI
 
 struct GraphView: View {
+    let sheets: Sheets  // only for the name of the sheet
     @ObservedObject var model: SheetModel
     @ObservedObject var viewport: Viewport
     @ObservedObject var points: PointCache  // a click that fixes a label draws the graph again
@@ -35,6 +36,7 @@ struct GraphView: View {
                         AxisNameField(model: model, label: $0, theme: theme)
                     }
                 }
+                SheetButton(sheets: sheets, title: model.title, size: size, theme: theme)
             }
             .onAppear { model.graphSize = size }
             .onChange(of: size) { _, new in model.graphSize = new }
@@ -92,7 +94,9 @@ struct GraphPainter {
     /// What is worked out for the screen is kept until it changes. A page has its own.
     private var parts: GraphParts { theme.printed ? GraphParts() : model.parts }
     private var place: AxisPlace {
-        AxisPlace(plane: plane, size: size, degrees: model.xInDegrees, printed: theme.printed)
+        AxisPlace(
+            plane: plane, size: size, degrees: model.xInDegrees, printed: theme.printed,
+            title: theme.printed ? "" : model.title)
     }
     private var chosenID: Int? { theme.printed ? nil : model.selectedID }
 
@@ -614,15 +618,15 @@ struct GraphPainter {
             let scale = min(1, size.width * 0.6 / box.width)
             return scale > 0.7 ? (curve, box.scaled(by: scale)) : nil
         }
-        // Not on the points, the numbers along the axes, the solutions or the zoom buttons.
+        // Not on the points, the numbers along the axes, the solutions or the buttons.
         let origin = plane.point(0, 0, in: size)
         let across = min(max(origin.y, 0), size.height - 20)
         let down = min(max(origin.x - 36, 0), size.width - 38)
         var others =
             [
                 CGRect(x: 0, y: across, width: size.width, height: 20),
-                CGRect(x: down, y: 0, width: 38, height: size.height), place.buttons,
-            ] + ends
+                CGRect(x: down, y: 0, width: 38, height: size.height),
+            ] + place.buttons + ends
         for mark in marks {
             let q = plane.point(mark.x, mark.y, in: size)
             others.append(CGRect(x: q.x - 6, y: q.y - 6, width: 12, height: 12))
@@ -1169,8 +1173,10 @@ final class GraphEventView: NSView {
 
     override func mouseMoved(with event: NSEvent) {
         let p = location(of: event)
-        hover?.location = p
-        showCursor(at: p)
+        let buttons = AxisPlace.buttons(in: bounds.size, title: model?.title ?? "")
+        let isOnButton = buttons.contains { $0.contains(p) }
+        hover?.location = isOnButton ? nil : p
+        if !isOnButton { showCursor(at: p) }
     }
 
     override func mouseExited(with event: NSEvent) {

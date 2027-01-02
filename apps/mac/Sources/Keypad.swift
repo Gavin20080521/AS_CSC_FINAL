@@ -10,7 +10,9 @@ import SwiftUI
 final class Keypad: ObservableObject {
     enum Page: Equatable { case numbers, letters }
 
-    @Published var isOpen = false
+    @Published var isOpen = false { didSet { if isOpen != oldValue { opened?() } } }
+    /// It was opened or closed, which Calc remembers (SavedState).
+    var opened: (() -> Void)?
     @Published var page = Page.numbers
     @Published var shift = false  // the next letter is a capital
     @Published var showsFunctions = false
@@ -531,7 +533,6 @@ extension SheetModel {
     func toggleKeypad() {
         keypad.turn(to: .numbers)
         keypad.isOpen.toggle()
-        scheduleSave()
         guard keypad.isOpen else { return }
         _ = typist()
         // The keypad takes a part of the window: the cursor stays in sight above it.
