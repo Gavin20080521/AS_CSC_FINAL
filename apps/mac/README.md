@@ -16,8 +16,16 @@ shows things and handles the keyboard, mouse and trackpad:
 
 | File | What it does |
 |---|---|
-| `CalcApp.swift` | Starts `--self-test`, `--snapshot` or the app; the window; asks before quitting when a sheet cannot be saved (`AppDelegate`) |
-| `Menus.swift` | The menus and their shortcuts: File, Edit with the copies of the chosen line, Insert with all functions of the keypad, Math, View, Help |
+| `CalcApp.swift` | Starts `--self-test`, `--snapshot` or the app; the windows, and which of them is open (`AppDelegate`): without one, Calc is only in the menu bar. Asks before quitting when a sheet cannot be saved |
+| `Menus.swift` | The menus and their shortcuts: File, Edit with the copies of the chosen line, Insert with all functions of the keypad, Math, View, Window, Help. They are for the small window while that has the keyboard |
+| `QuickCalc.swift` | Quick Calc, the small window that ⌃⌥C opens over any app: opening and closing it, where it was (`QuickPlace`), its sheet, ⤢ into the large window. `QuickPanel` gets the keyboard without making Calc the active app |
+| `QuickCalcView.swift` | How that looks: the bar with its buttons, the lines, the keypad |
+| `Borrowing.swift` | Names that only the sheet in the large window has: the button "Add h(t) = …" under a line of Quick Calc (`BorrowedRow`). Which lines it takes over is decided in C++ (`borrowed.cpp`) |
+| `BeyondWindow.swift` | Lists that reach beyond the small window: each has a window of its own (`ListPanel`) |
+| `MenuBarIcon.swift` | √x in the menu bar, its menu, and the message under it when the window is closed for the first time |
+| `SettingsView.swift` | The window Settings: the shortcut, the icon in the menu bar, opening at login (`LoginItem`) |
+| `Shortcut.swift` | The shortcut that works in every app (`HotKey`), which keys it can be (`Shortcut.typed`), and the field where one types it |
+| `OneCalc.swift` | Only one Calc is open for the same sheets (`Calc.lock`): a second one shows the first and ends, and a newer one asks the older one to quit |
 | `Help.swift` | What the window "What You Can Write" has: topics with examples, as they are typed (`HelpTopic.all`), and its search (`HelpState`). The formulas and results beside them are calculated |
 | `HelpView.swift` | How that window looks |
 | `Sheets.swift` | All sheets: which one is in the window, a new one, a copy, renaming, the Trash and back, the list with its keys (`SheetList`). Each sheet is a file and has a `SheetModel` of its own, which stays in memory once it was in the window |
@@ -25,7 +33,7 @@ shows things and handles the keyboard, mouse and trackpad:
 | `Sheet.swift` | Swift types around the C interface: `Sheet`, `LineInfo`, `Formula`, the rows and solutions of an equation (`ResultRow`, `Solution`), what the graph needs to shade an integral (`IntegralInfo`); exact coordinates (`Sheet.exactLabel`) and exact numbers to type (`Sheet.exactInput`) |
 | `SheetModel.swift` | The state of one sheet: lines, colors (of curves, equations for x and integrals), the line with the cursor (`editor`) and what each key does to the sheet, the names that are offered (`names`), what the button beside a message changes (`correct`), undo and redo, sliders, ⌘D and ⌘I (which curve, and where the new line goes; the C++ writes its text), which ends a new integral has and why (`ends`, `endsHint`), dragging the ends of integrals, radians and degrees, what the buttons of a hint do (`writeHint`, `closeHint`), saving, and why it did not work (`saveFailure`) |
 | `GraphModel.swift` | What is on the graph, as an extension of `SheetModel`: the colors of lines and of columns (`assignColors`, `columnDots`), what is hidden or connected (a `Drawing` is a line or a column of a table), what the graph shows until it is moved (`standardView`, see below), Zoom to Fit, which dot was clicked |
-| `Storage.swift` | The file of a sheet: where it is, its format (`SavedSheet`), what happens to one that cannot be read or that ended the app twice while it was opened, or to one that cannot even be moved aside. `Calc.json` (`SavedState`) says which sheet was in the window |
+| `Storage.swift` | The file of a sheet: where it is, its format (`SavedSheet`), what happens to one that cannot be read or that ended the app twice while it was opened, or to one that cannot even be moved aside. The sheet of Quick Calc is `Quick.json`. `Calc.json` (`SavedState`, `Remembered`) says which sheet was in the window, where the small one was, and what the settings say |
 | `SheetView.swift` | The left side: rows, results and the solutions of equations one under the other (`Shown`), messages (`problem` says when) with a button that puts the line right (`correction`), hints about results that were most likely not meant (`meant`: sin(30), u · v), sliders, "Add a slider", the buttons d/dx, ∫ and table beside each curve (`CurveButtons`), the buttons Distribution, Matrix and Table above the lines (`TopBar`) |
 | `SliderSpan.swift` | The ends and the step of a slider: which it has, where it stops, what it writes into the line, what of it is kept (`SliderSettings`) |
 | `SliderRow.swift` | How a slider looks: ▶, the ends, the slider, its step |
@@ -47,7 +55,7 @@ shows things and handles the keyboard, mouse and trackpad:
 | `ComplexNumbers.swift` | The button "Show 2 Complex Solutions" (`SolutionsButton`) and what it does (`showSolutions`), and how a complex number is written on the graph |
 | `GraphPlaces.swift` | Where the graph goes for random variables, histograms and box plots, as an extension of `SheetModel` (`placesInView`), and when a line offers "Find on Graph" (`findLost`) |
 | `Matrices.swift` | The button Matrix with the squares to choose a size from (`MatrixSizesView`; `SizeSquares`, which the keypad has too), and what a choice does (`addMatrix`). Typing in the boxes of a matrix is decided in C++, and `FormulaView.swift` draws them |
-| `OpenList.swift` | What the lists that a button opens over the window have in common: their place, their keys, and what closes them. Only one is open at a time |
+| `OpenList.swift` | What the lists that a button opens over the window have in common: their place, their keys, and what closes them. Only one is open at a time (`OpenedList`) |
 | `Keypad.swift` | The keypad: which keys it has (`KeypadKey.rows`, `KeypadKey.functions`), where they are (`KeypadLayout`, `FunctionLayout`), which names of the sheet have a key (`definedKeys`), and what they do in a line, a table or a field (`SheetModel.press`) |
 | `KeypadView.swift` | How that looks: the keys (`KeyGrid`, one `NSView` that never takes the keyboard), the list of functions, the button in the lower left corner (`KeypadToggle`) |
 | `LineEditor.swift` | The line with the cursor: the C++ editor (`CalcEditor`), which decides what a key does in a formula, and what is seen after it (`State`) |
@@ -73,6 +81,8 @@ shows things and handles the keyboard, mouse and trackpad:
 | `SelfTestCopying.swift` | The checks of what is copied, and of the names of the axes |
 | `SelfTestSheets.swift` | The checks of several sheets and their list |
 | `SelfTestApp.swift` | The checks of the whole app with its menus: a copy of the program starts as Calc does, unseen, and works through a list of steps (`AppScript`) |
+| `SelfTestQuick.swift` | The checks of Quick Calc, its window far outside the screen |
+| `SelfTestKeys.swift` | `--self-test-keys`, the checks of Quick Calc over other apps with real keys and clicks (`RealKeys`): only on GitHub |
 | `Snapshot.swift` | `--snapshot`, a picture of the window without showing it |
 
 ## Build, look, test
@@ -88,7 +98,7 @@ ctest --preset debug -j 14            # all tests; the app's own check is mac_ap
 ctest --preset debug -j 9 -R mac_app  # only the app, about 35 seconds
 ```
 
-The executable inside the app has three modes besides the normal one:
+The executable inside the app has these modes besides the normal one:
 
 ```bash
 APP=build/debug/apps/mac/Calc.app/Contents/MacOS/Calc
@@ -97,6 +107,7 @@ $APP --self-test keys undo             # only these parts (`SelfTest.run` lists 
 $APP --self-test 2/9                   # the second of nine shares of the parts, as in CTest
 $APP --snapshot window.png --lines lines.txt --focus 1 --hover 1.5,-1 --pin -1,2 --dark
 $APP --snapshot window.png --lines lines.txt --focus 1 --type "1/2→+x"
+$APP --snapshot small.png --lines lines.txt --quick small.txt --focus 0  # Quick Calc
 open build/debug/apps/mac/Calc.app --args --data-folder /tmp/calc-try
 ```
 
@@ -113,11 +124,17 @@ open build/debug/apps/mac/Calc.app --args --data-folder /tmp/calc-try
   names the axes, `--help-topic TOPIC` draws the window "What You Can Write" instead, with
   `--search WORDS` what is found there, `--sheets FOLDER` opens the list of the sheets that Calc saved in FOLDER (give it
   a copy), with `--rename` or `--delete` for the one in the window, `--page` draws only the graph as it is copied (into a PDF if the file ends with
-  `.pdf`), `--size 1180x760`, `--dark` and `--degrees` are what they say. Look at the picture after
+  `.pdf`), `--quick FILE` draws the small window with the lines of FILE, while those of `--lines` are
+  in the large one, and with the lists that reach beyond it, `--settings` the window Settings,
+  `--size 1180x760`, `--dark` and `--degrees` are what they say. Look at the picture after
   every change to the window.
+- `--self-test-keys FOLDER` opens Calc, presses real keys while TextEdit is in front, and looks at
+  what is on the screen and in the clipboard. Whoever uses the Mac could not work meanwhile, so it
+  ends at once anywhere but on GitHub, where the job "Quick Calc over other apps" runs it.
 - `--data-folder` keeps the sheets in another folder, so trying the app does not touch the
   user's sheets in `~/Library/Application Support/io.github.gavin20080521.calc`. Without any of
   these options, the app opens those, and saves them. An option that it does not know ends it.
+  While a Calc is open for a folder, a second one for the same folder ends (`OneCalc.swift`).
 
 At the end of each step, the release version goes into Applications for the user to try:
 
@@ -149,7 +166,10 @@ ditto build/release/apps/mac/Calc.app /Applications/Calc.app
   typing stays fast in a long sheet: about 20 ms for a key with 100 lines. What `body` uses must
   be in `Row`.
 - Never change what SwiftUI shows while SwiftUI is updating the window: that is where its
-  warnings come from. Focus changes wait until the update is over (`LineView.take`).
+  warnings come from. Focus changes wait until the update is over (`LineView.take`). AppKit must not
+  make them either: just before it shows a window, it gives the keyboard to the first view that can
+  have it, and on macOS 26 SwiftUI is still making the window then. So lines, tables and number
+  fields refuse it until their window is shown (`isInShownWindow`).
   The caches that the graph fills while it is drawn (`CurveCache`, `PointCache`,
   `ShadeCache`) publish nothing then; `PointCache.revision` changes only on a click. They are
   keyed by the sheet's version, the view and the size, so the two canvases and the mouse must
@@ -232,8 +252,20 @@ ditto build/release/apps/mac/Calc.app /Applications/Calc.app
   of sight, AppKit takes the keyboard away from a view that is hidden, and the keys typed after
   scrolling would go nowhere.
 - A hidden window does not take mouse events that go through `NSWindow.sendEvent`. For those, the
-  self-test opens its window far outside the screen (`showFarAway`). The window then gives the
-  keyboard to the first line: ask for the cursor after it (`requestFocus`).
+  self-test opens its window far outside the screen (`showFarAway`). It is without a title bar:
+  macOS moves a window with one back onto the screen.
+- A click into a view of AppKit in a row, such as the end of a slider, is one on the row for SwiftUI,
+  too: `onTapGesture` of the row took the cursor away again. An empty `onTapGesture` at the view
+  itself keeps the click there (`NumberField`).
+- The self-test and pictures never take the keyboard, and Quick Calc is no key window there
+  (`QuickPanel.canBecomeKey`). What needs the real keyboard is checked only by `--self-test-keys`.
+- `NSRunningApplication.launchDate` is nil for a program that was not started by macOS's Launch
+  Services: `OneCalc` asks the kernel when it was started.
+- While Calc quits, its windows still report that they close. `AppDelegate.isQuitting` tells that
+  from a click on the red button.
+- In the list of windows, the icon in the menu bar belongs to Control Center. Accessibility finds it
+  in Calc (`AXExtrasMenuBar`).
+- `EventModifiers` is a name in both SwiftUI and Carbon: write `SwiftUI.EventModifiers`.
 - An `NSAccessibilityElement` says where it is with y going up (`accessibilityFrameInParentSpace`),
   also in a view that is flipped: until 0.23.2, VoiceOver looked for the cells of a table upside
   down. `NSView.placeForVoiceOver` turns a place around.
@@ -285,8 +317,8 @@ ditto build/release/apps/mac/Calc.app /Applications/Calc.app
   build the target `calc_tests` there and run it. It found fits that gave numbers by chance.
 - ⌘? belongs to macOS: it opens the menu Help with its search. AppKit takes it away from an item in
   that menu, without a word.
-- While another window is open, macOS does not quit an app whose main window was closed. So that one
-  closes Help too (`AppDelegate.closeHelp`).
+- While another window is open, macOS does not quit an app whose main window was closed. So without
+  the icon in the menu bar, that one closes Help and the settings too (`largeWindowClosed`).
 - What is on glass, as the list at the left of Help, is not in a picture that `cacheDisplay` makes:
   `Snapshot.swift` draws it by itself.
 - The Mac where this was written has no `timeout` command; CTest's `TIMEOUT` limits the

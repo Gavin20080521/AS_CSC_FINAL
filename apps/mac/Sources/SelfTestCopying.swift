@@ -80,7 +80,7 @@ extension SelfTestRun {
         check(
             "and an equation its solutions", copy(3) == "-1.414213562, 1.414213562", copied)
         check("a line that is not finished copies what is typed", copy(5) == "a =", copied)
-        check("and an empty one nothing", copy(6) == "nothing", copied)
+        check("an empty one the line above", copy(6) == "a =", copied)
         model.requestFocus(id(2), caret: .end)
         settle()
         pressLeft(.shift)

@@ -618,7 +618,8 @@ extension SheetModel {
 
     /// What has the keyboard: a line, a table, or a field for a number or a cell. If nothing has it,
     /// the chosen line gets it, or else the last one.
-    private func typist() -> NSResponder? {
+    @discardableResult
+    func typist() -> NSResponder? {
         guard let window = keypad.window, let content = window.contentView else { return nil }
         let now = window.firstResponder
         if now is LineView || now is TableGrid || now is NSTextView { return now }

@@ -55,11 +55,18 @@ distributions with their curves, bars and shaded probabilities, lists, statistic
 histograms and box plots, complex numbers, systems of equations, matrices, undo, the graph's
 dragging, zooming and pointer, hiding curves, messages with the part of a line that is wrong,
 what other programs get of a line, a table and the graph, the names of the axes, several
-sheets and the list of them, the examples of the Help window typed key by key, saving and reopening, a sheet that cannot be saved, or that ends the app each time it is opened,
-hundreds of random keys and clicks, and the layout of long lines and narrow windows, 1063 checks
-in all on 2027-01-01. One part starts a copy of the whole app, which nobody sees, and uses its menus
+sheets and the list of them, the examples of the Help window typed key by key, the small window of
+Quick Calc, saving and reopening, a sheet that cannot be saved, or that ends the app each time it is opened,
+hundreds of random keys and clicks, and the layout of long lines and narrow windows, 1140 checks
+in all on 2027-01-02. One part starts a copy of the whole app, which nobody sees, and uses its menus
 and their shortcuts.
 `Calc --self-test undo` runs one part of them.
+
+Whether the small window gets the keyboard while another app is in front can be tested only with real
+keys, which would disturb whoever uses the Mac. So that is a job of GitHub Actions of its own, "Quick
+Calc over other apps": `Calc --self-test-keys` presses Control-Option-C over TextEdit, types,
+copies and pastes, clicks on √x in the menu bar, and does the same over a window in full screen.
+
 The app's system log is printed too, and SwiftUI's warnings about the window, such as "Cycle
 detected", fail the test. How the app feels to use (the trackpad, the look, a Chinese input
 method) is for a person.

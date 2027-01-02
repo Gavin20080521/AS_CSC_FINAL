@@ -25,6 +25,19 @@ jobs:
       - name: Test
         run: ctest --preset debug
 
+  # Presses real keys over other apps, which would disturb whoever uses the Mac: only here.
+  quick-calc:
+    name: Quick Calc over other apps (macos-latest)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build Calc.app
+        run: |
+          cmake --preset debug
+          cmake --build --preset debug --parallel --target calc_app
+      - name: Press the keys
+        run: build/debug/apps/mac/Calc.app/Contents/MacOS/Calc --self-test-keys "$RUNNER_TEMP/keys"
+
   sanitizers:
     name: AddressSanitizer and UBSan (ubuntu-latest)
     runs-on: ubuntu-latest

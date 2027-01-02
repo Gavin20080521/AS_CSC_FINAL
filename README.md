@@ -179,8 +179,9 @@ in the terminal, add `--session calc-session.txt`, as F5 does.
 
 ## The Mac app
 
-Calc.app is one window: a sheet on the left, a graph on the right. Write mathematics as on
-paper, one thing on each line, and the answer appears while you type:
+Calc.app has a sheet on the left and a graph on the right, and a small window that Control-Option-C
+opens over any other app. Write mathematics as on paper, one thing on each line, and the answer
+appears while you type:
 
 ```text
 f(x) = x^3 - a x        drawn
@@ -362,7 +363,8 @@ open /Applications/Calc.app
 | Up, Down | from a denominator to its numerator and back; otherwise the line above or below |
 | Tab, Shift-Tab | the next or the previous empty box, or box of a matrix, or the other end of an integral, or the next number of `X ~ N(0, 1)` or of a P( ); if there is none, the next or the previous line |
 | Tab, or Down, Up and Return, in a list of names | types the first name, or the one that you choose |
-| Command-C, or ⧉ | copies the result; ⧉ has other forms of it, and the whole line |
+| Command-C, or ⧉ | copies the result, in an empty line that of the line above; ⧉ has other forms of it, and the whole line |
+| Control-Option-C, in any app | opens the small window, see below |
 | Shift with the arrows, a drag, a double click, Command-A | selects; then `(`, `/`, `^` or √ takes what is selected into parentheses, above a fraction line, and so on |
 | Backspace | deletes one sign; behind a fraction, the last one in it |
 | Backspace at the start of a line | joins it to the line above; an empty line is deleted |
@@ -406,6 +408,21 @@ at the top, with their first lines; the ⋯ there renames, duplicates and delete
 goes to the Trash, and until the list is closed, Undo brings it back. Each sheet has its own graph,
 angle unit and undo.
 
+Control-Option-C opens Quick Calc in any app: a small window over the others, for a number that you
+need in your homework. Type `0.17*86` and press Command-C: the result is copied, the window closes,
+and Command-V puts 14.62 where the cursor still is in your essay. Control-Option-C, Esc or × close
+it too. After a click into your essay it stays there, to copy from it by hand. Its lines are a sheet
+of their own, which is still there the next time; the trash can empties it. If a line uses a name
+that only the sheet in the large window has, the button "Add h(t) = …" takes it over. ⤢ makes a
+sheet of the large window out of the lines, with a graph, and the button beside the trash can opens
+the keypad.
+
+When you close the large window, Calc stays in the menu bar as √x, so that Control-Option-C goes on
+working. A click on √x opens the small window, and a right click has Open Calc, Settings… and Quit
+Calc; Command-Q quits, too. Settings (Command-comma) has another shortcut instead of
+Control-Option-C, a switch for √x (without it, Calc quits when you close its window), and Open at
+Login.
+
 A sheet is saved by itself half a second after each change, with the view of the graph and
 the angle unit: each one is a file in
 `~/Library/Application Support/io.github.gavin20080521.calc`. A file that the app cannot read is
@@ -417,8 +434,8 @@ with Latin letters, even if a Chinese input method is on, and switches back afte
 `Calc.app/Contents/MacOS/Calc --self-test` opens the window without showing it and checks
 typing in formulas, the names that are offered, the keys, the keypad, sliders, tables, fits,
 undo, exact results, equations, derivatives, integrals, probabilities, lists, complex numbers,
-matrices, copying, several sheets, the graph's mouse and trackpad handling, its points, the names
-of its axes and saving; `ctest` runs it as the tests `mac_app.1` to `mac_app.9`.
+matrices, copying, several sheets, Quick Calc, the graph's mouse and trackpad handling, its points,
+the names of its axes and saving; `ctest` runs it as the tests `mac_app.1` to `mac_app.9`.
 `--snapshot picture.png` draws the window into a picture.
 
 The app is signed only on the Mac that built it. Copied to another Mac, it is blocked the

@@ -121,6 +121,13 @@ extension SheetModel {
         return LineCopies(texts: texts, whole: sheet.wholeLine(i))
     }
 
+    /// The line that ⌘C copies when the cursor is in line `id`: from an empty line, the one above
+    /// it, which was most likely just typed. Nil if there is a table, or nothing.
+    func copiedLine(at id: Int) -> Int? {
+        index(of: id).flatMap { i in entries[...i].last { !$0.isBlank } }
+            .flatMap { $0.table == nil ? $0.id : nil }
+    }
+
     /// ⌘C while nothing is selected: the result, or the line if it has none.
     func copyLine(_ id: Int) {
         guard let first = copies(of: id)?.texts.first else { return }

@@ -13,6 +13,9 @@ enum Main {
             if let i = arguments.firstIndex(of: "--self-test") {
                 exit(SelfTest.run(Array(arguments[(i + 1)...])) ? 0 : 1)
             }
+            if let i = arguments.firstIndex(of: "--self-test-keys"), i + 1 < arguments.count {
+                exit(RealKeys.run(URL(fileURLWithPath: arguments[i + 1])) ? 0 : 1)
+            }
             if arguments.contains("--snapshot") { exit(Snapshot.run(arguments) ? 0 : 1) }
             if arguments.contains("--self-test-app") { AppScript.start() }
             // Anything else, such as --help, does not open the window with the user's sheet.
@@ -25,6 +28,7 @@ enum Main {
                         + " and --snapshot FILE.png: see apps/mac/README.md")
                 exit(2)
             }
+            guard OneCalc.start(in: Storage.folder(for: arguments)) else { exit(0) }
             // A key that is held down repeats, as in x + xxx, and offers no accents such as é.
             UserDefaults.standard.register(defaults: ["ApplePressAndHoldEnabled": false])
             CalcApp.main()
@@ -36,56 +40,76 @@ struct CalcApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
-        let (sheets, help) = (delegate.sheets, delegate.help)
-        Window("Calc", id: "sheet") {
-            MainView(sheets: sheets)
+        Window("Calc", id: AppDelegate.Place.sheet.rawValue) {
+            MainView(sheets: delegate.sheets)
                 .frame(minWidth: 380, minHeight: 420)
-                .modifier(WindowOpener(for: delegate))
+                .onAppear { onMain { delegate.sheets.windowOpened() } }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1180, height: 760)
-        .commands { CalcCommands(sheets: sheets, help: help) }
-        Window("What You Can Write", id: "help") {
-            HelpView(help: help) { saved in
-                sheets.open(saved)
-                delegate.openWindow?()
+        .opensWhenAsked()
+        .commands { CalcCommands(app: delegate) }
+        Window("What You Can Write", id: AppDelegate.Place.help.rawValue) {
+            HelpView(help: delegate.help) { saved in
+                delegate.sheets.open(saved)
+                delegate.openLargeWindow()
             }
             .frame(minWidth: 640, minHeight: 360)
         }
         .defaultSize(width: 920, height: 620)
         .commandsRemoved()  // it is in the menu Help, and not in Window too
+        Settings { SettingsView(app: delegate, remembered: delegate.sheets.remembered) }
     }
 }
 
-/// Gives the delegate a way to open the window again.
-private struct WindowOpener: ViewModifier {
-    let `for`: AppDelegate
-    @Environment(\.openWindow) private var openWindow
-    @Environment(\.dismissWindow) private var dismissWindow
-
-    func body(content: Content) -> some View {
-        content.onAppear {
-            `for`.openWindow = { openWindow(id: "sheet") }
-            `for`.closeHelp = { dismissWindow(id: "help") }
+extension Scene {
+    /// The delegate opens the window: not if macOS has started Calc at login. On macOS 14 it opens by
+    /// itself.
+    fileprivate func opensWhenAsked() -> some Scene {
+        if #available(macOS 15.0, *) {
+            return defaultLaunchBehavior(.suppressed).restorationBehavior(.disabled)
         }
+        return self
     }
 }
 
-/// It has all that the windows show.
+/// It has all that the windows show, and says when they are open. Calc stays in the menu bar without
+/// a window, so that ⌃⌥C works in every app; then it is not in the Dock.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The one of the running app: NSApp.delegate is one of SwiftUI's, which passes calls on.
     private(set) static weak var shared: AppDelegate?
     let sheets: Sheets
+    let quick: QuickCalc
     let help = HelpState()
     /// The self-test watches the sheets from the start.
     static var began: (AppDelegate) -> Void = { _ in }
-    var openWindow: (() -> Void)?
-    var closeHelp: (() -> Void)?
+    /// Then there is no icon in the menu bar, no shortcut for all apps, and nothing comes to the
+    /// front.
+    static let isTest = CommandLine.arguments.contains {
+        $0.hasPrefix("--self-test") || $0 == "--snapshot"
+    }
+
+    enum Place: String { case sheet, help }
+    /// What SwiftUI has for this. The menus know it before there is a window (CalcCommands).
+    var openWindow: ((Place) -> Void)?
+    var openSettings: (() -> Void)?
+
+    private var isQuitting = false
+    private let hotKey = HotKey()
+    private lazy var icon = MenuBarIcon(
+        click: { [weak self] in self?.toggleQuickCalc() },
+        choices: [
+            .init(title: "Open Calc") { [weak self] in self?.openLargeWindow() },
+            .init(title: "Settings…", key: ",") { [weak self] in self?.showSettings() },
+            .init(title: "Quit Calc", key: "q") { NSApp.terminate(nil) },
+        ])
 
     init(_ sheets: Sheets) {
         self.sheets = sheets
+        quick = QuickCalc(sheets)
         super.init()
+        quick.showLargeWindow = { [weak self] in self?.openLargeWindow() }
     }
 
     /// For the app: with the sheets of the user
@@ -95,38 +119,141 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppDelegate.began(self)
     }
 
-    // Without the window of the sheet, Help would keep Calc open.
     func applicationDidFinishLaunching(_ notification: Notification) {
         NotificationCenter.default.addObserver(
             forName: NSWindow.willCloseNotification, object: nil, queue: nil
         ) { [weak self] note in
             let closed = note.object.map { ObjectIdentifier($0 as AnyObject) }
             MainActor.assumeIsolated {
-                guard let self, let window = self.sheets.keypad.window else { return }
-                if closed == ObjectIdentifier(window) { self.closeHelp?() }
+                guard let self else { return }
+                if let window = self.sheets.keypad.window, closed == ObjectIdentifier(window) {
+                    self.largeWindowClosed(window)
+                }
+                onMain { self.showInDock() }
             }
         }
+        useShortcut(true)
+        setStaysOpen(staysOpen)
+        if staysOpen && LoginItem.startedIt { showInDock() } else { openLargeWindow() }
     }
+
+    // MARK: Windows
+
+    private var staysOpen: Bool { sheets.remembered.state.staysOpen }
+
+    private func toggleQuickCalc() {
+        icon.closeMessage()
+        quick.toggle()
+    }
+
+    func openLargeWindow() {
+        // Calc can have stayed in the menu bar for days.
+        if !sheets.hasWindow && OneCalc.isOutdated && !AppDelegate.isTest {
+            return OneCalc.startNew { [weak self] in self?.showLargeWindow() }
+        }
+        showLargeWindow()
+    }
+
+    private func showLargeWindow() {
+        icon.closeMessage()
+        bringToFront { $0.openWindow?(.sheet) }
+        if sheets.keypad.window?.isMiniaturized == true { sheets.keypad.window?.deminiaturize(nil) }
+    }
+
+    func showSettings() { bringToFront { $0.openSettings?() } }
+
+    private func bringToFront(_ open: (AppDelegate) -> Void) {
+        if !AppDelegate.isTest { NSApp.setActivationPolicy(.regular) }
+        open(self)
+        if !AppDelegate.isTest { NSApp.activate() }
+    }
+
+    private func largeWindowClosed(_ window: NSWindow) {
+        guard !isQuitting else { return }
+        sheets.windowClosed()
+        guard staysOpen else {
+            // Help and the settings would keep Calc open.
+            for other in NSApp.windows
+            where other !== window && other.isVisible && other.canBecomeMain {
+                other.close()
+            }
+            return
+        }
+        guard icon.isShown, sheets.remembered.state.saidItStays != true else { return }
+        sheets.remembered.state.saidItStays = true
+        let keys = sheets.remembered.state.quickShortcut.text
+        icon.say(
+            "Calc is still here",
+            "Click √x\(keys.isEmpty ? "" : " or press \(keys)") for a quick calculation. "
+                + "A right click has Open Calc and Quit Calc.")
+    }
+
+    /// While no window is open, Calc is only in the menu bar.
+    private func showInDock() {
+        guard !AppDelegate.isTest else { return }
+        let hasWindow = NSApp.windows.contains {
+            $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized)
+        }
+        let policy: NSApplication.ActivationPolicy =
+            hasWindow || !staysOpen ? .regular : .accessory
+        if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
+    }
+
+    /// A click on the icon in the Dock, or Calc is opened while it is open already.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        openLargeWindow()
+        return false
+    }
+
+    // MARK: What the settings change
+
+    /// Quick Calc opens in every app. While one types another shortcut, it does not.
+    func useShortcut(_ on: Bool) {
+        guard !AppDelegate.isTest else { return }
+        hotKey.set(on ? sheets.remembered.state.quickShortcut : nil) { [weak self] in
+            self?.toggleQuickCalc()
+        }
+    }
+
+    func setShortcut(_ shortcut: Shortcut) {
+        sheets.remembered.state.shortcut = shortcut == .standard ? nil : shortcut
+        icon.shortcut = shortcut
+        useShortcut(true)
+    }
+
+    /// Calc stays in the menu bar when its window is closed, or it quits then.
+    func setStaysOpen(_ on: Bool) {
+        if on != staysOpen { sheets.remembered.state.inMenuBar = on ? nil : false }
+        icon.shortcut = sheets.remembered.state.quickShortcut
+        if !AppDelegate.isTest { icon.isShown = on }
+    }
+
+    // MARK: Quitting
 
     enum Answer { case stay, copyAndQuit, quit }
     /// Asks what to do about sheets that cannot be saved; the self-test answers itself.
     var ask: @MainActor (_ unsaved: [SheetModel]) -> Answer = AppDelegate.alert
 
-    // One window: closing it quits, as Calculator does. The sheets are saved on the way.
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        !staysOpen
+    }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        let unsaved = sheets.saveBeforeQuitting()
-        guard !unsaved.isEmpty else { return .terminateNow }
-        switch ask(unsaved) {
+        let unsaved = sheets.saveBeforeQuitting() + quick.saveBeforeQuitting()
+        switch unsaved.isEmpty ? .quit : ask(unsaved) {
         case .stay:
-            sheets.show(unsaved[0])
-            onMain { [weak self] in self?.openWindow?() }  // it can be closed already
+            if unsaved[0].hasGraph {
+                sheets.show(unsaved[0])
+                onMain { [weak self] in self?.openLargeWindow() }  // it can be closed already
+            } else {
+                quick.open()
+            }
             return .terminateCancel
         case .copyAndQuit:
             unsaved[0].copy(unsaved.map(\.allLines).joined(separator: "\n\n"))
         case .quit: break
         }
+        isQuitting = true
         return .terminateNow
     }
 
@@ -141,6 +268,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Copy All Lines and Quit")
         alert.addButton(withTitle: "Quit Anyway").hasDestructiveAction = true
+        NSApp.activate()  // Calc can be only in the menu bar
         switch alert.runModal() {
         case .alertSecondButtonReturn: return .copyAndQuit
         case .alertThirdButtonReturn: return .quit
@@ -203,7 +331,11 @@ struct ContentView: View {
                 if let keys { KeypadView(model: model, layout: keys, theme: theme) }
             }
             .overlayPreferenceValue(OpenListPlace.self) { place in
-                if let place { openList(geometry[place], in: window, theme) }
+                if let place {
+                    OpenedList(
+                        model: model, button: geometry[place],
+                        width: window.width - 2 * OpenListPlace.margin, theme: theme)
+                }
             }
         }
         .ignoresSafeArea()
@@ -219,31 +351,6 @@ struct ContentView: View {
                 space: CGSize(
                     width: ContentView.functionsWidth(for: size.width),
                     height: size.height - 2 * OpenListPlace.margin))
-        }
-    }
-
-    /// The list that a button opened: there is one at most.
-    @ViewBuilder private func openList(_ button: CGRect, in size: CGSize, _ theme: Theme)
-        -> some View
-    {
-        if let list = model.formulas, list.sheet != nil {
-            OpenList(button: button, press: model.pressInFormulas, close: model.closeFormulas) {
-                FormulaListView(
-                    model: model, list: list, theme: theme,
-                    width: size.width - 2 * OpenListPlace.margin)
-            }
-        } else if let list = model.distributions {
-            OpenList(
-                button: button, press: model.pressInDistributions, close: model.closeDistributions
-            ) {
-                DistributionListView(model: model, list: list, theme: theme)
-            }
-        } else if let sizes = model.matrixSizes {
-            OpenList(
-                button: button, press: model.pressInMatrixSizes, close: model.closeMatrixSizes
-            ) {
-                MatrixSizesView(model: model, sizes: sizes, theme: theme)
-            }
         }
     }
 

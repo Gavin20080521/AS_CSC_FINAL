@@ -1,7 +1,7 @@
 // `Calc --snapshot picture.png [--size 1180x760] [--dark] [--degrees] [--lines lines.txt]
 // [--hide N,N…] [--focus N [--type KEYS]] [--formulas N,K] [--distributions K] [--matrix]
 // [--hover X,Y] [--pin X,Y] [--click X,Y] [--keypad numbers|letters|functions] [--axes X,Y]
-// [--sheets FOLDER [--rename | --delete]] [--page]`
+// [--sheets FOLDER [--rename | --delete]] [--page] [--quick lines.txt]`
 // draws the window into a PNG file without showing it: for the pictures in the docs, and to look at
 // the window without a screen. If the file of --lines ends with .json, it is a saved sheet, with its
 // sliders and so on. --hide hides lines on the graph, as a click on their dots does; --focus gives
@@ -14,8 +14,10 @@
 // its letters or its list of functions; --axes names the axes; --sheets opens the list of the sheets
 // that Calc has saved in FOLDER, and --rename or --delete does that with the one in the window;
 // --page draws only the graph, as it is copied for a page, and also into a PDF file if the name of
-// the file ends with .pdf. `--snapshot picture.png --help-topic TOPIC [--search WORDS] [--size …]
-// [--dark]` draws the window "What You Can Write" instead.
+// the file ends with .pdf; --quick draws the small window with other lines instead, while the sheet
+// is in the large one, and the lists that reach beyond it. `--snapshot picture.png
+// --help-topic TOPIC [--search WORDS] [--size …] [--dark]` draws the window "What You Can Write", and
+// `--snapshot picture.png --settings [--dark]` the settings.
 import AppKit
 import SwiftUI
 
@@ -66,7 +68,12 @@ enum Snapshot {
         let sheets =
             value("--sheets").map { Sheets(folder: URL(fileURLWithPath: $0, isDirectory: true)) }
             ?? Sheets(SheetModel(storage: nil, texts: texts, saved: saved))
-        let model = sheets.current
+        let quick = value("--quick").map { _ in QuickCalc(sheets) }
+        let model = quick?.model ?? sheets.current
+        if let text = value("--quick").flatMap({ try? String(contentsOfFile: $0, encoding: .utf8) })
+        {
+            model.paste(text)
+        }
         model.dropFocusRequest()
         if arguments.contains("--degrees") { model.setDegrees(true) }
         if let names = value("--axes")?.components(separatedBy: ","), names.count == 2 {
@@ -81,28 +88,40 @@ enum Snapshot {
             let entry = model.entries[n]
             model.requestFocus(entry.id, caret: entry.table == nil ? .end : .start)
         }
-        let window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: size),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-            backing: .buffered, defer: false)
+        let window =
+            quick?.makePanel(dark: dark)
+            ?? NSWindow(
+                contentRect: NSRect(origin: .zero, size: size),
+                styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         if let topic = value("--help-topic") {
             let help = HelpState()
             help.topic = topic
             help.search = value("--search") ?? ""
-            window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             let host = NSHostingView(rootView: HelpView(help: help, dark: dark) { _ in })
             window.contentView = host
             window.setContentSize(size)
             Offscreen.settle(host, 1)
             return save(host, as: output)
         }
+        if arguments.contains("--settings") {
+            let host = NSHostingView(
+                rootView: SettingsView(app: AppDelegate(sheets), remembered: sheets.remembered))
+            window.contentView = host
+            window.title = "Calc Settings"
+            window.setContentSize(host.fittingSize)
+            Offscreen.settle(host, 0.5)
+            return save(host, as: output)
+        }
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
-        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        let host = NSHostingView(rootView: MainView(sheets: sheets, dark: dark))
-        window.contentView = host
-        window.setContentSize(size)
+        if quick == nil {
+            window.contentView = NSHostingView(rootView: MainView(sheets: sheets, dark: dark))
+        }
+        let host = window.contentView!
+        if quick == nil || value("--size") != nil { window.setContentSize(size) }
         Offscreen.settle(host, 0.8)
         let commands: [Character: Selector] = [
             "←": #selector(NSResponder.moveLeft(_:)), "→": #selector(NSResponder.moveRight(_:)),
@@ -216,6 +235,7 @@ enum Snapshot {
                 return false
             }
         }
+        if quick != nil { return save(window, as: output) }
         return save(host, as: output)
     }
 
@@ -227,6 +247,38 @@ enum Snapshot {
         }
         frame.cacheDisplay(in: frame.bounds, to: picture)
         drawLists(of: host, in: frame, picture)
+        return save(picture, as: output)
+    }
+
+    /// The same, with the lists that have windows of their own beside it, on gray
+    private static func save(_ window: NSWindow, as output: String) -> Bool {
+        let windows = [window] + (window.childWindows ?? [])
+        let area = windows.map(\.frame).reduce(window.frame) { $0.union($1) }
+            .insetBy(dx: -20, dy: -20)
+        guard
+            let picture = NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: Int(area.width * 2),
+                pixelsHigh: Int(area.height * 2), bitsPerSample: 8, samplesPerPixel: 4,
+                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0,
+                bitsPerPixel: 0)
+        else { return false }
+        picture.size = area.size
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: picture)
+        NSColor.gray.setFill()
+        CGRect(origin: .zero, size: area.size).fill()
+        for window in windows {
+            guard let view = window.contentView?.superview ?? window.contentView,
+                let drawn = view.bitmapImageRepForCachingDisplay(in: view.bounds)
+            else { continue }
+            view.cacheDisplay(in: view.bounds, to: drawn)
+            drawn.draw(in: window.frame.offsetBy(dx: -area.minX, dy: -area.minY))
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        return save(picture, as: output)
+    }
+
+    private static func save(_ picture: NSBitmapImageRep, as output: String) -> Bool {
         guard let png = picture.representation(using: .png, properties: [:]) else { return false }
         do {
             try png.write(to: URL(fileURLWithPath: output))
@@ -242,7 +294,7 @@ enum Snapshot {
     private static func drawLists(of host: NSView, in frame: NSView, _ picture: NSBitmapImageRep) {
         for list in Offscreen.views(NSTableView.self, in: host) {
             let marks = Offscreen.views(NSVisualEffectView.self, in: list)
-            marks.forEach { $0.isHidden = true }  // they would be black
+            for mark in marks { mark.isHidden = true }  // they would be black
             let area = list.visibleRect
             guard let drawn = list.bitmapImageRepForCachingDisplay(in: area),
                 let context = NSGraphicsContext(bitmapImageRep: picture)

@@ -263,7 +263,7 @@ final class LineView: NSView, NSTextInputClient, NSMenuItemValidation {
     /// In a window that is not shown (the self-test, a snapshot) the cursor is always drawn.
     private var isShowingCaret: Bool {
         guard let window else { return false }
-        return !window.isVisible || (window.isKeyWindow && NSApp.isActive)
+        return !window.isVisible || window.hasKeyboard
     }
     private var blinks: Bool { window?.isVisible ?? false }
 
@@ -520,7 +520,7 @@ final class LineView: NSView, NSTextInputClient, NSMenuItemValidation {
         case #selector(deleteToEndOfLine(_:)), #selector(deleteToEndOfParagraph(_:)):
             return erase(CalcEditorSelectToEnd)
         case #selector(cancelOperation(_:)):
-            window?.makeFirstResponder(nil)
+            if let close = model.closeWindow { close() } else { window?.makeFirstResponder(nil) }
             return
         default:
             return super.doCommand(by: selector)  // such as Page Down, for the list of lines
@@ -673,7 +673,7 @@ final class LineView: NSView, NSTextInputClient, NSMenuItemValidation {
         guard let state = editor?.state else { return false }
         switch item.action {
         case #selector(copy(_:)):
-            return !state.text.allSatisfy(\.isWhitespace)
+            return !state.selection.isEmpty || model?.copiedLine(at: lineID) != nil
         case #selector(cut(_:)), #selector(delete(_:)):
             return !state.selection.isEmpty
         case #selector(paste(_:)), #selector(pasteAsPlainText(_:)):
@@ -687,8 +687,11 @@ final class LineView: NSView, NSTextInputClient, NSMenuItemValidation {
 
     /// What is selected, or else the result of the line.
     @objc func copy(_ sender: Any?) {
-        guard let text = editor?.state.selectedText else { return }
-        if text.isEmpty { model?.copyLine(lineID) } else { model?.copy(text) }
+        guard let model, let text = editor?.state.selectedText else { return }
+        guard text.isEmpty else { return model.copy(text) }
+        guard let line = model.copiedLine(at: lineID) else { return NSSound.beep() }
+        model.copyLine(line)
+        model.copiedResult?()
     }
 
     @objc func cut(_ sender: Any?) {
@@ -745,6 +748,13 @@ extension NSView {
     /// AppKit gives the keyboard to the first view that can have it, just before it shows a window.
     /// On macOS 26, SwiftUI is still making the window then, and the sheet must not change.
     var isInShownWindow: Bool { window?.isVisible == true }
+}
+
+extension NSWindow {
+    /// The window of Quick Calc works while another app is the active one.
+    var worksAlways: Bool { styleMask.contains(.nonactivatingPanel) }
+    /// Keys that are typed come here.
+    var hasKeyboard: Bool { isKeyWindow && (NSApp.isActive || worksAlways) }
 }
 
 struct LineField: NSViewRepresentable {

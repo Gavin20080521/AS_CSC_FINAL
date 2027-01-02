@@ -3,12 +3,14 @@
 # Makefile generator cannot compile Swift, so a custom command runs swiftc, which xcrun finds in
 # Xcode or in the Command Line Tools. The app is signed only on this Mac ("ad hoc").
 
-set(CALC_APP_VERSION 0.28)  # the step of docs/07-mac-app.md that the app has reached
+set(CALC_APP_VERSION 0.29)  # the step of docs/07-mac-app.md that the app has reached
 
 set(app_bundle ${CMAKE_CURRENT_BINARY_DIR}/Calc.app)
 set(app_executable ${app_bundle}/Contents/MacOS/Calc)
 set(app_sources
     Sources/AxisNames.swift
+    Sources/BeyondWindow.swift
+    Sources/Borrowing.swift
     Sources/CalcApp.swift
     Sources/ComplexNumbers.swift
     Sources/Copying.swift
@@ -33,10 +35,14 @@ set(app_sources
     Sources/LineEditor.swift
     Sources/LineField.swift
     Sources/Matrices.swift
+    Sources/MenuBarIcon.swift
     Sources/Menus.swift
     Sources/NameList.swift
     Sources/NumberField.swift
+    Sources/OneCalc.swift
     Sources/OpenList.swift
+    Sources/QuickCalc.swift
+    Sources/QuickCalcView.swift
     Sources/SelfTest.swift
     Sources/SelfTestApp.swift
     Sources/SelfTestComplex.swift
@@ -45,16 +51,20 @@ set(app_sources
     Sources/SelfTestFits.swift
     Sources/SelfTestHelp.swift
     Sources/SelfTestKeypad.swift
+    Sources/SelfTestKeys.swift
     Sources/SelfTestMatrices.swift
     Sources/SelfTestPoints.swift
+    Sources/SelfTestQuick.swift
     Sources/SelfTestSheets.swift
     Sources/SelfTestStatistics.swift
     Sources/SelfTestTables.swift
+    Sources/SettingsView.swift
     Sources/Sheet.swift
     Sources/SheetListView.swift
     Sources/SheetModel.swift
     Sources/SheetView.swift
     Sources/Sheets.swift
+    Sources/Shortcut.swift
     Sources/SliderRow.swift
     Sources/SliderSpan.swift
     Sources/Snapshot.swift

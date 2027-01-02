@@ -603,7 +603,11 @@ final class TableGrid: NSView, NSMenuItemValidation, NSTextFieldDelegate, NSView
             return
         case #selector(cancelOperation(_:)):
             if cells.isOne {
-                window?.makeFirstResponder(nil)
+                if let close = model.closeWindow {
+                    close()
+                } else {
+                    window?.makeFirstResponder(nil)
+                }
             } else {
                 model.choose(tableID, cells.column, cells.row)
             }

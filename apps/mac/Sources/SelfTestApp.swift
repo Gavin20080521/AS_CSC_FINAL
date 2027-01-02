@@ -36,7 +36,7 @@ extension SelfTestRun {
             if line.hasPrefix("FAIL") { check("in the app, \(what)", false, "see there") }
         }
         check(
-            "Calc ends when its window is closed, also while Help is open",
+            "without the icon in the menu bar, Calc ends with its window, also while Help is open",
             copy.terminationReason == .exit && copy.terminationStatus == 0
                 && lines.hasSuffix("closes\n"), "\(copy.terminationStatus), \(lines.suffix(200))")
         let saved = try? Data(contentsOf: place.appendingPathComponent("Sheet.json"))
@@ -102,6 +102,8 @@ enum AppScript {
         watch("The view of the graph", sheets.current.viewport.objectWillChange)
         watch("The keypad", sheets.keypad.objectWillChange)
         watch("Help", app.help.objectWillChange)
+        watch("Quick Calc", app.quick.objectWillChange)
+        watch("What Calc remembers", sheets.remembered.objectWillChange)
     }
     private static var watching: [AnyCancellable] = []
     private static var isOpened = false
@@ -115,7 +117,9 @@ enum AppScript {
         try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9))
     }
 
-    private static var sheets: Sheets { AppDelegate.shared!.sheets }
+    private static var app: AppDelegate { AppDelegate.shared! }
+    private static var sheets: Sheets { app.sheets }
+    private static var quick: QuickCalc { app.quick }
     /// The one of the sheet
     private static var window: NSWindow? { sheets.keypad.window }
     private static var model: SheetModel { sheets.current }
@@ -139,14 +143,16 @@ enum AppScript {
     }
 
     /// Where the letters are on every keyboard with Latin letters that CI or a developer has
-    private static let codes: [Character: CGKeyCode] = ["d": 2, "z": 6, "k": 40, "n": 45, "o": 31]
+    private static let codes: [Character: CGKeyCode] = [
+        "c": 8, "d": 2, "z": 6, "k": 40, "n": 45, "o": 31,
+    ]
 
     /// A shortcut. AppKit compares it with the keys of the system's event.
-    private static func press(_ key: Character, shift: Bool = false) {
+    private static func press(_ key: Character, _ flags: CGEventFlags = .maskCommand) {
         for isDown in [true, false] {
             let event = CGEvent(
                 keyboardEventSource: nil, virtualKey: codes[key]!, keyDown: isDown)
-            event?.flags = shift ? [.maskCommand, .maskShift] : .maskCommand
+            event?.flags = flags
             event.flatMap(NSEvent.init(cgEvent:)).map { NSApp.postEvent($0, atStart: false) }
         }
     }
@@ -169,6 +175,9 @@ enum AppScript {
         await copying()
         allItems()
         await helping()
+        await quickCalc()
+        await closing()
+        await settings()
         window?.makeKey()
         await type("+7")
     }
@@ -183,11 +192,11 @@ enum AppScript {
         press("z")
         await wait()
         check("⌘Z takes it back", texts == ["2+3", "y=x", ""], "\(texts)")
-        press("z", shift: true)
+        press("z", [.maskCommand, .maskShift])
         await wait()
         check("⇧⌘Z brings it again", texts == ["2+3", "y=x", "y'", ""], "\(texts)")
-        for shift in [false, true, false] {
-            press("z", shift: shift)
+        for shift: CGEventFlags in [[], .maskShift, []] {
+            press("z", shift.union(.maskCommand))
             await wait(0.03)
         }
         await wait()
@@ -290,17 +299,20 @@ enum AppScript {
         await wait(0.3)
     }
 
+    private static func isOpen(_ title: String) -> Bool {
+        NSApp.windows.contains { $0.title == title && $0.isVisible }
+    }
+
     /// Help opens a window, and its last topic has every shortcut of the menus.
     private static func helping() async {
-        let help = AppDelegate.shared?.help
         await choose(HelpTopic.shortcuts, in: menu("Help"))
         await wait(0.3)
         check(
             "Help opens its window, here with the shortcuts",
-            NSApp.windows.contains { $0.title == "What You Can Write" && $0.isVisible }
-                && help?.topic == HelpTopic.shortcuts, "\(NSApp.windows.map(\.title))")
+            isOpen("What You Can Write") && app.help.topic == HelpTopic.shortcuts,
+            "\(NSApp.windows.map(\.title))")
         await choose("What You Can Write", in: menu("Help"))
-        check("or with the first topic", help?.topic == HelpTopic.all[0].title)
+        check("or with the first topic", app.help.topic == HelpTopic.all[0].title)
 
         let groups = HelpTopic.all.last!.groups
         func keys(_ groups: some Sequence<HelpTopic.Group>) -> Set<Substring> {
@@ -322,7 +334,95 @@ enum AppScript {
             "no shortcut of a menu is missing there", inMenus.isSubset(of: keys(groups)),
             "\(inMenus.subtracting(keys(groups)))")
         let others = keys(groups.dropFirst()).subtracting(inMenus)
-        check("and each of them is in a menu", others == ["⌘?"], "\(others)")
+        check("and each of them is in a menu", others == ["⌘?", "⌘C", "Esc"], "\(others)")
+    }
+
+    /// While the small window has the keyboard, the menus are for its sheet.
+    private static func quickCalc() async {
+        let before = texts
+        press("c", [.maskControl, .maskAlternate])
+        await wait(0.3)
+        check("⌃⌥C opens the small window, also from the menu Window", quick.isOpen)
+        quick.model.paste("2^10")
+        await wait()
+        await choose("Show Keypad", in: menu("View"))
+        check("the menus are for its sheet then", quick.model.keypad.isOpen)
+        await choose("Hide Keypad", in: menu("View"))
+        await choose("Undo", in: menu("Edit"))
+        check(
+            "also Undo", quick.model.entries.map(\.text) == [""] && texts == before,
+            "\(quick.model.entries.map(\.text)), \(texts)")
+        let gray = [
+            isGray("Rename Sheet", in: menu("File")), isGray("Delete Sheet", in: menu("File")),
+            isGray("Export Graph", in: menu("File")), isGray("Copy Graph", in: menu("Edit")),
+            isGray("Zoom In", in: menu("View")), isGray("Zoom to Fit", in: menu("View")),
+        ]
+        check("what needs the large window is gray", !gray.contains(false), "\(gray)")
+        press("c", [.maskControl, .maskAlternate])
+        await wait(0.3)
+        check("⌃⌥C closes it", !quick.isOpen)
+        check(
+            "and the menus are for the large window again",
+            !isGray("Copy Graph", in: menu("Edit")) && !isGray("Zoom In", in: menu("View")))
+    }
+
+    /// Calc stays in the menu bar without a window.
+    private static func closing() async {
+        let (before, cursor) = (texts, model.cursor)
+        window?.performClose(nil)
+        await wait(0.5)
+        check(
+            "Calc goes on when its window is closed, and Help stays open",
+            window?.isVisible != true && !sheets.hasWindow && isOpen("What You Can Write"))
+        let gray = [
+            isGray("Undo", in: menu("Edit")), isGray("Clear Sheet", in: menu("Edit")),
+            isGray("Copy Graph", in: menu("Edit")), isGray("Hide Keypad", in: menu("View")),
+            isGray("Add Table", in: menu("Math")), isGray("Rename Sheet", in: menu("File")),
+        ]
+        check("what the menus do to a sheet is gray then", !gray.contains(false), "\(gray)")
+        _ = NSApp.delegate?.applicationShouldHandleReopen?(NSApp, hasVisibleWindows: false)
+        await wait(0.5)
+        check(
+            "opened again, it has the same lines, and the cursor where it was",
+            window?.isVisible == true && sheets.hasWindow && texts == before
+                && model.cursor == cursor && cursor != nil,
+            "\(window?.isVisible ?? false), \(sheets.hasWindow), \(texts), \(model.cursor as Any)")
+        window?.makeKey()
+        await type("=")
+        check(
+            "and one can type at once", texts != before && texts[1] == before[1] + "=", "\(texts)")
+        await choose("Undo", in: menu("Edit"))
+        check("with what can be undone", texts == before, "\(texts)")
+
+        window?.performClose(nil)
+        await wait(0.5)
+        press("n")
+        await wait(0.5)
+        check(
+            "⌘N opens the window with a new sheet", window?.isVisible == true && texts == [""],
+            "\(texts)")
+        sheets.show(sheets.opened[0])
+        await wait(0.3)
+    }
+
+    private static func settings() async {
+        let before = NSApp.windows.filter(\.isVisible).count
+        await choose("Settings", in: NSApp.mainMenu?.items.first?.submenu)
+        await wait(0.3)
+        check(
+            "⌘, opens the settings", NSApp.windows.filter(\.isVisible).count == before + 1,
+            "\(NSApp.windows.filter(\.isVisible).map(\.title))")
+        app.setShortcut(Shortcut(code: 49, flags: Shortcut.standard.flags, key: "Space"))
+        await wait()
+        check(
+            "another shortcut is in the menu at once, or none for a key without a letter",
+            item("Quick Calc", in: menu("Window"))?.keyEquivalent == "")
+        app.setShortcut(.standard)
+        app.setStaysOpen(false)
+        await wait()
+        check(
+            "Calc remembers what the settings say",
+            sheets.remembered.state.inMenuBar == false && sheets.remembered.state.shortcut == nil)
     }
 
     private static var allMenuItems: [NSMenuItem] {
@@ -351,9 +451,13 @@ enum AppScript {
 }
 
 extension NSWindow {
+    private static var leavesTraces = true
+
     /// From now on, nobody sees a window of this process nor can click in it, and macOS does not
     /// remember where it was.
-    fileprivate static func leaveNoTraces() {
+    static func leaveNoTraces() {
+        guard leavesTraces else { return }
+        leavesTraces = false
         func replace(_ old: Selector, _ new: Selector) {
             guard let old = class_getInstanceMethod(self, old),
                 let new = class_getInstanceMethod(self, new)

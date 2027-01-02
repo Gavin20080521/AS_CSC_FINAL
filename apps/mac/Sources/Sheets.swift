@@ -18,8 +18,11 @@ final class Sheets: ObservableObject {
     private(set) var opened: [SheetModel]
     let keypad: Keypad
 
+    /// Their window is open. Closing it does not end Calc.
+    @Published private(set) var hasWindow = false
+
     private let folder: URL?  // nil for a picture of the window: nothing is saved then
-    private var state = SavedState()
+    let remembered: Remembered
     /// Puts a file into the Trash and says where it is there. The self-test has a Trash of its own.
     var trash: (URL) throws -> URL = { file in
         var place: NSURL?
@@ -30,17 +33,21 @@ final class Sheets: ObservableObject {
 
     /// The sheets in `folder`. The one in the window is that of the last time.
     convenience init(folder: URL) {
-        let state = SavedState(in: folder)
+        let remembered = Remembered(in: folder)
+        let state = remembered.state
         let keypad = Keypad()
         keypad.isOpen = state.keypad ?? Sheets.hadKeypad(folder)
         let names = Sheets.names(in: folder)
         let name = names.first { $0 == state.sheet } ?? names.first ?? Storage.first
-        self.init(Sheets.model(in: folder, name: name, keypad: keypad), in: folder)
+        self.init(
+            Sheets.model(in: folder, name: name, keypad: keypad), in: folder, remembered: remembered
+        )
     }
 
     /// This sheet, and those that come later.
-    init(_ model: SheetModel, in folder: URL? = nil) {
+    init(_ model: SheetModel, in folder: URL? = nil, remembered: Remembered? = nil) {
         self.folder = folder
+        self.remembered = remembered ?? Remembered(in: folder)
         keypad = model.keypad
         current = model
         opened = [model]
@@ -56,10 +63,9 @@ final class Sheets: ObservableObject {
 
     /// Calc starts like this again.
     private func saveState() {
-        let now = SavedState(sheet: current.storage?.name, keypad: keypad.isOpen)
-        guard let folder, now != state else { return }
-        state = now
-        now.save(in: folder)
+        var state = remembered.state
+        (state.sheet, state.keypad) = (current.storage?.name, keypad.isOpen)
+        if state != remembered.state { remembered.state = state }
     }
 
     // MARK: Files
@@ -98,9 +104,7 @@ final class Sheets: ObservableObject {
         return storage
     }
 
-    private func storage(_ name: String) -> Storage? {
-        folder.map { Storage(folder: $0, name: name) }
-    }
+    func storage(_ name: String) -> Storage? { folder.map { Storage(folder: $0, name: name) } }
 
     /// The sheet in a file, if it was in the window already.
     private func model(of name: String) -> SheetModel? {
@@ -114,6 +118,17 @@ final class Sheets: ObservableObject {
     }
 
     // MARK: In the window
+
+    func windowOpened() {
+        hasWindow = true
+        if current.cursor == nil { current.comeBack() }  // it was closed before
+    }
+
+    func windowClosed() {
+        closeList()
+        current.leave()
+        hasWindow = false
+    }
 
     /// Brings a sheet into the window. What was there stays in memory, unless nothing is on it.
     func show(_ model: SheetModel) {
@@ -162,12 +177,14 @@ final class Sheets: ObservableObject {
         show(make(SavedSheet(lines: [], degrees: current.degrees)))
     }
 
-    /// A new sheet with these lines
-    func open(_ saved: SavedSheet) {
+    /// A new sheet with these lines. Returns whether it is saved.
+    @discardableResult
+    func open(_ saved: SavedSheet) -> Bool {
         closeList()
         let model = make(saved)
-        model.saveNow()
+        let isSaved = model.saveNow()
         show(model)
+        return isSaved
     }
 
     /// A copy of a sheet in the list, or of the one in the window, to change something in it.

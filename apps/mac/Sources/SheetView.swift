@@ -12,6 +12,23 @@ struct SheetView: View {
     var body: some View {
         VStack(spacing: 0) {
             TopBar(model: model, theme: theme)
+            LinesView(model: model, theme: theme, width: width, covered: covered)
+        }
+        .frame(width: width)
+        .background(theme.sheet)
+    }
+}
+
+/// The lines of a sheet, and over them what has to be said about its file.
+struct LinesView: View {
+    @ObservedObject var model: SheetModel
+    let theme: Theme
+    let width: CGFloat
+    var covered: CGFloat = 0
+    var free: CGFloat = 160  // under the last line
+
+    var body: some View {
+        VStack(spacing: 0) {
             if let reason = model.saveFailure {
                 SaveFailureNote(model: model, reason: reason, theme: theme)
             }
@@ -19,44 +36,49 @@ struct SheetView: View {
                 AsideNote(model: model, file: file, theme: theme)
             }
             theme.rule.frame(height: 1)
-            ScrollViewReader { reader in
-                ScrollView(.vertical) {
-                    // Not a LazyVStack: it takes the lines out of sight away, and the cursor with
-                    // them, so that nothing would happen to the keys typed after scrolling.
-                    VStack(spacing: 0) {
-                        ForEach(blocks) { block in
-                            switch block {
-                            case .line(let row):
-                                RowView(model: model, row: row, grown: { reader.scrollTo(row.id) })
-                                    .equatable()
-                                    // Its list of names is over the others.
-                                    .zIndex(row.names == nil ? 0 : 1)
-                            case .table(let row): TableView(model: model, row: row).equatable()
-                            }
+            GeometryReader { area in scrolling(height: area.size.height - covered) }
+        }
+    }
+
+    private func scrolling(height: CGFloat) -> some View {
+        ScrollViewReader { reader in
+            ScrollView(.vertical) {
+                // Not a LazyVStack: it takes the lines out of sight away, and the cursor with them,
+                // so that nothing would happen to the keys typed after scrolling.
+                VStack(spacing: 0) {
+                    ForEach(blocks) { block in
+                        switch block {
+                        case .line(let row):
+                            RowView(model: model, row: row, grown: { reader.scrollTo(row.id) })
+                                .equatable()
+                                // Its list of names is over the others.
+                                .zIndex(row.names == nil ? 0 : 1)
+                        case .table(let row): TableView(model: model, row: row).equatable()
                         }
                     }
-                    // A click under the lines goes to the last line.
-                    Color.clear.frame(height: 160).contentShape(Rectangle())
-                        .onTapGesture {
-                            if let last = model.entries.last {
-                                model.requestFocus(last.id, caret: .end)
-                            }
+                }
+                .padding(.bottom, free)
+                .frame(minHeight: height, alignment: .top)
+                // A click under the lines goes to the last line.
+                .background {
+                    Color.clear.contentShape(Rectangle()).onTapGesture {
+                        if let last = model.entries.last {
+                            model.requestFocus(last.id, caret: .end)
                         }
-                }
-                .contentMargins(.bottom, covered, for: .scrollContent)
-                .onChange(of: model.focusRequest) { _, request in
-                    // A table can be higher than the window: it scrolls to its chosen cell itself.
-                    if let request, model.chosenCells?.table != request.id {
-                        reader.scrollTo(request.id)
                     }
-                }
-                .onAppear {  // a long sheet opens at its end, where the cursor is
-                    if let request = model.focusRequest { reader.scrollTo(request.id) }
                 }
             }
+            .contentMargins(.bottom, covered, for: .scrollContent)
+            .onChange(of: model.focusRequest) { _, request in
+                // A table can be higher than the window: it scrolls to its chosen cell itself.
+                if let request, model.chosenCells?.table != request.id {
+                    reader.scrollTo(request.id)
+                }
+            }
+            .onAppear {  // a long sheet opens at its end, where the cursor is
+                if let request = model.focusRequest { reader.scrollTo(request.id) }
+            }
         }
-        .frame(width: width)
-        .background(theme.sheet)
     }
 
     /// A line of the sheet, or a table in the place of one.
@@ -93,7 +115,8 @@ struct SheetView: View {
             if let hint = model.endsHint, hint.id == id, hint.text == entry.text {
                 row.endsHint = hint.message
             }
-            row.slider = model.slider(of: i)
+            row.borrowed = model.borrowed[id]
+            row.slider = model.hasGraph ? model.slider(of: i) : nil
             row.playing = model.playingID == id
             row.isLost = model.lost.contains(id)
             row.copied = model.copiedID == id
@@ -116,7 +139,7 @@ struct SheetView: View {
         row.request = model.focusRequest?.id == id ? model.focusRequest : nil
         row.copied = model.copiedID == id
         guard let state = model.table(id) else { return row }
-        row.dots = model.columnDots(state)
+        row.dots = model.hasGraph ? model.columnDots(state) : []
         if let column = model.fittedColumn(state) {
             let isOpen = model.formulas?.table == id
             row.fits = FitButtons.Content(
@@ -163,27 +186,37 @@ struct TopBar: View {
             } sign: {
                 Image(systemName: "tablecells").font(.system(size: 12))
             }
-            Menu {
-                Picker(
-                    "Angles",
-                    selection: Binding(get: { model.degrees }, set: { model.setDegrees($0) })
-                ) {
-                    Text("Radians").tag(false)
-                    Text("Degrees").tag(true)
-                }
-                .pickerStyle(.inline)
-                .labelsHidden()
-            } label: {
-                // It matters only where a line has an angle.
-                Text(model.degrees ? "Degrees" : "Radians")
-                    .font(.system(size: 12, weight: model.sheet.usesAngles ? .semibold : .regular))
-                    .foregroundStyle(model.sheet.usesAngles ? theme.ink : theme.quiet)
-            }
-            .menuStyle(.button)
-            .buttonStyle(.borderless)
-            .fixedSize()
-            .help("How sin, cos and tan read angles")
+            AngleMenu(model: model, theme: theme)
         }
+    }
+}
+
+/// How angles are read on the sheet
+struct AngleMenu: View {
+    @ObservedObject var model: SheetModel
+    let theme: Theme
+
+    var body: some View {
+        Menu {
+            Picker(
+                "Angles",
+                selection: Binding(get: { model.degrees }, set: { model.setDegrees($0) })
+            ) {
+                Text("Radians").tag(false)
+                Text("Degrees").tag(true)
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            // It matters only where a line has an angle.
+            Text(model.degrees ? "Degrees" : "Radians")
+                .font(.system(size: 12, weight: model.sheet.usesAngles ? .semibold : .regular))
+                .foregroundStyle(model.sheet.usesAngles ? theme.ink : theme.quiet)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.borderless)
+        .fixedSize()
+        .help("How sin, cos and tan read angles")
     }
 }
 
@@ -523,6 +556,7 @@ struct RowView: View, Equatable {
         var playing = false  // the slider goes back and forth by itself
         var hint: LineHint?  // unless the user closed it
         var endsHint: String?  // of a new integral: where its ends come from
+        var borrowed: Borrowed?  // lines of another sheet that say what its names are
         var names: NameList?  // offered for the letters before the cursor
         var isLost = false  // it has something that cannot be seen where the graph is
         var copied = false  // less than a second ago
@@ -617,7 +651,8 @@ struct RowView: View, Equatable {
                 ? nil
                 : Rest(
                     slider: row.slider != nil, buttons: Buttons(line),
-                    words: problem != nil || row.hint != nil || row.endsHint != nil,
+                    words: problem != nil || row.hint != nil || row.endsHint != nil
+                        || row.borrowed != nil,
                     fit: line.fit != nil, statistics: line.statistics != nil, note: hasNote,
                     solutions: !line.complexButton.isEmpty),
             initial: true
@@ -645,13 +680,19 @@ struct RowView: View, Equatable {
     /// The list of names floats over the lines below: they stay where they are.
     @ViewBuilder private func names(under lineHeight: CGFloat) -> some View {
         if let names = row.names, let x = names.x {
-            Floating(
-                left: RowView.dotColumn + x - NameListView.inset, width: row.width,
-                top: RowView.padding, bottom: RowView.padding + lineHeight, isAbove: names.isAbove
-            ) {
-                NameListView(
-                    names: names, theme: theme, width: row.width - 2 * Floating.margin,
-                    take: model.takeName)
+            let left = RowView.dotColumn + x - NameListView.inset
+            let list = NameListView(
+                names: names, theme: theme, width: row.width - 2 * Floating.margin,
+                take: model.takeName)
+            if model.hasGraph {
+                Floating(
+                    left: left, width: row.width, top: RowView.padding,
+                    bottom: RowView.padding + lineHeight, isAbove: names.isAbove
+                ) { list }
+            } else {
+                BeyondWindow(place: .under) { list }
+                    .frame(width: 1, height: lineHeight)
+                    .offset(x: left, y: RowView.padding)
             }
         }
     }
@@ -684,7 +725,7 @@ struct RowView: View, Equatable {
     }
 
     @ViewBuilder private var dot: some View {
-        if line.isDrawn, let color = entry.color {
+        if model.hasGraph, line.isDrawn, let color = entry.color {
             ColorDot(color: theme.curve(color), hidden: entry.hidden) {
                 model.toggleHidden(entry.id)
             }
@@ -817,7 +858,11 @@ struct RowView: View, Equatable {
 
     /// Under the line: why it has no result, and its slider.
     @ViewBuilder private var details: some View {
-        if let problem, saysMore {
+        if let borrowed = row.borrowed, saysMore {
+            BorrowedRow(
+                model: model, id: entry.id, borrowed: borrowed, message: missingHere, theme: theme)
+            if line.missing.contains(where: isNowhere) { addButtons }
+        } else if let problem, saysMore {
             let message = Text(problem.message)
                 .font(.system(size: 12))
                 .foregroundStyle(line.kind == .unfinished ? theme.quiet : theme.bad)
@@ -857,6 +902,17 @@ struct RowView: View, Equatable {
     }
 
     private var hasNote: Bool { line.note != nil || row.isLost }
+
+    /// "h is not defined", without what to write then: the button has it. For h(t) = 0, t > 0, which
+    /// would be an equation with the other h, the range is not wrong.
+    private var missingHere: String {
+        if !line.name.isEmpty || line.message.isEmpty { return "The large window has one too:" }
+        return line.message.components(separatedBy: ". ")[0]
+    }
+    /// Whether nothing says what this name is, on no sheet.
+    private func isNowhere(_ name: String) -> Bool {
+        row.borrowed?.names.contains(name) != true
+    }
 
     /// "30 radians, not 30°", with buttons that put it right, and a × for good.
     private func meant(_ hint: LineHint) -> some View {
@@ -919,16 +975,20 @@ struct RowView: View, Equatable {
     }
 
     private var addButtons: some View {
-        HStack(spacing: 6) {
-            Text("Add a slider:").font(.system(size: 11.5)).foregroundStyle(theme.quiet)
-            ForEach(line.missing.prefix(6), id: \.self) { name in
-                chip(name, help: "Add the line \(name) = 1") {
+        let missing = line.missing.filter(isNowhere)
+        return HStack(spacing: 6) {
+            Text(model.hasGraph ? "Add a slider:" : "Add a line:")
+                .font(.system(size: 11.5)).foregroundStyle(theme.quiet)
+            ForEach(missing.prefix(6), id: \.self) { name in
+                chip(
+                    model.hasGraph ? name : "\(name) = 1", help: "Add the line \(name) = 1"
+                ) {
                     model.define([name], before: entry.id)
                 }
             }
-            if line.missing.count > 1 {
+            if missing.count > 1 {
                 chip("all", help: "Add a line = 1 for each of them") {
-                    model.define(line.missing, before: entry.id)
+                    model.define(missing, before: entry.id)
                 }
             }
         }

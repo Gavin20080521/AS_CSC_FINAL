@@ -1,6 +1,6 @@
 // Where the sheets are kept between launches: in the app's folder in Application Support, the first
-// one in Sheet.json and the others in Sheets (Sheets.swift). The window saves a moment after each
-// change and when the app quits; there is no Save command.
+// one in Sheet.json, the others in Sheets (Sheets.swift), and that of Quick Calc in Quick.json. A
+// sheet is saved a moment after each change and when the app quits; there is no Save command.
 import Foundation
 
 /// What is saved. `view` is nil until the graph is moved. A file without `name`, `degrees`, `view`,
@@ -41,10 +41,30 @@ struct SavedSheet: Codable, Equatable {
     }
 }
 
-/// What Calc remembers besides the sheets, in Calc.json.
+/// What Calc remembers besides the sheets, in Calc.json: a change is saved at once.
+@MainActor
+final class Remembered: ObservableObject {
+    @Published var state: SavedState {
+        didSet { if let folder, state != oldValue { state.save(in: folder) } }
+    }
+    private let folder: URL?  // nil for a picture of the window: nothing is saved then
+
+    init(in folder: URL?) {
+        self.folder = folder
+        state = folder.map(SavedState.init(in:)) ?? SavedState()
+    }
+}
+
 struct SavedState: Codable, Equatable {
     var sheet: String?  // the file of the one in the window
     var keypad: Bool?  // it is open
+    var quick: QuickPlace?  // where the window of Quick Calc was
+    var shortcut: Shortcut?  // that opens it; nil for ⌃⌥C
+    var inMenuBar: Bool?  // false: Calc quits when its window is closed
+    var saidItStays: Bool?  // that it does not
+
+    var quickShortcut: Shortcut { shortcut ?? .standard }
+    var staysOpen: Bool { inMenuBar ?? true }
 
     private static func file(in folder: URL) -> URL { folder.appendingPathComponent("Calc.json") }
 
@@ -150,6 +170,7 @@ struct SavedSlider: Codable, Equatable {
 /// The file of one sheet.
 final class Storage {
     static let first = "Sheet.json"
+    static let quick = "Quick.json"
 
     let folder: URL
     let name: String  // of the file within the folder: "Sheet.json", "Sheets/…"
@@ -196,9 +217,12 @@ final class Storage {
 
     // A mistake in Calc that ends it while it opens the sheet would end it at each start. So a file
     // counts the starts in a row that were not finished, and after two of them the sheet is moved
-    // aside.
+    // aside. The one of Quick Calc is counted alone: it is opened beside another sheet.
 
-    private var openingFile: URL { folder.appendingPathComponent("Opening.txt") }
+    private var openingFile: URL {
+        folder.appendingPathComponent(
+            name == Storage.quick ? "Opening Quick Calc.txt" : "Opening.txt")
+    }
     private var isStarting = false
 
     /// For a sheet that comes into the window, before it is loaded.
@@ -246,7 +270,8 @@ final class Storage {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
-        let name = "Sheet (could not be opened \(formatter.string(from: Date()))"
+        let sheet = name == Storage.quick ? "Quick Calc" : "Sheet"
+        let name = "\(sheet) (could not be opened \(formatter.string(from: Date()))"
         var target = folder.appendingPathComponent("\(name)).json")
         var n = 1
         while FileManager.default.fileExists(atPath: target.path) {

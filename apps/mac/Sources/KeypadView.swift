@@ -178,7 +178,9 @@ final class KeyGrid: NSView, NSViewToolTipOwner {
         }
     }
     private var placeUnderPointer: Int? {
-        guard let window, window.isVisible, NSApp.isActive else { return nil }
+        guard let window, window.isVisible, NSApp.isActive || window.worksAlways else {
+            return nil
+        }
         let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
         return visibleRect.contains(point) ? place(at: point) : nil
     }
@@ -242,13 +244,13 @@ final class KeyGrid: NSView, NSViewToolTipOwner {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea)
+        let active: NSTrackingArea.Options =
+            window?.worksAlways == true ? .activeAlways : .activeInActiveApp
         addTrackingArea(
             NSTrackingArea(
                 rect: .zero,
-                options: [
-                    .mouseMoved, .mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect,
-                ],
-                owner: self))
+                options: [.mouseMoved, .mouseEnteredAndExited, active, .inVisibleRect], owner: self)
+        )
     }
     override func mouseEntered(with event: NSEvent) { hover(event) }
     override func mouseMoved(with event: NSEvent) { hover(event) }

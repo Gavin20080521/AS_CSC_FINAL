@@ -53,7 +53,7 @@ enum SelfTest {
             ("formulas", test.formulas), ("derivatives", test.derivatives), ("keys", test.keys),
             ("matrices", test.matrices), ("copying", test.copying), ("axes", test.axes),
             ("sheets", test.severalSheets), ("app", test.app),
-            ("help", test.help),
+            ("help", test.help), ("quick", test.quickCalc),
         ]
         let known = Set(parts.map(\.name))
         var wanted = names.isEmpty ? known : Set(names)
@@ -89,11 +89,21 @@ final class SelfTestRun {
     var sheets: Sheets!
     /// The sheet in the window
     var model: SheetModel! {
-        get { sheets?.current }
+        get { small?.model ?? sheets?.current }
         set { sheets = Sheets(newValue, in: folder) }
+    }
+    /// It is the one of Quick Calc, until another window is shown.
+    var small: QuickCalc? {
+        didSet {
+            guard let panel = small?.panel else { return }
+            window = panel
+            host = panel.contentView
+        }
     }
     private(set) var window: NSWindow!
     private(set) var host: NSView!
+    /// How many times Quick Calc asked for the large window
+    var shown = 0
     /// What a random choice in a menu should have copied, but did not.
     var uncopied: String?
 
@@ -133,6 +143,7 @@ final class SelfTestRun {
     /// A window with this view, in place of the one before
     func show(_ view: NSView, width: CGFloat, height: CGFloat) {
         window?.close()
+        small = nil
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: width, height: height),
             styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered,
@@ -3058,7 +3069,7 @@ final class SelfTestRun {
             return answer
         }
         var opened = 0
-        delegate.openWindow = { opened += 1 }
+        delegate.openWindow = { _ in opened += 1 }
         func quit() -> NSApplication.TerminateReply { delegate.applicationShouldTerminate(.shared) }
         func top() -> CGFloat { field(0).map { $0.convert($0.bounds, to: host).minY } ?? 0 }
         let quiet = top()

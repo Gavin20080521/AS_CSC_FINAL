@@ -107,6 +107,7 @@ extension SheetModel {
     }
 
     func standardView() {
+        guard hasGraph else { return }
         viewport.places = placesInView
         viewport.data = viewport.places == nil ? dataInView : nil
         viewport.showStandard(standardPlane)

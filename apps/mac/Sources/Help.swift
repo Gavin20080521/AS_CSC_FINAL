@@ -228,6 +228,14 @@ extension HelpTopic {
                         Key("⌘N", "New sheet"), Key("⌘O", "List of all sheets"),
                         Key("⌘K", "Keypad"),
                         Key("⌘?", "The menu Help. Its search finds every command and function"),
+                        Key("⌘,", "Settings"),
+                    ]),
+                Group(
+                    title: "Quick Calc",
+                    keys: [
+                        Key("⌃⌥C", "Opens the small window over any app, and closes it"),
+                        Key("⌘C", "Copies the result and closes the window: paste it with ⌘V"),
+                        Key("Esc", "Closes the window. Its lines stay for the next time"),
                     ]),
             ]),
     ]

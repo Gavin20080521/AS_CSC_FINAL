@@ -135,6 +135,8 @@ final class SheetModel: ObservableObject {
     @Published private(set) var undoName: String?
     @Published private(set) var redoName: String?
 
+    /// Quick Calc has none: what its lines draw is seen when they are in the large window.
+    let hasGraph: Bool
     let viewport = Viewport()
     let keypad: Keypad  // of the window
     let curves = CurveCache()
@@ -175,6 +177,14 @@ final class SheetModel: ObservableObject {
     /// Where the last sheet is that Calc could not open, until the user closes the note about it.
     @Published private(set) var asideSheet: URL?
 
+    /// The sheet whose names this one can take over (Borrowing.swift), and what each line would
+    /// take, by its id.
+    var lender: (() -> SheetModel?)?
+    @Published var borrowed: [Int: Borrowed] = [:]
+    /// What Esc does in a window that it closes, and what comes after ⌘C has taken a whole result.
+    var closeWindow: (() -> Void)?
+    var copiedResult: (() -> Void)?
+
     /// Nil for a picture of the window, and while the sheet is in the Trash: nothing is saved then.
     var storage: Storage?
     /// Where the cursor was when another sheet came into the window.
@@ -209,8 +219,10 @@ final class SheetModel: ObservableObject {
     /// The sheet from `storage`, which is `saved` if it is loaded already, or a sheet with other
     /// `texts`.
     init(
-        storage: Storage?, texts: [String]? = nil, saved: SavedSheet? = nil, keypad: Keypad? = nil
+        storage: Storage?, texts: [String]? = nil, saved: SavedSheet? = nil, keypad: Keypad? = nil,
+        hasGraph: Bool = true
     ) {
+        self.hasGraph = hasGraph
         self.storage = storage
         self.keypad = keypad ?? Keypad()
         if texts == nil, let saved = saved ?? storage?.load() {
@@ -575,6 +587,9 @@ final class SheetModel: ObservableObject {
         changed()
     }
 
+    /// The same as a part of another step.
+    func setUnit(degrees on: Bool) { if degrees != on { degrees = on } }
+
     /// What a line says about a result that is most likely not what was meant, "30 radians, not
     /// 30°", unless the user closed it.
     func hint(for i: Int) -> LineHint? {
@@ -727,7 +742,9 @@ final class SheetModel: ObservableObject {
             ? "From the zero \(from) to the zero \(to)." : "From \(from) to \(to), to begin with."
         endsHint = EndsHint(
             id: new, text: entries[k].text,
-            message: why + " Type other ends, or drag the edges on the graph.")
+            message: why
+                + (hasGraph
+                    ? " Type other ends, or drag the edges on the graph." : " Type other ends."))
     }
 
     /// The two ends of an integral that ⌘I adds.
@@ -1218,7 +1235,7 @@ final class SheetModel: ObservableObject {
         stopPlaying()
         closeLists()
         if namedAxis != nil { namedAxis = nil }
-        left = place
+        left = place ?? left  // a sheet whose window is closed can leave it once more
         return saveNow()
     }
 
@@ -1357,6 +1374,7 @@ final class SheetModel: ObservableObject {
             sliding = nil
         }
         keepChosenCells()
+        if lender != nil { findBorrowed() }
         guard let editor else { return }
         if let i = index(of: editor.id) {
             if editor.state.text != entries[i].text { editor.replace(with: entries[i].text) }

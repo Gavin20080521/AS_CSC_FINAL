@@ -3,94 +3,142 @@
 import AppKit
 import SwiftUI
 
+/// While Quick Calc has the keyboard, the menus are for its sheet, and otherwise for the one in the
+/// large window. What neither of them can do is gray.
 struct CalcCommands: Commands {
-    @ObservedObject var sheets: Sheets
-    let help: HelpState
+    let app: AppDelegate
+    @ObservedObject private var sheets: Sheets
+    @ObservedObject private var quick: QuickCalc
+    @ObservedObject private var remembered: Remembered
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
+
+    init(app: AppDelegate) {
+        self.app = app
+        (sheets, quick, remembered) = (app.sheets, app.quick, app.sheets.remembered)
+    }
 
     var body: some Commands {
-        SheetCommands(sheets: sheets, model: sheets.current, keypad: sheets.keypad)
-        CommandGroup(replacing: .help) { HelpCommands(help: help) }
+        let _ = giveWays()
+        let model = quick.hasKeyboard ? quick.model : sheets.current
+        SheetCommands(
+            app: app, sheets: sheets, model: model, keypad: model.keypad,
+            hasLines: quick.hasKeyboard || sheets.hasWindow,
+            hasGraph: !quick.hasKeyboard && sheets.hasWindow)
+        CommandGroup(before: .windowArrangement) {
+            Button("Quick Calc") { quick.toggle() }
+                .keyboardShortcut(remembered.state.quickShortcut.inMenu)
+        }
+        CommandGroup(replacing: .help) { HelpCommands(help: app.help) }
+    }
+
+    /// The delegate opens windows while there is none that could do it.
+    private func giveWays() {
+        app.openWindow = { openWindow(id: $0.rawValue) }
+        app.openSettings = { openSettings() }
     }
 }
 
-/// Those for the sheet in the window
 private struct SheetCommands: Commands {
+    let app: AppDelegate
     let sheets: Sheets
     @ObservedObject var model: SheetModel
     @ObservedObject var keypad: Keypad
+    let hasLines: Bool  // a sheet is in front, in the large window or the small one
+    let hasGraph: Bool  // it is in the large one
+
+    /// The list of sheets is there.
+    private func inLargeWindow(_ act: () -> Void) {
+        if !hasGraph { app.openLargeWindow() }
+        act()
+    }
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button("New Sheet") { sheets.newSheet() }.keyboardShortcut("n", modifiers: .command)
-            Button("Open Sheet…") { sheets.toggleList() }
+            Button("New Sheet") { inLargeWindow(sheets.newSheet) }
+                .keyboardShortcut("n", modifiers: .command)
+            Button("Open Sheet…") { inLargeWindow(hasGraph ? sheets.toggleList : sheets.openList) }
                 .keyboardShortcut("o", modifiers: .command)
             Divider()
-            Button("Rename Sheet…") { sheets.startRenaming() }
-            Button("Duplicate Sheet") { sheets.duplicate() }
-            Button("Delete Sheet") { sheets.delete() }
+            Group {
+                Button("Rename Sheet…") { sheets.startRenaming() }
+                Button("Duplicate Sheet") { sheets.duplicate() }
+                Button("Delete Sheet") { sheets.delete() }
+            }
+            .disabled(!hasGraph)
         }
         CommandGroup(replacing: .importExport) {
-            Button("Export Graph…") { model.exportGraph() }
+            Button("Export Graph…") { model.exportGraph() }.disabled(!hasGraph)
         }
         CommandGroup(replacing: .undoRedo) {
             Button(model.undoName.map { "Undo \($0)" } ?? "Undo") { model.undo() }
                 .keyboardShortcut("z", modifiers: .command)
-                .disabled(model.undoName == nil)
+                .disabled(model.undoName == nil || !hasLines)
             Button(model.redoName.map { "Redo \($0)" } ?? "Redo") { model.redo() }
                 .keyboardShortcut("z", modifiers: [.command, .shift])
-                .disabled(model.redoName == nil)
+                .disabled(model.redoName == nil || !hasLines)
         }
         CommandGroup(after: .pasteboard) {
             Divider()
-            CopyCommands(model: model)
+            CopyCommands(model: model, hasLines: hasLines)
             Button("Copy Graph") { model.copyGraph() }
                 .keyboardShortcut("c", modifiers: [.command, .shift])
+                .disabled(!hasGraph)
             Divider()
-            Button("Clear Sheet") { model.clear() }
+            Button("Clear Sheet") { model.clear() }.disabled(!hasLines)
         }
-        CommandMenu("Insert") { InsertCommands(sheets: sheets, model: model) }
+        CommandMenu("Insert") {
+            InsertCommands(sheets: sheets, model: model).disabled(!hasLines)
+        }
         CommandMenu("Math") {
             Button("Add Derivative") { model.addDerivative() }
                 .keyboardShortcut("d", modifiers: .command)
-                .disabled(model.curveSource == nil)
+                .disabled(model.curveSource == nil || !hasLines)
             Button(model.areaIsProbability ? "Add Probability" : "Add Integral") { model.addArea() }
                 .keyboardShortcut("i", modifiers: .command)
-                .disabled(model.areaSource == nil)
+                .disabled(model.areaSource == nil || !hasLines)
             Button("Add Table") { model.addTable() }
                 .keyboardShortcut("t", modifiers: .command)
+                .disabled(!hasLines)
             Button("Add Statistics") { model.addStatistics() }
-                .disabled(model.statisticsSource == nil)
+                .disabled(model.statisticsSource == nil || !hasLines)
             Divider()
-            Button("Add Matrix…") { sheets.chooseMatrix() }
+            Button("Add Matrix…") { model.chooseMatrix(sheets) }.disabled(!hasLines)
             Menu("Add Distribution") {
                 ForEach(DistributionName.all, id: \.title) { name in
                     Button(name.title) { model.addDistribution(name.kind) }
                 }
+                .disabled(!hasLines)
             }
         }
         CommandGroup(before: .toolbar) {
-            Button("Zoom In") { model.zoom(by: 1.5) }.keyboardShortcut("+", modifiers: .command)
-            Button("Zoom Out") { model.zoom(by: 1 / 1.5) }
-                .keyboardShortcut("-", modifiers: .command)
-            Button("Standard View") { model.standardView() }
-                .keyboardShortcut("0", modifiers: .command)
-            Button("Zoom to Fit") { model.zoomToFit() }
-                .keyboardShortcut("0", modifiers: [.command, .option])
-            Divider()
-            HidingCommands(
-                model: model, drawing: model.drawnSource,
-                hidden: model.isHidden(model.drawnSource),
-                shortcut: KeyboardShortcut("h", modifiers: [.command, .shift]))
-            Toggle(
-                "Connect the Points",
-                isOn: Binding(
-                    get: { model.isConnected(model.drawnSource) },
-                    set: { _ in model.drawnSource.map(model.connectPoints) })
-            )
-            .disabled(model.drawnSource?.column == nil)
+            Group {
+                Button("Zoom In") { model.zoom(by: 1.5) }
+                    .keyboardShortcut("+", modifiers: .command)
+                Button("Zoom Out") { model.zoom(by: 1 / 1.5) }
+                    .keyboardShortcut("-", modifiers: .command)
+                Button("Standard View") { model.standardView() }
+                    .keyboardShortcut("0", modifiers: .command)
+                Button("Zoom to Fit") { model.zoomToFit() }
+                    .keyboardShortcut("0", modifiers: [.command, .option])
+                Divider()
+                HidingCommands(
+                    model: model, drawing: model.drawnSource,
+                    hidden: model.isHidden(model.drawnSource),
+                    shortcut: KeyboardShortcut("h", modifiers: [.command, .shift]))
+                Toggle(
+                    "Connect the Points",
+                    isOn: Binding(
+                        get: { model.isConnected(model.drawnSource) },
+                        set: { _ in model.drawnSource.map(model.connectPoints) })
+                )
+                .disabled(model.drawnSource?.column == nil)
+            }
+            .disabled(!hasGraph)
             Divider()
             Button(keypad.isOpen ? "Hide Keypad" : "Show Keypad") { model.toggleKeypad() }
                 .keyboardShortcut("k", modifiers: .command)
+                .disabled(!hasLines)
             Divider()
             Picker(
                 "Angles", selection: Binding(get: { model.degrees }, set: { model.setDegrees($0) })
@@ -98,6 +146,7 @@ private struct SheetCommands: Commands {
                 Text("Radians").tag(false)
                 Text("Degrees").tag(true)
             }
+            .disabled(!hasLines)
             Divider()
         }
     }
@@ -137,9 +186,10 @@ private struct Submenu<Content: View>: View {
 /// gray.
 private struct CopyCommands: View {
     @ObservedObject var model: SheetModel
+    let hasLines: Bool
 
     var body: some View {
-        let id = model.selectedID ?? 0
+        let id = hasLines ? model.selectedID ?? 0 : 0
         let isTable = model.table(id) != nil
         let copies = model.copies(of: id)
         let others = Array((copies?.texts ?? []).dropFirst())
@@ -185,9 +235,9 @@ private struct InsertCommands: View {
     var body: some View {
         ForEach(KeypadKey.functions, id: \.title) { section in
             Menu(section.title) {
-                if section.hasSquares { Button("Matrix…") { sheets.chooseMatrix() } }
+                if section.hasSquares { Button("Matrix…") { model.chooseMatrix(sheets) } }
                 KeyCommands(
-                    sheets: sheets, keys: section.keys.filter { !$0.typed.isEmpty })
+                    sheets: sheets, model: model, keys: section.keys.filter { !$0.typed.isEmpty })
             }
         }
         Divider()
@@ -203,19 +253,21 @@ private struct NameCommands: View {
     var body: some View {
         let keys = model.definedKeys(40)
         Submenu(title: "On This Sheet", isEmpty: keys.isEmpty) {
-            KeyCommands(sheets: sheets, keys: keys)
+            KeyCommands(sheets: sheets, model: model, keys: keys)
         }
     }
 }
 
 private struct KeyCommands: View {
     let sheets: Sheets
+    let model: SheetModel
     let keys: [KeypadKey]
 
     var body: some View {
         ForEach(keys.indices, id: \.self) { i in
             Button {
-                sheets.insert(keys[i])
+                sheets.closeList()
+                model.press(keys[i])
             } label: {
                 Text(keys[i].written) + Text("   \(keys[i].words)").font(.system(size: 11))
             }
@@ -239,16 +291,10 @@ extension KeypadKey {
     var words: String { help.components(separatedBy: ": ")[0] }
 }
 
-extension Sheets {
-    /// Types what a key of the keypad has, where the cursor is.
-    fileprivate func insert(_ key: KeypadKey) {
-        closeList()
-        current.press(key)
-    }
-
+extension SheetModel {
     /// Opens the squares of the button Matrix.
-    fileprivate func chooseMatrix() {
-        closeList()
-        if current.matrixSizes == nil { current.showMatrixSizes() }
+    fileprivate func chooseMatrix(_ sheets: Sheets) {
+        sheets.closeList()
+        if matrixSizes == nil { showMatrixSizes() }
     }
 }

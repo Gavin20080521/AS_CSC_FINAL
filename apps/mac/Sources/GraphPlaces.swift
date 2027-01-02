@@ -110,6 +110,7 @@ extension SheetModel {
     /// Another line is chosen. A P( ) is shaded then, and the graph goes to its random variable
     /// unless the user moved it. None of this is a step to undo.
     func placedLineChosen() {
+        guard hasGraph else { return }
         guard let i = selectedID.flatMap(index), let line = lines[safe: i], isPlaced(i) else {
             return
         }
@@ -125,6 +126,7 @@ extension SheetModel {
     /// Which lines have something that cannot be seen well where the graph is now: too flat, too
     /// narrow, or somewhere else.
     func findLost() {
+        guard hasGraph else { return }
         let ids = placed.filter { !isSeen($0) }.map { entries[$0.i].id }
         if lost != Set(ids) { lost = Set(ids) }
     }

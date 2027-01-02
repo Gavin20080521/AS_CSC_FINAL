@@ -30,9 +30,10 @@ enum ListKey {
 }
 
 /// The list is under its button, or further up if there is no room for it there. A click beside it
-/// closes it.
+/// closes it. In a small window the list reaches `beyond` its edges.
 struct OpenList<Content: View>: View {
     let button: CGRect
+    var beyond: BeyondPlace?
     let press: @MainActor (NSEvent) -> Bool  // false if the key is none for the list
     let close: @MainActor () -> Void
     @ViewBuilder let content: () -> Content
@@ -41,7 +42,13 @@ struct OpenList<Content: View>: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             BesideList(close: close)
-            UnderButton(button: button) { content() }
+            if let beyond {
+                BeyondWindow(place: beyond) { content() }
+                    .frame(width: button.width, height: button.height)
+                    .offset(x: button.minX, y: button.minY)
+            } else {
+                UnderButton(button: button) { content() }
+            }
         }
         // The list has the keys, whatever else has the keyboard.
         .onAppear {
@@ -51,6 +58,40 @@ struct OpenList<Content: View>: View {
         }
         .onDisappear {
             if let monitor { NSEvent.removeMonitor(monitor) }
+        }
+    }
+}
+
+/// The list that a button of the sheet opened: there is one at most.
+struct OpenedList: View {
+    @ObservedObject var model: SheetModel
+    let button: CGRect
+    var beyond: BeyondPlace?
+    let width: CGFloat  // that it can have at most
+    let theme: Theme
+
+    var body: some View {
+        if let list = model.formulas, list.sheet != nil {
+            OpenList(
+                button: button, beyond: beyond, press: model.pressInFormulas,
+                close: model.closeFormulas
+            ) {
+                FormulaListView(model: model, list: list, theme: theme, width: width)
+            }
+        } else if let list = model.distributions {
+            OpenList(
+                button: button, beyond: beyond, press: model.pressInDistributions,
+                close: model.closeDistributions
+            ) {
+                DistributionListView(model: model, list: list, theme: theme)
+            }
+        } else if let sizes = model.matrixSizes {
+            OpenList(
+                button: button, beyond: beyond, press: model.pressInMatrixSizes,
+                close: model.closeMatrixSizes
+            ) {
+                MatrixSizesView(model: model, sizes: sizes, theme: theme)
+            }
         }
     }
 }
