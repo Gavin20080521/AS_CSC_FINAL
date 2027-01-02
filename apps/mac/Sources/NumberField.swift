@@ -77,6 +77,8 @@ struct NumberField: View {
             }, done: done, tabbed: tabbed ?? done
         )
         .frame(width: max(narrowest, min(widest, ceil(width) + 16)), height: 16)
+        // A click here is not one on the row as well: that would move the cursor into its line.
+        .onTapGesture {}
         .padding(.vertical, (NumberField.height - 16) / 2)
         .background {
             let shape = RoundedRectangle(cornerRadius: 5)

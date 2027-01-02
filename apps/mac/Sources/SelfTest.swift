@@ -1565,7 +1565,7 @@ final class SelfTestRun {
     private func slideWithTheMouse() {
         open(["a = 0", "f(x) = a x", ""])
         showFarAway()
-        model.requestFocus(id(0), caret: .end)
+        model.requestFocus(id(2), caret: .end)
         settle(0.1)
         defer { window.orderOut(nil) }
         guard let low = numberField(0, .low), let high = numberField(0, .high) else {
@@ -1606,10 +1606,24 @@ final class SelfTestRun {
         window.sendEvent(mouse(.leftMouseUp, at: CGPoint(x: right.midX, y: y), in: host))
         settle(0.3)
         check(
-            "a click on an end selects all of it",
+            "a click on an end selects all of it, and the cursor stays there",
             high.currentEditor()?.selectedRange == NSRange(location: 0, length: 2)
                 && model.selectedID == id(0),
             "\(String(describing: high.currentEditor()?.selectedRange))")
+        window.sendEvent(mouse(.leftMouseDown, at: CGPoint(x: left.midX, y: y), in: host))
+        window.sendEvent(mouse(.leftMouseUp, at: CGPoint(x: left.midX, y: y), in: host))
+        settle(0.3)
+        check(
+            "one on the other end, too",
+            high.currentEditor() == nil
+                && low.currentEditor()?.selectedRange == NSRange(location: 0, length: 3),
+            "\(String(describing: low.currentEditor()?.selectedRange))")
+        window.sendEvent(mouse(.leftMouseDown, at: CGPoint(x: right.maxX + 8, y: y), in: host))
+        window.sendEvent(mouse(.leftMouseUp, at: CGPoint(x: right.maxX + 8, y: y), in: host))
+        settle(0.3)
+        check(
+            "and one beside them goes to the line", cursorLine == id(0),
+            "\(String(describing: cursorLine))")
         pressEscape()
     }
 
