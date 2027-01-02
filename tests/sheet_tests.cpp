@@ -2531,6 +2531,8 @@ TEST_CASE("Equation: with sin, cos and tan of a x + b, the solutions in one peri
         {"sin(x) = 1/2, 0 ≤ x ≤ 2pi", "equation x = π/6 ≈ 0.5235987756; x = 5π/6 ≈ 2.617993878"},
         {"sin(x) = 0, 0 <= x <= 2pi", "equation x = 0; x = π ≈ 3.141592654; x = 2π ≈ 6.283185307"},
         {"sin(x) = 0, 0 < x < 2pi", "equation x = π ≈ 3.141592654"},
+        {"sin(x)=1/2,0<=x<=pi/2", "equation x = π/6 ≈ 0.5235987756"},  // not 2.0
+        {"x^2=2,1/2<x", "equation x = √2 ≈ 1.414213562"},
         {"sin(x) = 0, -10 ≤ x ≤ 10",
          "equation x = -3π ≈ -9.424777961; x = -2π ≈ -6.283185307; x = -π ≈ -3.141592654; x = 0; "
          "x = π ≈ 3.141592654; x = 2π ≈ 6.283185307; x = 3π ≈ 9.424777961"},

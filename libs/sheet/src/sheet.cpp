@@ -3835,8 +3835,14 @@ class Calculation {
         work.right_tokens.assign(at(equals + 1), at(comma));
         work.right_tokens.push_back(end);
         if (comma + 1 < tokens.size()) {
-            if (const auto problem = number_with_comma(tokens, comma)) {  // x^2 = 1,000
-                work.tokens.clear();                                      // nothing to calculate
+            // x^2 = 1,000, x > 0; but in sin(x) = 1/2,0 ≤ x ≤ 2pi the 0 begins a range
+            const auto part_end =
+                std::ranges::find(at(comma + 1), tokens.end(), TokenKind::Comma, &Token::kind);
+            const bool is_range =
+                std::ranges::any_of(at(comma + 1), part_end, is_comparison, &Token::kind);
+            const auto problem = is_range ? std::nullopt : number_with_comma(tokens, comma);
+            if (problem) {
+                work.tokens.clear();  // nothing to calculate
                 return set_problem(i, *problem);
             }
             work.range_tokens.assign(at(comma + 1), tokens.end());
