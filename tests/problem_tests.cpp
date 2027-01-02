@@ -180,6 +180,7 @@ TEST_CASE("Problem: the sign or the word that is wrong") {
         {"sin'(x)", "'"},
         {"5'", "'"},
         {"2floor(2.5)", "floor"},
+        {"lim(sin(x)/x, x, 0)", "lim"},  // not l times im(…)
         {"root(8) + 1", "root(8)"},
         {"1 + root(8, 3, 2)", "root(8, 3, 2)"},
         {"e = 5", "e"},
@@ -314,6 +315,55 @@ TEST_CASE("Problem: what a button can write instead") {
     CHECK(last_line({"max = 2", "3max"}).value == 6);
     CHECK(last_line({"Q1(t) = 2t", "Q1(3)"}).value == 6);
     CHECK(last_line({"lg 100"}).value == 2);  // lg is log
+}
+
+TEST_CASE("Problem: functions of t, sequences and sums over n") {
+    struct Example {
+        Texts lines;  // the last one is looked at
+        std::string_view message;
+        std::string_view corrected;
+        std::string_view then;  // its result after that
+    };
+    const std::string ball = "h(t) = 24t - 4.9t^2";
+    const std::string sequence = "a(n) = 3 + 4(n - 1)";
+    const Example examples[] = {
+        {{ball, "v = h'(t)"}, "For a function, write v(t) = …", "v(t) = h'(t)", "24 - 9.8t"},
+        {{ball, "v_1 = 2h(t)"}, "For a function, write v1(t) = …", "v1(t) = 2h(t)", ""},
+        {{"a_n = 3 + 4(n - 1)"}, "For a function, write a(n) = …", "a(n) = 3 + 4(n - 1)", ""},
+        {{"theta_n = 2n"}, "For a function, write θ(n) = …", "theta(n) = 2n", ""},
+        {{sequence, "a_10"}, "a10 is not defined", "a(10)", "39"},
+        {{sequence, "a2 - a_1"}, "a2 and a1 are not defined", "a2 - a_1", ""},
+        {{sequence, "n = 5", "a_n/2"}, "a_n is not defined", "a(n)/2", "19/2 = 9.5"},
+        {{"sum(n^2, n, 1, 10)"},
+         "For a sum over n from 1 to 10, use a list",
+         "sum([1...10]^2)",
+         "385"},
+        {{"n = 3", "1 + sum(n(n+1), n, 1, 5)"},
+         "For a sum over n from 1 to 5, use a list",
+         "1 + sum([1...5] ([1...5] + 1))",
+         "71"},
+        {{"sum(x^2, x, 1, 5)"}, "For a sum over x from 1 to 5, use a list", "sum([1...5]^2)", "55"},
+        {{"sum(seq(2k + 1, k, 0, 9))"}, "seq cannot be used yet", "sum(2[0...9] + 1)", "100"},
+    };
+    for (const Example& example : examples) {
+        INFO("line: " << example.lines.back());
+        Texts texts = example.lines;
+        const Line line = last_line(texts);
+        CHECK(message(line) == example.message);
+        CHECK(corrected(line) == example.corrected);
+        texts.back() = corrected(line);
+        const Line after = last_line(texts);
+        CHECK(after.result_text == example.then);
+        CHECK((after.kind == LineKind::Function) == corrected(line).contains(") = "));
+    }
+    CHECK(last_line({ball, "v = h'(t)"}).missing == Texts{"t"});  // it can also get a value
+    // The v0 of h is not the v(0) of its derivative, and the name a can have another meaning.
+    CHECK(last_line({"v(t) = h'(t)", "h(t) = v0 t"}).problem.instead.empty());
+    CHECK(last_line({"a = 3", "a_n = 4(n - 1)"}).problem.instead.empty());
+    CHECK(last_line({"y_n = 4(n - 1)"}).problem.instead.empty());
+    CHECK(last_line({"e_n = 4(n - 1)"}).problem.instead.empty());
+    CHECK(last_line({"sum(3, 5, 8, 9)"}).value == 25);
+    CHECK(last_line({"v(t) = 2t", "v0 = 3", "v0"}).value == 3);
 }
 
 TEST_CASE("Problem: what is missing can wait until the line is left") {

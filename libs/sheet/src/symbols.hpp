@@ -69,9 +69,9 @@ struct Symbol {
 std::vector<Symbol> symbols_of(std::span<const Token> tokens, const Names& names,
                                std::string_view parameter);
 
-// Whether a number behind this token multiplies what it ends: (1+2)3 and 3!2, but not x 2, which
-// can also be a ^ that was forgotten.
-bool ends_before_number(TokenKind kind);
+// Whether a number behind this symbol multiplies what it ends: (1+2)3, 3!2 and 4/3 pi 6^3, but not
+// x 2, which can also be a ^ that was forgotten.
+bool ends_before_number(const Symbol& symbol);
 
 // Whether the symbol `i` is the T of A^T, if T has no value: if A is a matrix, that is the
 // transposed one. In an equation such as A^T B = B, a T without a value was taken for the unknown.

@@ -354,6 +354,10 @@ TEST_CASE("List: a column of a table is one") {
               {"4.9t^2", "[0, 4.9, 19.6, 44.1, 78.4, 122.5] (6 numbers, one for each t) <4.9x^2>"},
               {"y = mean(v) x", ""},
           });
+    // A number at the top of a table by mistake is no name of its column.
+    check({}, {{{"-7", {"1", "2"}}, {"y", {"3", "4"}}}}, {{"-7 + 2", "-5"}, {"mean(y)", "3.5"}});
+    // Another line says what h(t) is.
+    check({"h(t) = 5t"}, {kTrolley}, {{"h(t)", ""}, {"h'(t)", "5"}, {"max(v - h(t))", "1"}});
     // The points and a curve of the same sheet
     check({"v = u + a t"}, {kTrolley},
           {

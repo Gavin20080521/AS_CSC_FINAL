@@ -108,8 +108,7 @@ class RowReader {
             switch (token.kind) {
                 case TokenKind::Number: {
                     // 2 1/2, where nothing is between the numbers: only the 1 is above the 2.
-                    const bool multiplies =
-                        next_ > 0 && ends_before_number(symbols_[next_ - 1].token.kind);
+                    const bool multiplies = next_ > 0 && ends_before_number(symbols_[next_ - 1]);
                     if (r.operand && !multiplies) r.term = r.row.items.size();
                     add_letters(r, token, 0, token.text.size(), TypedKind::Digit);
                     r.operand = true;

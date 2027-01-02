@@ -1168,6 +1168,36 @@ class Calculation {
         return e.kind == Kind::Special && sheet::is_whole_line(e.special->id);
     }
 
+    // The t of h'(t) and h(t)/2, if h(t) = … is on the sheet and nothing says what t is. Then it
+    // can stand for any number, as the x of f'(x) does. "" if there is no such letter.
+    std::string letter_of_functions(const Expression& e) const {
+        if (uses_of(e).parameter) return "";
+        std::string letter;
+        bool several = false;
+        const auto find = [&](const auto& self, const Expression& part) -> void {
+            for (const ExpressionPtr& inside : part.parts) self(self, *inside);
+            if (part.kind != Kind::Call) return;
+            const DerivativeName name = split_derivative_name(part.name);
+            if (is_curve_of_y(name.function) && name.order == 0) return;  // y(t) can be y times t
+            const std::string& argument = part.parts[0]->name;
+            const auto function = defined_in_.find(std::string(name.function));
+            if (!is_free_name(*part.parts[0]) || function == defined_in_.end()) return;
+            const Work& definition = work_[function->second];
+            if (definition.fit || definition.parameter != argument) return;
+            several = several || (!letter.empty() && letter != argument);
+            letter = argument;
+        };
+        find(find, e);
+        // In y - h(t), beside a table with the columns t and y, t is that column.
+        const bool is_call = e.kind == Kind::Call;
+        return several || (!is_call && is_column_somewhere(letter)) ? "" : letter;
+    }
+    // Whether an expression is only a name that no line gives a value.
+    bool is_free_name(const Expression& e) const {
+        return (e.kind == Kind::Variable || e.kind == Kind::NamedList) &&
+               !names_.variables.contains(e.name);
+    }
+
     void read_right_side(std::size_t i) {
         Work& work = work_[i];
         if (work.fit) return read_fit(i);
@@ -1182,6 +1212,14 @@ class Calculation {
             work.tokens.insert(work.tokens.begin(), {TokenKind::Word, "Ans"});
         }
         auto expression = read(work.tokens, i);
+        if (expression && (line.kind == LineKind::Number || work.starts_with_y)) {
+            std::string letter = letter_of_functions(**expression);
+            if (!letter.empty()) {
+                work.parameter = std::move(letter);
+                if (line.kind == LineKind::Number) line.kind = LineKind::Curve;
+                expression = read(work.tokens, i);
+            }
+        }
         if (expression) expression = with_columns_as_lists(*expression, i);
         if (!expression) return set_problem(i, expression.error());
         work.expression = *expression;
@@ -1579,12 +1617,7 @@ class Calculation {
         // Not for L = [1, x]: a function cannot have such a value either, which is said later.
         if (lines_[i].kind == LineKind::Variable && uses.parameter &&
             value_kind(*work_[i].expression) == ValueKind::Number) {
-            const std::string& name = lines_[i].name;
-            const Token left = tokenize(lines_[i].text).tokens.front();
-            set_problem(i, {.message = std::format("For a function, write {}(x) = …", name),
-                            .from = left.from,
-                            .to = left.to,
-                            .instead = name + "(x)"});
+            set_problem(i, not_a_name(i, lines_[i].name, "x"));
             return false;
         }
         if (work_[i].unsolved) {
@@ -1656,6 +1689,16 @@ class Calculation {
             }
         }
         return true;
+    }
+
+    // What to say to line `i`, such as f = x^2, which most likely is the function `name`(letter).
+    Problem not_a_name(std::size_t i, std::string_view name, std::string_view letter) const {
+        const Token left = tokenize(lines_[i].text).tokens.front();
+        return {.message = std::format("For a function, write {}({}) = …", shown_name(name),
+                                       shown_name(letter)),
+                .from = left.from,
+                .to = left.to,
+                .instead = std::format("{}({})", name, letter)};
     }
 
     // What to say to equation `i`, which has both x and y.
@@ -2023,6 +2066,33 @@ class Calculation {
         return problem;
     }
 
+    // What a name that no line defines is most likely meant as: x^2 for x2, and a(10) for a_10 if
+    // there is a function a. "" for other names. But the v0 of h(t) = v0 t - 4.9t^2 is not v(0):
+    // most likely v is h'.
+    std::string written_better(std::size_t i, const std::string& name) const {
+        const NameParts parts = parts_of_name(name);
+        const std::string function(parts.main);
+        if (!parts.lowered.empty() && names_.functions.contains(function) &&
+            lines_[i].name.empty()) {
+            return std::format("{}({})", function, parts.lowered);
+        }
+        return looks_like_power(name) ? std::format("{}^{}", name[0], name[1]) : "";
+    }
+
+    // The function that line `i` defines, if it is v = h'(t) or a_n = 3 + 4(n - 1): v and a. Only
+    // `letter` has no value there. "" for other lines.
+    std::string function_of_name(std::size_t i, const std::string& letter) const {
+        const Line& line = lines_[i];
+        if (line.kind != LineKind::Variable || !work_[i].expression) return "";
+        const NameParts parts = parts_of_name(line.name);
+        const std::string sequence(parts.main);
+        if (parts.lowered == letter && !defined_in_.contains(sequence) && sequence != "x" &&
+            sequence != "y" && find_known_name(sequence) == nullptr) {
+            return sequence;
+        }
+        return letter_of_functions(*work_[i].expression) == letter ? line.name : "";
+    }
+
     // What to say to names in line `i` that no line defines, of which some are functions if not
     // `only_variables`.
     Problem not_defined(std::size_t i, const std::vector<std::string>& names,
@@ -2049,8 +2119,8 @@ class Calculation {
             problem.message = "x is only for curves, and for functions such as f(x) = x^2";
         } else if (name == "y") {
             problem.message = "y can only be at the start of a line, as in y = x^2";
-        } else if (looks_like_power(name)) {
-            problem.message = name + " is not defined";
+        } else if (const std::string better = written_better(i, name); !better.empty()) {
+            problem.message = shown_name(name) + " is not defined";
             const Expression* found = nullptr;
             for (const Expression* e : expressions_of(i)) {
                 if (found == nullptr) found = find_variable(*e, name);
@@ -2058,8 +2128,11 @@ class Calculation {
             if (found != nullptr) {
                 problem.from = found->from;
                 problem.to = found->to;
-                problem.instead = std::format("{}^{}", name[0], name[1]);
+                problem.instead = better;
             }
+        } else if (const std::string function = function_of_name(i, name); !function.empty()) {
+            problem = not_a_name(i, function, name);
+            problem.unfinished = true;
         } else if (!only_variables) {
             problem.message = std::format("{0} is not defined. Write {0}(x) = … on another line",
                                           shown_name(name));

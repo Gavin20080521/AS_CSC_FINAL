@@ -39,6 +39,8 @@ std::vector<NamelessColumn> nameless_columns(const TableNames& table, const Name
         const ExpressionPtr formula = read_formula(column.formula, names, table.axis());
         if (!formula) continue;
         const Uses uses = uses_of(*formula);
+        // The −7 of another line is a number, also if a table has −7 at its top by mistake.
+        if (!uses.parameter && uses.variables.empty() && uses.functions.empty()) continue;
         const bool is_known = std::ranges::all_of(
             uses.variables, [&](const std::string& name) { return table.find(name).has_value(); });
         found.push_back({.column = c,

@@ -411,6 +411,7 @@ class NameFinder {
         constexpr std::size_t kLeftOver = 10000;  // the cost of a letter that is no name
         constexpr std::size_t kNever = std::numeric_limits<std::size_t>::max();
         const std::size_t size = word.size();
+        if (called && word == "lim") return {};  // a limit, and not l times im(…)
         const auto meaning = [&](std::size_t begin, std::size_t length) {
             const Token part{TokenKind::Word, std::string(word.substr(begin, length))};
             const bool is_called = called && begin + length == size;
@@ -836,7 +837,7 @@ class EndFinder {
     }
 
     // Whether the next symbol multiplies what was just read, as x does in 2x. A number does so only
-    // after a ).
+    // after a ) or π.
     bool starts_factor() const {
         switch (kind()) {
             case TokenKind::Word:
@@ -848,7 +849,7 @@ class EndFinder {
             case TokenKind::Integral:
                 return true;
             case TokenKind::Number:
-                return next_ > 0 && ends_before_number((*symbols_)[next_ - 1].token.kind);
+                return next_ > 0 && ends_before_number((*symbols_)[next_ - 1]);
             case TokenKind::Bar:
                 return !in_bars_;
             default:
@@ -989,7 +990,12 @@ std::vector<Symbol> symbols_of(std::span<const Token> tokens, const Names& names
     return symbols;
 }
 
-bool ends_before_number(TokenKind kind) { return closes(kind) || kind == TokenKind::Factorial; }
+bool ends_before_number(const Symbol& symbol) {
+    const TokenKind kind = symbol.token.kind;
+    const bool pi = kind == TokenKind::Word && symbol.meaning == Meaning::Constant &&
+                    symbol.builtin->id == Builtin::Pi;
+    return closes(kind) || kind == TokenKind::Factorial || pi;
+}
 
 bool is_transposing(std::span<const Symbol> symbols, std::size_t i) {
     return i > 0 && symbols[i - 1].token.kind == TokenKind::Caret &&

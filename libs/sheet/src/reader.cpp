@@ -291,7 +291,7 @@ class Parser {
     }
 
     // Whether the next token starts something that multiplies what was just read. A number does
-    // so only after a ): (1+2)3 is fine, but x 2 can also be a ^ that was forgotten.
+    // so only after a ) or π: (1+2)3 is fine, but x 2 can also be a ^ that was forgotten.
     bool starts_factor() const {
         switch (peek().kind) {
             case TokenKind::Word:
@@ -303,7 +303,7 @@ class Parser {
             case TokenKind::Integral:
                 return true;
             case TokenKind::Number:
-                return next_ > 0 && ends_before_number(symbols_[next_ - 1].token.kind);
+                return next_ > 0 && ends_before_number(symbols_[next_ - 1]);
             case TokenKind::Bar:  // it closes the | before it, if that is still open
                 if (in_probability_ && open_.back() == TokenKind::Open) return false;  // P(A | B)
                 return open_.empty() || open_.back() != TokenKind::Bar;
@@ -938,6 +938,36 @@ class Parser {
     }
 
     // nCr(10, 3), normalcdf(85, 115, 100, 15) or mean(L). Its name is the symbol `first`.
+    // Whether the values are those of Σ on other calculators, as in sum(n^2, n, 1, 10).
+    static bool goes_through(const std::vector<ExpressionPtr>& values) {
+        if (values.size() != 4) return false;
+        const Expression& n = *values[1];
+        return (n.kind == Kind::Variable || n.kind == Kind::Parameter) &&
+               uses_name(*values[0], n.name);
+    }
+    static bool uses_name(const Expression& e, const std::string& name) {
+        if ((e.kind == Kind::Variable || e.kind == Kind::Parameter) && e.name == name) return true;
+        return std::ranges::any_of(
+            e.parts, [&name](const ExpressionPtr& part) { return uses_name(*part, name); });
+    }
+    // The first of these values with [1...10] in the place of n: [1...10]^2
+    static std::string with_list(const std::vector<ExpressionPtr>& values) {
+        const auto list = std::make_shared<const Expression>(Expression{
+            .kind = Kind::Variable,
+            .name = std::format("[{}...{}]", input_text(*values[2]), input_text(*values[3]))});
+        const auto replaced = [&](const auto& self, const ExpressionPtr& e) -> ExpressionPtr {
+            const bool named = e->name == values[1]->name;
+            if (named && e->kind == values[1]->kind) return list;
+            const ExpressionPtr changed =
+                with_parts(e, e->parts.size(),
+                           [&self](const ExpressionPtr& part) { return self(self, part); });
+            if (!named || e->kind != Kind::Call) return changed;
+            return std::make_shared<const Expression>(  // n(n + 1) is n times n + 1
+                Expression{.kind = Kind::Multiply, .parts = {list, changed->parts[0]}});
+        };
+        return input_text(*replaced(replaced, values[0]));
+    }
+
     Reading read_special(const SpecialFunction& function, std::size_t first) {
         const bool list = takes_list(function.id);
         const std::string needs = what_it_takes(function);
@@ -961,6 +991,13 @@ class Parser {
         Parts values = read_inside(TokenKind::Close);
         in_list_function_ = outside;
         if (!values) return std::unexpected(values.error());
+        if (function.id == SpecialId::Sum && goes_through(*values)) {
+            return wrong_from(first,
+                              std::format("For a sum over {} from {} to {}, use a list",
+                                          shown_name((*values)[1]->name), input_text(*(*values)[2]),
+                                          input_text(*(*values)[3])),
+                              std::format("sum({})", with_list(*values)));
+        }
         if (values->size() > function.most) return too_many_values(first, needs);
         if (values->size() < function.least) {
             if (symbols_[next_ - 1].token.kind != TokenKind::Close) return unfinished(needs);
@@ -1266,7 +1303,11 @@ class Parser {
                 "vector");
         }
         if (has_values && std::ranges::contains(kNotYet, name)) {
-            return advice(std::format("{} cannot be used yet", name));
+            std::string message = std::format("{} cannot be used yet", name);
+            if (name != "seq") return advice(std::move(message));
+            const Parts values = read_inside(TokenKind::Close);
+            if (!values || !goes_through(*values)) return advice(std::move(message));
+            return wrong_from(first, std::move(message), with_list(*values)).error();
         }
         for (const auto& [function, formula] : kWrittenAs) {
             if (name != function) continue;

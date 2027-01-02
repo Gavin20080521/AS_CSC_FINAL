@@ -235,6 +235,8 @@ TEST_CASE("Sheet: expressions are read as people write them") {
         {"(a+1)(b-1)", "((a + 1) * (b - 1))"},
         {"2(3)", "(2 * 3)"},
         {"(1+2)3", "((1 + 2) * 3)"},
+        {"4/3 pi 6^3", "(((4 / 3) * pi) * (6 ^ 3))"},
+        {"2pi3", "((2 * pi) * 3)"},
         // Names: the whole word first, then the known names in it
         {"radius", "radius"},
         {"v0^2", "(v0 ^ 2)"},
@@ -1777,6 +1779,45 @@ TEST_CASE("Derivative: f'', f'(2), and what cannot be done") {
     CHECK(std::isnan(sheet.slope_at(0, 0)));  // a = 3 has no curve
 }
 
+TEST_CASE("Derivative: h'(t) and h(t)/2 are curves where another line has h(t) = …") {
+    const std::string ball = "h(t) = 5t - 4.9t^2";
+    struct Example {
+        Texts lines;  // the last one is looked at
+        std::string_view line;
+    };
+    const Example examples[] = {
+        {{ball, "h'(t)"}, "curve 5 - 9.8t"},
+        {{ball, "h''(t)"}, "curve -9.8"},
+        {{"v0 = 24", "h(t) = v0 t - 4.9t^2", "h'(t)"}, "curve v0 - 9.8t"},
+        {{"r(theta) = 1 + cos(theta)", "r'(theta)"}, "curve -sin(theta)"},
+        {{"y(t) = 3t^2", "y'(t)"}, "curve 6t"},
+        {{ball, "h(t)"}, "curve"},
+        {{ball, "h(t)/2 + t"}, "curve"},
+        {{ball, "y = h(t)"}, "curve"},
+        {{ball, "k(t) = t + 1", "h(k(t))"}, "curve"},
+        // Something else says what t is, or nothing does.
+        {{ball, "t = 1", "h'(t)"}, "number -4.8"},
+        {{"f(x) = x^2", "f'(t)"}, "unfinished: t is not defined"},
+        {{ball, "h(x) + h(t)"}, "unfinished: t is not defined"},
+        {{ball, "h(t) + a"}, "unfinished: a is not defined"},
+        {{ball, "q(u) = u^2", "h(t) + q(u)"}, "unfinished: t and u are not defined"},
+        {{ball, "v = h'(t)"}, "unfinished: For a function, write v(t) = …"},
+        {{ball, "f(x) = h(t)"}, "unfinished: t is not defined"},
+        {{"y(t) = 3t^2", "y(t)"}, "unfinished: t is not defined"},
+    };
+    for (const Example& example : examples) {
+        INFO("line: " << example.lines.back());
+        CHECK(describe(last_line(example.lines)) == example.line);
+    }
+    // It does not matter which line is first.
+    CHECK(describe(sheet_of({"h'(t)", ball}).lines()[0]) == "curve 5 - 9.8t");
+    const Sheet sheet = sheet_of({ball, "h'(t)", "h(t)/2 + t"});
+    CHECK(sheet.lines()[1].curve_name == "h'");
+    CHECK(sheet.lines()[1].parameter == "t");
+    CHECK_THAT(sheet.value_at(1, 0.3), WithinRel(5 - 9.8 * 0.3, 1e-12));
+    CHECK_THAT(sheet.value_at(2, 0.3), WithinRel((5 * 0.3 - 4.9 * 0.09) / 2 + 0.3, 1e-12));
+}
+
 TEST_CASE("Derivative: y', where another line says what y is") {
     const Sheet sheet = sheet_of({
         "y' + 1",        // 0: no line above says it, so the nearest one below does
@@ -1898,7 +1939,9 @@ TEST_CASE("Derivative: a new line for the derivative or the integral of a curve"
     };
     const Example examples[] = {
         {{"f(x) = x^2"}, "f'(x)", "f(x)"},
-        {{"s(t) = 4.9t^2"}, "s'(x)", "s(x)"},
+        {{"s(t) = 4.9t^2"}, "s'(t)", "s(t)"},
+        {{"s(t) = 4.9t^2", "s'(t)"}, "s''(t)", "s'(t)"},
+        {{"t = 2", "s(t) = 4.9t^2"}, "s'(x)", "s(x)"},  // s'(t) is s'(2) there
         {{"f(x) = x^2", "f'(x)"}, "f''(x)", "f'(x)"},
         {{"f(x) = x^2", "y = f(x)"}, "f'(x)", "f(x)"},
         {{"f(x) = x^2", "f(2x)"}, "(f(2x))'", "f(2x)"},

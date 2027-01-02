@@ -347,6 +347,7 @@ class Sheet {
     const Prepared& drawn(std::size_t i) const;
     // What the curve of line `i` is, as it is typed: "x^2" in y = x^2 and in x^2.
     std::string body_text(std::size_t i) const;
+    std::string letter_beside(const Line& line) const;
     // How a line names a column, "" for one with words; and what is between the ( ) of stats( ).
     std::string column_text(std::size_t table, std::size_t column) const;
     std::string inside_statistics(std::size_t i) const;

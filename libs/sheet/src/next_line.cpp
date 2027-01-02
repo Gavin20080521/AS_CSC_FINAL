@@ -79,6 +79,17 @@ std::string Sheet::body_text(std::size_t i) const {
     return editor.text();
 }
 
+// The letter that a new line uses with the function of `line`: the t of h(t) = …, unless another
+// line or a table says what t is.
+std::string Sheet::letter_beside(const Line& line) const {
+    const bool taken =
+        names_.variables.contains(line.parameter) ||
+        std::ranges::any_of(tables_, [&line](const Table& table) {
+            return std::ranges::contains(table.columns(), line.parameter, &Column::name);
+        });
+    return line.parameter.empty() || taken ? "x" : line.parameter;
+}
+
 std::string Sheet::derivative_text(std::size_t i) const {
     const Line& line = lines_[i];
     if (!line.has_curve() || line.distribution || line.shape != CurveShape::Line ||
@@ -88,7 +99,10 @@ std::string Sheet::derivative_text(std::size_t i) const {
     if (!line.curve_name.empty()) {
         const DerivativeName name = split_derivative_name(line.curve_name);
         if (name.order == kMaxDerivativeOrder) return "";
-        return line.curve_name + (name.function == "y" ? "'" : "'(x)");
+        const std::string derivative = line.curve_name + "'";
+        if (name.function == "y") return derivative;
+        const auto there = std::ranges::find(lines_, derivative, &Line::curve_name);
+        return there != lines_.end() ? there->text : derivative + "(" + letter_beside(line) + ")";
     }
     if (std::ranges::contains(y_lines_, i)) return "y'";
     if (line.parameter != "x" || line.fit) return "";  // y(t) = t + y'(2)
@@ -107,7 +121,7 @@ std::string Sheet::integrand_text(std::size_t i) const {
     }
     if (!line.curve_name.empty()) {
         const bool y = split_derivative_name(line.curve_name).function == "y";
-        return line.curve_name + (y ? "" : "(x)");
+        return line.curve_name + (y ? "" : "(" + letter_beside(line) + ")");
     }
     if (std::ranges::contains(y_lines_, i)) return "y";
     return line.parameter == "x" && !line.fit ? body_text(i) : "";
