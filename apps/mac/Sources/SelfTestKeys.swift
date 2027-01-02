@@ -37,6 +37,7 @@ enum RealKeys {
         overFullScreen()
         comingToTheFront()
         again(data)
+        printing()
         calc?.forceTerminate()
         print(failures == 0 ? "All checks passed" : "\(failures) checks FAILED")
         return failures == 0
@@ -67,6 +68,7 @@ enum RealKeys {
         guard let calc else { return }
         print("      in front: \(front); windows: \(windows)")
         print("      those of Calc: \(all.filter { $0.process == calc.processIdentifier })")
+        if !question.isEmpty { print("      macOS asks: \(question)") }
         print(doing(calc.processIdentifier))
     }
 
@@ -171,13 +173,30 @@ enum RealKeys {
         wait(0.3)
     }
 
-    /// Where the icon in the menu bar is, as VoiceOver finds it
-    private static var icon: CGPoint? {
-        func value(_ name: String, of element: AXUIElement) -> CFTypeRef? {
-            var value: CFTypeRef?
-            return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success
-                ? value : nil
+    /// What VoiceOver gets to know
+    private static func value(_ name: String, of element: AXUIElement) -> CFTypeRef? {
+        var value: CFTypeRef?
+        return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success
+            ? value : nil
+    }
+
+    private static func words(in element: AXUIElement, _ depth: Int = 0) -> [String] {
+        let own = [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].compactMap {
+            value($0, of: element) as? String
         }
+        let parts = value(kAXChildrenAttribute, of: element) as? [AXUIElement] ?? []
+        return own.filter { !$0.isEmpty }
+            + (depth < 8 ? parts.flatMap { words(in: $0, depth + 1) } : [])
+    }
+    /// What macOS asks in a window of its own, for example whether a program may use the network
+    private static var question: [String] {
+        windows.filter { $0.owner == "UserNotificationCenter" }.flatMap {
+            words(in: AXUIElementCreateApplication($0.process))
+        }
+    }
+
+    /// Where the icon in the menu bar is
+    private static var icon: CGPoint? {
         guard let calc,
             let bar = value(
                 kAXExtrasMenuBarAttribute,
@@ -224,13 +243,16 @@ enum RealKeys {
         check("but with one in the menu bar", wait(5) { icon != nil })
     }
 
-    /// The homework with the cursor in it. Now and then, TextEdit opens without it at first.
+    private static let editor = URL(fileURLWithPath: "/System/Applications/TextEdit.app")
+
+    /// The homework with the cursor in it. In one of three runs, TextEdit was in front and took no
+    /// keys, even after a click into its window. Then it is started again.
     private static func canWrite(in homework: URL, _ text: () -> String) -> Bool {
-        let editor = URL(fileURLWithPath: "/System/Applications/TextEdit.app")
-        for _ in 1...3 {
+        for _ in 1...4 {
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.arguments = ["-ApplePersistenceIgnoreState", "YES"]
             NSWorkspace.shared.open(
-                [homework], withApplicationAt: editor,
-                configuration: NSWorkspace.OpenConfiguration())
+                [homework], withApplicationAt: editor, configuration: configuration)
             wait(20) { front == "TextEdit" }
             wait(2)
             type("1")
@@ -240,9 +262,24 @@ enum RealKeys {
                 press(kVK_Delete)
                 return true
             }
-            press(kVK_Escape)
+            quitEditor()
         }
         return false
+    }
+
+    /// And says what it was doing
+    private static func quitEditor() {
+        let id = "com.apple.TextEdit"
+        for running in NSRunningApplication.runningApplications(withBundleIdentifier: id) {
+            let element = AXUIElementCreateApplication(running.processIdentifier)
+            let places = [kAXFocusedWindowAttribute, kAXFocusedUIElementAttribute].map {
+                value($0, of: element).map { value(kAXRoleAttribute, of: $0 as! AXUIElement) }
+            }
+            print("note  TextEdit took no keys: active \(running.isActive), cursor in \(places)")
+            print(doing(running.processIdentifier))
+            running.forceTerminate()
+        }
+        wait(5) { NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty }
     }
 
     private static func overAnotherApp(_ homework: URL) {
@@ -330,7 +367,6 @@ enum RealKeys {
         func check(_ what: String, _ times: Int, _ act: () -> Void) {
             var seconds: [String] = []
             for _ in 1...times {
-                let editor = URL(fileURLWithPath: "/System/Applications/TextEdit.app")
                 NSWorkspace.shared.openApplication(at: editor, configuration: .init())
                 wait(5) { front == "TextEdit" }
                 wait(0.5)
@@ -368,12 +404,6 @@ enum RealKeys {
         open()
         check("opening Calc again shows its window", wait(10) { large != nil && front == "Calc" })
         check("and its icon in the Dock", calc?.activationPolicy == .regular)
-        var count: Int { windows.filter { $0.owner == "Calc" && $0.layer == 0 }.count }
-        press(kVK_ANSI_P, .maskCommand)
-        check("⌘P opens the panel of macOS for printing", wait(15) { count > 1 })
-        wait(2)
-        press(kVK_Escape)
-        check("and Esc closes it", wait(5) { count == 1 })
         press(kVK_ANSI_Comma, .maskCommand)
         check("⌘, opens the settings", wait(5) { count == 2 })
         press(kVK_ANSI_W, .maskCommand)
@@ -395,6 +425,17 @@ enum RealKeys {
         check("when a new version was installed, opening Calc starts it", isNew, "\(open)")
         calc = open.first { !$0.isTerminated }
         check("as the only one", isOnly, "\(open)")
+    }
+
+    private static var count: Int { windows.filter { $0.owner == "Calc" && $0.layer == 0 }.count }
+
+    /// This is the last step, because macOS may ask something when its panel opens.
+    private static func printing() {
+        press(kVK_ANSI_P, .maskCommand)
+        check("⌘P opens the panel of macOS for printing", wait(15) { count == 2 })
+        if wait(5, until: { !question.isEmpty }) { print("note  macOS asks: \(question)") }
+        press(kVK_Escape)
+        check("and Esc closes it", wait(5) { count == 1 })
     }
 
     /// Whether macOS lets an app that is signed only on the Mac itself open at login
