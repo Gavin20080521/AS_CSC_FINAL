@@ -5,6 +5,7 @@
 import AppKit
 import CalcSheetC
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// What one line gives to other programs.
 struct LineCopies {
@@ -504,27 +505,32 @@ struct GraphPage: View {
     let model: SheetModel
     /// As wide as the text of a page, or as high as a third of it: 6 × 4 inches.
     static let largest = CGSize(width: 432, height: 288)
+    var largest = GraphPage.largest
 
     var size: CGSize {
         let screen = model.graphSize
-        let scale = min(
-            GraphPage.largest.width / screen.width, GraphPage.largest.height / screen.height)
+        let scale = min(largest.width / screen.width, largest.height / screen.height)
         return CGSize(
             width: (screen.width * scale).rounded(), height: (screen.height * scale).rounded())
     }
 
-    var body: some View {
-        let theme = Theme(dark: false, printed: true)
+    private var theme: Theme { Theme(dark: false, printed: true) }
+    private var painter: GraphPainter {
         let size = size
         var plane = model.viewport.plane
         plane.scaleX *= size.width / model.graphSize.width
         plane.scaleY *= size.height / model.graphSize.height
-        return Canvas { [plane] context, size in
-            GraphPainter(model: model, plane: plane, theme: theme, size: size).paint(context)
-        }
-        .frame(width: size.width, height: size.height)
-        .background(theme.paper)
-        .border(theme.majorGrid, width: 0.75)
+        return GraphPainter(model: model, plane: plane, theme: theme, size: size)
+    }
+    /// It shows only the axes.
+    var isBlank: Bool { painter.isBlank }
+
+    var body: some View {
+        let (size, theme, painter) = (size, theme, painter)
+        return Canvas { context, _ in painter.paint(context) }
+            .frame(width: size.width, height: size.height)
+            .background(theme.paper)
+            .border(theme.majorGrid, width: 0.75)
     }
 }
 
@@ -551,14 +557,19 @@ extension SheetModel {
 
     /// File → Export Graph…: asks where, and whether as PDF or PNG.
     func exportGraph() {
+        askWhere("Graph", [.pdf, .png]) { [weak self] in try self?.saveGraph(to: $0) }
+    }
+
+    /// A file with the name of the sheet, or `name` if it has none
+    func askWhere(_ name: String, _ types: [UTType], _ write: @escaping (URL) throws -> Void) {
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = title.isEmpty ? "Graph" : title
-        panel.allowedContentTypes = [.pdf, .png]
-        if #available(macOS 15, *) { panel.showsContentTypes = true }
-        let save = { [weak self, weak panel] (answer: NSApplication.ModalResponse) in
-            guard let self, answer == .OK, let file = panel?.url else { return }
+        panel.nameFieldStringValue = title.isEmpty ? name : title
+        panel.allowedContentTypes = types
+        if #available(macOS 15, *) { panel.showsContentTypes = types.count > 1 }
+        let save = { [weak panel] (answer: NSApplication.ModalResponse) in
+            guard answer == .OK, let file = panel?.url else { return }
             do {
-                try saveGraph(to: file)
+                try write(file)
             } catch {
                 NSAlert(error: error).runModal()
             }

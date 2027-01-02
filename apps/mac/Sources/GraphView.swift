@@ -128,6 +128,15 @@ struct GraphPainter {
             })
     }
 
+    /// Nothing but the axes is seen.
+    var isBlank: Bool {
+        let all = contents(parts)
+        let seen = CGRect(origin: .zero, size: size)
+        return all.bars.isEmpty && all.boxes.isEmpty && all.shades.isEmpty && all.solutions.isEmpty
+            && all.marks.isEmpty && !all.curves.contains { $0.meets(seen) }
+            && !all.series.contains { $0.dots.contains { seen.contains($0.at) } }
+    }
+
     /// The names of the axes, where no curve goes through them if there is such a place.
     private func axisLabels(_ parts: GraphParts, _ contents: Contents) -> [AxisLabel] {
         parts.axes.labels(of: model, place) { frame in

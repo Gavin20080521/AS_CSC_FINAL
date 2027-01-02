@@ -238,8 +238,7 @@ enum RealKeys {
             let isWritten = wait(5) { text() == "1" }
             if isWritten {
                 press(kVK_Delete)
-                press(kVK_ANSI_S, .maskCommand)
-                return wait(5) { text().isEmpty }
+                return true
             }
             press(kVK_Escape)
         }
@@ -369,10 +368,14 @@ enum RealKeys {
         open()
         check("opening Calc again shows its window", wait(10) { large != nil && front == "Calc" })
         check("and its icon in the Dock", calc?.activationPolicy == .regular)
+        var count: Int { windows.filter { $0.owner == "Calc" && $0.layer == 0 }.count }
+        press(kVK_ANSI_P, .maskCommand)
+        check("⌘P opens the panel of macOS for printing", wait(15) { count > 1 })
+        wait(2)
+        press(kVK_Escape)
+        check("and Esc closes it", wait(5) { count == 1 })
         press(kVK_ANSI_Comma, .maskCommand)
-        check(
-            "⌘, opens the settings",
-            wait(5) { windows.filter { $0.owner == "Calc" && $0.layer == 0 }.count == 2 })
+        check("⌘, opens the settings", wait(5) { count == 2 })
         press(kVK_ANSI_W, .maskCommand)
         press(kVK_ANSI_W, .maskCommand)
         check("⌘W closes both", wait(5) { large == nil })

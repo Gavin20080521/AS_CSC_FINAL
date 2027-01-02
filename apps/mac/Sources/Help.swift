@@ -188,6 +188,12 @@ extension HelpTopic {
                         Key("⧉ beside a table", "All of it, also rounded"),
                     ]),
                 Group(
+                    title: "The whole sheet",
+                    keys: [
+                        Key("⌘P", "On paper: its lines with their results, tables and the graph"),
+                        Key("Export as PDF…", "In the menu File: the same pages as a file"),
+                    ]),
+                Group(
                     title: "On the graph",
                     keys: [
                         Key("Click x or y", "Gives the axis another name, as t (s)"),
@@ -226,6 +232,7 @@ extension HelpTopic {
                     title: "Window",
                     keys: [
                         Key("⌘N", "New sheet"), Key("⌘O", "List of all sheets"),
+                        Key("⌘P", "Prints the sheet, or saves it as a PDF"),
                         Key("⌘K", "Keypad"),
                         Key("⌘?", "The menu Help. Its search finds every command and function"),
                         Key("⌘,", "Settings"),

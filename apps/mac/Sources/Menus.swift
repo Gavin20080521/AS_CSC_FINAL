@@ -68,7 +68,14 @@ private struct SheetCommands: Commands {
             .disabled(!hasGraph)
         }
         CommandGroup(replacing: .importExport) {
+            Button("Export as PDF…") { model.exportSheet() }
+                .disabled(!hasGraph || model.isBlank)
             Button("Export Graph…") { model.exportGraph() }.disabled(!hasGraph)
+        }
+        CommandGroup(replacing: .printItem) {
+            Button("Print…") { model.printSheet() }
+                .keyboardShortcut("p", modifiers: .command)
+                .disabled(!hasGraph || model.isBlank)
         }
         CommandGroup(replacing: .undoRedo) {
             Button(model.undoName.map { "Undo \($0)" } ?? "Undo") { model.undo() }

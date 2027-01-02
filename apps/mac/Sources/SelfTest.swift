@@ -51,7 +51,8 @@ enum SelfTest {
             ("changes", test.changes), ("rows", test.calmRows), ("buttons", test.curveButtons),
             ("complex", test.complexNumbers), ("systems", test.systems),
             ("formulas", test.formulas), ("derivatives", test.derivatives), ("keys", test.keys),
-            ("matrices", test.matrices), ("copying", test.copying), ("axes", test.axes),
+            ("matrices", test.matrices), ("copying", test.copying), ("printing", test.printing),
+            ("axes", test.axes),
             ("sheets", test.severalSheets), ("app", test.app),
             ("help", test.help), ("quick", test.quickCalc),
         ]

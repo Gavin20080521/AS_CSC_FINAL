@@ -57,18 +57,10 @@ struct FitNote: View {
 
     /// R² = 0.9995, or R² > 0.9999999999 if it is even closer to 1.
     private func number(_ name: Formula, _ label: String, _ text: String) -> some View {
-        let signs = text.hasPrefix(">") || text.hasPrefix("<")
-        let relation = signs ? String(text.prefix(1)) : "="
-        let value = signs ? String(text.dropFirst(2)) : text
-        let formula = Formula(
-            kind: .row,
-            parts: [
-                name, Formula(kind: .operatorSign, text: relation),
-                Formula(kind: .number, text: value),
-            ])
+        let formula = Formula.relation(name, text)
         return BoxView(
             box: FormulaLayout.box(formula, size: 15, color: theme.inkCG),
-            label: "\(label) \(relation) \(value)")
+            label: "\(label) \(formula.parts[1].text) \(formula.parts[2].text)")
     }
 
     /// "Fitted to ln y, as on a TI-84", with a button for y itself, or the other way round.

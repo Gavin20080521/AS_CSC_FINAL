@@ -241,6 +241,9 @@ Word, or as LaTeX. The cells of a table are pasted as a table. The first button 
 of the graph, or Shift-Command-C, copies the graph drawn for paper: white, and with letters that one
 can read in an essay. Export Graph… in the File menu saves it as a PDF or a PNG.
 
+Command-P prints the whole sheet: its name, each line with its result, the tables and the graph, in
+black on white. Export as PDF… in the File menu puts the same pages into a file.
+
 At the ends of the axes are their names: x and y, or the t of `h(t) = …`, or the headings of the
 table that the graph shows, such as t (s). A click on one changes it.
 
@@ -434,8 +437,8 @@ with Latin letters, even if a Chinese input method is on, and switches back afte
 `Calc.app/Contents/MacOS/Calc --self-test` opens the window without showing it and checks
 typing in formulas, the names that are offered, the keys, the keypad, sliders, tables, fits,
 undo, exact results, equations, derivatives, integrals, probabilities, lists, complex numbers,
-matrices, copying, several sheets, Quick Calc, the graph's mouse and trackpad handling, its points,
-the names of its axes and saving; `ctest` runs it as the tests `mac_app.1` to `mac_app.9`.
+matrices, copying, printing, several sheets, Quick Calc, the graph's mouse and trackpad handling,
+its points, the names of its axes and saving; `ctest` runs it as the tests `mac_app.1` to `mac_app.9`.
 `--snapshot picture.png` draws the window into a picture.
 
 The app is signed only on the Mac that built it. Copied to another Mac, it is blocked the

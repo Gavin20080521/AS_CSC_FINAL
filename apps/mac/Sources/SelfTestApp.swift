@@ -210,7 +210,19 @@ enum AppScript {
         press("n")
         await wait(0.3)
         check("⌘N brings a new sheet", texts == [""] && sheets.opened.count == 2, "\(texts)")
+        var canPrint: [Bool] {
+            ["Print…", "Export as PDF…"].map { !isGray($0, in: menu("File")) }
+        }
+        let before = canPrint
         await type("1+1")
+        check(
+            "a sheet can be printed as soon as something is in it",
+            before == [false, false] && canPrint == [true, true]
+                && item("Print…", in: menu("File"))?.keyEquivalent == "p")
+        let file = menu("File")?.items.filter { !$0.isSeparatorItem && !$0.isHidden }.map(\.title)
+        check(
+            "at the end of the menu File, as in other apps",
+            file?.suffix(3) == ["Export as PDF…", "Export Graph…", "Print…"], "\(file ?? [])")
         press("z")
         await wait()
         check(
@@ -358,7 +370,8 @@ enum AppScript {
             "\(quick.model.entries.map(\.text)), \(texts)")
         let gray = [
             isGray("Rename Sheet", in: menu("File")), isGray("Delete Sheet", in: menu("File")),
-            isGray("Export Graph", in: menu("File")), isGray("Copy Graph", in: menu("Edit")),
+            isGray("Export Graph", in: menu("File")), isGray("Print", in: menu("File")),
+            isGray("Export as PDF", in: menu("File")), isGray("Copy Graph", in: menu("Edit")),
             isGray("Zoom In", in: menu("View")), isGray("Zoom to Fit", in: menu("View")),
         ]
         check("what needs the large window is gray", !gray.contains(false), "\(gray)")

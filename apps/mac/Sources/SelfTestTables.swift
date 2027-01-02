@@ -736,7 +736,7 @@ extension SelfTestRun {
             default: for _ in 0...dice(4) { keys(dice.pick(typed), wait: 0) }
             }
             settle(0.01)
-            found = trouble() ?? uncopied
+            found = trouble() ?? uncopied ?? (log.count % 10 == 0 ? troubleWithPages() : nil)
             if found != nil { break }
         }
         check(

@@ -1,7 +1,7 @@
 // `Calc --snapshot picture.png [--size 1180x760] [--dark] [--degrees] [--lines lines.txt]
 // [--hide N,N…] [--focus N [--type KEYS]] [--formulas N,K] [--distributions K] [--matrix]
 // [--hover X,Y] [--pin X,Y] [--click X,Y] [--keypad numbers|letters|functions] [--axes X,Y]
-// [--sheets FOLDER [--rename | --delete]] [--page] [--quick lines.txt]`
+// [--sheets FOLDER [--rename | --delete]] [--page | --print] [--quick lines.txt]`
 // draws the window into a PNG file without showing it: for the pictures in the docs, and to look at
 // the window without a screen. If the file of --lines ends with .json, it is a saved sheet, with its
 // sliders and so on. --hide hides lines on the graph, as a click on their dots does; --focus gives
@@ -13,6 +13,7 @@
 // label of the marked point nearest to (X, Y), as a click on it does; --keypad opens the keypad, with
 // its letters or its list of functions; --axes names the axes; --sheets opens the list of the sheets
 // that Calc has saved in FOLDER, and --rename or --delete does that with the one in the window;
+// --print writes the pages that Calc prints, on US Letter, into a PDF file;
 // --page draws only the graph, as it is copied for a page, and also into a PDF file if the name of
 // the file ends with .pdf; --quick draws the small window with other lines instead, while the sheet
 // is in the large one, and the lists that reach beyond it. `--snapshot picture.png
@@ -225,6 +226,10 @@ enum Snapshot {
             graph.hover?.location = model.viewport.plane.point(
                 point[0], point[1], in: graph.bounds.size)
             Offscreen.settle(host, 0.3)
+        }
+        if arguments.contains("--print") {
+            let pages = PrintedSheet(model, paper: CGSize(width: 612, height: 792)).pdf()
+            return (try? pages.write(to: URL(fileURLWithPath: output))) != nil
         }
         if arguments.contains("--page") {
             do {

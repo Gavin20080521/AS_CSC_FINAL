@@ -39,6 +39,7 @@ shows things and handles the keyboard, mouse and trackpad:
 | `SliderRow.swift` | How a slider looks: ▶, the ends, the slider, its step |
 | `NumberField.swift` | A number that becomes a text field when it is clicked; the names of the axes use it too |
 | `Copying.swift` | What other programs get: the copies of a line (`LineCopies`) and of a table (`CopiedTable`) with their menus, ⧉ and × at the end of a row (`RowEnd`), a formula or the graph as PDF and PNG (`Picture`, `GraphPage`), Export Graph… The texts come from C++: `copied.cpp`, and `markup.cpp` for LaTeX and MathML |
+| `Printing.swift` | A sheet on paper: what is on which page (`PrintedSheet`; a `Piece` is never cut in two), its tables (`PrintedTable`), what macOS asks for while it prints (`PrintedPages`), Print… and Export as PDF… |
 | `TableData.swift` | Tables as Swift sees them: as typed (`TypedTable`), what the sheet found out about them (`TableInfo`, `CellInfo`, `CellDetail`), and what was pasted (`PastedColumns`) |
 | `TableModel.swift` | What one can do with a table, as an extension of `SheetModel`: add one, choose cells (`ChosenCells`), type, copy and paste, change rows, columns and headings, x from … to … step … |
 | `TableGrid.swift` | The cells and headings of a table: one `NSView` that draws those that can be seen, takes the keyboard and the mouse, and puts a text field over the cell in which one types; `TableLayout` says how wide the columns are |
@@ -79,6 +80,7 @@ shows things and handles the keyboard, mouse and trackpad:
 | `SelfTestComplex.swift` | The checks of complex numbers |
 | `SelfTestMatrices.swift` | The checks of systems of equations and of matrices |
 | `SelfTestCopying.swift` | The checks of what is copied, and of the names of the axes |
+| `SelfTestPrinting.swift` | The checks of printed pages: macOS prints them into a file, without its panel |
 | `SelfTestSheets.swift` | The checks of several sheets and their list |
 | `SelfTestApp.swift` | The checks of the whole app with its menus: a copy of the program starts as Calc does, unseen, and works through a list of steps (`AppScript`) |
 | `SelfTestQuick.swift` | The checks of Quick Calc, its window far outside the screen |
@@ -124,8 +126,8 @@ open build/debug/apps/mac/Calc.app --args --data-folder /tmp/calc-try
   names the axes, `--help-topic TOPIC` draws the window "What You Can Write" instead, with
   `--search WORDS` what is found there, `--sheets FOLDER` opens the list of the sheets that Calc saved in FOLDER (give it
   a copy), with `--rename` or `--delete` for the one in the window, `--page` draws only the graph as it is copied (into a PDF if the file ends with
-  `.pdf`), `--quick FILE` draws the small window with the lines of FILE, while those of `--lines` are
-  in the large one, and with the lists that reach beyond it, `--settings` the window Settings,
+  `.pdf`), `--print` writes the pages that Calc prints into a PDF, on US Letter, `--quick FILE`
+  draws the small window with the lines of FILE, while those of `--lines` are in the large one, and with the lists that reach beyond it, `--settings` the window Settings,
   `--size 1180x760`, `--dark` and `--degrees` are what they say. Look at the picture after
   every change to the window.
 - `--self-test-keys FOLDER` opens Calc, presses real keys while TextEdit is in front, and looks at
@@ -326,6 +328,8 @@ ditto build/release/apps/mac/Calc.app /Applications/Calc.app
   that menu, without a word.
 - While another window is open, macOS does not quit an app whose main window was closed. So without
   the icon in the menu bar, that one closes Help and the settings too (`largeWindowClosed`).
+- `NSPrintInfo` ignores a `paperSize` that is set. It takes the paper by its name: `paperName`
+  "iso-a4" or "na-letter".
 - What is on glass, as the list at the left of Help, is not in a picture that `cacheDisplay` makes:
   `Snapshot.swift` draws it by itself.
 - The Mac where this was written has no `timeout` command; CTest's `TIMEOUT` limits the

@@ -14,6 +14,17 @@ struct Formula: Equatable {
     var kind: Kind
     var text = ""
     var parts: [Formula] = []
+
+    /// R² = 0.9995, or R² > 0.9999999999 if the text has its sign already.
+    static func relation(_ name: Formula, _ text: String) -> Formula {
+        let hasSign = text.hasPrefix(">") || text.hasPrefix("<")
+        return Formula(
+            kind: .row,
+            parts: [
+                name, Formula(kind: .operatorSign, text: hasSign ? String(text.prefix(1)) : "="),
+                Formula(kind: .number, text: hasSign ? String(text.dropFirst(2)) : text),
+            ])
+    }
 }
 
 /// Signs from left to right, as they are typed and seen (CalcTypedRow): a line, or a part of one
